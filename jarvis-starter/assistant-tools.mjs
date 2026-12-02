@@ -139,6 +139,37 @@ export const liveTools = [
       additionalProperties: false,
     },
   },
+  {
+    type: 'function',
+    name: 'get_gift_plan',
+    description: 'Se kommende fødselsdage/anledninger, gemte gaveidéer og aktive prisovervågninger til gaveindkøb.',
+    parameters: {
+      type: 'object',
+      properties: {
+        days: { type: 'integer', minimum: 1, maximum: 365 },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    type: 'function',
+    name: 'prepare_gift_purchase',
+    description: 'Gem en gavekandidat på gavelisten, opret valgfri prisovervågning og forbered købsforslag til manuel godkendelse. Stopper altid før betaling.',
+    parameters: {
+      type: 'object',
+      properties: {
+        recipient: { type: 'string', minLength: 1, maxLength: 80 },
+        occasion: { type: 'string', maxLength: 80 },
+        title: { type: 'string', minLength: 1, maxLength: 140 },
+        url: { type: 'string', minLength: 10, maxLength: 500 },
+        budgetDkk: { type: 'number', minimum: 1 },
+        store: { type: 'string', maxLength: 60 },
+        watchPrice: { type: 'boolean' },
+      },
+      required: ['recipient', 'title', 'url'],
+      additionalProperties: false,
+    },
+  },
 ];
 
 export const assistantTools = Object.freeze(availableAssistantTools([...knowledgeTools, ...organizerTools, ...homeTools, ...liveTools, ...planningTools, ...secretaryTools]));

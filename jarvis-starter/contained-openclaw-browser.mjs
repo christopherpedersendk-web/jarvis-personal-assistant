@@ -18,13 +18,15 @@ async function runtimePaths(env){
  if(!(await realpath(join(modules,'openclaw'))).startsWith(modules+'/'))throw Error('Runtimepakken forlader den offentlige dependency-mappe.');
  return {runtimeModules:modules,nodeBinary:binary};
 }
-export function createContainedOpenClawBrowser({env=process.env,control,fetchResource=fetchRecipeResource,lookup=dnsLookup,spawnProcess=spawn,run=runBoundedProcess,now=()=>Date.now()}={}){
+export function createContainedOpenClawBrowser({env=process.env,control,skillPolicy=null,fetchResource=fetchRecipeResource,lookup=dnsLookup,spawnProcess=spawn,run=runBoundedProcess,now=()=>Date.now()}={}){
  if(env.JARVIS_OPENCLAW_CONTAINER!=='yes')return null;
  const image=env.JARVIS_BROWSER_IMAGE||'';if(!/^sha256:[a-f0-9]{64}$/.test(image))throw Error('Angiv præcist browserimage.');
  mountPath(env.JARVIS_OPENCLAW_RUNTIME_DIRECTORY);mountPath(env.JARVIS_OPENCLAW_NODE);
  const environment=dockerProcessEnvironment(env);let busy=false,reads=0;
- return {status:()=>({backend:'openclaw-contained',profile:'jarvis-commerce',rights:['public-product-read'],isolation:'network-none/bounded-GET-broker',reads,liveVerified:false,usageNote:'En operation reserveres i fælles journal. Tokens/pris og ekstern providerlukning er ukendt.'}),async read(url,store,{signal}={}){
-  const approved=browserUrl(storeUrl(url,store)),scope=control.current();control.assertAllowed(scope);if(busy)throw Error('En OpenClaw-browserlæsning er allerede aktiv.');busy=true;let reservation;
+ return {status:()=>({backend:'openclaw-contained',profile:'jarvis-commerce',rights:['public-product-read'],isolation:'network-none/bounded-GET-broker',reads,liveVerified:false,usageNote:'En operation reserveres i fælles journal. Tokens/pris og ekstern providerlukning er ukendt.'}),async read(url,store,{signal,skillId='openclaw-price-compare'}={}){
+  const approved=browserUrl(storeUrl(url,store)),scope=control.current();control.assertAllowed(scope);
+  if(skillPolicy)skillPolicy.authorize({skillId,tool:'contained_product_read',args:{url:approved.href,store}});
+  if(busy)throw Error('En OpenClaw-browserlæsning er allerede aktiv.');busy=true;let reservation;
   try{
    reservation=await control.reserve({model:'openclaw.contained-browser-read',max_output_tokens:1},scope);
    const result=await control.controlled(async stopped=>{
