@@ -25,8 +25,9 @@ const coreSource = slice('async function instructions(', '\nfunction outputText(
 const backgroundSource = slice('async function backgroundResearch(', '\nconst taskEngine =');
 const codeSource = slice('async function proposeCode(', '\nconst codeAgent =');
 const projectSource = slice('async function generateProjectFiles(', '\nconst projectAgent =');
-const voiceStart = serverSource.indexOf('      const lastConversation =', serverSource.indexOf("path === '/api/realtime'"));
-const voiceEnd = serverSource.indexOf('      const form = new FormData();', voiceStart);
+const assistantRoutesSource = await readFile(new URL('../routes/assistant.mjs', import.meta.url), 'utf8');
+const voiceStart = assistantRoutesSource.indexOf('const lastConversation =', assistantRoutesSource.indexOf("path === '/api/realtime'"));
+const voiceEnd = assistantRoutesSource.indexOf('const form = new FormData();', voiceStart);
 assert.ok(voiceStart >= 0 && voiceEnd > voiceStart);
 
 function fixture(count = 3) {
@@ -73,7 +74,7 @@ function runtime(f, hybrid = false) {
   });
   vm.runInContext(coreSource + '\n' + backgroundSource + '\n' + codeSource + '\n' + projectSource +
     `\nglobalThis.contract = { instructions, backgroundResearch, proposeCode, generateProjectFiles,
-      voice: async () => { ${serverSource.slice(voiceStart, voiceEnd)} return session; } };`, context);
+      voice: async () => { ${assistantRoutesSource.slice(voiceStart, voiceEnd)} return session; } };`, context);
   return { ...context.contract, calls, savedIds, saveResponseId: async id => { savedIds.push(id); } };
 }
 

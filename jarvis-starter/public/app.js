@@ -237,11 +237,17 @@ function toast(message) {
   toastTimer = setTimeout(() => $('toast').classList.add('hidden'), 4500);
 }
 
+function isCookieSession(value) {
+  return typeof value === 'string' && value.startsWith('cookie-session:');
+}
+
 async function api(path, options = {}) {
   const { responseMeta, ...requestOptions } = options;
+  const authHeaders = token && !isCookieSession(token) ? { Authorization: `Bearer ${token}` } : {};
   const response = await fetch(path, {
     ...requestOptions,
-    headers: { Authorization: `Bearer ${token}`, ...(options.headers || {}) },
+    credentials: 'same-origin',
+    headers: { ...authHeaders, ...(options.headers || {}) },
     cache: 'no-store',
   });
   if (!response.ok) {
@@ -569,11 +575,28 @@ $('task-form').addEventListener('submit', event => jobPolicyEditor.save(event));
 
 $('login-form').addEventListener('submit', async event => {
   event.preventDefault();
-  token = $('token').value.trim();
+  const presented = $('token').value.trim();
   try {
+    const response = await fetch('/api/auth/login', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: presented }),
+      cache: 'no-store',
+    });
+    if (!response.ok) {
+      let detail = `HTTP ${response.status}`;
+      try { detail = (await response.json()).error || detail; } catch { /* ignore */ }
+      throw new Error(detail);
+    }
+    const payload = await response.json();
+    token = `cookie-session:${payload.sessionEpoch}`;
     await refresh();
     $('token').value = '';
-  } catch (error) { toast(error.message); }
+  } catch (error) {
+    token = '';
+    toast(error.message);
+  }
 });
 
 JarvisChat.attach({ document, api, refresh, getToken: () => token,
@@ -586,6 +609,7 @@ $('save-preferences').addEventListener('click', async () => {
 $('refresh').addEventListener('click', () => refresh().catch(error => toast(error.message)));
 $('logout').addEventListener('click', () => {
   stopVoice();
+  fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin', keepalive: true }).catch(() => {});
   localStorage.removeItem('jarvisAccessToken');
   clearTextDrafts();
   clearSecretary();

@@ -204,10 +204,11 @@ for (const channel of ['text', 'discord']) for (const reviewed of [true, false])
 }
 
 test('F2 the actual realtime session builder advertises the same narrow read tool without connecting a model', async () => {
-  const begin = serverSource.indexOf('      const lastConversation =', serverSource.indexOf("path === '/api/realtime'"));
-  const end = serverSource.indexOf('      const form = new FormData();', begin);
+  const assistantRoutesSource = await readFile(new URL('../routes/assistant.mjs', import.meta.url), 'utf8');
+  const begin = assistantRoutesSource.indexOf('const lastConversation =', assistantRoutesSource.indexOf("path === '/api/realtime'"));
+  const end = assistantRoutesSource.indexOf('const form = new FormData();', begin);
   assert.ok(begin >= 0 && end > begin);
-  const build = vm.runInNewContext(`(async () => { ${serverSource.slice(begin, end)}; return session; })`, {
+  const build = vm.runInNewContext(`(async () => { ${assistantRoutesSource.slice(begin, end)}; return session; })`, {
     assistantTools, voiceExtraTools, Date, process: { env: {} }, state: { history: [] }, secretary: { memoryContext: () => '' },
     instructions: async () => 'Syntetisk kontekst', planningTools, knowledgeTools: [], organizerTools: [], homeTools: [],
   });

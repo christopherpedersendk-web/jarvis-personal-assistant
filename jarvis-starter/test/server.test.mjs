@@ -150,9 +150,12 @@ test('local server protects endpoints and persists preferences without a paid AP
   });
   assert.equal(newListResponse.status, 201);
   const newList = (await newListResponse.json()).collection;
+  const upcoming = new Date(Date.now() + 3 * 86_400_000);
+  const upcomingMonth = String(upcoming.getUTCMonth() + 1).padStart(2, '0');
+  const upcomingDay = String(upcoming.getUTCDate()).padStart(2, '0');
   const itemResponse = await fetch(`${base}/api/organizer/${newList.id}/items`, {
     method: 'POST', headers: { ...authorizedHeaders, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ text: 'Min brors fødselsdag', date: '1980-11-07', annual: true }),
+    body: JSON.stringify({ text: 'Min brors fødselsdag', date: `1980-${upcomingMonth}-${upcomingDay}`, annual: true }),
   });
   assert.equal(itemResponse.status, 201);
   const item = (await itemResponse.json()).item;
