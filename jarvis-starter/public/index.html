@@ -20,6 +20,7 @@
   <link rel="stylesheet" href="/memory-v49.css" />
   <link rel="stylesheet" href="/v5.css" />
   <link rel="stylesheet" href="/gui.css" />
+  <link rel="stylesheet" href="/gui-v6-hub.css" />
   <script src="/job-policy.js" defer></script>
   <script src="/settings-drafts.js" defer></script>
   <script src="/chat-draft.js" defer></script>
@@ -40,6 +41,7 @@
   <script src="/v5-plan.js" defer></script>
   <script src="/gui-today.js" defer></script>
   <script src="/gui-calendar.js" defer></script>
+  <script src="/gui-v6-hub.js" defer></script>
 </head>
 <body>
   <a class="skip-link" href="#workspace-main">Gå til indhold</a>
@@ -75,6 +77,7 @@
       </header>
       <div id="workspace-main" class="gui-content" tabindex="-1">
         <div id="tab-home" class="tab-view active-view gui-today" role="region" aria-label="Samtale og overblik">
+        <section id="v6-today-hub" aria-label="Hurtig kommando og live overblik"></section>
         <p id="today-read-status" class="source-open-status hidden" role="status" aria-live="polite"></p>
         <div id="home-intelligence" class="intelligence-grid" aria-live="polite"></div>
         <section id="home-system-alert" class="source-open-status hidden" role="status" aria-live="polite"></section>
@@ -268,6 +271,9 @@
             <button id="meal-google-disconnect" type="button" class="secondary">Afbryd forbindelsen</button></div>
           <div id="meal-google-events" class="meal-event-list" aria-live="polite"></div>
         </section>
+        <section id="v6-shopping-hub" class="panel meals-panel" aria-label="Indkøb på tværs af butikker"></section>
+        <details class="gui-disclosure">
+          <summary>Avanceret: Direkte Nemlig.com MCP (enkeltbutik)</summary>
         <section class="panel meals-panel">
           <div class="section-heading"><h2>Nemlig.com</h2><span class="tiny-label">Kræver godkendelse</span></div>
           <p class="muted small-text">Søg efter varer, og forbered en ændring af kurven. Intet ændres hos Nemlig, før du gennemgår det konkrete forslag og klikker <strong>Overfør til Nemlig</strong>. Eksisterende varer bevares. JARVIS kan <strong>aldrig gennemføre en bestilling eller betaling.</strong></p>
@@ -290,11 +296,13 @@
           <h3>Forslag der afventer din beslutning</h3>
           <div id="meal-nemlig-proposals" class="meal-proposals" aria-live="polite"></div>
         </section>
+        </details>
       </div>
         <section id="plan-notes" class="plan-subview hidden" aria-label="Noter og lister"></section>
       </div>
         <div id="tab-smart-home" class="tab-view hidden" role="region" aria-label="Hjem">
-        <header class="view-intro"><h1>Hjem</h1><p class="muted">Status og daglig styring af dine forbundne enheder.</p></header>
+        <header class="view-intro"><h1>Hjem</h1><p class="muted">Trafiklys-overblik for luftkvalitet, enheder og netværkssikkerhed.</p></header>
+        <section id="v6-home-health-hub" class="panel" aria-label="Hjem og netværk trafiklys"></section>
         <section class="panel"><div class="section-heading"><h2>Enheder og rum</h2></div>
           <p class="muted small-text">Tilgængelige handlinger følger den enkelte forbindelse.</p>
           <div id="smart-home-status" class="smart-home-grid"></div>
@@ -330,7 +338,7 @@
         <div class="gui-settings-content"><section id="settings-profile" class="settings-subview" aria-label="Om dig og hukommelse"></section>
 <section id="settings-notifications" class="settings-subview hidden" aria-label="Notifikationer"></section>
 <section id="settings-integrations" class="settings-subview hidden" aria-label="Integrationer"></section>
-<section id="settings-skills" class="settings-subview hidden" aria-label="Skills"></section>
+<section id="settings-skills" class="settings-subview hidden" aria-label="Skills"><section id="v6-openclaw-skills-hub" class="panel gui-settings-group" aria-label="OpenClaw skills"></section></section>
 <section id="settings-automations" class="settings-subview hidden" aria-label="Automatiseringer"></section>
 <section id="settings-system" class="settings-subview hidden" aria-label="System og opdateringer">
   <section class="panel gui-settings-group" aria-labelledby="assistant-control-title">
