@@ -2,7 +2,19 @@ name: Isolated browser containment
 on:
   pull_request:
     branches: [main]
-    paths: ['jarvis-starter/**', 'docs/v5.2/**', 'docs/v5.3/**', '.github/workflows/browser-isolation.yml']
+    paths:
+      - 'jarvis-starter/browser-runtime/**'
+      - 'jarvis-starter/isolated-browser.mjs'
+      - 'jarvis-starter/browser-workspace.mjs'
+      - 'jarvis-starter/browser-research.mjs'
+      - 'jarvis-starter/contained-openclaw-browser.mjs'
+      - 'jarvis-starter/openclaw-browser-reader.mjs'
+      - 'jarvis-starter/subprocess-safety.mjs'
+      - 'jarvis-starter/test/*browser*'
+      - 'docs/v5.2/**'
+      - 'docs/v5.3/**'
+      - '.github/workflows/browser-isolation.yml'
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:

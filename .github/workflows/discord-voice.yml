@@ -2,7 +2,15 @@ name: Discord voice dependency and policy checks
 on:
   pull_request:
     branches: [main]
-    paths: ['jarvis-starter/**', 'docs/v5.2/**', 'docs/v5.3/**', '.github/workflows/discord-voice.yml']
+    paths:
+      - 'jarvis-starter/discord-voice-runtime/**'
+      - 'jarvis-starter/discord-voice.mjs'
+      - 'jarvis-starter/discord-audio.mjs'
+      - 'jarvis-starter/test/*voice*'
+      - 'docs/v5.2/**'
+      - 'docs/v5.3/**'
+      - '.github/workflows/discord-voice.yml'
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:

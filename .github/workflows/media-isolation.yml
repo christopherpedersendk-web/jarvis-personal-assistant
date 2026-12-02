@@ -2,7 +2,14 @@ name: Isolated Discord media
 on:
   pull_request:
     branches: [main]
-    paths: ['jarvis-starter/**', 'docs/v5.4/**', '.github/workflows/media-isolation.yml']
+    paths:
+      - 'jarvis-starter/media-runtime/**'
+      - 'jarvis-starter/isolated-media.mjs'
+      - 'jarvis-starter/discord-media.mjs'
+      - 'jarvis-starter/test/*media*'
+      - 'docs/v5.4/**'
+      - '.github/workflows/media-isolation.yml'
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
