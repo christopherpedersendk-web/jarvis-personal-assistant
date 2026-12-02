@@ -2,7 +2,7 @@
 
 A Danish-first, security-hardened personal AI assistant built on Node.js (`>=22.6.0` ESM) with **zero runtime npm dependencies** in the core server.
 
-## Core Capabilities (`v5.5.4+`)
+## Core Capabilities (`v6.0.0`)
 
 - **Chat, Voice & Discord**: Unified web UI, OpenAI Realtime voice sessions, and owner-gated Discord bot (DM, private guild channels, optional isolated voice/media).
 - **Reviewed Personal Memory & Knowledge**: Versioned personal memory, notes/lists, important dates, proactive daily/weekly briefings, and local lexical + optional local semantic search.
