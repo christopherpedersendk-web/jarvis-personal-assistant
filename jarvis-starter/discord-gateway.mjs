@@ -72,6 +72,57 @@ export function authorizedDiscordMessage(event, config) {
   return discordMessageRejection(event, config) === null;
 }
 
+const APPROVAL_CUSTOM_ID = /^jarvis:approval:(approve|reject):([0-9a-f-]{36})$/;
+
+export function buildApprovalComponents(approval, { disabled = false } = {}) {
+  const id = String(approval?.id || '');
+  const buttons = [
+    {
+      type: 2,
+      style: 3,
+      label: 'Godkend (uden betaling)',
+      custom_id: `jarvis:approval:approve:${id}`,
+      disabled,
+    },
+    {
+      type: 2,
+      style: 4,
+      label: 'Afvis',
+      custom_id: `jarvis:approval:reject:${id}`,
+      disabled,
+    },
+  ];
+  if (typeof approval?.url === 'string' && /^https:\/\//i.test(approval.url)) {
+    buttons.push({
+      type: 2,
+      style: 5,
+      label: 'Åbn link',
+      url: approval.url,
+    });
+  }
+  return [{ type: 1, components: buttons }];
+}
+
+export function parseApprovalInteraction(event, config) {
+  if (!event || event.type !== 3) return { ok: false, reason: 'type' };
+  const actorId = String(event.user?.id || event.member?.user?.id || '');
+  if (!config?.userId || actorId !== config.userId) return { ok: false, reason: 'user' };
+  if (event.guild_id && (!config.guildId || event.guild_id !== config.guildId)) return { ok: false, reason: 'guild' };
+  if (!SNOWFLAKE.test(String(event.id || '')) || typeof event.token !== 'string' || !event.token) {
+    return { ok: false, reason: 'invalid' };
+  }
+  const match = String(event.data?.custom_id || '').match(APPROVAL_CUSTOM_ID);
+  if (!match) return { ok: false, reason: 'custom_id' };
+  return {
+    ok: true,
+    interactionId: String(event.id),
+    interactionToken: event.token,
+    decision: match[1],
+    approvalId: match[2],
+    messageContent: String(event.message?.content || ''),
+  };
+}
+
 // Only these metadata are passed to the recipe intake. In particular, never pass
 // an entire Discord event, member profile, embed or bot token to extraction.
 export function discordMessageMetadata(event) {
@@ -95,7 +146,7 @@ export function splitDiscordMessage(value, max = 1900) {
 }
 
 export class DiscordGateway {
-  constructor({ onMessage, onVoiceUnavailable = () => {}, voiceEnabled = false, fetcher = fetch, socketFactory = url => new WebSocket(url),
+  constructor({ onMessage, onInteraction = null, onVoiceUnavailable = () => {}, voiceEnabled = false, fetcher = fetch, socketFactory = url => new WebSocket(url),
     dataDirectory = process.env.JARVIS_DATA_DIR || DEFAULT_DATA_DIR,
     scheduleRetry = (callback, ms) => setTimeout(callback, ms),
     scheduleHeartbeat = (callback, ms) => setTimeout(callback, ms), random = Math.random,
@@ -103,7 +154,7 @@ export class DiscordGateway {
     writeJournal = atomicStateWrite, maxWaiting = 8, maxJournalEntries = DEDUPE_LIMIT }) {
     if (!Number.isInteger(maxJournalEntries) || maxJournalEntries < 1 || maxJournalEntries > DEDUPE_LIMIT)
       throw new Error('Ugyldig grænse for Discord-journalen.');
-    this.onMessage = onMessage; this.onVoiceUnavailable=onVoiceUnavailable; this.voiceEnabled=voiceEnabled;
+    this.onMessage = onMessage; this.onInteraction = onInteraction; this.onVoiceUnavailable=onVoiceUnavailable; this.voiceEnabled=voiceEnabled;
     this.voiceAdapters=new Map(); this.voiceStates=new Map();
     this.fetcher = fetcher;
     this.socketFactory = socketFactory;
@@ -412,6 +463,10 @@ export class DiscordGateway {
         else if (!this.dedupeFailure) this.lastError = 'Discord-indbakken kunne ikke behandle beskeden.';
         this.logError('Discord-indbakke', error);
       });
+    } else if (packet.op === 0 && packet.t === 'INTERACTION_CREATE') {
+      this.handleInteraction(packet.d, generation).catch(error => {
+        if (generation === this.generation) this.logError('Discord-knap', error);
+      });
     }
   }
 
@@ -644,6 +699,82 @@ export class DiscordGateway {
     if (generation !== this.generation || this.config.token !== token) return false;
     const delivery = await this.sendReply(channel.id, safeText, generation);
     return delivery.sentChunks > 0;
+  }
+
+  async notifyOwnerApproval(approval) {
+    if (this.status !== 'connected' || !this.config.userId || !this.config.token || !approval?.id) return false;
+    const generation = this.generation;
+    const token = this.config.token;
+    const lines = [
+      `**JARVIS · Afventer din godkendelse**`,
+      `**${String(approval.title || 'Handling').slice(0, 140)}**`,
+      String(approval.description || '').slice(0, 1200),
+      '_Godkendelse registrerer kun beslutningen — JARVIS gennemfører aldrig betaling automatisk._',
+    ].filter(Boolean);
+    const content = redactSecrets(lines.join('\n'), [token]).slice(0, 1900);
+    const dmRes = await this.fetcher('https://discord.com/api/v10/users/@me/channels', {
+      method: 'POST',
+      headers: { Authorization: `Bot ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ recipient_id: this.config.userId }),
+      signal: AbortSignal.timeout(20_000),
+    });
+    if (!dmRes.ok) throw discordError('DISCORD_DM_FAILED', `Discord DM kunne ikke åbnes (${Number(dmRes.status) || 0}).`);
+    const channel = await dmRes.json();
+    if (!SNOWFLAKE.test(String(channel.id || ''))) throw new Error('Discord returnerede ugyldig DM-kanal.');
+    if (generation !== this.generation || this.config.token !== token) return false;
+    const sendRes = await this.fetcher(`https://discord.com/api/v10/channels/${channel.id}/messages`, {
+      method: 'POST',
+      headers: { Authorization: `Bot ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content, components: buildApprovalComponents(approval) }),
+      signal: AbortSignal.timeout(20_000),
+    });
+    return sendRes.ok;
+  }
+
+  async handleInteraction(event, generation) {
+    if (generation !== this.generation) return false;
+    const parsed = parseApprovalInteraction(event, this.config);
+    const respond = async (type, data) => {
+      if (!SNOWFLAKE.test(String(event?.id || '')) || typeof event?.token !== 'string' || !event.token) return false;
+      const res = await this.fetcher(`https://discord.com/api/v10/interactions/${event.id}/${event.token}/callback`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ type, data }),
+        signal: AbortSignal.timeout(15_000),
+      });
+      return res.ok;
+    };
+    if (!parsed.ok) {
+      if (parsed.reason === 'user' || parsed.reason === 'guild') {
+        await respond(4, { content: 'Ikke autoriseret.', flags: 64 });
+      }
+      return false;
+    }
+    if (typeof this.onInteraction !== 'function') {
+      await respond(4, { content: 'Godkendelsesknapper er ikke aktive på serveren.', flags: 64 });
+      return false;
+    }
+    try {
+      const action = await this.onInteraction({
+        kind: 'approval',
+        decision: parsed.decision,
+        approvalId: parsed.approvalId,
+      });
+      const statusLabel = parsed.decision === 'approve'
+        ? '✅ Godkendt (uden automatisk betaling)'
+        : '❌ Afvist';
+      const base = parsed.messageContent || `**${action?.title || 'Handling'}**`;
+      const updated = `${base}\n\n**Beslutning:** ${statusLabel}`.slice(0, 1950);
+      await respond(7, {
+        content: updated,
+        components: buildApprovalComponents(action || { id: parsed.approvalId }, { disabled: true }),
+      });
+      return true;
+    } catch (error) {
+      const safeMsg = redactSecrets(String(error?.message || 'Kunne ikke behandle beslutning.'), [this.config.token]).slice(0, 300);
+      await respond(4, { content: safeMsg, flags: 64 });
+      return false;
+    }
   }
 
   async loadSeen(generation) {

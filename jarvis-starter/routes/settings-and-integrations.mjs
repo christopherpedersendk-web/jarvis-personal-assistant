@@ -40,6 +40,7 @@ export function createSettingsAndIntegrationsRoutes({
   rejseplanenClient,
   priceWatchService,
   openClawSkillPolicy,
+  energyWeatherClient,
   taskEngine,
   settingsSnapshot,
   currentSettingsValues,
@@ -459,6 +460,15 @@ export function createSettingsAndIntegrationsRoutes({
         json(res, 200, { skill });
       } catch (error) {
         json(res, 400, { error: error.message });
+      }
+      return true;
+    }
+
+    if (req.method === 'GET' && path === '/api/energy-weather') {
+      try {
+        json(res, 200, await energyWeatherClient.getSnapshot());
+      } catch (error) {
+        json(res, 502, { error: error.message });
       }
       return true;
     }
