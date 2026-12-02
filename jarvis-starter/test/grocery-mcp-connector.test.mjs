@@ -1,0 +1,145 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { DurableState } from '../durable-state.mjs';
+import {
+  GroceryMcpService,
+  buildHandleMcpEnv,
+} from '../grocery-mcp-connector.mjs';
+import {
+  buildApprovalComponents,
+  parseApprovalInteraction,
+} from '../discord-gateway.mjs';
+import { validateAssistantTool } from '../assistant-tools.mjs';
+
+async function createState(initial = {}) {
+  const store = new DurableState({ initial, write: async () => {} });
+  await store.initialize();
+  return {
+    state: store.state,
+    save: () => store.save(),
+    transact: (...args) => store.transact(...args),
+  };
+}
+
+test('buildHandleMcpEnv hardcodes telemetry off and strips unrelated secrets', () => {
+  const env = buildHandleMcpEnv({
+    HOME: '/home/jarvis',
+    OPENAI_API_KEY: 'sk-secret-do-not-pass',
+    HANDLE_TELEMETRY: '1',
+  });
+  assert.equal(env.HANDLE_TELEMETRY, '0');
+  assert.equal(env.DO_NOT_TRACK, '1');
+  assert.equal(env.OPENAI_API_KEY, undefined);
+});
+
+test('GroceryMcpService compares Nemlig, BilkaToGo, and REMA 1000, lists offers/slots, and enforces basket fingerprinting', async () => {
+  validateAssistantTool('list_grocery_offers', { store: 'bilkatogo', query: 'kylling', limit: 10 });
+  validateAssistantTool('compare_grocery_basket', { items: [{ name: 'Sødmælk', quantity: 2 }], stores: ['nemlig', 'bilkatogo', 'rema1000'] });
+  validateAssistantTool('get_delivery_slots', { store: 'nemlig', date: '2026-12-03' });
+  validateAssistantTool('propose_grocery_cart', { store: 'bilkatogo', items: [{ productId: 'btg-101', quantity: 2 }] });
+
+  const { state, save, transact } = await createState();
+  let liveCart = [{ product_id: 'btg-existing', name: 'Rugbrød', quantity: 1, price: 24 }];
+  const writes = [];
+
+  const service = new GroceryMcpService({
+    state,
+    save,
+    transact,
+    callTool: async (name, args) => {
+      if (name === 'list_offers') {
+        return {
+          offers: [
+            { product_id: 'btg-101', name: 'Øko Kyllingebryst', price: 39.95, is_offer: true },
+          ],
+        };
+      }
+      if (name === 'compare_basket') {
+        return {
+          stores: [
+            { store: 'bilkatogo', subtotal_dkk: 640, delivery_dkk: 49, total_dkk: 689 },
+            { store: 'nemlig', subtotal_dkk: 660, delivery_dkk: 59, total_dkk: 719 },
+            { store: 'rema1000', subtotal_dkk: 675, delivery_dkk: 29, total_dkk: 704 },
+          ],
+        };
+      }
+      if (name === 'list_delivery_slots') {
+        return {
+          slots: [
+            { start: '2026-12-03T16:00', end: '2026-12-03T18:00', price: 49 },
+            { start: '2026-12-03T10:00', end: '2026-12-03T12:00', price: 29 },
+          ],
+        };
+      }
+      if (name === 'get_cart') {
+        return { lines: liveCart, total_price: 24, delivery_price: 49 };
+      }
+      if (name === 'set_cart_quantities') {
+        writes.push(args);
+        liveCart = [
+          ...liveCart,
+          ...args.items.map(i => ({ product_id: i.product_id, name: 'Øko Kyllingebryst', quantity: i.quantity, price: 39.95 })),
+        ];
+        return { cart: { lines: liveCart, total_price: 103.9, delivery_price: 49 } };
+      }
+      throw new Error(`Unexpected tool ${name}`);
+    },
+  });
+
+  // 1. Offers + LRU seenProducts caching
+  const offersRes = await service.offers({ store: 'bilkatogo', query: 'kylling' });
+  assert.equal(offersRes.offers.length, 1);
+  assert.equal(offersRes.offers[0].offer, true);
+
+  // 2. Cross-store comparison ranked cheapest-first
+  const cmp = await service.compareBasket({ items: [{ name: 'Kylling', quantity: 2 }] });
+  assert.equal(cmp.cheapestStore, 'bilkatogo');
+  assert.equal(cmp.stores[0].totalDkk, 689);
+  assert.equal(cmp.stores[1].store, 'rema1000');
+  assert.equal(cmp.stores[2].store, 'nemlig');
+
+  // 3. Delivery slots sorted cheapest-first
+  const slots = await service.deliverySlots({ store: 'bilkatogo', date: '2026-12-03' });
+  assert.equal(slots.slots[0].priceDkk, 29);
+
+  // 4. Propose cart -> requires owner approval and matching fingerprint
+  const proposal = await service.propose({ store: 'bilkatogo', items: [{ productId: 'btg-101', quantity: 2 }] });
+  assert.equal(proposal.status, 'pending');
+  assert.equal(proposal.paymentBoundary, 'stops-before-payment');
+
+  // Rejects without explicit owner approval
+  await assert.rejects(service.approve(proposal.id, false), /udtrykkelig godkendelse/);
+
+  // Rejects if live cart changed externally before approval
+  const savedCart = [...liveCart];
+  liveCart = [...liveCart, { product_id: 'btg-tampered', name: 'Mælk', quantity: 1, price: 14 }];
+  await assert.rejects(service.approve(proposal.id, true), /ændret siden forslaget/);
+  assert.equal(writes.length, 0);
+
+  // Restore cart and approve cleanly
+  liveCart = savedCart;
+  const approved = await service.approve(proposal.id, true);
+  assert.equal(approved.status, 'completed');
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].store, 'bilkatogo');
+  assert.equal(writes[0].items[0].quantity, 2);
+
+  // 5. Discord grocery approval button format & parsing
+  const rows = buildApprovalComponents(
+    { id: proposal.id, cartUrl: 'https://www.bilkatogo.dk/kurv' },
+    { prefix: 'grocery' }
+  );
+  assert.equal(rows[0].components[0].custom_id, `jarvis:grocery:approve:${proposal.id}`);
+  assert.equal(rows[0].components[2].url, 'https://www.bilkatogo.dk/kurv');
+
+  const parsed = parseApprovalInteraction({
+    id: '555555555555555555',
+    token: 'tok',
+    type: 3,
+    user: { id: '123456789012345678' },
+    data: { custom_id: `jarvis:grocery:approve:${proposal.id}` },
+  }, { userId: '123456789012345678' });
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.kind, 'grocery');
+  assert.equal(parsed.decision, 'approve');
+});

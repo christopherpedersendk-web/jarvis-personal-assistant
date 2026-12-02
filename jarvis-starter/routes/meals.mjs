@@ -14,10 +14,88 @@ export function createMealsRoutes({
   googleCalendar,
   nemlig,
   nemligClickIntents,
+  groceryMcp,
   providerControl,
   tokenDigest,
 }) {
   return async function handleMealsRoutes(req, res, path) {
+    if (groceryMcp && path.startsWith('/api/grocery/')) {
+      const params = new URL(req.url, 'http://localhost').searchParams;
+      if (req.method === 'GET' && path === '/api/grocery/status') {
+        json(res, 200, groceryMcp.status());
+        return true;
+      }
+      if (req.method === 'GET' && path === '/api/grocery/offers') {
+        try {
+          json(res, 200, await groceryMcp.offers({
+            store: params.get('store') || 'nemlig',
+            query: params.get('q') || '',
+            limit: params.has('limit') ? Number(params.get('limit')) : 15,
+          }));
+        } catch (error) {
+          json(res, 400, { error: error.message });
+        }
+        return true;
+      }
+      if (req.method === 'GET' && path === '/api/grocery/search') {
+        try {
+          json(res, 200, await groceryMcp.search({
+            store: params.get('store') || 'nemlig',
+            query: params.get('q') || '',
+            limit: params.has('limit') ? Number(params.get('limit')) : 10,
+          }));
+        } catch (error) {
+          json(res, 400, { error: error.message });
+        }
+        return true;
+      }
+      if (req.method === 'GET' && path === '/api/grocery/slots') {
+        try {
+          json(res, 200, await groceryMcp.deliverySlots({
+            store: params.get('store') || 'nemlig',
+            date: params.get('date') || '',
+          }));
+        } catch (error) {
+          json(res, 400, { error: error.message });
+        }
+        return true;
+      }
+      if (req.method === 'POST' && path === '/api/grocery/compare') {
+        try {
+          json(res, 200, await groceryMcp.compareBasket(await bodyJson(req)));
+        } catch (error) {
+          json(res, 400, { error: error.message });
+        }
+        return true;
+      }
+      if (req.method === 'POST' && path === '/api/grocery/propose') {
+        try {
+          json(res, 201, { proposal: await groceryMcp.propose(await bodyJson(req)) });
+        } catch (error) {
+          json(res, 400, { error: error.message });
+        }
+        return true;
+      }
+      const approveMatch = req.method === 'POST' && path.match(/^\/api\/grocery\/proposals\/([0-9a-f-]{36})\/approve$/);
+      if (approveMatch) {
+        try {
+          const input = await bodyJson(req);
+          json(res, 200, { proposal: await groceryMcp.approve(approveMatch[1], input.approvedByOwner === true, input.expectedRevision ?? null) });
+        } catch (error) {
+          json(res, 409, { error: error.message });
+        }
+        return true;
+      }
+      const declineMatch = req.method === 'POST' && path.match(/^\/api\/grocery\/proposals\/([0-9a-f-]{36})\/decline$/);
+      if (declineMatch) {
+        try {
+          json(res, 200, { proposal: await groceryMcp.decline(declineMatch[1]) });
+        } catch (error) {
+          json(res, 409, { error: error.message });
+        }
+        return true;
+      }
+    }
     if (req.method === 'GET' && path === '/api/meals') {
       json(res, 200, {
         profile: meals.profile(),
