@@ -26,10 +26,12 @@ export function createAssistantRoutes({
   voiceExtraTools,
   secretaryTools,
   homeTools,
+  liveTools = [],
   planningTools,
   handleVoiceExtraTool,
   handleSecretaryTool,
   handleHomeTool,
+  handleLiveTool,
   handlePlanningTool,
   handleOrganizerTool,
   invokeToolWithJournal,
@@ -124,9 +126,11 @@ export function createAssistantRoutes({
             ? handleSecretaryTool
             : homeTools.some(t => t.name === input.name)
               ? handleHomeTool
-              : planningTools.some(t => t.name === input.name)
-                ? handlePlanningTool
-                : handleOrganizerTool;
+              : liveTools.some(t => t.name === input.name)
+                ? handleLiveTool
+                : planningTools.some(t => t.name === input.name)
+                  ? handlePlanningTool
+                  : handleOrganizerTool;
         const call = {
           name: input.name,
           call_id: createHash('sha256').update(input.leaseId + ':' + input.callId).digest('hex'),

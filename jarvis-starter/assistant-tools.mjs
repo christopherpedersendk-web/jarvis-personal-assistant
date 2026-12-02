@@ -68,7 +68,80 @@ export const voiceExtraTools = availableAssistantTools([
           },
 ]);
 
-export const assistantTools = Object.freeze(availableAssistantTools([...knowledgeTools, ...organizerTools, ...homeTools, ...planningTools, ...secretaryTools]));
+export const liveTools = [
+  {
+    type: 'function',
+    name: 'get_next_departures',
+    description: 'Slå næste bus- eller togafgange op via Rejseplanen API 2.0 (standard: konfigureret hjemmeposition eller Emdrup St.).',
+    parameters: {
+      type: 'object',
+      properties: {
+        stopQuery: { type: 'string', maxLength: 120, description: 'Valgfrit stoppested eller station, fx "Emdrup St." eller "Hellerup St.".' },
+        lat: { type: 'number', minimum: -90, maximum: 90 },
+        lon: { type: 'number', minimum: -180, maximum: 180 },
+        radiusMeters: { type: 'integer', minimum: 100, maximum: 5000 },
+        maxDepartures: { type: 'integer', minimum: 1, maximum: 15 },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    type: 'function',
+    name: 'get_home_network_health',
+    description: 'Læs samlet trafiklys-status (grøn/gul/rød) for hjemmeautomatisering (Hue, Sonos, Google Home, IKEA-sensorer inkl. luftkvalitet), Pi-hole og netværkssikkerhed.',
+    parameters: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    type: 'function',
+    name: 'control_home_device',
+    description: 'Styr en godkendt enhed via Raspberry Pi / Home Assistant (lys, Sonos/Google Home media_player, stikkontakter, scener, klima). Kan aldrig låse op eller frakoble alarmer.',
+    parameters: {
+      type: 'object',
+      properties: {
+        domain: { type: 'string', enum: ['light', 'switch', 'media_player', 'scene', 'script', 'climate', 'fan', 'cover'] },
+        service: { type: 'string', minLength: 1, maxLength: 60 },
+        entityId: { type: 'string', minLength: 3, maxLength: 120 },
+      },
+      required: ['domain', 'service', 'entityId'],
+      additionalProperties: false,
+    },
+  },
+  {
+    type: 'function',
+    name: 'watch_product_price',
+    description: 'Opret eller opdater automatisk prisovervågning på en HTTPS-produktside. Sender Discord-besked når prisen falder eller rammer målprisen.',
+    parameters: {
+      type: 'object',
+      properties: {
+        url: { type: 'string', minLength: 10, maxLength: 500 },
+        title: { type: 'string', minLength: 1, maxLength: 140 },
+        targetPriceDkk: { type: 'number', minimum: 1 },
+        store: { type: 'string', maxLength: 60 },
+      },
+      required: ['url', 'title'],
+      additionalProperties: false,
+    },
+  },
+  {
+    type: 'function',
+    name: 'list_price_watches',
+    description: 'Vis alle aktive prisovervågninger med seneste pris, laveste pris og målpris.',
+    parameters: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    type: 'function',
+    name: 'remove_price_watch',
+    description: 'Fjern en aktiv prisovervågning ud fra dens ID.',
+    parameters: {
+      type: 'object',
+      properties: { id: { type: 'string', minLength: 1, maxLength: 100 } },
+      required: ['id'],
+      additionalProperties: false,
+    },
+  },
+];
+
+export const assistantTools = Object.freeze(availableAssistantTools([...knowledgeTools, ...organizerTools, ...homeTools, ...liveTools, ...planningTools, ...secretaryTools]));
 export function validateAssistantTool(name, args, { voice = false } = {}) {
   const definition = [...assistantTools, ...(voice ? voiceExtraTools : [])].find(t => t.name === name);
   if (!definition) throw Object.assign(new Error('Værktøjet er ikke tilladt i denne kanal.'), { noActionTaken: true });

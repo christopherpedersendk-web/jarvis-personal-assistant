@@ -38,6 +38,7 @@ export function createSettingsAndIntegrationsRoutes({
   lanAgentClient,
   buildHomeNetworkHealth,
   rejseplanenClient,
+  priceWatchService,
   taskEngine,
   settingsSnapshot,
   currentSettingsValues,
@@ -411,6 +412,36 @@ export function createSettingsAndIntegrationsRoutes({
         json(res, 200, result);
       } catch (error) {
         json(res, 400, { error: error.message });
+      }
+      return true;
+    }
+
+    if (req.method === 'GET' && path === '/api/price-watches') {
+      json(res, 200, { watches: priceWatchService?.list?.() || [] });
+      return true;
+    }
+    if (req.method === 'POST' && path === '/api/price-watches') {
+      try {
+        json(res, 200, { watch: await priceWatchService.add(await bodyJson(req)) });
+      } catch (error) {
+        json(res, 400, { error: error.message });
+      }
+      return true;
+    }
+    if (req.method === 'POST' && path === '/api/price-watches/check') {
+      try {
+        json(res, 200, { alerts: await priceWatchService.tick({ force: true }), watches: priceWatchService.list() });
+      } catch (error) {
+        json(res, 400, { error: error.message });
+      }
+      return true;
+    }
+    const deleteWatch = req.method === 'DELETE' && path.match(/^\/api\/price-watches\/([^/]+)$/);
+    if (deleteWatch) {
+      try {
+        json(res, 200, await priceWatchService.remove(decodeURIComponent(deleteWatch[1])));
+      } catch (error) {
+        json(res, 404, { error: error.message });
       }
       return true;
     }
