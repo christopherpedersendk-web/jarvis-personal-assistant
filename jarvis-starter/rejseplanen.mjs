@@ -78,6 +78,7 @@ export function createRejseplanenClient({
     ? Number(env.REJSEPLANEN_DEFAULT_LON)
     : null;
   const defaultStopId = (env.REJSEPLANEN_DEFAULT_STOP_ID || '').trim() || null;
+  const defaultStopQuery = (env.REJSEPLANEN_DEFAULT_STOP_QUERY || 'Emdrup St.').trim() || null;
   const configured = Boolean(apiKey);
 
   async function callApi(endpoint, params = {}) {
@@ -204,6 +205,14 @@ export function createRejseplanenClient({
       const board = await departures(defaultStopId, { maxJourneys: maxDepartures });
       return { mode: 'default-stop', stops: [{ stopId: board.stopId }], departures: board.departures, observedAt: board.observedAt };
     }
+    if ((lat === undefined || lon === undefined) && (defaultLat === null || defaultLon === null) && defaultStopQuery) {
+      const found = await searchStops(defaultStopQuery, { maxStops: 1 });
+      if (!found.stops.length) {
+        return { mode: 'default-search', stops: [], departures: [], observedAt: found.observedAt };
+      }
+      const board = await departures(found.stops[0].stopId, { maxJourneys: maxDepartures });
+      return { mode: 'default-search', stops: found.stops, departures: board.departures, observedAt: board.observedAt };
+    }
 
     const nearby = await nearbyStops({ lat, lon, radiusMeters, maxStops });
     const perStop = Math.max(2, Math.ceil(maxDepartures / Math.max(1, nearby.stops.length)));
@@ -229,6 +238,7 @@ export function createRejseplanenClient({
       apiVersion: '2.0',
       hasDefaultLocation: Number.isFinite(defaultLat) && Number.isFinite(defaultLon),
       hasDefaultStop: Boolean(defaultStopId),
+      defaultStopQuery,
     }),
     nearbyStops,
     searchStops,
