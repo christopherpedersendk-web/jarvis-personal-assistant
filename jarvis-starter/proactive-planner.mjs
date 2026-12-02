@@ -90,21 +90,24 @@ export function buildPersonalAgenda({ state, organizer, now = new Date() }) {
     evidenceCount: today.length + week.length + insights.length };
 }
 
-function formatDigest(kind, agenda) {
-  const entries = kind === 'daily' ? [...agenda.today, ...agenda.insights] : [...agenda.week, ...agenda.insights];
-  const unique = entries.filter((entry, i) => entries.findIndex(other => JSON.stringify(other.source) === JSON.stringify(entry.source)) === i).slice(0, 7);
+function formatDigest(kind, agenda, extraEntries = []) {
+  const entries = kind === 'daily'
+    ? [...agenda.today, ...extraEntries, ...agenda.insights]
+    : [...agenda.week, ...agenda.insights];
+  const unique = entries.filter((entry, i) => entries.findIndex(other => JSON.stringify(other.source) === JSON.stringify(entry.source)) === i).slice(0, 10);
   if (!unique.length) return { entries: [], text: '' };
   return { entries: unique, text: unique.map(entry => `• ${entry.title}: ${entry.detail} [${entry.source.kind}]`).join('\n').slice(0, 2300) };
 }
 
 export class ProactivePlanner {
-  constructor({ state, organizer, save, notify = async () => false, now = () => new Date(), transact = null }) {
+  constructor({ state, organizer, save, notify = async () => false, now = () => new Date(), transact = null, extraSections = null }) {
     this.state = state;
     this.organizer = organizer;
     this.save = save;
     this.notify = notify;
     this.now = now;
     this.transact = transact || createJobTransitions(state);
+    this.extraSections = typeof extraSections === 'function' ? extraSections : null;
     this.state.settings ||= {};
     this.state.proactiveDigests ||= [];
     this.running = false;
@@ -197,11 +200,20 @@ export class ProactivePlanner {
         const elapsed = clock.minutes - minutes(time);
         if (!enabled || elapsed < 0 || elapsed > 120) continue; // Ingen forsinkede nattelige eller flere dage gamle beskeder.
         const key = `${kind}:${clock.date}`;
+        let extraEntries = [];
+        if (this.extraSections && !this.state.proactiveDigests.some(x => x.key === key)) {
+          try {
+            const loaded = await this.extraSections(kind, now);
+            if (Array.isArray(loaded)) extraEntries = loaded;
+          } catch {
+            extraEntries = [];
+          }
+        }
         const record = await this.transact(['proactiveDigests', 'inbox'], async () => {
           const currentSettings = this.settings();
           if (this.state.proactiveDigests.some(x => x.key === key) || !currentSettings[`${kind}Enabled`] ||
               currentSettings[`${kind}Time`] !== time || withinQuietHours(localClock(this.now()), currentSettings)) return null;
-          const { entries, text } = formatDigest(kind, this.preview(now));
+          const { entries, text } = formatDigest(kind, this.preview(now), extraEntries);
           const title = kind === 'daily' ? 'JARVIS · Dagens overblik' : 'JARVIS · Ugens overblik';
           const inboxId = entries.length ? randomUUID() : null;
           const next = { key, kind, at: now.toISOString(), itemCount: entries.length, inboxId,

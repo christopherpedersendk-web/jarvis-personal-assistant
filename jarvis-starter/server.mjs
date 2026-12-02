@@ -7,6 +7,12 @@ import { createAssistantRoutes } from './routes/assistant.mjs';
 import { createLanAgentClient } from './lan-agent-client.mjs';
 import { buildHomeNetworkHealth } from './home-network-health.mjs';
 import { createRejseplanenClient } from './rejseplanen.mjs';
+import {
+  PriceWatchService,
+  HomeHealthMonitor,
+  createDailyBriefingExtras,
+  fetchHomeNetworkHealthReport,
+} from './proactive-monitors.mjs';
 import {discordDevelopmentReply} from './codex-bridge.mjs';
 import {SelfDevelopment} from './self-development.mjs';
 import {developmentGithub} from './self-development-github.mjs';
@@ -28,7 +34,7 @@ import { VoiceSessions } from './voice-sessions.mjs';
 import { createOpenJarvis } from './openjarvis.mjs';
 import { createWebResearch } from './web-research.mjs';
 import { createResearchWorkflow, prepareReportResearch } from './research-workflow.mjs';
-import { assistantTools, homeTools, voiceExtraTools, validateAssistantTool } from './assistant-tools.mjs';
+import { assistantTools, homeTools, liveTools, voiceExtraTools, validateAssistantTool } from './assistant-tools.mjs';
 import { secretaryTools, secretaryWrites, createSecretaryToolHandler } from './secretary-tools.mjs';
 import { ProviderControl } from './provider-control.mjs';
 import { invokeControlledTool } from './controlled-tool.mjs';
@@ -450,7 +456,42 @@ const reminders = new ProactiveReminders({ state, organizer, save, transact: mut
   await notifyDiscord(item.title, item.text);
 },
   enabled: () => state.settings.remindersEnabled !== false });
-const proactive = new ProactivePlanner({ state, organizer, save, transact: mutateV5, notify: (title, detail) => notifyDiscord(title, detail, true) });
+const lanAgentClient = createLanAgentClient({ control: providerControl });
+const rejseplanenClient = createRejseplanenClient({ control: providerControl });
+const priceWatchService = new PriceWatchService({
+  state,
+  save,
+  transact: mutateV5,
+  control: providerControl,
+  notify: async (title, text) => {
+    await secretary.addInbox({ title, kind: 'price-watch', text });
+    await notifyDiscord(title, text);
+  },
+});
+const homeHealthMonitor = new HomeHealthMonitor({
+  state,
+  save,
+  transact: mutateV5,
+  lanAgentClient,
+  control: providerControl,
+  notify: async (title, text) => {
+    await secretary.addInbox({ title, kind: 'home-health', text });
+    await notifyDiscord(title, text);
+  },
+});
+const proactive = new ProactivePlanner({
+  state,
+  organizer,
+  save,
+  transact: mutateV5,
+  notify: (title, detail) => notifyDiscord(title, detail, true),
+  extraSections: createDailyBriefingExtras({
+    lanAgentClient,
+    rejseplanenClient,
+    priceWatchService,
+    buildReport: buildHomeNetworkHealth,
+  }),
+});
 
 function addMessage(role, text, channel = 'text', untrustedResearch = false) {
   return mutateV5(['history'], async () => {
@@ -679,6 +720,35 @@ async function handleHomeTool(name, args) {
   }
 }
 
+async function handleLiveTool(name, args) {
+  switch (name) {
+    case 'get_next_departures':
+      return await rejseplanenClient.nextNear({
+        query: args.stopQuery,
+        lat: args.lat,
+        lon: args.lon,
+        radiusMeters: args.radiusMeters,
+        maxDepartures: args.maxDepartures,
+      });
+    case 'get_home_network_health':
+      return await fetchHomeNetworkHealthReport(lanAgentClient, buildHomeNetworkHealth);
+    case 'control_home_device':
+      return await lanAgentClient.homeAction({
+        domain: args.domain,
+        service: args.service,
+        entity_id: args.entityId,
+      });
+    case 'watch_product_price':
+      return { watch: await priceWatchService.add(args) };
+    case 'list_price_watches':
+      return { watches: priceWatchService.list() };
+    case 'remove_price_watch':
+      return await priceWatchService.remove(args.id);
+    default:
+      throw new Error('Ukendt live-værktøj.');
+  }
+}
+
 async function handleOrganizerTool(name, args) {
   switch (name) {
     case 'search_personal_knowledge': return await knowledge.retrieve(args.query, { limit: 8 });
@@ -735,6 +805,7 @@ async function handleVoiceExtraTool(name, args) {
 const mutatingTools = new Set([
   ...secretaryWrites, 'create_research_task', 'remember_preference', 'prepare_action', 'create_code_project',
   'set_hue_light', 'activate_hue_scene', 'sonos_control',
+  'control_home_device', 'watch_product_price', 'remove_price_watch',
   'create_collection', 'add_collection_item', 'update_collection_item', 'remove_collection_item',
   'remember_personal_fact', 'update_meal_profile', 'create_meal_plan', 'propose_nemlig_basket',
   'update_household_defaults', 'update_household_day', 'save_recipe', 'edit_meal_plan', 'record_meal_outcome',
@@ -817,8 +888,10 @@ async function textReply(message, channel = 'text', progress = {}) {
         const args = JSON.parse(call.arguments || '{}');
         validateAssistantTool(call.name, args);
         if (call.name === 'search_web') progress.research = true;
-        const handler = secretaryTools.some(t => t.name === call.name) ? handleSecretaryTool : homeTools.some(t => t.name === call.name) ? handleHomeTool
-          : planningTools.some(t => t.name === call.name) ? handlePlanningTool : handleOrganizerTool;
+        const handler = secretaryTools.some(t => t.name === call.name) ? handleSecretaryTool
+          : homeTools.some(t => t.name === call.name) ? handleHomeTool
+            : (typeof liveTools !== 'undefined' && liveTools.some(t => t.name === call.name)) ? handleLiveTool
+              : planningTools.some(t => t.name === call.name) ? handlePlanningTool : handleOrganizerTool;
         progress.effectsPossible = true; // Conservative once any dispatcher is entered.
         output = { ok: true, ...(await invokeToolWithJournal(call, args, handler, channel)) };
         if (call.name === 'search_web') for (const source of output.sources || []) researchLinks.add(source.url);
@@ -918,9 +991,6 @@ codexBridge=configuredCodexBridge({state,save,transact:mutateV5,control:provider
 await codexBridge?.recover();
 discord.start(discordConfig);
 
-const lanAgentClient = createLanAgentClient({ control: providerControl });
-const rejseplanenClient = createRejseplanenClient({ control: providerControl });
-
 const apiRouteHandlers = [
   createCommerceRoutes({
     json,
@@ -998,6 +1068,7 @@ const apiRouteHandlers = [
     lanAgentClient,
     buildHomeNetworkHealth,
     rejseplanenClient,
+    priceWatchService,
     taskEngine,
     settingsSnapshot,
     currentSettingsValues,
@@ -1035,10 +1106,12 @@ const apiRouteHandlers = [
     voiceExtraTools,
     secretaryTools,
     homeTools,
+    liveTools,
     planningTools,
     handleVoiceExtraTool,
     handleSecretaryTool,
     handleHomeTool,
+    handleLiveTool,
     handlePlanningTool,
     handleOrganizerTool,
     invokeToolWithJournal,
@@ -1236,6 +1309,10 @@ reminders.tick().catch(error => logError('Påmindelsesfejl:', error));
 const proactiveTimer = setInterval(() => proactive.tick().catch(error => logError('Proaktivt overblik:', error)), 60_000);
 proactiveTimer.unref?.();
 proactive.tick().catch(error => logError('Proaktivt overblik:', error));
+const priceWatchTimer = setInterval(() => priceWatchService.tick().catch(error => logError('Prisovervågning:', error)), 30 * 60_000);
+priceWatchTimer.unref?.();
+const homeHealthTimer = setInterval(() => homeHealthMonitor.tick().catch(error => logError('Hjem & Netværk overvågning:', error)), 5 * 60_000);
+homeHealthTimer.unref?.();
 taskEngine.tick().catch(error => logError('Opgavefejl:', error));
 
 async function checkForUpdates() {

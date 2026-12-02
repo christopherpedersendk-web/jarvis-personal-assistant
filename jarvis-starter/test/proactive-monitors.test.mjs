@@ -1,0 +1,188 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { DurableState } from '../durable-state.mjs';
+import { ProactivePlanner } from '../proactive-planner.mjs';
+import { validateAssistantTool, liveTools } from '../assistant-tools.mjs';
+import {
+  PriceWatchService,
+  HomeHealthMonitor,
+  createDailyBriefingExtras,
+} from '../proactive-monitors.mjs';
+
+async function createState(initial = {}) {
+  const store = new DurableState({ initial, write: async () => {} });
+  await store.initialize();
+  return {
+    state: store.state,
+    save: () => store.save(),
+    transact: (...args) => store.transact(...args),
+  };
+}
+
+test('validates all live Discord/voice assistant tools and rejects unsafe domains', () => {
+  assert.equal(liveTools.length, 6);
+  validateAssistantTool('get_next_departures', { stopQuery: 'Emdrup St.', maxDepartures: 5 });
+  validateAssistantTool('get_home_network_health', {});
+  validateAssistantTool('control_home_device', { domain: 'media_player', service: 'media_pause', entityId: 'media_player.stue_sonos' });
+  validateAssistantTool('watch_product_price', { url: 'https://www.proshop.dk/p/123', title: 'LEGO Set', targetPriceDkk: 599 });
+  validateAssistantTool('list_price_watches', {});
+  validateAssistantTool('remove_price_watch', { id: 'watch-1' });
+
+  // Must never allow unlocking doors or disarming alarms
+  assert.throws(() => validateAssistantTool('control_home_device', {
+    domain: 'lock',
+    service: 'unlock',
+    entityId: 'lock.front_door',
+  }));
+});
+
+test('PriceWatchService validates URLs, detects target drops without duplicate alerts, and removes watches', async () => {
+  const { state, save, transact } = await createState();
+  const sent = [];
+  let currentPrice = 799;
+
+  const service = new PriceWatchService({
+    state,
+    save,
+    transact,
+    notify: async (title, text) => sent.push({ title, text }),
+    checker: async ({ previousPriceDkk }) => ({
+      priceDkk: currentPrice,
+      dropped: previousPriceDkk !== null && currentPrice < previousPriceDkk,
+    }),
+  });
+
+  await assert.rejects(service.add({ url: 'http://127.0.0.1:8080/item', title: 'Local' }), /HTTPS/);
+  await assert.rejects(service.add({ url: 'https://192.168.1.10/item', title: 'Private' }), /lokale eller private/);
+
+  const added = await service.add({
+    url: 'https://www.proshop.dk/product/test-item',
+    title: 'Sony WH-1000XM5',
+    targetPriceDkk: 1999,
+  });
+  assert.equal(service.list().length, 1);
+
+  // First check: 799 <= target 1999 -> should alert once
+  const firstAlerts = await service.tick({ force: true });
+  assert.equal(firstAlerts.length, 1);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0].title, /Prisfald/);
+  assert.match(sent[0].text, /799 kr\./);
+
+  // Second check at same price -> should NOT spam duplicate alert
+  const secondAlerts = await service.tick({ force: true });
+  assert.equal(secondAlerts.length, 0);
+  assert.equal(sent.length, 1);
+
+  // Further drop to 699 -> should alert again
+  currentPrice = 699;
+  const thirdAlerts = await service.tick({ force: true });
+  assert.equal(thirdAlerts.length, 1);
+  assert.equal(sent.length, 2);
+
+  await service.remove(added.id);
+  assert.equal(service.list().length, 0);
+});
+
+test('HomeHealthMonitor alerts once on green->red transition and notifies on red->green recovery', async () => {
+  const { state, save, transact } = await createState();
+  const sent = [];
+  let co2Ppm = 650;
+
+  const lanAgentClient = {
+    status: () => ({ configured: true }),
+    health: async () => ({ ok: true, hostname: 'jarvis-pi', cpuTempC: 48, memoryFreeMb: 2000, memoryTotalMb: 4096 }),
+    piholeSummary: async () => ({ configured: true, summary: { queries: 1200, blocked: 216, percentBlocked: 18, uniqueClients: 12 } }),
+    securityAlerts: async () => ({ immediate: [], reportChannel: [], briefingOnly: [] }),
+    homeState: async () => ({
+      configured: true,
+      entities: [
+        { entityId: 'sensor.stue_co2', friendlyName: 'Stue CO2', state: String(co2Ppm), deviceClass: 'carbon_dioxide', unit: 'ppm' },
+      ],
+    }),
+  };
+
+  const monitor = new HomeHealthMonitor({
+    state,
+    save,
+    transact,
+    lanAgentClient,
+    notify: async (title, text) => sent.push({ title, text }),
+  });
+
+  // All green initially -> no alerts
+  assert.deepEqual(await monitor.tick(), []);
+  assert.equal(sent.length, 0);
+
+  // CO2 spikes into red (>1500 ppm) -> 1 red alert
+  co2Ppm = 1850;
+  const redResult = await monitor.tick();
+  assert.equal(redResult.length, 1);
+  assert.equal(redResult[0].kind, 'red');
+  assert.equal(sent.length, 1);
+  assert.match(sent[0].text, /\[RØD\]/);
+
+  // Stays red -> deduplicated, no second alert
+  assert.deepEqual(await monitor.tick(), []);
+  assert.equal(sent.length, 1);
+
+  // Recovers to green -> 1 recovery notification
+  co2Ppm = 620;
+  const recResult = await monitor.tick();
+  assert.equal(recResult.length, 1);
+  assert.equal(recResult[0].kind, 'recovered');
+  assert.equal(sent.length, 2);
+  assert.match(sent[1].text, /\[GRØN\]/);
+});
+
+test('ProactivePlanner enriches daily briefing with transit, home health, and price-watch extras', async () => {
+  const { state, save, transact } = await createState({
+    settings: {
+      discordAlertsEnabled: true,
+      proactive: { dailyEnabled: true, weeklyEnabled: false, discordEnabled: true, dailyTime: '07:30', quietStart: '22:00', quietEnd: '07:00' },
+    },
+    inbox: [],
+    proactiveDigests: [],
+    priceWatches: [
+      { id: 'w1', title: 'Philips Hue Bridge', targetPriceDkk: 400, lastPriceDkk: 349 },
+    ],
+  });
+
+  const organizer = { upcoming: () => [] };
+  const delivered = [];
+  const extras = createDailyBriefingExtras({
+    rejseplanenClient: {
+      status: () => ({ configured: true, defaultStopQuery: 'Emdrup St.' }),
+      nextNear: async () => ({
+        stops: [{ name: 'Emdrup St.' }],
+        departures: [{ line: 'S-tog B', direction: 'Farum St.', effectiveTime: '07:42', delayMinutes: 2, cancelled: false }],
+      }),
+    },
+    lanAgentClient: {
+      status: () => ({ configured: true }),
+      health: async () => ({ ok: true, pi: { tempC: 45, memUsedPct: 30, diskUsedPct: 20 } }),
+      piholeSummary: async () => ({ status: 'enabled', queriesToday: 900, blockedPct: 15 }),
+      securityAlerts: async () => ({ alerts: [] }),
+      homeState: async () => ({ entities: [] }),
+    },
+    priceWatchService: { list: () => state.priceWatches },
+  });
+
+  const planner = new ProactivePlanner({
+    state,
+    organizer,
+    save,
+    transact,
+    now: () => new Date('2026-12-02T06:45:00.000Z'), // 07:45 Europe/Copenhagen
+    notify: async (title, text) => { delivered.push({ title, text }); return true; },
+    extraSections: extras,
+  });
+
+  const sent = await planner.tick();
+  assert.equal(sent.length, 1);
+  assert.equal(delivered.length, 1);
+  assert.match(delivered[0].text, /Emdrup St\./);
+  assert.match(delivered[0].text, /S-tog B/);
+  assert.match(delivered[0].text, /Hjem & Netværk/);
+  assert.match(delivered[0].text, /Philips Hue Bridge: 349 kr\./);
+});
