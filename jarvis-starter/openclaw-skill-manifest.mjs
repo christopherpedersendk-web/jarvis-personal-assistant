@@ -169,3 +169,77 @@ export function validateOpenClawDelegation({ skillId, tool, args }) {
     maxCallsPerHour: manifest.maxCallsPerHour,
   });
 }
+
+export class OpenClawSkillPolicy {
+  constructor({ state, save, transact, now = () => Date.now() }) {
+    this.state = state;
+    this.save = save;
+    this.transact = transact;
+    this.now = now;
+    this.callHistory = new Map();
+  }
+
+  #overrides() {
+    return this.state?.settings?.openclawSkills || {};
+  }
+
+  #recentCalls(skillId) {
+    const cutoff = this.now() - 3_600_000;
+    const list = (this.callHistory.get(skillId) || []).filter(ts => ts > cutoff);
+    this.callHistory.set(skillId, list);
+    return list;
+  }
+
+  isEnabled(skillId) {
+    if (!Object.hasOwn(OPENCLAW_SKILL_MANIFEST, skillId)) return false;
+    const overrides = this.#overrides();
+    return Object.hasOwn(overrides, skillId) ? Boolean(overrides[skillId]) : true;
+  }
+
+  list() {
+    return Object.values(OPENCLAW_SKILL_MANIFEST).map(manifest => ({
+      ...manifest,
+      enabled: this.isEnabled(manifest.skillId),
+      callsLastHour: this.#recentCalls(manifest.skillId).length,
+    }));
+  }
+
+  async setEnabled(skillId, enabled) {
+    if (!Object.hasOwn(OPENCLAW_SKILL_MANIFEST, skillId)) {
+      throw new Error('Ukendt OpenClaw-skill.');
+    }
+    if (typeof enabled !== 'boolean') {
+      throw new Error('Angiv enabled som sand eller falsk.');
+    }
+    await this.transact(['settings'], async () => {
+      this.state.settings ||= {};
+      this.state.settings.openclawSkills = {
+        ...(this.state.settings.openclawSkills || {}),
+        [skillId]: enabled,
+      };
+      await this.save();
+    });
+    return this.list().find(item => item.skillId === skillId);
+  }
+
+  authorize({ skillId, tool, args }) {
+    const validated = validateOpenClawDelegation({ skillId, tool, args });
+    if (!this.isEnabled(validated.skillId)) {
+      throw Object.assign(
+        new Error(`OpenClaw-skill "${validated.skillId}" er deaktiveret af ejeren.`),
+        { code: 'OPENCLAW_SKILL_DISABLED', noActionTaken: true }
+      );
+    }
+    const recent = this.#recentCalls(validated.skillId);
+    if (recent.length >= validated.maxCallsPerHour) {
+      throw Object.assign(
+        new Error(`OpenClaw-skill "${validated.skillId}" har nået timegrænsen (${validated.maxCallsPerHour}/time).`),
+        { code: 'OPENCLAW_RATE_LIMIT', noActionTaken: true }
+      );
+    }
+    recent.push(this.now());
+    this.callHistory.set(validated.skillId, recent);
+    return validated;
+  }
+}
+

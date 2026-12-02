@@ -8,8 +8,23 @@ export function createCommerceRoutes({
   saveMasterData,
   openJarvis,
   browserWorkspace,
+  giftShopper,
 }) {
   return async function handleCommerceRoutes(req, res, path) {
+    if (req.method === 'GET' && path === '/api/gifts/plan') {
+      const params = new URL(req.url, 'http://localhost').searchParams;
+      const days = params.has('days') ? Number(params.get('days')) : 60;
+      json(res, 200, giftShopper ? giftShopper.plan({ days }) : { upcomingOccasions: [], giftIdeas: [], activeWatches: [], paymentBoundary: 'stops-before-payment' });
+      return true;
+    }
+    if (req.method === 'POST' && path === '/api/gifts/prepare') {
+      try {
+        json(res, 200, await giftShopper.preparePurchase(await bodyJson(req)));
+      } catch (error) {
+        json(res, 400, { error: error.message });
+      }
+      return true;
+    }
     // Owner UI only. These capabilities are deliberately absent from every
     // model catalog and cannot submit forms or promote web content to memory.
     if (req.method === 'GET' && path === '/api/openjarvis') {

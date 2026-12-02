@@ -13,6 +13,8 @@ import {
   createDailyBriefingExtras,
   fetchHomeNetworkHealthReport,
 } from './proactive-monitors.mjs';
+import { OpenClawSkillPolicy } from './openclaw-skill-manifest.mjs';
+import { GiftShopperService } from './gift-shopper.mjs';
 import {discordDevelopmentReply} from './codex-bridge.mjs';
 import {SelfDevelopment} from './self-development.mjs';
 import {developmentGithub} from './self-development-github.mjs';
@@ -250,7 +252,8 @@ async function saveMasterData(input){await persistPrivateSettings(next=>{next.ma
 const masterDataReviews=new MasterDataReviews({read:()=>masterDataConfig,write:saveMasterData});
 
 const commerce=new Commerce({state,save,transact:mutateV5,control:providerControl,masterData:()=>masterDataConfig,enabled:process.env.JARVIS_COMMERCE==='yes',guestEnabled:process.env.JARVIS_PROSHOP_GUEST==='yes',proshopSession:process.env.JARVIS_PROSHOP_CART==='yes'?id=>createProshopSession({file:join(dirname(dataPath),'proshop-sessions',id+'.json'),allowGuestContact:process.env.JARVIS_PROSHOP_GUEST==='yes'}):null});
-const commerceBrowser=process.env.JARVIS_OPENCLAW_CONTAINER==='yes'?createContainedOpenClawBrowser({control:providerControl}):createOpenClawBrowserReader({control:providerControl});
+const openClawSkillPolicy = new OpenClawSkillPolicy({ state, save, transact: mutateV5 });
+const commerceBrowser=process.env.JARVIS_OPENCLAW_CONTAINER==='yes'?createContainedOpenClawBrowser({control:providerControl,skillPolicy:openClawSkillPolicy}):createOpenClawBrowserReader({control:providerControl});
 await commerce.recover();
 
 const browserSessions = new Map();
@@ -468,6 +471,7 @@ const priceWatchService = new PriceWatchService({
     await notifyDiscord(title, text);
   },
 });
+const giftShopper = new GiftShopperService({ organizer, priceWatchService, secretary });
 const homeHealthMonitor = new HomeHealthMonitor({
   state,
   save,
@@ -744,6 +748,10 @@ async function handleLiveTool(name, args) {
       return { watches: priceWatchService.list() };
     case 'remove_price_watch':
       return await priceWatchService.remove(args.id);
+    case 'get_gift_plan':
+      return giftShopper.plan({ days: args.days });
+    case 'prepare_gift_purchase':
+      return await giftShopper.preparePurchase(args);
     default:
       throw new Error('Ukendt live-værktøj.');
   }
@@ -805,7 +813,7 @@ async function handleVoiceExtraTool(name, args) {
 const mutatingTools = new Set([
   ...secretaryWrites, 'create_research_task', 'remember_preference', 'prepare_action', 'create_code_project',
   'set_hue_light', 'activate_hue_scene', 'sonos_control',
-  'control_home_device', 'watch_product_price', 'remove_price_watch',
+  'control_home_device', 'watch_product_price', 'remove_price_watch', 'prepare_gift_purchase',
   'create_collection', 'add_collection_item', 'update_collection_item', 'remove_collection_item',
   'remember_personal_fact', 'update_meal_profile', 'create_meal_plan', 'propose_nemlig_basket',
   'update_household_defaults', 'update_household_day', 'save_recipe', 'edit_meal_plan', 'record_meal_outcome',
@@ -1002,6 +1010,7 @@ const apiRouteHandlers = [
     saveMasterData,
     openJarvis,
     browserWorkspace,
+    giftShopper,
   }),
   createSelfDevelopmentRoutes({
     json,
@@ -1069,6 +1078,7 @@ const apiRouteHandlers = [
     buildHomeNetworkHealth,
     rejseplanenClient,
     priceWatchService,
+    openClawSkillPolicy,
     taskEngine,
     settingsSnapshot,
     currentSettingsValues,

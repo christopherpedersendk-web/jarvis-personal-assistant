@@ -39,6 +39,7 @@ export function createSettingsAndIntegrationsRoutes({
   buildHomeNetworkHealth,
   rejseplanenClient,
   priceWatchService,
+  openClawSkillPolicy,
   taskEngine,
   settingsSnapshot,
   currentSettingsValues,
@@ -442,6 +443,22 @@ export function createSettingsAndIntegrationsRoutes({
         json(res, 200, await priceWatchService.remove(decodeURIComponent(deleteWatch[1])));
       } catch (error) {
         json(res, 404, { error: error.message });
+      }
+      return true;
+    }
+
+    if (req.method === 'GET' && path === '/api/openclaw/skills') {
+      json(res, 200, { skills: openClawSkillPolicy?.list?.() || [] });
+      return true;
+    }
+    const toggleOpenClawSkill = req.method === 'POST' && path.match(/^\/api\/openclaw\/skills\/([^/]+)$/);
+    if (toggleOpenClawSkill) {
+      try {
+        const input = await bodyJson(req);
+        const skill = await openClawSkillPolicy.setEnabled(decodeURIComponent(toggleOpenClawSkill[1]), input.enabled);
+        json(res, 200, { skill });
+      } catch (error) {
+        json(res, 400, { error: error.message });
       }
       return true;
     }
