@@ -16,6 +16,7 @@ import {
 import { OpenClawSkillPolicy } from './openclaw-skill-manifest.mjs';
 import { GiftShopperService } from './gift-shopper.mjs';
 import { createEnergyWeatherClient } from './energy-weather.mjs';
+import { ReceiptVaultService, isReceiptCaptureRequest } from './receipt-vault.mjs';
 import {discordDevelopmentReply} from './codex-bridge.mjs';
 import {SelfDevelopment} from './self-development.mjs';
 import {developmentGithub} from './self-development-github.mjs';
@@ -474,6 +475,7 @@ const priceWatchService = new PriceWatchService({
   },
 });
 const giftShopper = new GiftShopperService({ organizer, priceWatchService, secretary });
+const receiptVault = new ReceiptVaultService({ state, save, transact: mutateV5 });
 const homeHealthMonitor = new HomeHealthMonitor({
   state,
   save,
@@ -496,6 +498,7 @@ const proactive = new ProactivePlanner({
     rejseplanenClient,
     priceWatchService,
     energyWeatherClient,
+    receiptVault,
     buildReport: buildHomeNetworkHealth,
   }),
 });
@@ -762,6 +765,12 @@ async function handleLiveTool(name, args) {
     }
     case 'get_energy_and_weather':
       return await energyWeatherClient.getSnapshot();
+    case 'save_receipt':
+      return { receipt: await receiptVault.add({ ...args, sourceChannel: 'assistant' }) };
+    case 'search_receipts':
+      return { receipts: receiptVault.list({ query: args.query, expiringWithinDays: args.expiringWithinDays }) };
+    case 'remove_receipt':
+      return await receiptVault.remove(args.id);
     default:
       throw new Error('Ukendt live-værktøj.');
   }
@@ -823,7 +832,7 @@ async function handleVoiceExtraTool(name, args) {
 const mutatingTools = new Set([
   ...secretaryWrites, 'create_research_task', 'remember_preference', 'prepare_action', 'create_code_project',
   'set_hue_light', 'activate_hue_scene', 'sonos_control',
-  'control_home_device', 'watch_product_price', 'remove_price_watch', 'prepare_gift_purchase',
+  'control_home_device', 'watch_product_price', 'remove_price_watch', 'prepare_gift_purchase', 'save_receipt', 'remove_receipt',
   'create_collection', 'add_collection_item', 'update_collection_item', 'remove_collection_item',
   'remember_personal_fact', 'update_meal_profile', 'create_meal_plan', 'propose_nemlig_basket',
   'update_household_defaults', 'update_household_day', 'save_recipe', 'edit_meal_plan', 'record_meal_outcome',
@@ -987,6 +996,20 @@ const discord = new DiscordGateway({
     const recipe = await recipes.capture(recipeCaptureInput(message, metadata));
     return `Opskriften “${recipe.title}” ${recipe.duplicate?'findes allerede':'ligger som ubekræftet kladde'} i Opskriftsindbakken. ${recipe.extraction.status==='draft-extracted'?'Automatisk udtræk er klar til dit review.':'Automatisk udtræk er ikke fuldført.'}\n${recipe.extraction.messages.join('\n')}\nGennemgå og bekræft ingredienser, portioner, tid og kosttype i Mad & indkøb før brug i madplanen. Der er ikke ændret noget i Nemlig-kurven.`;
   }
+  if (isReceiptCaptureRequest(message)) {
+    let ocrText = '';
+    if (metadata.mediaCount && discordMedia.snapshot().enabled) {
+      try {
+        ocrText = await discordMedia.analyze('Udtræk butik, produktnavn, beløb i DKK, købsdato og eventuel garanti/returret fra kvitteringen.', metadata);
+      } catch {
+        ocrText = '';
+      }
+    }
+    const saved = await receiptVault.captureFromDiscord({ message, metadata, ocrText });
+    const amountNote = saved.amountDkk ? ` · ${saved.amountDkk} kr.` : '';
+    const returnNote = saved.returnExpiresAt ? ` · Returret til ${saved.returnExpiresAt}` : '';
+    return `Kvittering gemt i boksen: **${saved.itemTitle}** (${saved.merchant}${amountNote}).\nKøbsdato: ${saved.purchaseDate} · Reklamationsret/garanti (${saved.warrantyMonths} mdr.) udløber **${saved.warrantyExpiresAt}**${returnNote}.`;
+  }
   if(metadata.mediaCount)return discordMedia.analyze(message,metadata);
   return processTextMessage(message, 'discord');
 } });
@@ -1025,6 +1048,7 @@ const apiRouteHandlers = [
     openJarvis,
     browserWorkspace,
     giftShopper,
+    receiptVault,
   }),
   createSelfDevelopmentRoutes({
     json,

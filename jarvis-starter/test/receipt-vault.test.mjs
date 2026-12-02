@@ -1,0 +1,90 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { DurableState } from '../durable-state.mjs';
+import {
+  ReceiptVaultService,
+  isReceiptCaptureRequest,
+  parseReceiptText,
+} from '../receipt-vault.mjs';
+import { createDailyBriefingExtras } from '../proactive-monitors.mjs';
+import { validateAssistantTool } from '../assistant-tools.mjs';
+
+async function createState(initial = {}) {
+  const store = new DurableState({ initial, write: async () => {} });
+  await store.initialize();
+  return {
+    state: store.state,
+    save: () => store.save(),
+    transact: (...args) => store.transact(...args),
+  };
+}
+
+test('detects Discord receipt capture requests and parses Danish amounts, dates, warranty, and return windows', () => {
+  assert.equal(isReceiptCaptureRequest('!kvittering Elgiganten - Sonos Era 100 1.899,00 kr.'), true);
+  assert.equal(isReceiptCaptureRequest('Gem kvittering: IKEA bordlampe 349 kr'), true);
+  assert.equal(isReceiptCaptureRequest('Hvad skal vi have til aftensmad?'), false);
+
+  const parsed = parseReceiptText(
+    '!kvittering Butik: Elgiganten, Vare: Sonos Era 100, Total: 1.899,50 kr., 02.12.2026, 3 års garanti, 30 dages returret',
+    { now: new Date('2026-12-02T10:00:00Z') }
+  );
+  assert.equal(parsed.merchant, 'Elgiganten');
+  assert.equal(parsed.itemTitle, 'Sonos Era 100');
+  assert.equal(parsed.amountDkk, 1899.5);
+  assert.equal(parsed.purchaseDate, '2026-12-02');
+  assert.equal(parsed.warrantyMonths, 36);
+  assert.equal(parsed.returnDays, 30);
+});
+
+test('ReceiptVaultService stores receipts, defaults to 2-year Danish reklamationsret, searches, and alerts on expiry', async () => {
+  validateAssistantTool('save_receipt', {
+    merchant: 'Proshop',
+    itemTitle: 'Philips Hue Bridge',
+    amountDkk: 449,
+    purchaseDate: '2026-12-02',
+    returnDays: 14,
+  });
+  validateAssistantTool('search_receipts', { query: 'Proshop', expiringWithinDays: 30 });
+  validateAssistantTool('remove_receipt', { id: 'r-1' });
+
+  const { state, save, transact } = await createState();
+  const now = () => new Date('2026-12-02T10:00:00Z');
+  const vault = new ReceiptVaultService({ state, save, transact, now });
+
+  // Capture via Discord caption + photo OCR output
+  const captured = await vault.captureFromDiscord({
+    message: '!kvittering',
+    metadata: { attachments: [{ filename: 'bon-elgiganten.jpg' }] },
+    ocrText: 'Butik: Elgiganten\nVare: Dyson V15\nTotal: 4.999 kr.\nDato: 2024-12-15',
+  });
+  assert.equal(captured.merchant, 'Elgiganten');
+  assert.equal(captured.itemTitle, 'Dyson V15');
+  assert.equal(captured.amountDkk, 4999);
+  assert.equal(captured.warrantyMonths, 24);
+  assert.equal(captured.warrantyExpiresAt, '2026-12-15'); // 13 days from 2026-12-02!
+  assert.deepEqual(captured.imageRefs, ['bon-elgiganten.jpg']);
+
+  // Also add a receipt with a 5-day return window
+  const recent = await vault.add({
+    merchant: 'IKEA',
+    itemTitle: 'Vindstyrka luftsensor',
+    amountDkk: 299,
+    purchaseDate: '2026-12-01',
+    returnDays: 5,
+  });
+  assert.equal(recent.returnExpiresAt, '2026-12-06');
+
+  assert.equal(vault.list({ query: 'dyson' }).length, 1);
+  assert.equal(vault.expiringSoon({ warrantyDays: 30, returnDays: 7 }).length, 2);
+
+  // Daily briefing includes expiring receipts/warranties
+  const extras = await createDailyBriefingExtras({ receiptVault: vault })('daily');
+  assert.equal(extras.length, 1);
+  assert.match(extras[0].title, /Kvitteringer & garanti \(2 udløber snart\)/);
+  assert.match(extras[0].detail, /Dyson V15/);
+  assert.match(extras[0].detail, /Vindstyrka luftsensor/);
+
+  // Remove works
+  await vault.remove(recent.id);
+  assert.equal(vault.list().length, 1);
+});
