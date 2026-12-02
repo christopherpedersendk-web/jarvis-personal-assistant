@@ -5,6 +5,12 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import {
+  analyzeLanSecurity,
+  analyzePiholeAnomalies,
+  analyzeHostSecurity,
+  routeSecurityAlerts,
+} from './security-monitor.mjs';
 
 const execFileAsync = promisify(execFile);
 
@@ -119,10 +125,14 @@ export function createLanAgentServer({
   allowedEntityIds = [],
   piholeApiUrl = '',
   piholeApiToken = '',
+  piholeBaselineQueries = null,
+  gatewayIp = '',
+  expectedGatewayMac = '',
   homeAssistantUrl = '',
   homeAssistantToken = '',
   knownDevices = {},
   readNeighbors = defaultReadNeighbors,
+  readHostSecurity = async () => ({ fail2banBans: 0, sshLogins: [], offlineServices: [] }),
   fetcher = fetch,
 } = {}) {
   if (typeof readToken !== 'string' || readToken.length < 32) {
@@ -130,8 +140,23 @@ export function createLanAgentServer({
   }
   const entityAllowlist = new Set(allowedEntityIds);
 
+  async function fetchPiholeSummary() {
+    if (!piholeApiUrl) return null;
+    const headers = piholeApiToken ? { 'X-FTL-SID': piholeApiToken } : {};
+    const response = await fetcher(piholeApiUrl, { headers, signal: AbortSignal.timeout(5000) });
+    if (!response.ok) throw Object.assign(new Error(`Pi-hole svarede med HTTP ${response.status}.`), { status: 502 });
+    const data = await response.json();
+    return {
+      queries: data.queries?.total ?? data.dns_queries_today ?? null,
+      blocked: data.queries?.blocked ?? data.ads_blocked_today ?? null,
+      percentBlocked: data.queries?.percent_blocked ?? data.ads_percentage_today ?? null,
+      uniqueClients: data.clients?.active ?? data.unique_clients ?? null,
+    };
+  }
+
   return http.createServer(async (req, res) => {
-    const path = new URL(req.url, 'http://localhost').pathname;
+    const parsedUrl = new URL(req.url, 'http://localhost');
+    const path = parsedUrl.pathname;
     const bearer = req.headers.authorization?.match(/^Bearer (.+)$/)?.[1] || '';
 
     const isReadAuthorized = tokenMatches(bearer, readToken) || tokenMatches(bearer, writeToken);
@@ -177,20 +202,30 @@ export function createLanAgentServer({
         if (!piholeApiUrl) {
           return sendJson(res, 200, { configured: false, summary: null });
         }
-        const headers = piholeApiToken ? { 'X-FTL-SID': piholeApiToken } : {};
-        const response = await fetcher(piholeApiUrl, { headers, signal: AbortSignal.timeout(5000) });
-        if (!response.ok) {
-          return sendJson(res, 502, { error: `Pi-hole svarede med HTTP ${response.status}.` });
-        }
-        const data = await response.json();
-        const queries = data.queries?.total ?? data.dns_queries_today ?? null;
-        const blocked = data.queries?.blocked ?? data.ads_blocked_today ?? null;
-        const percentBlocked = data.queries?.percent_blocked ?? data.ads_percentage_today ?? null;
-        const uniqueClients = data.clients?.active ?? data.unique_clients ?? null;
+        const summary = await fetchPiholeSummary();
         return sendJson(res, 200, {
           configured: true,
           observedAt: new Date().toISOString(),
-          summary: { queries, blocked, percentBlocked, uniqueClients },
+          summary,
+        });
+      }
+
+      if (req.method === 'GET' && path === '/security/alerts') {
+        const quietHours = parsedUrl.searchParams.get('quiet') === '1';
+        const [observedDevices, cpuTempC, hostInfo, piholeSummary] = await Promise.all([
+          readNeighbors(),
+          readCpuTempC(),
+          readHostSecurity().catch(() => ({ fail2banBans: 0, sshLogins: [], offlineServices: [] })),
+          fetchPiholeSummary().catch(() => null),
+        ]);
+        const alerts = [
+          ...analyzeLanSecurity({ observedDevices, knownDevices, gatewayIp, expectedGatewayMac }),
+          ...analyzePiholeAnomalies({ summary: piholeSummary, baselineQueries: piholeBaselineQueries }),
+          ...analyzeHostSecurity({ ...hostInfo, cpuTempC }),
+        ];
+        return sendJson(res, 200, {
+          observedAt: new Date().toISOString(),
+          ...routeSecurityAlerts(alerts, { quietHours }),
         });
       }
 

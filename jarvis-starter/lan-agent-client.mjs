@@ -77,6 +77,8 @@ export function createLanAgentClient({
     health: () => request('/health'),
     lanDevices: () => request('/lan/devices'),
     piholeSummary: () => request('/security/pihole'),
+    securityAlerts: ({ quietHours = false } = {}) =>
+      request(`/security/alerts${quietHours ? '?quiet=1' : ''}`),
     homeState: () => request('/home/state'),
     homeAction: action => request('/home/action', { method: 'POST', body: action, write: true }),
     blockPiholeDomain: domain => request('/security/pihole/block', { method: 'POST', body: { domain }, write: true }),

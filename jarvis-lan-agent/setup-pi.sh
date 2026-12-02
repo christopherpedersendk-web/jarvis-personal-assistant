@@ -63,7 +63,7 @@ echo "When ready, run: curl -sSL https://install.pi-hole.net | sudo bash"
 echo "=== 6/6 Install jarvis-lan-agent systemd service ==="
 id -u jarvis-lan >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin jarvis-lan
 mkdir -p /opt/jarvis-lan-agent /etc/jarvis-lan-agent
-cp -f "$(dirname "$0")/server.mjs" "$(dirname "$0")/package.json" /opt/jarvis-lan-agent/
+cp -f "$(dirname "$0")/server.mjs" "$(dirname "$0")/security-monitor.mjs" "$(dirname "$0")/package.json" /opt/jarvis-lan-agent/
 chown -R root:jarvis-lan /opt/jarvis-lan-agent
 chmod 750 /opt/jarvis-lan-agent
 
