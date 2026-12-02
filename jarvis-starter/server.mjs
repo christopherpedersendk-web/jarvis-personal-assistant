@@ -17,6 +17,7 @@ import { OpenClawSkillPolicy } from './openclaw-skill-manifest.mjs';
 import { GiftShopperService } from './gift-shopper.mjs';
 import { createEnergyWeatherClient } from './energy-weather.mjs';
 import { ReceiptVaultService, isReceiptCaptureRequest } from './receipt-vault.mjs';
+import { GroceryMcpService } from './grocery-mcp-connector.mjs';
 import {discordDevelopmentReply} from './codex-bridge.mjs';
 import {SelfDevelopment} from './self-development.mjs';
 import {developmentGithub} from './self-development-github.mjs';
@@ -476,6 +477,7 @@ const priceWatchService = new PriceWatchService({
 });
 const giftShopper = new GiftShopperService({ organizer, priceWatchService, secretary });
 const receiptVault = new ReceiptVaultService({ state, save, transact: mutateV5 });
+const groceryMcp = new GroceryMcpService({ state, save, transact: mutateV5 });
 const homeHealthMonitor = new HomeHealthMonitor({
   state,
   save,
@@ -771,6 +773,25 @@ async function handleLiveTool(name, args) {
       return { receipts: receiptVault.list({ query: args.query, expiringWithinDays: args.expiringWithinDays }) };
     case 'remove_receipt':
       return await receiptVault.remove(args.id);
+    case 'list_grocery_offers':
+      return await groceryMcp.offers(args);
+    case 'compare_grocery_basket':
+      return await groceryMcp.compareBasket(args);
+    case 'get_delivery_slots':
+      return await groceryMcp.deliverySlots(args);
+    case 'propose_grocery_cart': {
+      const proposal = await groceryMcp.propose(args);
+      if (state.settings.discordAlertsEnabled === true) {
+        const lines = proposal.additions.slice(0, 8).map(a => `• ${a.name} (+${a.add})`).join('\n');
+        discord.notifyOwnerApproval({
+          id: proposal.id,
+          title: `Indkøbskurv · ${proposal.storeLabel}`,
+          description: `${lines}${proposal.additions.length > 8 ? `\n…og ${proposal.additions.length - 8} flere varer.` : ''}`,
+          cartUrl: proposal.cartUrl,
+        }, { prefix: 'grocery' }).catch(error => logError('Discord kurvkort:', error));
+      }
+      return { proposal };
+    }
     default:
       throw new Error('Ukendt live-værktøj.');
   }
@@ -832,7 +853,7 @@ async function handleVoiceExtraTool(name, args) {
 const mutatingTools = new Set([
   ...secretaryWrites, 'create_research_task', 'remember_preference', 'prepare_action', 'create_code_project',
   'set_hue_light', 'activate_hue_scene', 'sonos_control',
-  'control_home_device', 'watch_product_price', 'remove_price_watch', 'prepare_gift_purchase', 'save_receipt', 'remove_receipt',
+  'control_home_device', 'watch_product_price', 'remove_price_watch', 'prepare_gift_purchase', 'save_receipt', 'remove_receipt', 'propose_grocery_cart',
   'create_collection', 'add_collection_item', 'update_collection_item', 'remove_collection_item',
   'remember_personal_fact', 'update_meal_profile', 'create_meal_plan', 'propose_nemlig_basket',
   'update_household_defaults', 'update_household_day', 'save_recipe', 'edit_meal_plan', 'record_meal_outcome',
@@ -970,7 +991,14 @@ const discordVoiceEnabled=process.env.JARVIS_DISCORD_VOICE==='yes';
 const discord = new DiscordGateway({
   voiceEnabled: discordVoiceEnabled,
   onVoiceUnavailable: () => discordVoice?.stop('gateway_unavailable'),
-  onInteraction: async ({ decision, approvalId }) => secretary.decideAction(approvalId, decision),
+  onInteraction: async ({ kind, decision, approvalId }) => {
+    if (kind === 'grocery') {
+      return decision === 'approve'
+        ? groceryMcp.approve(approvalId, true)
+        : groceryMcp.decline(approvalId);
+    }
+    return secretary.decideAction(approvalId, decision);
+  },
   onMessage: async (message, metadata = {}) => {
   const developmentAnswer=await discordDevelopmentReply(codexBridge,message,metadata);if(developmentAnswer!==null)return developmentAnswer;
   const masterAnswer=await handleMasterMessage(message,metadata);if(masterAnswer!==null)return masterAnswer;
@@ -1075,6 +1103,7 @@ const apiRouteHandlers = [
     googleCalendar,
     nemlig,
     nemligClickIntents,
+    groceryMcp,
     providerControl,
     tokenDigest,
   }),
@@ -1342,6 +1371,7 @@ for (const signal of ['SIGTERM', 'SIGINT']) {
       discordVoice.stop('shutdown'),
       voiceSessions.closeAll(),
       semanticProvider?.close?.(),
+      Promise.resolve().then(() => groceryMcp.close()),
       stateStore.tail.catch(() => {}),
     ]).finally(() => {
       discord.stop();

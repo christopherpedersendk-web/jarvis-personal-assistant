@@ -72,32 +72,36 @@ export function authorizedDiscordMessage(event, config) {
   return discordMessageRejection(event, config) === null;
 }
 
-const APPROVAL_CUSTOM_ID = /^jarvis:approval:(approve|reject):([0-9a-f-]{36})$/;
+const APPROVAL_CUSTOM_ID = /^jarvis:(approval|grocery):(approve|reject):([0-9a-f-]{36})$/;
 
-export function buildApprovalComponents(approval, { disabled = false } = {}) {
+export function buildApprovalComponents(approval, { disabled = false, prefix = 'approval' } = {}) {
   const id = String(approval?.id || '');
+  const kind = prefix === 'grocery' ? 'grocery' : 'approval';
+  const approveLabel = kind === 'grocery' ? 'Fyld kurv (uden betaling)' : 'Godkend (uden betaling)';
+  const linkLabel = kind === 'grocery' ? 'Åbn kurv & betal selv' : 'Åbn link';
+  const targetUrl = approval?.url || approval?.cartUrl || '';
   const buttons = [
     {
       type: 2,
       style: 3,
-      label: 'Godkend (uden betaling)',
-      custom_id: `jarvis:approval:approve:${id}`,
+      label: approveLabel,
+      custom_id: `jarvis:${kind}:approve:${id}`,
       disabled,
     },
     {
       type: 2,
       style: 4,
       label: 'Afvis',
-      custom_id: `jarvis:approval:reject:${id}`,
+      custom_id: `jarvis:${kind}:reject:${id}`,
       disabled,
     },
   ];
-  if (typeof approval?.url === 'string' && /^https:\/\//i.test(approval.url)) {
+  if (typeof targetUrl === 'string' && /^https:\/\//i.test(targetUrl)) {
     buttons.push({
       type: 2,
       style: 5,
-      label: 'Åbn link',
-      url: approval.url,
+      label: linkLabel,
+      url: targetUrl,
     });
   }
   return [{ type: 1, components: buttons }];
@@ -115,10 +119,11 @@ export function parseApprovalInteraction(event, config) {
   if (!match) return { ok: false, reason: 'custom_id' };
   return {
     ok: true,
+    kind: match[1],
     interactionId: String(event.id),
     interactionToken: event.token,
-    decision: match[1],
-    approvalId: match[2],
+    decision: match[2],
+    approvalId: match[3],
     messageContent: String(event.message?.content || ''),
   };
 }
@@ -701,13 +706,13 @@ export class DiscordGateway {
     return delivery.sentChunks > 0;
   }
 
-  async notifyOwnerApproval(approval) {
+  async notifyOwnerApproval(approval, { prefix = 'approval' } = {}) {
     if (this.status !== 'connected' || !this.config.userId || !this.config.token || !approval?.id) return false;
     const generation = this.generation;
     const token = this.config.token;
     const lines = [
       `**JARVIS · Afventer din godkendelse**`,
-      `**${String(approval.title || 'Handling').slice(0, 140)}**`,
+      `**${String(approval.title || approval.storeLabel || 'Handling').slice(0, 140)}**`,
       String(approval.description || '').slice(0, 1200),
       '_Godkendelse registrerer kun beslutningen — JARVIS gennemfører aldrig betaling automatisk._',
     ].filter(Boolean);
@@ -725,7 +730,7 @@ export class DiscordGateway {
     const sendRes = await this.fetcher(`https://discord.com/api/v10/channels/${channel.id}/messages`, {
       method: 'POST',
       headers: { Authorization: `Bot ${token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ content, components: buildApprovalComponents(approval) }),
+      body: JSON.stringify({ content, components: buildApprovalComponents(approval, { prefix }) }),
       signal: AbortSignal.timeout(20_000),
     });
     return sendRes.ok;
@@ -756,18 +761,18 @@ export class DiscordGateway {
     }
     try {
       const action = await this.onInteraction({
-        kind: 'approval',
+        kind: parsed.kind || 'approval',
         decision: parsed.decision,
         approvalId: parsed.approvalId,
       });
       const statusLabel = parsed.decision === 'approve'
-        ? '✅ Godkendt (uden automatisk betaling)'
+        ? (parsed.kind === 'grocery' ? '✅ Kurv opdateret (betal selv i butikken)' : '✅ Godkendt (uden automatisk betaling)')
         : '❌ Afvist';
-      const base = parsed.messageContent || `**${action?.title || 'Handling'}**`;
+      const base = parsed.messageContent || `**${action?.title || action?.storeLabel || 'Handling'}**`;
       const updated = `${base}\n\n**Beslutning:** ${statusLabel}`.slice(0, 1950);
       await respond(7, {
         content: updated,
-        components: buildApprovalComponents(action || { id: parsed.approvalId }, { disabled: true }),
+        components: buildApprovalComponents(action || { id: parsed.approvalId }, { disabled: true, prefix: parsed.kind }),
       });
       return true;
     } catch (error) {

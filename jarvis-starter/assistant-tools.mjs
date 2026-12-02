@@ -220,6 +220,93 @@ export const liveTools = [
       additionalProperties: false,
     },
   },
+  {
+    type: 'function',
+    name: 'list_grocery_offers',
+    description: 'Hent ugens tilbud og gratisvarer hos Nemlig.com, BilkaToGo eller REMA 1000 via HandleMCP.',
+    parameters: {
+      type: 'object',
+      properties: {
+        store: { type: 'string', enum: ['nemlig', 'bilkatogo', 'rema1000'] },
+        query: { type: 'string', maxLength: 80 },
+        limit: { type: 'integer', minimum: 1, maximum: 30 },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    type: 'function',
+    name: 'compare_grocery_basket',
+    description: 'Sammenlign en hel indkøbsliste på tværs af Nemlig.com, BilkaToGo og REMA 1000 inkl. leveringsgebyr og vis den billigste butik.',
+    parameters: {
+      type: 'object',
+      properties: {
+        items: {
+          type: 'array',
+          minItems: 1,
+          maxItems: 50,
+          items: {
+            type: 'object',
+            properties: {
+              name: { type: 'string', minLength: 1, maxLength: 100 },
+              quantity: { type: 'integer', minimum: 1, maximum: 30 },
+            },
+            required: ['name'],
+            additionalProperties: false,
+          },
+        },
+        stores: {
+          type: 'array',
+          minItems: 1,
+          maxItems: 3,
+          items: { type: 'string', enum: ['nemlig', 'bilkatogo', 'rema1000'] },
+        },
+      },
+      required: ['items'],
+      additionalProperties: false,
+    },
+  },
+  {
+    type: 'function',
+    name: 'get_delivery_slots',
+    description: 'Find ledige og billigste leveringstider (Nemlig/BilkaToGo) eller Køb & Hent-afhentningstider (REMA 1000).',
+    parameters: {
+      type: 'object',
+      properties: {
+        store: { type: 'string', enum: ['nemlig', 'bilkatogo', 'rema1000'] },
+        date: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' },
+      },
+      required: ['store'],
+      additionalProperties: false,
+    },
+  },
+  {
+    type: 'function',
+    name: 'propose_grocery_cart',
+    description: 'Opret et kurvforslag til Nemlig.com, BilkaToGo eller REMA 1000 til ejerens godkendelse (sender Discord-knap). Udfører aldrig betaling eller bestilling.',
+    parameters: {
+      type: 'object',
+      properties: {
+        store: { type: 'string', enum: ['nemlig', 'bilkatogo', 'rema1000'] },
+        items: {
+          type: 'array',
+          minItems: 1,
+          maxItems: 50,
+          items: {
+            type: 'object',
+            properties: {
+              productId: { type: 'string', minLength: 1, maxLength: 40 },
+              quantity: { type: 'integer', minimum: 1, maximum: 30 },
+            },
+            required: ['productId', 'quantity'],
+            additionalProperties: false,
+          },
+        },
+      },
+      required: ['store', 'items'],
+      additionalProperties: false,
+    },
+  },
 ];
 
 export const assistantTools = Object.freeze(availableAssistantTools([...knowledgeTools, ...organizerTools, ...homeTools, ...liveTools, ...planningTools, ...secretaryTools]));
