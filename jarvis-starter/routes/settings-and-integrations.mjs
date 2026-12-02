@@ -1,0 +1,618 @@
+import { randomUUID } from 'node:crypto';
+import { dirname } from 'node:path';
+
+export function createSettingsAndIntegrationsRoutes({
+  json,
+  bodyJson,
+  state,
+  dataPath,
+  packageVersion,
+  stateStore,
+  getHomeConfig,
+  getHueConfig,
+  getDiscordConfig,
+  getPushConfig,
+  persistPrivateSettings,
+  smartHome,
+  hue,
+  validBridgeIp,
+  sonosAuth,
+  invokeToolWithJournal,
+  handleHomeTool,
+  skills,
+  describeSkill,
+  openJarvis,
+  validApiKey,
+  providerControl,
+  discordVoiceEnabled,
+  discordVoice,
+  integrationCatalog,
+  discord,
+  discordChannels,
+  googleCalendar,
+  nemlig,
+  proactive,
+  settingsReview,
+  mutateV5,
+  systemHealth,
+  lanAgentClient,
+  buildHomeNetworkHealth,
+  rejseplanenClient,
+  taskEngine,
+  settingsSnapshot,
+  currentSettingsValues,
+  checkedHttpsUrl,
+  validateDiscordConfig,
+  actionJournal,
+  notificationsEnabled,
+  sendPushover,
+  getLastTestNotificationAt,
+  setLastTestNotificationAt,
+}) {
+  return async function handleSettingsAndIntegrationsRoutes(req, res, path) {
+    if (req.method === 'POST' && path === '/api/discord/voice') {
+      try {
+        const input = await bodyJson(req);
+        const discordConfig = getDiscordConfig();
+        if (input.action === 'stop') {
+          await discordVoice.stop('owner_web_stop');
+        } else if (input.action === 'start') {
+          if (!Number.isSafeInteger(input.expectedGeneration)) {
+            throw new Error('Hent aktuel stemmestatus før tilslutning.');
+          }
+          await discordVoice.join({
+            ownerId: discordConfig.userId,
+            guildId: discordConfig.guildId,
+            textChannelId: input.textChannelId,
+            expectedGeneration: input.expectedGeneration,
+          });
+        } else {
+          throw new Error('Vælg start eller stop.');
+        }
+        json(res, 200, discordVoice.snapshot());
+      } catch (error) {
+        json(res, 409, { error: error.message });
+      }
+      return true;
+    }
+
+    if (req.method === 'GET' && path === '/api/smart-home') {
+      json(res, 200, smartHome.snapshot(getHomeConfig()));
+      return true;
+    }
+    if (req.method === 'GET' && path === '/api/smart-home/hue/settings') {
+      const hueConfig = getHueConfig();
+      json(res, 200, {
+        bridgeIp: hueConfig.bridgeIp,
+        paired: Boolean(hueConfig.applicationKey && hueConfig.certificateFingerprint),
+        ...hue.status(hueConfig),
+      });
+      return true;
+    }
+    if (req.method === 'POST' && path === '/api/smart-home/hue/settings') {
+      try {
+        const input = await bodyJson(req);
+        if (!validBridgeIp(input.bridgeIp)) throw new Error('Angiv en privat IPv4-adresse til Hue Bridge.');
+        await persistPrivateSettings(next => {
+          if (next.hue.bridgeIp !== input.bridgeIp) {
+            next.hue = { bridgeIp: input.bridgeIp, applicationKey: '', certificateFingerprint: '' };
+          }
+        });
+        json(res, 200, { ok: true, paired: Boolean(getHueConfig().applicationKey) });
+      } catch (error) {
+        json(res, 400, { error: error.message });
+      }
+      return true;
+    }
+    if (req.method === 'POST' && path === '/api/smart-home/hue/pair') {
+      try {
+        const hueConfig = getHueConfig();
+        if (!validBridgeIp(hueConfig.bridgeIp)) throw new Error('Gem først Hue Bridges lokale IP-adresse.');
+        const requested = { ...hueConfig };
+        const paired = await hue.pair(requested.bridgeIp, requested.certificateFingerprint);
+        await persistPrivateSettings(next => {
+          if (
+            next.hue.bridgeIp !== requested.bridgeIp ||
+            next.hue.certificateFingerprint !== requested.certificateFingerprint
+          ) {
+            throw new Error('Hue Bridge-indstillingerne blev ændret under parringen. Prøv igen.');
+          }
+          next.hue = paired;
+        });
+        json(res, 200, { ok: true, paired: true });
+      } catch (error) {
+        json(res, 400, { error: error.message });
+      }
+      return true;
+    }
+    if (req.method === 'GET' && path === '/api/smart-home/hue/resources') {
+      try {
+        json(res, 200, await hue.resources(getHueConfig()));
+      } catch (error) {
+        json(res, 400, { error: error.message });
+      }
+      return true;
+    }
+    if (req.method === 'POST' && path === '/api/smart-home/hue/control') {
+      try {
+        json(
+          res,
+          200,
+          await invokeToolWithJournal(
+            { name: 'set_hue_light', call_id: req.headers['x-jarvis-action-id'] || randomUUID() },
+            await bodyJson(req),
+            handleHomeTool,
+            'web'
+          )
+        );
+      } catch (error) {
+        json(res, 400, { error: error.message });
+      }
+      return true;
+    }
+    if (req.method === 'POST' && path === '/api/smart-home/hue/scene') {
+      try {
+        json(
+          res,
+          200,
+          await invokeToolWithJournal(
+            { name: 'activate_hue_scene', call_id: req.headers['x-jarvis-action-id'] || randomUUID() },
+            await bodyJson(req),
+            handleHomeTool,
+            'web'
+          )
+        );
+      } catch (error) {
+        json(res, 400, { error: error.message });
+      }
+      return true;
+    }
+    if (req.method === 'POST' && path === '/api/smart-home/sonos/connect') {
+      try {
+        const login = sonosAuth.begin();
+        res.setHeader('Set-Cookie', login.cookie);
+        json(res, 200, { url: login.url });
+      } catch (error) {
+        json(res, 400, { error: error.message });
+      }
+      return true;
+    }
+    if (req.method === 'GET' && path === '/api/smart-home/sonos/groups') {
+      try {
+        json(res, 200, await smartHome.sonosGroups(getHomeConfig()));
+      } catch (error) {
+        json(res, 400, { error: error.message });
+      }
+      return true;
+    }
+    if (req.method === 'POST' && path === '/api/smart-home/sonos/action') {
+      try {
+        json(
+          res,
+          200,
+          await invokeToolWithJournal(
+            { name: 'sonos_control', call_id: req.headers['x-jarvis-action-id'] || randomUUID() },
+            await bodyJson(req),
+            (_name, args) => smartHome.sonos(getHomeConfig(), args),
+            'web'
+          )
+        );
+      } catch (error) {
+        json(res, 400, { error: error.message });
+      }
+      return true;
+    }
+    if (req.method === 'POST' && path === '/api/smart-home/test-event') {
+      try {
+        json(res, 201, {
+          event: await smartHome.event({ source: 'test', kind: 'doorbell', label: 'Test: nogen ringer på døren' }),
+        });
+      } catch (error) {
+        json(res, 400, { error: error.message });
+      }
+      return true;
+    }
+    if (req.method === 'GET' && path === '/api/smart-home/settings') {
+      const homeConfig = getHomeConfig();
+      json(res, 200, {
+        hasSonosToken: Boolean(homeConfig.sonosToken),
+        sonosHouseholdId: homeConfig.sonosHouseholdId,
+        ...sonosAuth.status(),
+      });
+      return true;
+    }
+    if (req.method === 'POST' && path === '/api/smart-home/settings') {
+      try {
+        const input = await bodyJson(req);
+        if (input.sonosToken && (typeof input.sonosToken !== 'string' || input.sonosToken.length > 4096)) {
+          throw new Error('Ugyldigt token.');
+        }
+        if (
+          input.sonosHouseholdId !== undefined &&
+          (typeof input.sonosHouseholdId !== 'string' || !/^[A-Za-z0-9_-]{0,120}$/.test(input.sonosHouseholdId))
+        ) {
+          throw new Error('Ugyldigt household-ID.');
+        }
+        await persistPrivateSettings(next => {
+          next.smartHome = {
+            ...next.smartHome,
+            sonosToken: input.clearSonosToken ? '' : input.sonosToken?.trim() || next.smartHome.sonosToken,
+            sonosHouseholdId: input.sonosHouseholdId ?? next.smartHome.sonosHouseholdId,
+          };
+          if (input.clearSonosToken || input.sonosToken?.trim()) {
+            Object.assign(next.smartHome, {
+              sonosRefreshToken: '',
+              sonosExpiresAt: null,
+              sonosAuthRevision: randomUUID(),
+            });
+          }
+        });
+        json(res, 200, { ok: true, hasSonosToken: Boolean(getHomeConfig().sonosToken) });
+      } catch (error) {
+        json(res, 400, { error: error.message });
+      }
+      return true;
+    }
+
+    if (req.method === 'GET' && path === '/api/skills') {
+      await openJarvis.inspect();
+      const environment = {
+        openJarvis: openJarvis.status(),
+        modelConfigured: validApiKey,
+        stopped: providerControl.snapshot().stopped,
+        voiceEnabled: discordVoiceEnabled,
+      };
+      json(res, 200, {
+        skills: skills.catalog().map(item => ({
+          ...item,
+          ...describeSkill({ ...skills.resolve(item.name, item.version), current: item.current }, environment),
+        })),
+      });
+      return true;
+    }
+    const skillDetail = path.match(/^\/api\/skills\/([a-z0-9-]{1,80})\/(\d+\.\d+\.\d+)$/);
+    if (req.method === 'GET' && skillDetail) {
+      try {
+        json(res, 200, { skill: skills.detail(skillDetail[1], skillDetail[2]) });
+      } catch (error) {
+        json(res, error.status || 404, { error: error.message, code: error.code });
+      }
+      return true;
+    }
+
+    if (req.method === 'GET' && path === '/api/integrations') {
+      const discordConfig = getDiscordConfig();
+      const hueConfig = getHueConfig();
+      const homeConfig = getHomeConfig();
+      json(res, 200, {
+        integrations: integrationCatalog({
+          discordStatus: discord.snapshot().status,
+          discordConfigured: Boolean(discordConfig.enabled && discordConfig.token),
+          discordSnapshot: { ...discord.snapshot(), channelManagement: discordChannels.status() },
+          googleCalendarStatus: googleCalendar.status(),
+          huePaired: Boolean(hueConfig.applicationKey && hueConfig.certificateFingerprint),
+          sonosConfigured: Boolean(homeConfig.sonosToken),
+          hueStatus: hue.status(hueConfig),
+          sonosStatus: smartHome.snapshot(homeConfig).sonos,
+          googleCalendarConnected: googleCalendar.status().connected,
+          googleCalendarConfigured: googleCalendar.configured(),
+          nemligStatus: nemlig.status(),
+        }),
+      });
+      return true;
+    }
+
+    if (req.method === 'GET' && path === '/api/proactive') {
+      json(res, 200, {
+        settings: { ...proactive.settings(), basis: settingsReview.basis('proactive', proactive.settings()) },
+        agenda: proactive.preview(),
+        history: proactive.history(),
+      });
+      return true;
+    }
+    if (req.method === 'POST' && path === '/api/proactive/settings') {
+      try {
+        const input = await bodyJson(req);
+        const configured = await mutateV5(['settings'], () =>
+          proactive.configure(
+            Object.hasOwn(input, 'patch') ? settingsReview.patch('proactive', proactive.settings(), input) : input
+          )
+        );
+        json(res, 200, {
+          ok: true,
+          settings: { ...configured, basis: settingsReview.basis('proactive', configured) },
+        });
+      } catch (error) {
+        json(res, error.status || 400, { error: error.message, code: error.code });
+      }
+      return true;
+    }
+
+    if (req.method === 'GET' && path === '/api/system-health') {
+      json(
+        res,
+        200,
+        await systemHealth({
+          discord,
+          taskEngine,
+          dataDirectory: dirname(dataPath),
+          version: packageVersion,
+          publicationUncertain: stateStore.uncertain,
+        })
+      );
+      return true;
+    }
+
+    if (req.method === 'GET' && path === '/api/home-network-health') {
+      const lanStatus = lanAgentClient?.status?.() || { configured: false };
+      if (!lanStatus.configured) {
+        json(res, 200, buildHomeNetworkHealth({ configured: false }));
+        return true;
+      }
+      const [lanHealth, pihole, securityAlerts, homeState] = await Promise.all([
+        lanAgentClient.health().catch(() => null),
+        lanAgentClient.piholeSummary().catch(() => null),
+        lanAgentClient.securityAlerts().catch(() => null),
+        lanAgentClient.homeState().catch(() => null),
+      ]);
+      json(
+        res,
+        200,
+        buildHomeNetworkHealth({
+          configured: true,
+          lanHealth,
+          pihole,
+          securityAlerts,
+          homeState,
+        })
+      );
+      return true;
+    }
+
+    if (req.method === 'GET' && path === '/api/transit/status') {
+      json(res, 200, rejseplanenClient?.status?.() || { configured: false, apiVersion: '2.0' });
+      return true;
+    }
+    if (req.method === 'GET' && path === '/api/transit/nearby') {
+      try {
+        const params = new URL(req.url, 'http://localhost').searchParams;
+        const result = await rejseplanenClient.nearbyStops({
+          lat: params.has('lat') ? Number(params.get('lat')) : undefined,
+          lon: params.has('lon') ? Number(params.get('lon')) : undefined,
+          radiusMeters: params.has('radius') ? Number(params.get('radius')) : undefined,
+          maxStops: params.has('limit') ? Number(params.get('limit')) : undefined,
+        });
+        json(res, 200, result);
+      } catch (error) {
+        json(res, 400, { error: error.message });
+      }
+      return true;
+    }
+    if (req.method === 'GET' && path === '/api/transit/search') {
+      try {
+        const params = new URL(req.url, 'http://localhost').searchParams;
+        json(res, 200, await rejseplanenClient.searchStops(params.get('q') || ''));
+      } catch (error) {
+        json(res, 400, { error: error.message });
+      }
+      return true;
+    }
+    if (req.method === 'GET' && path === '/api/transit/departures') {
+      try {
+        const params = new URL(req.url, 'http://localhost').searchParams;
+        const result = await rejseplanenClient.nextNear({
+          lat: params.has('lat') ? Number(params.get('lat')) : undefined,
+          lon: params.has('lon') ? Number(params.get('lon')) : undefined,
+          stopId: params.get('stopId') || undefined,
+          query: params.get('q') || undefined,
+          radiusMeters: params.has('radius') ? Number(params.get('radius')) : undefined,
+          maxDepartures: params.has('limit') ? Number(params.get('limit')) : undefined,
+        });
+        json(res, 200, result);
+      } catch (error) {
+        json(res, 400, { error: error.message });
+      }
+      return true;
+    }
+
+    if (req.method === 'GET' && path === '/api/settings') {
+      json(res, 200, settingsSnapshot('settings'));
+      return true;
+    }
+    if (req.method === 'POST' && path === '/api/settings') {
+      try {
+        const input = await bodyJson(req);
+        if (Object.hasOwn(input, 'patch')) {
+          await persistPrivateSettings(next => {
+            const changes = settingsReview.patch('settings', currentSettingsValues('settings', next), input);
+            for (const key of ['maxRunsPerDay', 'remindersEnabled', 'discordAlertsEnabled']) {
+              if (Object.hasOwn(changes, key)) state.settings[key] = changes[key];
+            }
+            for (const [key, target] of [
+              ['httpsUrl', 'url'],
+              ['pushToken', 'token'],
+              ['pushUser', 'user'],
+            ]) {
+              if (Object.hasOwn(changes, key)) next.push[target] = changes[key];
+            }
+          });
+          taskEngine.maxRunsPerDay = state.settings.maxRunsPerDay ?? taskEngine.maxRunsPerDay;
+          json(res, 200, { ok: true, settings: settingsSnapshot('settings') });
+          return true;
+        }
+        const limit = Number(input.maxRunsPerDay);
+        if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
+          throw new Error('Daglig grænse skal være mellem 1 og 100.');
+        }
+        const httpsUrl = checkedHttpsUrl(input.httpsUrl);
+        if (
+          (input.pushToken && (typeof input.pushToken !== 'string' || input.pushToken.length > 200)) ||
+          (input.pushUser && (typeof input.pushUser !== 'string' || input.pushUser.length > 200))
+        ) {
+          throw new Error('Ugyldige push-nøgler.');
+        }
+        await persistPrivateSettings(
+          next => {
+            next.push = {
+              ...next.push,
+              url: httpsUrl,
+              token: input.pushToken?.trim() || next.push.token,
+              user: input.pushUser?.trim() || next.push.user,
+            };
+          },
+          () => {
+            state.settings.maxRunsPerDay = limit;
+            if (typeof input.remindersEnabled === 'boolean') state.settings.remindersEnabled = input.remindersEnabled;
+            if (typeof input.discordAlertsEnabled === 'boolean') {
+              state.settings.discordAlertsEnabled = input.discordAlertsEnabled;
+            }
+          }
+        );
+        taskEngine.maxRunsPerDay = limit;
+        json(res, 200, { ok: true });
+      } catch (error) {
+        json(res, error.status || 400, { error: error.message, code: error.code });
+      }
+      return true;
+    }
+
+    if (req.method === 'POST' && path === '/api/discord/report-channel') {
+      try {
+        const scope = providerControl.current();
+        providerControl.assertAllowed(scope);
+        const input = await bodyJson(req);
+        const config = { ...getDiscordConfig() };
+        const values = currentSettingsValues('discord');
+        settingsReview.patch('discord', values, {
+          patch: {
+            guildId: values.guildId,
+            userId: values.userId,
+            reportChannelId: values.reportChannelId,
+            enabled: values.enabled,
+          },
+          expectedBasis: input.expectedBasis,
+        });
+        if (!config.enabled || !config.guildId || !config.userId || config.reportChannelId) {
+          throw new Error('Gem en aktiv bot og Server ID først. En eksisterende rapportkanal overskrives ikke.');
+        }
+        await actionJournal.invoke(
+          { name: 'create_discord_report_channel', call_id: `reports:${config.guildId}:${config.userId}` },
+          { guildId: config.guildId, userId: config.userId },
+          async () => {
+            const channel = await providerControl.controlled(
+              signal =>
+                discord.createReportChannel(config, {
+                  signal,
+                  guard: () => {
+                    providerControl.assertAllowed(scope);
+                    const live = getDiscordConfig();
+                    if (
+                      live.enabled !== config.enabled ||
+                      live.token !== config.token ||
+                      live.guildId !== config.guildId ||
+                      live.userId !== config.userId ||
+                      live.reportChannelId !== config.reportChannelId
+                    ) {
+                      throw new Error('Discord-opsætningen er ændret; gennemgå handlingen igen.');
+                    }
+                  },
+                }),
+              scope
+            );
+            await persistPrivateSettings(
+              next => {
+                providerControl.assertAllowed(scope);
+                if (
+                  next.discord.enabled !== config.enabled ||
+                  next.discord.token !== config.token ||
+                  next.discord.guildId !== config.guildId ||
+                  next.discord.userId !== config.userId ||
+                  next.discord.reportChannelId
+                ) {
+                  throw new Error('Opsætningen blev ændret under oprettelsen. Kanalen kan være oprettet; gennemgå Discord.');
+                }
+                next.discord.reportChannelId = channel.id;
+              },
+              () => {
+                state.settings.discordAlertsEnabled = true;
+              }
+            );
+            discord.start(getDiscordConfig());
+            return { channel: { id: channel.id } };
+          },
+          'owner-settings'
+        );
+        json(res, 200, { ok: true, settings: settingsSnapshot('discord') });
+      } catch (error) {
+        json(res, 409, { error: error.message });
+      }
+      return true;
+    }
+
+    if (req.method === 'GET' && path === '/api/discord/settings') {
+      json(res, 200, settingsSnapshot('discord'));
+      return true;
+    }
+    if (req.method === 'POST' && path === '/api/discord/settings') {
+      try {
+        const input = await bodyJson(req);
+        if (Object.hasOwn(input, 'patch')) {
+          await persistPrivateSettings(next => {
+            const changes = settingsReview.patch('discord', currentSettingsValues('discord', next), input);
+            const configured = { ...next.discord, ...changes };
+            const ids = validateDiscordConfig(configured);
+            if (configured.enabled && (!configured.token || !ids.userId)) {
+              throw new Error('Bot Token og dit eget Discord User ID kræves før aktivering.');
+            }
+            next.discord = { ...configured, ...ids };
+          });
+          discord.start(getDiscordConfig());
+          json(res, 200, { ok: true, settings: settingsSnapshot('discord') });
+          return true;
+        }
+        if (typeof input.enabled !== 'boolean') throw new Error('Ugyldig tilstand for Discord.');
+        if (input.token !== undefined && (typeof input.token !== 'string' || input.token.length > 300)) {
+          throw new Error('Ugyldigt Discord Bot Token.');
+        }
+        const ids = validateDiscordConfig({ ...getDiscordConfig(), ...input });
+        await persistPrivateSettings(next => {
+          const configured = { enabled: input.enabled, token: input.token?.trim() || next.discord.token, ...ids };
+          if (configured.enabled && (!configured.token || !configured.userId)) {
+            throw new Error('Bot Token og dit eget Discord User ID kræves før aktivering.');
+          }
+          next.discord = configured;
+        });
+        discord.start(getDiscordConfig());
+        json(res, 200, { ok: true, ...discord.snapshot() });
+      } catch (error) {
+        json(res, error.status || 400, { error: error.message, code: error.code });
+      }
+      return true;
+    }
+
+    if (req.method === 'POST' && path === '/api/notifications/test') {
+      const pushConfig = getPushConfig();
+      if (!notificationsEnabled(pushConfig)) {
+        json(res, 409, { error: 'Tilføj PUSHOVER_APP_TOKEN og PUSHOVER_USER_KEY i .env og genstart.' });
+        return true;
+      }
+      if (Date.now() - getLastTestNotificationAt() < 60_000) {
+        json(res, 429, { error: 'Vent et minut mellem testbeskeder.' });
+        return true;
+      }
+      setLastTestNotificationAt(Date.now());
+      try {
+        await sendPushover(pushConfig, {
+          title: 'JARVIS · Forbindelsen virker',
+          message: 'Din iPhone kan nu modtage opdateringer om baggrundsopgaver.',
+        });
+        json(res, 200, { ok: true });
+      } catch (error) {
+        json(res, 502, { error: error.message });
+      }
+      return true;
+    }
+
+    return false;
+  };
+}
