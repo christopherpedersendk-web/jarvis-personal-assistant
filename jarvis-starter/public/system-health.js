@@ -209,4 +209,71 @@ if (typeof document !== 'undefined') (() => {
     if (!el('workspace').classList.contains('hidden') && document.visibilityState === 'visible')
       refreshVisible()?.catch(() => {});
   }, 60_000);
+
+  // Home Automation & Network Security traffic-light monitor (green/yellow/red)
+  const settingsHost = el('settings-system');
+  if (settingsHost) {
+    const panel = document.createElement('section');
+    panel.className = 'panel';
+    panel.id = 'home-network-health-panel';
+    const heading = document.createElement('h2');
+    heading.textContent = 'Hjem & Netværk Sundhed';
+    const subtitle = document.createElement('p');
+    subtitle.className = 'muted small-text';
+    subtitle.textContent = 'Rød / gul / grøn status for netværkssikkerhed (Pi-hole, LAN/ARP, Raspberry Pi) samt luft- og hjemmesensorer.';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'secondary';
+    btn.textContent = 'Hent hjem- og netværksstatus';
+    const summaryEl = document.createElement('p');
+    summaryEl.setAttribute('role', 'status');
+    const grid = document.createElement('div');
+    grid.className = 'home-network-health-grid';
+    panel.append(heading, subtitle, btn, summaryEl, grid);
+    settingsHost.append(panel);
+
+    const statusLabels = { green: 'Grøn · OK', yellow: 'Gul · Advarsel', red: 'Rød · Kritisk', unknown: 'Ikke forbundet' };
+    const renderLampCard = item => {
+      const box = document.createElement('article');
+      box.className = 'health-indicator-card';
+      const head = document.createElement('div');
+      head.className = 'health-indicator-head';
+      const lamp = document.createElement('span');
+      lamp.className = `health-lamp health-lamp-${item.status || 'unknown'}`;
+      lamp.setAttribute('aria-label', statusLabels[item.status] || 'Ukendt');
+      const title = document.createElement('span');
+      title.textContent = item.label || item.id;
+      head.append(lamp, title);
+      const val = document.createElement('div');
+      val.className = 'health-indicator-value';
+      val.textContent = item.value || '';
+      const detail = document.createElement('p');
+      detail.className = 'health-indicator-detail';
+      detail.textContent = item.detail || '';
+      box.append(head, val, detail);
+      return box;
+    };
+
+    const loadHomeNetworkHealth = async () => {
+      if (!session().token) return;
+      btn.disabled = true;
+      try {
+        const report = await api('/api/home-network-health');
+        summaryEl.textContent = `Samlet status: ${statusLabels[report.overall] || 'Ukendt'} · Grøn: ${report.counts.green} · Gul: ${report.counts.yellow} · Rød: ${report.counts.red} · Ikke forbundet: ${report.counts.unknown}`;
+        grid.replaceChildren();
+        for (const item of [...(report.network?.indicators || []), ...(report.home?.indicators || [])]) {
+          grid.append(renderLampCard(item));
+        }
+      } catch (error) {
+        summaryEl.textContent = error.message || 'Kunne ikke hente hjem- og netværksstatus.';
+      } finally {
+        btn.disabled = false;
+      }
+    };
+    btn.addEventListener('click', loadHomeNetworkHealth);
+    el('logout')?.addEventListener('click', () => {
+      summaryEl.textContent = '';
+      grid.replaceChildren();
+    });
+  }
 })();

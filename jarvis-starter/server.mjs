@@ -4,6 +4,8 @@ import { createSelfDevelopmentRoutes } from './routes/self-development.mjs';
 import { createMealsRoutes } from './routes/meals.mjs';
 import { createSettingsAndIntegrationsRoutes } from './routes/settings-and-integrations.mjs';
 import { createAssistantRoutes } from './routes/assistant.mjs';
+import { createLanAgentClient } from './lan-agent-client.mjs';
+import { buildHomeNetworkHealth } from './home-network-health.mjs';
 import {discordDevelopmentReply} from './codex-bridge.mjs';
 import {SelfDevelopment} from './self-development.mjs';
 import {developmentGithub} from './self-development-github.mjs';
@@ -914,6 +916,8 @@ codexBridge=configuredCodexBridge({state,save,transact:mutateV5,control:provider
 await codexBridge?.recover();
 discord.start(discordConfig);
 
+const lanAgentClient = createLanAgentClient({ control: providerControl });
+
 const apiRouteHandlers = [
   createCommerceRoutes({
     json,
@@ -988,6 +992,8 @@ const apiRouteHandlers = [
     settingsReview,
     mutateV5,
     systemHealth,
+    lanAgentClient,
+    buildHomeNetworkHealth,
     taskEngine,
     settingsSnapshot,
     currentSettingsValues,

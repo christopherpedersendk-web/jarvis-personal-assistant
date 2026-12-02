@@ -35,6 +35,8 @@ export function createSettingsAndIntegrationsRoutes({
   settingsReview,
   mutateV5,
   systemHealth,
+  lanAgentClient,
+  buildHomeNetworkHealth,
   taskEngine,
   settingsSnapshot,
   currentSettingsValues,
@@ -335,6 +337,32 @@ export function createSettingsAndIntegrationsRoutes({
           dataDirectory: dirname(dataPath),
           version: packageVersion,
           publicationUncertain: stateStore.uncertain,
+        })
+      );
+      return true;
+    }
+
+    if (req.method === 'GET' && path === '/api/home-network-health') {
+      const lanStatus = lanAgentClient?.status?.() || { configured: false };
+      if (!lanStatus.configured) {
+        json(res, 200, buildHomeNetworkHealth({ configured: false }));
+        return true;
+      }
+      const [lanHealth, pihole, securityAlerts, homeState] = await Promise.all([
+        lanAgentClient.health().catch(() => null),
+        lanAgentClient.piholeSummary().catch(() => null),
+        lanAgentClient.securityAlerts().catch(() => null),
+        lanAgentClient.homeState().catch(() => null),
+      ]);
+      json(
+        res,
+        200,
+        buildHomeNetworkHealth({
+          configured: true,
+          lanHealth,
+          pihole,
+          securityAlerts,
+          homeState,
         })
       );
       return true;

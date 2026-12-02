@@ -5,3 +5,14 @@
 .system-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
 .system-health-summary { margin-top:12px; }
 .system-health-summary p { margin:5px 0; }
+.home-network-health-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); gap:10px; margin:12px 0; }
+.health-indicator-card { padding:12px; border:1px solid var(--border,#354052); border-radius:12px; background:rgba(120,140,170,.08); display:flex; flex-direction:column; gap:4px; }
+.health-indicator-head { display:flex; align-items:center; gap:8px; font-weight:600; }
+.health-lamp { width:11px; height:11px; border-radius:50%; flex:0 0 11px; display:inline-block; }
+.health-lamp-green { background:#22c55e; box-shadow:0 0 6px rgba(34,197,94,.55); }
+.health-lamp-yellow { background:#eab308; box-shadow:0 0 6px rgba(234,179,8,.55); }
+.health-lamp-red { background:#ef4444; box-shadow:0 0 8px rgba(239,68,68,.65); }
+.health-lamp-unknown { background:#94a3b8; }
+.health-indicator-value { font-size:1.02rem; font-weight:600; }
+.health-indicator-detail { font-size:.86rem; opacity:.82; margin:0; }
+
