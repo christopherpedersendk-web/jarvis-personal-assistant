@@ -15,6 +15,7 @@ import {
 } from './proactive-monitors.mjs';
 import { OpenClawSkillPolicy } from './openclaw-skill-manifest.mjs';
 import { GiftShopperService } from './gift-shopper.mjs';
+import { createEnergyWeatherClient } from './energy-weather.mjs';
 import {discordDevelopmentReply} from './codex-bridge.mjs';
 import {SelfDevelopment} from './self-development.mjs';
 import {developmentGithub} from './self-development-github.mjs';
@@ -461,6 +462,7 @@ const reminders = new ProactiveReminders({ state, organizer, save, transact: mut
   enabled: () => state.settings.remindersEnabled !== false });
 const lanAgentClient = createLanAgentClient({ control: providerControl });
 const rejseplanenClient = createRejseplanenClient({ control: providerControl });
+const energyWeatherClient = createEnergyWeatherClient({ control: providerControl });
 const priceWatchService = new PriceWatchService({
   state,
   save,
@@ -493,6 +495,7 @@ const proactive = new ProactivePlanner({
     lanAgentClient,
     rejseplanenClient,
     priceWatchService,
+    energyWeatherClient,
     buildReport: buildHomeNetworkHealth,
   }),
 });
@@ -750,8 +753,15 @@ async function handleLiveTool(name, args) {
       return await priceWatchService.remove(args.id);
     case 'get_gift_plan':
       return giftShopper.plan({ days: args.days });
-    case 'prepare_gift_purchase':
-      return await giftShopper.preparePurchase(args);
+    case 'prepare_gift_purchase': {
+      const prepared = await giftShopper.preparePurchase(args);
+      if (prepared.approval && state.settings.discordAlertsEnabled === true) {
+        discord.notifyOwnerApproval(prepared.approval).catch(error => logError('Discord godkendelseskort:', error));
+      }
+      return prepared;
+    }
+    case 'get_energy_and_weather':
+      return await energyWeatherClient.getSnapshot();
     default:
       throw new Error('Ukendt live-værktøj.');
   }
@@ -948,7 +958,11 @@ async function handleMasterMessage(message,metadata){
 }
 let discordVoice,discordMedia,codexBridge;
 const discordVoiceEnabled=process.env.JARVIS_DISCORD_VOICE==='yes';
-const discord = new DiscordGateway({ voiceEnabled:discordVoiceEnabled, onVoiceUnavailable:()=>discordVoice?.stop('gateway_unavailable'), onMessage: async (message, metadata = {}) => {
+const discord = new DiscordGateway({
+  voiceEnabled: discordVoiceEnabled,
+  onVoiceUnavailable: () => discordVoice?.stop('gateway_unavailable'),
+  onInteraction: async ({ decision, approvalId }) => secretary.decideAction(approvalId, decision),
+  onMessage: async (message, metadata = {}) => {
   const developmentAnswer=await discordDevelopmentReply(codexBridge,message,metadata);if(developmentAnswer!==null)return developmentAnswer;
   const masterAnswer=await handleMasterMessage(message,metadata);if(masterAnswer!==null)return masterAnswer;
   if(/^!medie(?:\s|$)/i.test(message)){
@@ -1079,6 +1093,7 @@ const apiRouteHandlers = [
     rejseplanenClient,
     priceWatchService,
     openClawSkillPolicy,
+    energyWeatherClient,
     taskEngine,
     settingsSnapshot,
     currentSettingsValues,

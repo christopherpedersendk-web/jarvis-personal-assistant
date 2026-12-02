@@ -275,11 +275,44 @@ export function createDailyBriefingExtras({
   lanAgentClient,
   rejseplanenClient,
   priceWatchService,
+  energyWeatherClient = null,
   buildReport = buildHomeNetworkHealth,
 }) {
   return async function buildExtras(kind) {
     if (kind !== 'daily') return [];
     const extras = [];
+
+    if (energyWeatherClient?.status?.().configured) {
+      try {
+        const snapshot = await energyWeatherClient.getSnapshot();
+        if (snapshot.weather?.available) {
+          const cur = snapshot.weather.current;
+          const n24 = snapshot.weather.next24h;
+          const tempStr = cur ? `${cur.temperatureC} °C (${cur.condition})` : '';
+          const rangeStr = n24 ? ` · ${n24.minTempC}–${n24.maxTempC} °C` : '';
+          extras.push({
+            priority: snapshot.weather.next24h?.totalPrecipMm >= 3 || snapshot.weather.next24h?.maxWindMs >= 12 ? 'high' : 'normal',
+            title: 'Vejr (DMI HARMONIE)',
+            detail: `${tempStr}${rangeStr}. ${snapshot.weather.commuteAdvice}`.trim(),
+            source: { kind: 'weather', model: 'DMI' },
+          });
+        }
+        if (snapshot.spotPrices?.available) {
+          const sp = snapshot.spotPrices;
+          const cheap = sp.cheapestWindow
+            ? `Billigste ${sp.cheapestWindow.hours}t: kl. ${sp.cheapestWindow.startHourDK.slice(11, 16)} (${sp.cheapestWindow.avgDkkPerKwh} kr/kWh)`
+            : '';
+          extras.push({
+            priority: sp.level === 'red' ? 'high' : 'normal',
+            title: `Elpris ${sp.area} (${sp.current.priceDkkPerKwh} kr/kWh)`,
+            detail: [cheap, sp.peak ? `Top: ${sp.peak.priceDkkPerKwh} kr/kWh kl. ${sp.peak.hourDK.slice(11, 16)}` : ''].filter(Boolean).join(' · '),
+            source: { kind: 'energy', area: sp.area },
+          });
+        }
+      } catch {
+        // Never block daily briefing on external weather/energy API failures.
+      }
+    }
 
     if (rejseplanenClient?.status?.().configured) {
       try {

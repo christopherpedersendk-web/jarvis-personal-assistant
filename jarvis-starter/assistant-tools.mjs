@@ -170,6 +170,12 @@ export const liveTools = [
       additionalProperties: false,
     },
   },
+  {
+    type: 'function',
+    name: 'get_energy_and_weather',
+    description: 'Hent aktuel dansk elpris (DK2/DK1) med billigste 3-timers vindue samt DMI HARMONIE vejrudsigt og pendler-råd.',
+    parameters: { type: 'object', properties: {}, additionalProperties: false },
+  },
 ];
 
 export const assistantTools = Object.freeze(availableAssistantTools([...knowledgeTools, ...organizerTools, ...homeTools, ...liveTools, ...planningTools, ...secretaryTools]));
