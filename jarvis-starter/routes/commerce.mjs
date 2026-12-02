@@ -9,8 +9,33 @@ export function createCommerceRoutes({
   openJarvis,
   browserWorkspace,
   giftShopper,
+  receiptVault,
 }) {
   return async function handleCommerceRoutes(req, res, path) {
+    if (req.method === 'GET' && path === '/api/receipts') {
+      const params = new URL(req.url, 'http://localhost').searchParams;
+      const query = params.get('q') || '';
+      const expiringWithinDays = params.has('expiringDays') ? Number(params.get('expiringDays')) : null;
+      json(res, 200, { receipts: receiptVault ? receiptVault.list({ query, expiringWithinDays }) : [] });
+      return true;
+    }
+    if (req.method === 'POST' && path === '/api/receipts') {
+      try {
+        json(res, 201, { receipt: await receiptVault.add(await bodyJson(req)) });
+      } catch (error) {
+        json(res, 400, { error: error.message });
+      }
+      return true;
+    }
+    const deleteReceipt = req.method === 'DELETE' && path.match(/^\/api\/receipts\/([^/]+)$/);
+    if (deleteReceipt) {
+      try {
+        json(res, 200, await receiptVault.remove(decodeURIComponent(deleteReceipt[1])));
+      } catch (error) {
+        json(res, 404, { error: error.message });
+      }
+      return true;
+    }
     if (req.method === 'GET' && path === '/api/gifts/plan') {
       const params = new URL(req.url, 'http://localhost').searchParams;
       const days = params.has('days') ? Number(params.get('days')) : 60;

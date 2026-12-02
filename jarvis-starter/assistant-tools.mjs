@@ -176,6 +176,50 @@ export const liveTools = [
     description: 'Hent aktuel dansk elpris (DK2/DK1) med billigste 3-timers vindue samt DMI HARMONIE vejrudsigt og pendler-råd.',
     parameters: { type: 'object', properties: {}, additionalProperties: false },
   },
+  {
+    type: 'function',
+    name: 'save_receipt',
+    description: 'Gem en kvittering eller garanti i den lokale kvitteringsboks med automatisk 2-års dansk reklamationsret (eller angivet garanti/returret).',
+    parameters: {
+      type: 'object',
+      properties: {
+        merchant: { type: 'string', minLength: 1, maxLength: 80 },
+        itemTitle: { type: 'string', minLength: 1, maxLength: 140 },
+        amountDkk: { type: 'number', minimum: 0.01 },
+        purchaseDate: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' },
+        warrantyMonths: { type: 'integer', minimum: 1, maximum: 240 },
+        returnDays: { type: 'integer', minimum: 1, maximum: 365 },
+        category: { type: 'string', maxLength: 40 },
+        notes: { type: 'string', maxLength: 600 },
+      },
+      required: ['merchant', 'itemTitle'],
+      additionalProperties: false,
+    },
+  },
+  {
+    type: 'function',
+    name: 'search_receipts',
+    description: 'Søg i gemte kvitteringer og garantier (fx efter butik, vare eller udløbende reklamationsret/returret).',
+    parameters: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', maxLength: 120 },
+        expiringWithinDays: { type: 'integer', minimum: 1, maximum: 365 },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    type: 'function',
+    name: 'remove_receipt',
+    description: 'Fjern en gemt kvittering ud fra dens ID.',
+    parameters: {
+      type: 'object',
+      properties: { id: { type: 'string', minLength: 1, maxLength: 100 } },
+      required: ['id'],
+      additionalProperties: false,
+    },
+  },
 ];
 
 export const assistantTools = Object.freeze(availableAssistantTools([...knowledgeTools, ...organizerTools, ...homeTools, ...liveTools, ...planningTools, ...secretaryTools]));

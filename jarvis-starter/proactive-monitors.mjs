@@ -276,6 +276,7 @@ export function createDailyBriefingExtras({
   rejseplanenClient,
   priceWatchService,
   energyWeatherClient = null,
+  receiptVault = null,
   buildReport = buildHomeNetworkHealth,
 }) {
   return async function buildExtras(kind) {
@@ -366,6 +367,25 @@ export function createDailyBriefingExtras({
           source: { kind: 'price-watch', count: belowTarget.length },
         });
       }
+    }
+
+    const expiring = receiptVault?.expiringSoon?.({ warrantyDays: 30, returnDays: 7 }) || [];
+    if (expiring.length) {
+      const detail = expiring
+        .slice(0, 3)
+        .map(item => {
+          const retNote = item.returnDaysRemaining !== null && item.returnDaysRemaining >= 0 && item.returnDaysRemaining <= 7
+            ? `returret udløber om ${item.returnDaysRemaining}d`
+            : `reklamation udløber om ${item.warrantyDaysRemaining}d`;
+          return `${item.itemTitle} (${item.merchant}: ${retNote})`;
+        })
+        .join(' · ');
+      extras.push({
+        priority: 'high',
+        title: `Kvitteringer & garanti (${expiring.length} udløber snart)`,
+        detail,
+        source: { kind: 'receipt-vault', count: expiring.length },
+      });
     }
 
     return extras;

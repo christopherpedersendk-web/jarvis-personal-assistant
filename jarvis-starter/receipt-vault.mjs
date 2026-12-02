@@ -1,0 +1,237 @@
+import { randomUUID } from 'node:crypto';
+import { rejectSecrets } from './privacy.mjs';
+
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+export function isReceiptCaptureRequest(message) {
+  const text = String(message || '').trim();
+  if (!text) return false;
+  return /^(?:!kvittering\b|gem\s+(?:kvittering|bon|garanti)\b|kvittering\s*:|garanti\s*:|receipt\s*:|warranty\s*:)/i.test(text);
+}
+
+function addMonthsIso(isoDate, months) {
+  const [year, month, day] = isoDate.split('-').map(Number);
+  const date = new Date(Date.UTC(year, month - 1 + months, day));
+  return date.toISOString().slice(0, 10);
+}
+
+function addDaysIso(isoDate, days) {
+  const [year, month, day] = isoDate.split('-').map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day + days));
+  return date.toISOString().slice(0, 10);
+}
+
+function daysBetween(fromIso, toIso) {
+  const fromMs = Date.parse(`${fromIso}T00:00:00Z`);
+  const toMs = Date.parse(`${toIso}T00:00:00Z`);
+  return Math.round((toMs - fromMs) / 86_400_000);
+}
+
+export function parseDanishAmount(text) {
+  const str = String(text || '');
+  const patterns = [
+    /(?:pris|beløb|total|ialt|i\s+alt|amount)\s*[:=]?\s*(?:dkk|kr\.?)?\s*(\d{1,3}(?:\.\d{3})+|\d+)(?:,(\d{1,2}))?/i,
+    /(\d{1,3}(?:\.\d{3})+|\d+)(?:,(\d{1,2}))?\s*(?:kr\.?|dkk)\b/i,
+    /(?:dkk|kr\.?)\s*(\d{1,3}(?:\.\d{3})+|\d+)(?:,(\d{1,2}))?/i,
+  ];
+  for (const re of patterns) {
+    const match = str.match(re);
+    if (!match) continue;
+    const whole = Number(match[1].replace(/\./g, ''));
+    const dec = match[2] ? Number(match[2].padEnd(2, '0')) / 100 : 0;
+    const value = Math.round((whole + dec) * 100) / 100;
+    if (Number.isFinite(value) && value > 0) return value;
+  }
+  return null;
+}
+
+export function parsePurchaseDate(text, fallbackIso) {
+  const str = String(text || '');
+  const iso = str.match(/\b(20\d{2}-\d{2}-\d{2})\b/);
+  if (iso) return iso[1];
+  const dmy = str.match(/\b(\d{1,2})[./-](\d{1,2})[./-](20\d{2})\b/);
+  if (dmy) {
+    const dd = dmy[1].padStart(2, '0');
+    const mm = dmy[2].padStart(2, '0');
+    return `${dmy[3]}-${mm}-${dd}`;
+  }
+  return fallbackIso;
+}
+
+export function parseReceiptText(rawText, { now = new Date() } = {}) {
+  const text = String(rawText || '').trim();
+  const todayIso = now.toISOString().slice(0, 10);
+  const cleaned = text.replace(/^(?:!kvittering|gem\s+(?:kvittering|bon|garanti)|kvittering|garanti|receipt|warranty)\s*:?\s*/i, '').trim();
+
+  const merchantMatch = cleaned.match(/(?:butik|forhandler|merchant|store)\s*[:=]\s*([^\n,;]+)/i);
+  const itemMatch = cleaned.match(/(?:vare|produkt|item|titel)\s*[:=]\s*([^\n,;]+)/i);
+  const warrantyYearMatch = cleaned.match(/(\d+)\s*(?:års?|years?)\s*(?:garanti|reklamation|warranty)/i);
+  const warrantyMonthMatch = cleaned.match(/(\d+)\s*(?:mdr\.?|måneder|months?)\s*(?:garanti|reklamation|warranty)/i);
+  const returnMatch = cleaned.match(/(\d+)\s*(?:dages?|days?)\s*(?:retur(?:ret)?|fortrydelse|return)/i);
+
+  let merchant = merchantMatch ? merchantMatch[1].trim() : '';
+  let itemTitle = itemMatch ? itemMatch[1].trim() : '';
+
+  if (!merchant || !itemTitle) {
+    const parts = cleaned.split(/\s*[–—-]\s*|\n+/).map(s => s.trim()).filter(Boolean);
+    if (!merchant && parts.length >= 2) {
+      merchant = parts[0].slice(0, 80);
+      itemTitle = itemTitle || parts[1].slice(0, 140);
+    } else if (!itemTitle && parts.length >= 1) {
+      itemTitle = parts[0].slice(0, 140);
+    }
+  }
+
+  const warrantyMonths = warrantyYearMatch
+    ? Math.max(1, Math.min(240, Number(warrantyYearMatch[1]) * 12))
+    : warrantyMonthMatch
+      ? Math.max(1, Math.min(240, Number(warrantyMonthMatch[1])))
+      : 24; // Danish statutory 2-year reklamationsret
+
+  const returnDays = returnMatch ? Math.max(1, Math.min(365, Number(returnMatch[1]))) : null;
+
+  return {
+    merchant: (merchant || 'Ukendt butik').slice(0, 80),
+    itemTitle: (itemTitle || 'Kvittering').slice(0, 140),
+    amountDkk: parseDanishAmount(cleaned),
+    purchaseDate: parsePurchaseDate(cleaned, todayIso),
+    warrantyMonths,
+    returnDays,
+    notes: cleaned.slice(0, 600),
+  };
+}
+
+export class ReceiptVaultService {
+  constructor({ state, save, transact, now = () => new Date() }) {
+    this.state = state;
+    this.save = save;
+    this.transact = transact;
+    this.now = now;
+  }
+
+  list({ query = '', expiringWithinDays = null } = {}) {
+    const todayIso = this.now().toISOString().slice(0, 10);
+    const q = String(query || '').trim().toLowerCase();
+    const maxDays = expiringWithinDays !== null && expiringWithinDays !== undefined && expiringWithinDays !== ''
+      ? Math.max(1, Math.min(365, Math.round(Number(expiringWithinDays))))
+      : null;
+
+    return (this.state.receipts || [])
+      .map(item => ({
+        ...item,
+        warrantyDaysRemaining: item.warrantyExpiresAt ? daysBetween(todayIso, item.warrantyExpiresAt) : null,
+        returnDaysRemaining: item.returnExpiresAt ? daysBetween(todayIso, item.returnExpiresAt) : null,
+      }))
+      .filter(item => {
+        if (q) {
+          const hay = `${item.merchant} ${item.itemTitle} ${item.category} ${item.notes}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        if (maxDays !== null) {
+          const warrantySoon = item.warrantyDaysRemaining !== null && item.warrantyDaysRemaining >= 0 && item.warrantyDaysRemaining <= maxDays;
+          const returnSoon = item.returnDaysRemaining !== null && item.returnDaysRemaining >= 0 && item.returnDaysRemaining <= maxDays;
+          if (!warrantySoon && !returnSoon) return false;
+        }
+        return true;
+      });
+  }
+
+  expiringSoon({ warrantyDays = 30, returnDays = 7 } = {}) {
+    const all = this.list();
+    return all.filter(item => {
+      const w = item.warrantyDaysRemaining;
+      const r = item.returnDaysRemaining;
+      return (w !== null && w >= 0 && w <= warrantyDays) || (r !== null && r >= 0 && r <= returnDays);
+    });
+  }
+
+  async add({
+    merchant,
+    itemTitle,
+    amountDkk = null,
+    purchaseDate = null,
+    warrantyMonths = 24,
+    returnDays = null,
+    category = 'general',
+    notes = '',
+    sourceChannel = 'manual',
+    imageRefs = [],
+  }) {
+    const cleanMerchant = String(merchant || '').trim().slice(0, 80);
+    const cleanTitle = String(itemTitle || '').trim().slice(0, 140);
+    if (!cleanMerchant) throw new Error('Angiv butik eller forhandler til kvitteringen.');
+    if (!cleanTitle) throw new Error('Angiv produktnavn eller beskrivelse til kvitteringen.');
+
+    const cleanNotes = String(notes || '').trim().slice(0, 600);
+    rejectSecrets(`${cleanMerchant} ${cleanTitle} ${cleanNotes}`);
+
+    const todayIso = this.now().toISOString().slice(0, 10);
+    const dateIso = purchaseDate ? String(purchaseDate).trim() : todayIso;
+    if (!ISO_DATE.test(dateIso)) throw new Error('Købsdato skal være YYYY-MM-DD.');
+
+    const amount = amountDkk === null || amountDkk === undefined || amountDkk === ''
+      ? null
+      : Math.round(Number(amountDkk) * 100) / 100;
+    if (amount !== null && (!Number.isFinite(amount) || amount <= 0)) {
+      throw new Error('Beløb skal være et positivt tal i DKK.');
+    }
+
+    const months = Math.max(1, Math.min(240, Math.round(Number(warrantyMonths) || 24)));
+    const retDays = returnDays === null || returnDays === undefined || returnDays === ''
+      ? null
+      : Math.max(1, Math.min(365, Math.round(Number(returnDays))));
+
+    const record = {
+      id: randomUUID(),
+      merchant: cleanMerchant,
+      itemTitle: cleanTitle,
+      amountDkk: amount,
+      purchaseDate: dateIso,
+      warrantyMonths: months,
+      warrantyExpiresAt: addMonthsIso(dateIso, months),
+      returnDays: retDays,
+      returnExpiresAt: retDays ? addDaysIso(dateIso, retDays) : null,
+      category: String(category || 'general').trim().slice(0, 40) || 'general',
+      notes: cleanNotes,
+      sourceChannel: String(sourceChannel || 'manual').slice(0, 24),
+      imageRefs: (Array.isArray(imageRefs) ? imageRefs : []).slice(0, 3).map(ref => String(ref).slice(0, 300)),
+      createdAt: this.now().toISOString(),
+    };
+
+    return this.transact(['receipts'], async () => {
+      this.state.receipts ||= [];
+      if (this.state.receipts.length >= 500) {
+        throw new Error('Kvitteringsboksen har nået grænsen på 500 poster.');
+      }
+      this.state.receipts.unshift(record);
+      await this.save();
+      return { ...record };
+    });
+  }
+
+  async captureFromDiscord({ message, metadata = {}, ocrText = '' }) {
+    const combined = [String(message || '').trim(), String(ocrText || '').trim()].filter(Boolean).join('\n');
+    const parsed = parseReceiptText(combined, { now: this.now() });
+    const imageRefs = (Array.isArray(metadata.attachments) ? metadata.attachments : [])
+      .map(att => att?.filename || att?.id || '')
+      .filter(Boolean);
+    return this.add({
+      ...parsed,
+      sourceChannel: 'discord',
+      imageRefs,
+    });
+  }
+
+  async remove(id) {
+    const cleanId = String(id || '').trim();
+    if (!cleanId) throw new Error('Angiv kvitterings-ID.');
+    return this.transact(['receipts'], async () => {
+      this.state.receipts ||= [];
+      const idx = this.state.receipts.findIndex(item => item.id === cleanId);
+      if (idx === -1) throw new Error('Kvitteringen blev ikke fundet.');
+      const [removed] = this.state.receipts.splice(idx, 1);
+      await this.save();
+      return { removed };
+    });
+  }
+}
