@@ -1,0 +1,25 @@
+[Unit]
+Description=JARVIS Local LAN Agent (Pi-hole, LAN Security & Home Automation Bridge)
+After=network-online.target tailscaled.service
+Wants=network-online.target tailscaled.service
+
+[Service]
+Type=simple
+User=jarvis-lan
+Group=jarvis-lan
+WorkingDirectory=/opt/jarvis-lan-agent
+EnvironmentFile=/etc/jarvis-lan-agent/agent.env
+ExecStart=/usr/bin/node /opt/jarvis-lan-agent/server.mjs
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadOnlyPaths=/opt/jarvis-lan-agent /etc/jarvis-lan-agent
+LockPersonality=true
+RestrictSUIDSGID=true
+
+[Install]
+WantedBy=multi-user.target

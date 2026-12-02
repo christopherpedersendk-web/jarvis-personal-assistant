@@ -1,0 +1,13 @@
+{
+  "name": "jarvis-lan-agent",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Zero-dependency Raspberry Pi Local Agent for JARVIS (LAN security, Pi-hole, and Home Automation over Tailscale)",
+  "scripts": {
+    "start": "node --env-file-if-exists=.env server.mjs"
+  },
+  "engines": {
+    "node": ">=22.6.0"
+  }
+}
