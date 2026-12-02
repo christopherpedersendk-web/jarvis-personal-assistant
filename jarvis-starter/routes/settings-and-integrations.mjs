@@ -37,6 +37,7 @@ export function createSettingsAndIntegrationsRoutes({
   systemHealth,
   lanAgentClient,
   buildHomeNetworkHealth,
+  rejseplanenClient,
   taskEngine,
   settingsSnapshot,
   currentSettingsValues,
@@ -365,6 +366,52 @@ export function createSettingsAndIntegrationsRoutes({
           homeState,
         })
       );
+      return true;
+    }
+
+    if (req.method === 'GET' && path === '/api/transit/status') {
+      json(res, 200, rejseplanenClient?.status?.() || { configured: false, apiVersion: '2.0' });
+      return true;
+    }
+    if (req.method === 'GET' && path === '/api/transit/nearby') {
+      try {
+        const params = new URL(req.url, 'http://localhost').searchParams;
+        const result = await rejseplanenClient.nearbyStops({
+          lat: params.has('lat') ? Number(params.get('lat')) : undefined,
+          lon: params.has('lon') ? Number(params.get('lon')) : undefined,
+          radiusMeters: params.has('radius') ? Number(params.get('radius')) : undefined,
+          maxStops: params.has('limit') ? Number(params.get('limit')) : undefined,
+        });
+        json(res, 200, result);
+      } catch (error) {
+        json(res, 400, { error: error.message });
+      }
+      return true;
+    }
+    if (req.method === 'GET' && path === '/api/transit/search') {
+      try {
+        const params = new URL(req.url, 'http://localhost').searchParams;
+        json(res, 200, await rejseplanenClient.searchStops(params.get('q') || ''));
+      } catch (error) {
+        json(res, 400, { error: error.message });
+      }
+      return true;
+    }
+    if (req.method === 'GET' && path === '/api/transit/departures') {
+      try {
+        const params = new URL(req.url, 'http://localhost').searchParams;
+        const result = await rejseplanenClient.nextNear({
+          lat: params.has('lat') ? Number(params.get('lat')) : undefined,
+          lon: params.has('lon') ? Number(params.get('lon')) : undefined,
+          stopId: params.get('stopId') || undefined,
+          query: params.get('q') || undefined,
+          radiusMeters: params.has('radius') ? Number(params.get('radius')) : undefined,
+          maxDepartures: params.has('limit') ? Number(params.get('limit')) : undefined,
+        });
+        json(res, 200, result);
+      } catch (error) {
+        json(res, 400, { error: error.message });
+      }
       return true;
     }
 

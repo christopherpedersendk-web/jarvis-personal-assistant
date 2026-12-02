@@ -6,6 +6,7 @@ import { createSettingsAndIntegrationsRoutes } from './routes/settings-and-integ
 import { createAssistantRoutes } from './routes/assistant.mjs';
 import { createLanAgentClient } from './lan-agent-client.mjs';
 import { buildHomeNetworkHealth } from './home-network-health.mjs';
+import { createRejseplanenClient } from './rejseplanen.mjs';
 import {discordDevelopmentReply} from './codex-bridge.mjs';
 import {SelfDevelopment} from './self-development.mjs';
 import {developmentGithub} from './self-development-github.mjs';
@@ -306,7 +307,8 @@ function json(res, status, payload) {
 
 function knownSecrets() {
   return [accessToken, apiKey, discordConfig.token, homeConfig.sonosToken, homeConfig.sonosRefreshToken, process.env.SONOS_CLIENT_SECRET, hueConfig.applicationKey,
-    googleConfig.refreshToken, pushConfig.token, pushConfig.user, process.env.JARVIS_DEV_GITHUB_TOKEN, process.env.OPENCLAW_BROWSER_CONTROL_TOKEN];
+    googleConfig.refreshToken, pushConfig.token, pushConfig.user, process.env.JARVIS_DEV_GITHUB_TOKEN, process.env.OPENCLAW_BROWSER_CONTROL_TOKEN,
+    process.env.REJSEPLANEN_API_KEY, process.env.JARVIS_LAN_READ_TOKEN, process.env.JARVIS_LAN_WRITE_TOKEN];
 }
 
 function logError(label, error) {
@@ -917,6 +919,7 @@ await codexBridge?.recover();
 discord.start(discordConfig);
 
 const lanAgentClient = createLanAgentClient({ control: providerControl });
+const rejseplanenClient = createRejseplanenClient({ control: providerControl });
 
 const apiRouteHandlers = [
   createCommerceRoutes({
@@ -994,6 +997,7 @@ const apiRouteHandlers = [
     systemHealth,
     lanAgentClient,
     buildHomeNetworkHealth,
+    rejseplanenClient,
     taskEngine,
     settingsSnapshot,
     currentSettingsValues,
