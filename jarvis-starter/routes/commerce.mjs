@@ -46,6 +46,32 @@ export function createCommerceRoutes({
       json(res, 200, { stores: commerce.listStores() });
       return true;
     }
+    if (path === '/api/commerce/stores' && req.method === 'POST') {
+      try {
+        const input = await bodyJson(req);
+        const store = await commerce.addStore(input.id, {
+          label: input.label,
+          origin: input.origin,
+          currencies: input.currencies,
+          methods: input.methods,
+          terms: input.terms,
+        });
+        json(res, 201, { store, stores: commerce.listStores() });
+      } catch (error) {
+        json(res, 400, { error: error.message });
+      }
+      return true;
+    }
+    const customStoreItem = path.match(/^\/api\/commerce\/stores\/([a-z0-9][a-z0-9_-]{1,39})$/);
+    if (customStoreItem && req.method === 'DELETE') {
+      try {
+        const result = await commerce.removeStore(customStoreItem[1]);
+        json(res, 200, { ...result, stores: commerce.listStores() });
+      } catch (error) {
+        json(res, 400, { error: error.message });
+      }
+      return true;
+    }
     if (path === '/api/commerce' && req.method === 'GET') {
       json(res, 200, {
         status: commerce.status(),

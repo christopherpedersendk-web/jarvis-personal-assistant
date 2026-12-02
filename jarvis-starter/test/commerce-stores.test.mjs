@@ -162,3 +162,25 @@ test('custom stores and pluggable adapters enforce public HTTPS origins, manual-
     reviewHash: draft.reviewHash,
   }));
 });
+
+test('custom webshops can be added and removed transactionally while built-in stores remain protected', async () => {
+  const f = await createFixture();
+  const added = await f.work.addStore('av-cables', {
+    label: 'Av-Cables',
+    origin: 'https://www.av-cables.dk',
+    currencies: ['DKK'],
+    methods: ['manual'],
+  });
+  assert.equal(added.id, 'av-cables');
+  assert.ok(f.state.customStores['av-cables']);
+  assert.ok(f.work.listStores().some(store => store.id === 'av-cables' && store.builtin === false));
+
+  await assert.rejects(f.work.addStore('proshop', { origin: 'https://www.proshop.dk' }), /Standardbutikken/);
+  await assert.rejects(f.work.removeStore('proshop'), /Standardbutikken/);
+
+  const removed = await f.work.removeStore('av-cables');
+  assert.equal(removed.removed, 'av-cables');
+  assert.equal(f.state.customStores['av-cables'], undefined);
+  assert.equal(f.work.listStores().some(store => store.id === 'av-cables'), false);
+});
+

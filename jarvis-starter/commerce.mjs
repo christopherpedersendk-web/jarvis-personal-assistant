@@ -216,7 +216,7 @@ export class Commerce {
       guestEnabled,
       now,
     });
-    this.stores = createStoreRegistry(stores);
+    this.stores = createStoreRegistry({ ...(state?.customStores || {}), ...stores });
     this.adapters = new Map();
     if (proshopSession) {
       this.adapters.set('proshop', createProshopAdapter(proshopSession));
@@ -235,6 +235,52 @@ export class Commerce {
     return validated;
   }
 
+  async addStore(id, definition) {
+    this.control.assertAllowed();
+    const validated = validateStoreDefinition(id, definition);
+    if (Object.hasOwn(DEFAULT_STORES, id)) {
+      throw new Error(`Standardbutikken "${id}" kan ikke overskrives.`);
+    }
+    return this.transact(['customStores'], async () => {
+      this.control.assertAllowed();
+      const existing = { ...(this.state.customStores || {}) };
+      if (!Object.hasOwn(existing, id) && Object.keys(existing).length >= 25) {
+        throw new Error('Højst 25 brugerdefinerede butikker kan registreres.');
+      }
+      existing[id] = {
+        label: validated.label,
+        origin: validated.origin,
+        currencies: [...validated.currencies],
+        methods: [...validated.methods],
+        ...(validated.terms ? { terms: validated.terms } : {}),
+      };
+      this.state.customStores = existing;
+      await this.save();
+      this.stores[id] = validated;
+      return validated;
+    });
+  }
+
+  async removeStore(id) {
+    this.control.assertAllowed();
+    if (Object.hasOwn(DEFAULT_STORES, id)) {
+      throw new Error(`Standardbutikken "${id}" kan ikke fjernes.`);
+    }
+    return this.transact(['customStores'], async () => {
+      this.control.assertAllowed();
+      const existing = { ...(this.state.customStores || {}) };
+      if (!Object.hasOwn(existing, id)) {
+        throw new Error(`Butikken "${id}" findes ikke som brugerdefineret butik.`);
+      }
+      delete existing[id];
+      this.state.customStores = existing;
+      await this.save();
+      delete this.stores[id];
+      this.adapters.delete(id);
+      return { removed: id };
+    });
+  }
+
   registerAdapter(storeId, adapter) {
     if (!this.stores[storeId]) {
       throw new Error(`Butikken "${storeId}" skal registreres før en adapter kan tilknyttes.`);
@@ -251,6 +297,7 @@ export class Commerce {
       const adapter = this.adapters.get(store.id);
       return {
         ...store,
+        builtin: Object.hasOwn(DEFAULT_STORES, store.id),
         researchSupported: Boolean(adapter?.research),
         cartPreparationSupported: Boolean(adapter?.prepareCart),
         guestContactSupported: store.id === 'proshop' && this.guestEnabled === true,
