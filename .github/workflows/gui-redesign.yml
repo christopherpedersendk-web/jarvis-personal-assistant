@@ -190,7 +190,7 @@ jobs:
       - name: Install pinned local inference runtime in ephemeral CI only
         id: runtime-install
         working-directory: jarvis-starter
-        run: npm ci --prefix local-semantic-runtime
+        run: npm_config_onnxruntime_node_install_cuda=skip npm ci --prefix local-semantic-runtime
       - name: Verify and prepare immutable public model assets
         working-directory: jarvis-starter
         run: node scripts/prepare-local-semantic-model.mjs --directory "$RUNNER_TEMP/jarvis-e5-small" --accept-public-download
