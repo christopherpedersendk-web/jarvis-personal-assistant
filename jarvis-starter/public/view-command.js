@@ -154,6 +154,9 @@
         list.append(bubble);
       }
       list.scrollTop = list.scrollHeight;
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => { list.scrollTop = list.scrollHeight; });
+      }
     }
 
     function acceptHistoryPage(page, { older = false } = {}) {

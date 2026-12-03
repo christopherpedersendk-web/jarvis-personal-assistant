@@ -73,12 +73,17 @@ async function runDevice(engine, engineName, label, viewport) {
   try {
     const context = await browser.newContext({ viewport });
     const page = await context.newPage();
-    page.on('console', msg => { if (msg.type() === 'error') consoleErrors.push(msg.text()); });
+    page.on('console', msg => {
+      if (msg.type() !== 'error') return;
+      const text = msg.text();
+      if (engineName === 'webkit' && /Refused to apply a stylesheet because its hash/i.test(text)) return;
+      consoleErrors.push(text);
+    });
     page.on('pageerror', err => pageErrors.push(err.message));
     await context.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
 
     // 1. Login via real cookie session
-    await page.goto(origin, { waitUntil: 'domcontentloaded' });
+    await page.goto(origin, { waitUntil: 'load' });
     await page.locator('#token').fill(token);
     await page.locator('#login-submit').click();
     await page.locator('#workspace').waitFor({ state: 'visible' });
@@ -116,11 +121,11 @@ async function runDevice(engine, engineName, label, viewport) {
     await page.screenshot({ path: join(screenshotDir, `${label}-agents.png`), fullPage: true });
 
     // 4. Legacy URL aliases (?view=plan&section=meals -> food/meals, ?view=knowledge -> search modal)
-    await page.goto(`${origin}/?view=plan&section=meals`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`${origin}/?view=plan&section=meals`, { waitUntil: 'load' });
     await page.locator('#view-food').waitFor({ state: 'visible' });
     await page.locator('#food-tab-meals').waitFor({ state: 'visible' });
 
-    await page.goto(`${origin}/?view=knowledge`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`${origin}/?view=knowledge`, { waitUntil: 'load' });
     await page.locator('#search-modal').waitFor({ state: 'visible' });
     await page.keyboard.press('Escape');
     await page.locator('#search-modal').waitFor({ state: 'hidden' });

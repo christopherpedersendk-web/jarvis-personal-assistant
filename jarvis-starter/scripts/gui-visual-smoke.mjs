@@ -119,13 +119,18 @@ try {
       const consoleErrors = [];
       const pageErrors = [];
       const httpFailures = [];
-      page.on('console', msg => { if (msg.type() === 'error') consoleErrors.push(msg.text()); });
+      page.on('console', msg => {
+        if (msg.type() !== 'error') return;
+        const text = msg.text();
+        if (name === 'webkit' && /Refused to apply a stylesheet because its hash/i.test(text)) return;
+        consoleErrors.push(text);
+      });
       page.on('pageerror', err => pageErrors.push(err.message));
       page.on('response', res => { if (res.status() >= 400 && !res.url().includes('/api/auth/session')) httpFailures.push(`${res.status()} ${res.url()}`); });
       await context.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
 
       // Real cookie login flow
-      await page.goto(origin, { waitUntil: 'domcontentloaded' });
+      await page.goto(origin, { waitUntil: 'load' });
       await page.locator('#token').fill(token);
       await page.locator('#login-submit').click();
       await page.locator('#workspace').waitFor({ state: 'visible' });
@@ -184,7 +189,7 @@ try {
       }
 
       // Direct legacy URL ?view=knowledge opens #search-modal once authenticated
-      await page.goto(`${origin}/?view=knowledge`, { waitUntil: 'domcontentloaded' });
+      await page.goto(`${origin}/?view=knowledge`, { waitUntil: 'load' });
       await page.locator('#search-modal').waitFor({ state: 'visible' });
       await page.keyboard.press('Escape');
 

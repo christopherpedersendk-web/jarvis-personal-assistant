@@ -251,27 +251,54 @@
         api('/api/grocery/status'),
       ]);
 
-      // Week's meal cards
+      // Week's meal cards (backend stores plan entries in plan.dishes; fall back to plan.days)
       const grid = byId('meals-week-grid');
       if (grid) {
         grid.replaceChildren();
         const plans = mealsRes.status === 'fulfilled' ? (mealsRes.value.plans || []).filter(p => !p.archived) : [];
-        const activePlan = plans[0] || null;
-        const days = activePlan?.days || [];
+        const activePlan = plans.find(p => p.isActive) || plans[0] || null;
+        const days = activePlan?.dishes || activePlan?.days || [];
         if (!days.length) {
-          grid.append(el('p', { className: 'muted small-text', text: 'Ingen aktiv madplan endnu. Bed JARVIS i Chat eller Discord om at lave ugens madplan.' }));
+          grid.append(el('p', { className: 'muted small-text', text: 'Ingen aktiv madplan endnu. Bed JARVIS i Chat eller Discord om at lave og gemme ugens madplan.' }));
         } else {
           for (const day of days) {
+            const isLeftover = Boolean(day.leftoverFromDate || day.leftovers);
+            const metaParts = [];
+            if (day.servings) metaParts.push(`${day.servings} portioner`);
+            if (day.minutes) metaParts.push(`${day.minutes} min.`);
             grid.append(el('article', { className: 'card stack-sm' },
               el('div', { className: 'card-head' },
                 el('strong', { text: day.date || day.day || 'Dag' }),
-                day.leftovers ? pill('green', 'Rester') : null,
+                isLeftover ? pill('green', 'Rester') : null,
               ),
               el('span', { text: day.title || day.dish || 'Ikke planlagt' }),
-              day.servings ? el('span', { className: 'muted small-text', text: `${day.servings} portioner` }) : null,
+              metaParts.length ? el('span', { className: 'muted small-text', text: metaParts.join(' · ') }) : null,
+              el('button', {
+                type: 'button',
+                className: 'ghost compact-btn',
+                text: 'Byt ret',
+                onClick: () => onAskChat(`Byt retten på ${day.date || day.day || 'denne dag'} (${day.title || day.dish || ''}) til noget andet i madplanen.`),
+              }),
             ));
           }
         }
+      }
+
+      // HandleMCP live 3-store comparison availability
+      const handleConfigured = grocRes.status === 'fulfilled' && grocRes.value?.configured === true;
+      const comparePlanBtn = byId('grocery-compare-plan');
+      const compareForm = byId('grocery-compare-form');
+      const compareInput = byId('grocery-compare-input');
+      const compareSubmit = compareForm?.querySelector('button[type="submit"]');
+      const compareOut = byId('grocery-compare-results');
+      if (comparePlanBtn) comparePlanBtn.disabled = !handleConfigured;
+      if (compareInput) compareInput.disabled = !handleConfigured;
+      if (compareSubmit) compareSubmit.disabled = !handleConfigured;
+      if (!handleConfigured && compareOut && !compareOut.children.length) {
+        compareOut.append(el('p', {
+          className: 'muted small-text',
+          text: '3-butikssammenligning (Nemlig, BilkaToGo, REMA 1000) er ikke aktiveret endnu. Sæt HANDLE_MCP_ENABLE_LIVE=yes, HANDLE_MCP_DIR og HANDLE_MCP_UV i serverens .env for live-priser.',
+        }));
       }
 
       // Pending grocery cart proposals

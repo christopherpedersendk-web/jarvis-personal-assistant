@@ -132,21 +132,33 @@
     }
   }
 
-  // Create text nodes and validated HTTP(S) anchors only; never interpret model HTML.
+  // Create text nodes, safe inline formatting (**bold**, `code`), and validated HTTP(S) anchors only; never interpret HTML.
   function appendSafeLinks(root, value) {
     const text = String(value || '');
-    const pattern = /https?:\/\/[^\s<>"'[\]]+/g;
+    const pattern = /(https?:\/\/[^\s<>"'[\]]+|\*\*[^*\n]+\*\*|`[^`\n]+`)/g;
     let last = 0;
     for (const match of text.matchAll(pattern)) {
-      const raw = match[0].replace(/[.,;!?)]+$/, '');
+      const token = match[0];
       root.append(document.createTextNode(text.slice(last, match.index)));
-      const href = safeUrl(raw);
-      if (href) {
-        root.append(el('a', { href, target: '_blank', rel: 'noopener noreferrer', text: raw }));
+      if (token.startsWith('http://') || token.startsWith('https://')) {
+        const raw = token.replace(/[.,;!?)]+$/, '');
+        const href = safeUrl(raw);
+        if (href) {
+          root.append(el('a', { href, target: '_blank', rel: 'noopener noreferrer', text: raw }));
+        } else {
+          root.append(document.createTextNode(raw));
+        }
+        last = match.index + raw.length;
+      } else if (token.startsWith('**') && token.endsWith('**')) {
+        root.append(el('strong', { text: token.slice(2, -2) }));
+        last = match.index + token.length;
+      } else if (token.startsWith('`') && token.endsWith('`')) {
+        root.append(el('code', { text: token.slice(1, -1) }));
+        last = match.index + token.length;
       } else {
-        root.append(document.createTextNode(raw));
+        root.append(document.createTextNode(token));
+        last = match.index + token.length;
       }
-      last = match.index + raw.length;
     }
     root.append(document.createTextNode(text.slice(last)));
   }
