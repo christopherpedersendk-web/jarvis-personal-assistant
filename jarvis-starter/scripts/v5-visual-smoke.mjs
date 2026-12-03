@@ -127,10 +127,12 @@ async function runDevice(engine, engineName, label, viewport) {
     await page.screenshot({ caret: 'initial', path: join(screenshotDir, `${label}-agents.png`), fullPage: true });
 
     // 4. Legacy URL aliases (?view=plan&section=meals -> food/meals, ?view=knowledge -> search modal)
+    await page.waitForLoadState("networkidle");
     await page.goto(`${origin}/?view=plan&section=meals`, { waitUntil: 'domcontentloaded' });
     await page.locator('#view-food').waitFor({ state: 'visible' });
     await page.locator('#food-tab-meals').waitFor({ state: 'visible' });
 
+    await page.waitForLoadState("networkidle");
     await page.goto(`${origin}/?view=knowledge`, { waitUntil: 'domcontentloaded' });
     await page.locator('#search-modal').waitFor({ state: 'visible' });
     await page.keyboard.press('Escape');

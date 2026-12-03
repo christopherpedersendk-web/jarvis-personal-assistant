@@ -195,6 +195,7 @@ try {
       }
 
       // Direct legacy URL ?view=knowledge opens #search-modal once authenticated
+    await page.waitForLoadState("networkidle");
       await page.goto(`${origin}/?view=knowledge`, { waitUntil: 'domcontentloaded' });
       await page.locator('#search-modal').waitFor({ state: 'visible' });
       await page.keyboard.press('Escape');
