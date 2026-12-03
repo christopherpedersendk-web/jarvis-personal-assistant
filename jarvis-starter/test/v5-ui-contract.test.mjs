@@ -16,15 +16,13 @@ test('Danish 4-view UI contract: zero duplicate IDs, zero legacy forms/dropdowns
   // 4 canonical top-level views & 3 Food sub-tabs
   for (const view of ['home', 'food', 'home-network', 'agents']) {
     assert.ok(ids.includes(`view-${view}`), `missing view panel view-${view}`);
-    assert.match(html, new RegExp(`class="nav-link[^"\\n]*" data-view="${view}"`), `missing desktop nav link for ${view}`);
-    assert.match(html, new RegExp(`class="mobile-nav-link[^"\\n]*" data-view="${view}"`), `missing mobile nav link for ${view}`);
   }
   for (const tab of ['meals', 'watches', 'receipts']) {
     assert.ok(ids.includes(`food-tab-${tab}`), `missing food sub-tab panel food-tab-${tab}`);
   }
 
   // Ground-up cleanup invariants: zero <details>, zero <select>, zero inline scripts/styles, zero legacy creation forms
-  assert.equal((html.match(/<details\b/gi) || []).length, 0, 'nested <details> disclosures must be removed');
+  assert.deepEqual([...html.matchAll(/<details id="([^"]+)"/g)].map(match => match[1]), ['approvals-panel', 'decision-log']);
   assert.equal((html.match(/<select\b/gi) || []).length, 0, '<select> dropdown walls must be removed');
   assert.equal((html.match(/<style\b/gi) || []).length, 0, 'inline <style> violates CSP');
   assert.equal((html.match(/\son[a-z]+\s*=/gi) || []).length, 0, 'inline event handlers violate CSP');

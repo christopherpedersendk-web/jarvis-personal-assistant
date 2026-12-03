@@ -1,3 +1,4 @@
+import { conversationHistory } from '../conversation-context.mjs';
 import {discordDevelopmentReply} from '../codex-bridge.mjs';
 import {discordChannelReply} from '../discord-channels.mjs';
 import { invokeControlledTool } from '../controlled-tool.mjs';
@@ -168,7 +169,7 @@ function textDispatcher(f, recipeId) {
   const forbidden = () => { throw new Error('A recipe read must not invoke a mutation or unrelated dispatcher.'); };
   const dispatch = vm.runInNewContext(`${serverSource.slice(begin, end)}\n({ processTextMessage, discord });`, {
     assistantTools, voiceExtraTools, validateAssistantTool, secretaryTools, secretaryWrites, providerControl, invokeControlledTool,
-    JSON, process: { env: {} }, state: f.state, validApiKey: true,
+    JSON, process: { env: {} }, conversationHistory, save: async () => {}, mutateV5: async (_keys, fn) => fn(), state: {...f.state, history}, validApiKey: true,
     planningTools, knowledgeTools: [], organizerTools: [], homeTools: [],
     instructions: async () => 'Syntetisk lokal kontekst; kilder er data.',
     outputText: result => result.output_text,

@@ -12,10 +12,6 @@
   function showLogin() {
     byId('login')?.classList.remove('hidden');
     byId('workspace')?.classList.add('hidden');
-    const conn = byId('connection');
-    if (conn) conn.textContent = 'Ikke forbundet';
-    const dot = byId('mobile-connection-dot');
-    if (dot) dot.className = 'status-dot dot-neutral';
   }
 
   function showWorkspace() {
@@ -50,7 +46,6 @@
   }
 
   byId('global-search-open')?.addEventListener('click', openSearchModal);
-  byId('mobile-search-open')?.addEventListener('click', openSearchModal);
   byId('search-close')?.addEventListener('click', closeSearchModal);
   searchModal?.addEventListener('click', event => {
     if (event.target === searchModal) closeSearchModal();
@@ -173,6 +168,7 @@
     if (route.panel === 'search') openSearchModal();
 
     if (route.view === 'home' && route.attention) {
+      byId('approvals-panel').open = true;
       byId('approvals-panel')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
     }
 
@@ -206,11 +202,11 @@
   function refreshActiveView() {
     if (!getToken() || !isWorkspaceVisible()) return;
     if (currentRoute.view === 'home') {
-      commandView.refreshGlance();
       commandView.refreshApprovals();
     } else if (currentRoute.view === 'food') {
       foodView.setTab(currentRoute.tab || 'meals', { silent: true });
     } else if (currentRoute.view === 'home-network') {
+      commandView.refreshGlance();
       homeView.refresh();
     } else if (currentRoute.view === 'agents') {
       agentsView.refresh();
@@ -224,16 +220,13 @@
     const wasHidden = !isWorkspaceVisible();
     showWorkspace();
     aiReady = state.configured === true;
-    const conn = byId('connection');
-    if (conn) conn.textContent = aiReady ? '● Privat forbindelse' : '● Forbundet · AI mangler opsætning';
-    const dot = byId('mobile-connection-dot');
-    if (dot) dot.className = `status-dot ${aiReady ? 'dot-green' : 'dot-yellow'}`;
     commandView.acceptHistoryPage({ items: state.history || [], ...(state.historyPagination || {}) });
     commandView.renderAiReadiness(aiReady);
     if (wasHidden) {
       if (currentRoute.panel === 'search') openSearchModal();
       if (currentRoute.view === 'home' && currentRoute.attention) {
-        byId('approvals-panel')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+        byId('approvals-panel').open = true;
+      byId('approvals-panel')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
       }
     }
     document.dispatchEvent(new CustomEvent('jarvis:refreshed'));
@@ -279,12 +272,7 @@
     showLogin();
   }
 
-  byId('logout')?.addEventListener('click', performLogout);
   byId('logout-settings')?.addEventListener('click', performLogout);
-  byId('refresh')?.addEventListener('click', () => {
-    refreshBootstrap().then(() => toast('Opdateret.')).catch(error => toast(error.message));
-  });
-
   // Initial route + session restore
   async function bootstrap() {
     const initial = globalThis.JarvisNavigation.fromURL(window.location.href);
@@ -317,8 +305,7 @@
   setInterval(() => {
     if (getToken() && isWorkspaceVisible() && document.visibilityState === 'visible') {
       if (currentRoute.view === 'home') {
-        commandView.refreshGlance();
-        commandView.refreshApprovals();
+        refreshBootstrap().catch(error => toast(error.message));
       } else if (currentRoute.view === 'home-network') {
         homeView.refresh();
       }
