@@ -20,7 +20,7 @@ async function createState(initial = {}) {
 }
 
 test('validates all live Discord/voice assistant tools and rejects unsafe domains', () => {
-  assert.equal(liveTools.length, 16);
+  assert.equal(liveTools.length, 23);
   validateAssistantTool('get_next_departures', { stopQuery: 'Emdrup St.', maxDepartures: 5 });
   validateAssistantTool('get_home_network_health', {});
   validateAssistantTool('control_home_device', { domain: 'media_player', service: 'media_pause', entityId: 'media_player.stue_sonos' });

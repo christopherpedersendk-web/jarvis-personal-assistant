@@ -569,4 +569,33 @@ export class GroceryMcpService {
       return { ...proposal };
     });
   }
+
+  async compareMealPlan({ planId = null, stores = GROCERY_STORES } = {}) {
+    const plans = Array.isArray(this.state.mealPlans) ? this.state.mealPlans : [];
+    const plan = planId
+      ? plans.find(p => p.id === planId)
+      : plans.find(p => p.status === 'shopping_ready' && Array.isArray(p.shoppingList) && p.shoppingList.length)
+        || plans.find(p => Array.isArray(p.shoppingList) && p.shoppingList.length);
+    if (!plan) {
+      throw new Error('Ingen madplan med en færdig indkøbsliste blev fundet. Opret eller byg først indkøbslisten.');
+    }
+    const items = (plan.shoppingList || [])
+      .map(line => {
+        const name = String(line.name || line.ingredient || line.text || '').trim();
+        const rawQty = Number(line.packs ?? line.quantity ?? 1);
+        const quantity = Number.isFinite(rawQty) && rawQty >= 1 ? Math.min(30, Math.ceil(rawQty)) : 1;
+        return name ? { name: name.slice(0, 100), quantity } : null;
+      })
+      .filter(Boolean)
+      .slice(0, 50);
+    if (!items.length) {
+      throw new Error('Madplanens indkøbsliste er tom.');
+    }
+    const comparison = await this.compareBasket({ items, stores });
+    return {
+      planId: plan.id,
+      planTitle: plan.title || plan.weekLabel || 'Madplan',
+      ...comparison,
+    };
+  }
 }

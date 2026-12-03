@@ -280,12 +280,44 @@
     cmpBtn.type = 'submit';
     cmpBtn.className = 'primary';
     cmpBtn.textContent = 'Sammenlign 3 butikker';
-    cmpForm.append(cmpInput, cmpBtn);
+    const cmpPlanBtn = document.createElement('button');
+    cmpPlanBtn.type = 'button';
+    cmpPlanBtn.className = 'secondary';
+    cmpPlanBtn.textContent = 'Sammenlign aktuel madplan';
+    cmpForm.append(cmpInput, cmpBtn, cmpPlanBtn);
 
     const cmpOut = document.createElement('div');
     cmpOut.id = 'v6-grocery-compare-out';
     const propOut = document.createElement('div');
     propOut.id = 'v6-grocery-proposals-out';
+
+    const renderStoreComparison = res => {
+      cmpOut.replaceChildren();
+      for (const store of res.stores || []) {
+        const row = document.createElement('div');
+        row.className = `v6-store-row${store.store === res.cheapestStore ? ' cheapest' : ''}`;
+        const name = document.createElement('strong');
+        name.textContent = `${store.label}${store.store === res.cheapestStore ? ' (Billigst)' : ''}`;
+        const price = document.createElement('span');
+        price.textContent = `${store.totalDkk} kr. (inkl. ${store.deliveryDkk} kr. lev.)`;
+        const link = document.createElement('a');
+        link.href = store.cartUrl;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        link.textContent = 'Åbn butik';
+        row.append(name, price, link);
+        cmpOut.append(row);
+      }
+    };
+
+    cmpPlanBtn.addEventListener('click', async () => {
+      cmpOut.textContent = 'Sammenligner madplanens indkøbsliste hos Nemlig, BilkaToGo og REMA 1000 …';
+      try {
+        renderStoreComparison(await safeApi('/api/grocery/compare-meal-plan', { method: 'POST', body: '{}' }));
+      } catch (error) {
+        cmpOut.textContent = error.message || 'Kunne ikke sammenligne madplanen.';
+      }
+    });
 
     cmpForm.addEventListener('submit', async event => {
       event.preventDefault();
@@ -293,26 +325,10 @@
       if (!names.length) return;
       cmpOut.textContent = 'Sammenligner priser hos Nemlig, BilkaToGo og REMA 1000 …';
       try {
-        const res = await safeApi('/api/grocery/compare', {
+        renderStoreComparison(await safeApi('/api/grocery/compare', {
           method: 'POST',
           body: JSON.stringify({ items: names.map(name => ({ name, quantity: 1 })) }),
-        });
-        cmpOut.replaceChildren();
-        for (const store of res.stores || []) {
-          const row = document.createElement('div');
-          row.className = `v6-store-row${store.store === res.cheapestStore ? ' cheapest' : ''}`;
-          const name = document.createElement('strong');
-          name.textContent = `${store.label}${store.store === res.cheapestStore ? ' (Billigst)' : ''}`;
-          const price = document.createElement('span');
-          price.textContent = `${store.totalDkk} kr. (inkl. ${store.deliveryDkk} kr. lev.)`;
-          const link = document.createElement('a');
-          link.href = store.cartUrl;
-          link.target = '_blank';
-          link.rel = 'noopener noreferrer';
-          link.textContent = 'Åbn butik';
-          row.append(name, price, link);
-          cmpOut.append(row);
-        }
+        }));
       } catch (error) {
         cmpOut.textContent = error.message || 'HandleMCP er ikke konfigureret endnu.';
       }

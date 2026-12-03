@@ -68,6 +68,14 @@ export function createMealsRoutes({
         }
         return true;
       }
+      if (req.method === 'POST' && path === '/api/grocery/compare-meal-plan') {
+        try {
+          json(res, 200, await groceryMcp.compareMealPlan(await bodyJson(req).catch(() => ({}))));
+        } catch (error) {
+          json(res, 400, { error: error.message });
+        }
+        return true;
+      }
       if (req.method === 'POST' && path === '/api/grocery/propose') {
         try {
           json(res, 201, { proposal: await groceryMcp.propose(await bodyJson(req)) });
