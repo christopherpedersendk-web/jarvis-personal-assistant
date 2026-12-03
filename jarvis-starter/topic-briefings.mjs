@@ -7,6 +7,7 @@ export class TopicBriefingService {
     save = async () => {},
     transact,
     searchWeb = null,
+    summarizer = null,
     control = null,
     now = () => new Date(),
   }) {
@@ -14,6 +15,7 @@ export class TopicBriefingService {
     this.save = save;
     this.transact = transact;
     this.searchWeb = searchWeb;
+    this.summarizer = summarizer;
     this.control = control;
     this.now = now;
   }
@@ -100,9 +102,18 @@ export class TopicBriefingService {
         const fresh = rawSources.filter(s => s?.url && !seen.has(s.url)).slice(0, sub.maxSources);
         const picks = fresh.length ? fresh : rawSources.slice(0, sub.maxSources);
 
-        const summary = picks.length
+        const rawSummary = picks.length
           ? picks.map(s => `${String(s.title || s.url).slice(0, 80)} (${s.url})`).join(' · ')
           : String(response?.answer || response?.summary || 'Ingen nye kilder fundet.').slice(0, 260);
+        const summarized = this.summarizer?.summarizeWithFallback && picks.length
+          ? await this.summarizer.summarizeWithFallback({
+              system: 'Opsummér følgende nyhedskilder på 1-2 korte danske sætninger og bevar mindst én kilde-URL.',
+              prompt: `Emne: ${sub.topic}\nKilder:\n${rawSummary}`,
+              maxTokens: 160,
+              fallback: () => rawSummary,
+            })
+          : { text: rawSummary };
+        const summary = summarized.text || rawSummary;
 
         await this.transact(['topicSubscriptions'], async () => {
           const live = (this.state.topicSubscriptions || []).find(item => item.id === sub.id);

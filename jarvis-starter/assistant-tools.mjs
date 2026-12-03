@@ -414,6 +414,19 @@ export const liveTools = [
       additionalProperties: false,
     },
   },
+  {
+    type: 'function',
+    name: 'quick_capture_notes',
+    description: 'Opdel en fri tekst eller talenote i konkrete opgaver, gaveidéer, indkøbspunkter og abonnementer på én gang.',
+    parameters: {
+      type: 'object',
+      properties: {
+        text: { type: 'string', minLength: 3, maxLength: 1500 },
+      },
+      required: ['text'],
+      additionalProperties: false,
+    },
+  },
 ];
 
 export const assistantTools = Object.freeze(availableAssistantTools([...knowledgeTools, ...organizerTools, ...homeTools, ...liveTools, ...planningTools, ...secretaryTools]));
