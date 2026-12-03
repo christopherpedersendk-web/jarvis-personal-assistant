@@ -276,6 +276,19 @@
               <button id="proactive-submit" type="submit" class="primary">Gem briefinger</button>
             </form>
 
+            <article class="card stack-md">
+              <div class="card-head">
+                <h3>Morgenrapport · Emner</h3>
+                <button id="briefing-topics-run" type="button" class="secondary compact-btn">Kør nu</button>
+              </div>
+              <form id="briefing-topic-form" class="inline-form">
+                <label class="sr-only" for="briefing-topic-input">Tilføj emne til morgenrapport</label>
+                <input id="briefing-topic-input" type="text" maxlength="80" placeholder="Tilføj emne (fx AI-nyheder, dansk økonomi)">
+                <button type="submit" class="secondary">Tilføj</button>
+              </form>
+              <div id="briefing-topics-list" class="stack-sm"></div>
+            </article>
+
             <form id="settings-form" class="card stack-md">
               <div class="card-head">
                 <h3>System &amp; Pushover</h3>

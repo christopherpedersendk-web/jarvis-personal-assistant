@@ -821,6 +821,12 @@ async function handleLiveTool(name, args) {
       return { topics: topicBriefings.list() };
     case 'remove_briefing_topic':
       return await topicBriefings.remove(args.id);
+    case 'get_morning_briefing_status':
+      return { settings: proactive.settings(), topics: topicBriefings.list() };
+    case 'configure_morning_briefing': {
+      const settings = await mutateV5(['settings'], () => proactive.configure({ ...proactive.settings(), ...(args || {}) }));
+      return { settings, topics: topicBriefings.list() };
+    }
     case 'add_subscription':
       return { subscription: await subscriptionTracker.add(args) };
     case 'list_subscriptions':
@@ -894,7 +900,7 @@ async function handleVoiceExtraTool(name, args) {
 const mutatingTools = new Set([
   ...secretaryWrites, 'create_research_task', 'remember_preference', 'prepare_action', 'create_code_project',
   'set_hue_light', 'activate_hue_scene', 'sonos_control',
-  'control_home_device', 'watch_product_price', 'remove_price_watch', 'prepare_gift_purchase', 'save_receipt', 'remove_receipt', 'propose_grocery_cart', 'subscribe_briefing_topic', 'remove_briefing_topic', 'add_subscription', 'remove_subscription', 'quick_capture_notes',
+  'control_home_device', 'watch_product_price', 'remove_price_watch', 'prepare_gift_purchase', 'save_receipt', 'remove_receipt', 'propose_grocery_cart', 'subscribe_briefing_topic', 'remove_briefing_topic', 'configure_morning_briefing', 'add_subscription', 'remove_subscription', 'quick_capture_notes',
   'create_collection', 'add_collection_item', 'update_collection_item', 'remove_collection_item',
   'remember_personal_fact', 'update_meal_profile', 'create_meal_plan', 'propose_nemlig_basket',
   'update_household_defaults', 'update_household_day', 'save_recipe', 'edit_meal_plan', 'record_meal_outcome',
