@@ -100,6 +100,7 @@
           <button type="button" class="gui-subtab" data-plan-tab="web" aria-controls="plan-web" aria-pressed="false">Webarbejde</button>
         </nav>
         <section id="plan-web" class="plan-subview hidden" aria-label="Webarbejde">
+          <p class="v6-note-banner">Tip: Send blot web- og researchopgaver direkte i <strong>Chat på “I dag”</strong> eller på <strong>Discord</strong>. Brug denne side til gennemgang af godkendte websites og kladder.</p>
           <section class="panel web-workspace" aria-labelledby="web-title">
             <h2 id="web-title">Læs en side, forbered en booking</h2>
             <p>Læs offentlige sider og gem dine ønsker i en lokal kladde. Login, JavaScript og afsendelse af formularer understøttes endnu ikke.</p>
@@ -256,6 +257,8 @@
           <div class="meal-actions"><button id="meal-recipes-refresh" type="button" class="secondary">Opdatér opskriftsindbakken</button></div>
           <div id="meal-recipes" class="meal-recipe-list"></div>
         </section>
+        <details class="gui-disclosure">
+          <summary>Google Kalender-opsætning (kun læsning)</summary>
         <section class="panel meals-panel">
           <div class="section-heading"><h2>Google Kalender</h2><span class="tiny-label">Kun læsning</span></div>
           <p class="muted small-text">Du kan forbinde din primære Google Kalender med OAuth. JARVIS kan derefter foreslå madplaner med kendskab til kommende aftaler, men kan ikke oprette eller ændre kalenderaftaler.</p>
@@ -271,6 +274,7 @@
             <button id="meal-google-disconnect" type="button" class="secondary">Afbryd forbindelsen</button></div>
           <div id="meal-google-events" class="meal-event-list" aria-live="polite"></div>
         </section>
+        </details>
         <section id="v6-shopping-hub" class="panel meals-panel" aria-label="Indkøb på tværs af butikker"></section>
         <details class="gui-disclosure">
           <summary>Avanceret: Direkte Nemlig.com MCP (enkeltbutik)</summary>
