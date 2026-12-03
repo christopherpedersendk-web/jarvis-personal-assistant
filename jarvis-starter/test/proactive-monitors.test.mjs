@@ -20,13 +20,15 @@ async function createState(initial = {}) {
 }
 
 test('validates all live Discord/voice assistant tools and rejects unsafe domains', () => {
-  assert.equal(liveTools.length, 26);
+  assert.equal(liveTools.length, 28);
   validateAssistantTool('get_next_departures', { stopQuery: 'Emdrup St.', maxDepartures: 5 });
   validateAssistantTool('get_home_network_health', {});
   validateAssistantTool('control_home_device', { domain: 'media_player', service: 'media_pause', entityId: 'media_player.stue_sonos' });
   validateAssistantTool('watch_product_price', { url: 'https://www.proshop.dk/p/123', title: 'LEGO Set', targetPriceDkk: 599 });
   validateAssistantTool('list_price_watches', {});
   validateAssistantTool('remove_price_watch', { id: 'watch-1' });
+  validateAssistantTool('get_morning_briefing_status', {});
+  validateAssistantTool('configure_morning_briefing', { dailyEnabled: false, dailyTime: '07:15' });
 
   // Must never allow unlocking doors or disarming alarms
   assert.throws(() => validateAssistantTool('control_home_device', {

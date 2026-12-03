@@ -360,6 +360,30 @@ export const liveTools = [
   },
   {
     type: 'function',
+    name: 'get_morning_briefing_status',
+    description: 'Vis om den daglige morgenrapport og ugentlige opsamling er aktive eller på pause, tidspunkter, stilletid og aktuelle rapportemner.',
+    parameters: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    type: 'function',
+    name: 'configure_morning_briefing',
+    description: 'Aktivér, sæt på pause eller tilpas tidspunkt, Discord-levering og stilletid for den daglige morgenrapport og ugentlige opsamling.',
+    parameters: {
+      type: 'object',
+      properties: {
+        dailyEnabled: { type: 'boolean' },
+        weeklyEnabled: { type: 'boolean' },
+        discordEnabled: { type: 'boolean' },
+        dailyTime: { type: 'string', pattern: '^(?:[01]\\d|2[0-3]):[0-5]\\d$' },
+        weeklyTime: { type: 'string', pattern: '^(?:[01]\\d|2[0-3]):[0-5]\\d$' },
+        quietStart: { type: 'string', pattern: '^(?:[01]\\d|2[0-3]):[0-5]\\d$' },
+        quietEnd: { type: 'string', pattern: '^(?:[01]\\d|2[0-3]):[0-5]\\d$' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    type: 'function',
     name: 'add_subscription',
     description: 'Registrér et abonnement eller en fast udgift for månedligt overblik og påmindelse 14 dage før fornyelse.',
     parameters: {

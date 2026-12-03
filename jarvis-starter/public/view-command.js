@@ -463,13 +463,13 @@
           className: 'small-text',
           text: weather?.available
             ? `${weather.current.temperatureC} °C · ${weather.current.condition}`
-            : 'Vejrdata ikke tilgængelig',
+            : (weather?.error || 'Vejrdata ikke tilgængelig'),
         }),
         el('p', {
           className: 'muted small-text',
           text: spot?.cheapestWindow
             ? `Billigste 3t: kl. ${spot.cheapestWindow.startHourDK.slice(11, 16)} (${spot.cheapestWindow.avgDkkPerKwh} kr)`
-            : (weather?.commuteAdvice || 'Ingen elprisdata lige nu.'),
+            : (weather?.commuteAdvice || spot?.error || 'Ingen elprisdata lige nu.'),
         }),
       );
       grid.append(ewCard);
