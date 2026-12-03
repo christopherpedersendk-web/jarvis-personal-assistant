@@ -122,7 +122,16 @@ try {
       page.on('console', msg => { if (msg.type() === 'error') consoleErrors.push(msg.text()); });
       page.on('pageerror', err => pageErrors.push(err.message));
       page.on('response', res => { if (res.status() >= 400 && !res.url().includes('/api/auth/session')) httpFailures.push(`${res.status()} ${res.url()}`); });
-      await context.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
+      await context.route('**/*', async route => {
+        if (new URL(route.request().url()).origin !== origin) return route.abort();
+        if (name !== 'webkit' || route.request().resourceType() !== 'document') return route.continue();
+        // WebKit Playwright synchronizes screenshots with an injected empty body rule.
+        // Allow precisely that rule in the synthetic page while retaining the other CSP checks.
+        const response = await route.fetch();
+        const headers = response.headers();
+        headers['content-security-policy'] = headers['content-security-policy'].replace("style-src 'self'", "style-src 'self' 'sha256-YjaKGiklmzC6wjXA513HAMmzus8VE61XCOT+SmwNZWA='");
+        await route.fulfill({ response, headers });
+      });
 
       // Real cookie login flow
       await page.goto(origin, { waitUntil: 'domcontentloaded' });
@@ -133,7 +142,7 @@ try {
       // View 1: Command Center (I dag)
       await page.locator('#view-home').waitFor({ state: 'visible' });
       await checkLayout(page, `${name}-${width}-home`);
-      await page.screenshot({ path: join(artifacts, `${name}-${width}-home.png`), fullPage: true });
+      await page.screenshot({ caret: 'initial', path: join(artifacts, `${name}-${width}-home.png`), fullPage: true });
 
       // View 2: Food & Shopping + all 3 sub-tabs + inline-form button single-line check
       await page.locator('.conversation-header [data-view="agents"]').click();
@@ -147,7 +156,7 @@ try {
         });
         assert.equal(wrapped, false, `${name}-${width}: inline-form button must not wrap mid-word`);
       }
-      await page.screenshot({ path: join(artifacts, `${name}-${width}-food.png`), fullPage: true });
+      await page.screenshot({ caret: 'initial', path: join(artifacts, `${name}-${width}-food.png`), fullPage: true });
 
       for (const tab of ['watches', 'receipts', 'meals']) {
         await page.locator(`button[data-food-tab="${tab}"]`).click();
@@ -160,14 +169,14 @@ try {
       await page.locator('a[data-view="home-network"]:visible').first().click();
       await page.locator('#view-home-network').waitFor({ state: 'visible' });
       await checkLayout(page, `${name}-${width}-home-network`);
-      await page.screenshot({ path: join(artifacts, `${name}-${width}-home-network.png`), fullPage: true });
+      await page.screenshot({ caret: 'initial', path: join(artifacts, `${name}-${width}-home-network.png`), fullPage: true });
 
       // View 4: Agents & Settings (12-agent grid)
       await page.locator('a[data-view="agents"]:visible').first().click();
       await page.locator('#view-agents').waitFor({ state: 'visible' });
       await page.waitForFunction(() => document.querySelectorAll('#agents-overview-grid > *').length === 12);
       await checkLayout(page, `${name}-${width}-agents`);
-      await page.screenshot({ path: join(artifacts, `${name}-${width}-agents.png`), fullPage: true });
+      await page.screenshot({ caret: 'initial', path: join(artifacts, `${name}-${width}-agents.png`), fullPage: true });
 
       // Global Search modal via keyboard shortcut + Escape close
       await page.keyboard.press('Control+k');

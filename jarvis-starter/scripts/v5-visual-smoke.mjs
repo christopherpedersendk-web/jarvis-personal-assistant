@@ -75,7 +75,16 @@ async function runDevice(engine, engineName, label, viewport) {
     const page = await context.newPage();
     page.on('console', msg => { if (msg.type() === 'error') consoleErrors.push(msg.text()); });
     page.on('pageerror', err => pageErrors.push(err.message));
-    await context.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
+    await context.route('**/*', async route => {
+      if (new URL(route.request().url()).origin !== origin) return route.abort();
+      if (engineName !== 'webkit' || route.request().resourceType() !== 'document') return route.continue();
+      // WebKit Playwright synchronizes screenshots with an injected empty body rule.
+      // Allow precisely that rule in the synthetic page while retaining the other CSP checks.
+      const response = await route.fetch();
+      const headers = response.headers();
+      headers['content-security-policy'] = headers['content-security-policy'].replace("style-src 'self'", "style-src 'self' 'sha256-YjaKGiklmzC6wjXA513HAMmzus8VE61XCOT+SmwNZWA='");
+      await route.fulfill({ response, headers });
+    });
 
     // 1. Login via real cookie session
     await page.goto(origin, { waitUntil: 'domcontentloaded' });
@@ -92,7 +101,7 @@ async function runDevice(engine, engineName, label, viewport) {
       await page.waitForFunction(prev => document.querySelectorAll('#messages > *').length > prev, initialCount);
     }
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), `${label}: home overflow`);
-    await page.screenshot({ path: join(screenshotDir, `${label}-home.png`), fullPage: true });
+    await page.screenshot({ caret: 'initial', path: join(screenshotDir, `${label}-home.png`), fullPage: true });
 
     // 3. Navigate across all 4 views + 3 food sub-tabs
     await page.locator('.conversation-header [data-view="agents"]').click();
@@ -103,19 +112,19 @@ async function runDevice(engine, engineName, label, viewport) {
       await page.locator(`#food-tab-${tab}`).waitFor({ state: 'visible' });
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), `${label}: food/${tab} overflow`);
     }
-    await page.screenshot({ path: join(screenshotDir, `${label}-food.png`), fullPage: true });
+    await page.screenshot({ caret: 'initial', path: join(screenshotDir, `${label}-food.png`), fullPage: true });
 
     await page.locator('.conversation-header [data-view="agents"]').click();
     await page.locator('a[data-view="home-network"]:visible').first().click();
     await page.locator('#view-home-network').waitFor({ state: 'visible' });
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), `${label}: home-network overflow`);
-    await page.screenshot({ path: join(screenshotDir, `${label}-home-network.png`), fullPage: true });
+    await page.screenshot({ caret: 'initial', path: join(screenshotDir, `${label}-home-network.png`), fullPage: true });
 
     await page.locator('a[data-view="agents"]:visible').first().click();
     await page.locator('#view-agents').waitFor({ state: 'visible' });
     await page.waitForFunction(() => document.querySelectorAll('#agents-overview-grid > *').length === 12);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), `${label}: agents overflow`);
-    await page.screenshot({ path: join(screenshotDir, `${label}-agents.png`), fullPage: true });
+    await page.screenshot({ caret: 'initial', path: join(screenshotDir, `${label}-agents.png`), fullPage: true });
 
     // 4. Legacy URL aliases (?view=plan&section=meals -> food/meals, ?view=knowledge -> search modal)
     await page.goto(`${origin}/?view=plan&section=meals`, { waitUntil: 'domcontentloaded' });
