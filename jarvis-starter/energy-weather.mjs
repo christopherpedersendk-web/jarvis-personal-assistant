@@ -1,5 +1,5 @@
-const DEFAULT_SPOT_BASE_URL = 'https://api.energidataservice.dk/dataset/Elspotprices';
-const DEFAULT_WEATHER_BASE_URL = 'https://api.open-meteo.com/v1/dmi';
+const DEFAULT_SPOT_BASE_URL = 'https://api.energidataservice.dk/dataset/DayAheadPrices';
+const DEFAULT_WEATHER_BASE_URL = 'https://api.open-meteo.com/v1/forecast';
 // Public coordinates for Emdrup St. / Hellerup area (no private street address)
 const DEFAULT_LAT = 55.7201;
 const DEFAULT_LON = 12.5413;
@@ -38,13 +38,21 @@ function classifySpotPriceLevel(dkkPerKwh) {
 }
 
 export function summarizeSpotPrices(records = [], { now = new Date() } = {}) {
-  const normalized = (Array.isArray(records) ? records : [])
-    .filter(r => r && r.HourDK && Number.isFinite(Number(r.SpotPriceDKK)))
-    .map(r => ({
-      hourDK: String(r.HourDK),
-      hourUTC: String(r.HourUTC || r.HourDK),
-      priceDkkPerKwh: round2(Number(r.SpotPriceDKK) / 1000),
-    }))
+  const byHour = new Map();
+  for (const r of (Array.isArray(records) ? records : [])) {
+    const rawDk = r?.TimeDK || r?.HourDK;
+    const rawUtc = r?.TimeUTC || r?.HourUTC || rawDk;
+    const rawPrice = r?.DayAheadPriceDKK ?? r?.SpotPriceDKK;
+    if (!rawDk || !Number.isFinite(Number(rawPrice))) continue;
+    const hourKey = `${String(rawDk).slice(0, 13)}:00:00`;
+    const utcKey = `${String(rawUtc).slice(0, 13)}:00:00Z`;
+    const entry = byHour.get(hourKey) || { hourDK: hourKey, hourUTC: utcKey, sum: 0, count: 0 };
+    entry.sum += Number(rawPrice) / 1000;
+    entry.count += 1;
+    byHour.set(hourKey, entry);
+  }
+  const normalized = [...byHour.values()]
+    .map(e => ({ hourDK: e.hourDK, hourUTC: e.hourUTC, priceDkkPerKwh: round2(e.sum / e.count) }))
     .sort((a, b) => a.hourDK.localeCompare(b.hourDK));
 
   if (!normalized.length) {
@@ -193,8 +201,8 @@ export function createEnergyWeatherClient({
     const params = new URLSearchParams({
       start,
       filter: JSON.stringify({ PriceArea: [area] }),
-      sort: 'HourDK ASC',
-      limit: '48',
+      sort: 'TimeDK ASC',
+      limit: '192',
     });
     const data = await fetchJson(`${spotBaseUrl}?${params.toString()}`);
     const summary = summarizeSpotPrices(data.records || [], { now: now() });
@@ -205,6 +213,7 @@ export function createEnergyWeatherClient({
     const params = new URLSearchParams({
       latitude: String(latitude),
       longitude: String(longitude),
+      models: 'dmi_seamless',
       current: 'temperature_2m,precipitation,wind_speed_10m,weather_code',
       hourly: 'temperature_2m,precipitation,wind_speed_10m,weather_code',
       wind_speed_unit: 'ms',
@@ -215,9 +224,17 @@ export function createEnergyWeatherClient({
     return summarizeWeather(data);
   }
 
+  let cachedSnapshot = null;
+  let cachedAtMs = 0;
+  const CACHE_TTL_MS = 5 * 60_000;
+
   async function getSnapshot() {
+    const nowMs = now().getTime();
+    if (cachedSnapshot && (nowMs - cachedAtMs) < CACHE_TTL_MS) {
+      return cachedSnapshot;
+    }
     const [spotRes, weatherRes] = await Promise.allSettled([getSpotPrices(), getWeather()]);
-    return {
+    const snapshot = {
       observedAt: now().toISOString(),
       area,
       spotPrices: spotRes.status === 'fulfilled'
@@ -227,6 +244,11 @@ export function createEnergyWeatherClient({
         ? weatherRes.value
         : { available: false, model: 'DMI HARMONIE', error: weatherRes.reason?.message || 'Kunne ikke hente vejrdata.' },
     };
+    if (snapshot.spotPrices.available && snapshot.weather.available) {
+      cachedSnapshot = snapshot;
+      cachedAtMs = nowMs;
+    }
+    return snapshot;
   }
 
   return {
