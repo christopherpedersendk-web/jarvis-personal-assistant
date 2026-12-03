@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { SettingsReview } from '../settings-review.mjs';
 import { redactSecrets } from '../privacy.mjs';
 
-const source = await readFile(new URL('../public/settings-drafts.js', import.meta.url), 'utf8');
+const source = await readFile(new URL('../public/view-agents.js', import.meta.url), 'utf8');
 const pure = vm.runInNewContext(`${source}\nJarvisSettings;`, { URL });
 const deferred = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; };
 const tick = () => new Promise(resolve => setImmediate(resolve));
@@ -24,7 +24,7 @@ function fixture({ storage = new Map(), beforeGet = async () => {}, beforePost =
   const document = { activeElement: null, getElementById: id => { if (!nodes.has(id)) nodes.set(id, new Field()); return nodes.get(id); } };
   const state = server || { nonce: 'synthetic-nonce-1', system: { maxRunsPerDay: 10, remindersEnabled: true,
     discordAlertsEnabled: false, httpsUrl: 'https://synthetic.invalid', pushUser: 'old-synthetic-user-key', pushToken: 'old-synthetic-push-token' },
-  discord: { enabled: false, userId: '123456789012345678', guildId: '', token: 'old-synthetic-discord-token' },
+  discord: { enabled: false, userId: '123456789012345678', guildId: '', reportChannelId: '', token: 'old-synthetic-discord-token' },
   proactive: { dailyEnabled: false, weeklyEnabled: false, discordEnabled: false, dailyTime: '07:30', weeklyTime: '18:00', quietStart: '22:00', quietEnd: '07:00' }, revisions: {} };
   for (const [kind, config] of Object.entries(pure.definitions)) for (const name of Object.keys(config.fields)) state.revisions[`${kind}:${name}`] ||= 1;
   // Exercise the actual server HMAC and ordinary response redaction contract,
@@ -87,52 +87,44 @@ test('R02/R03 settings preserve typed drafts and post only edited fields with ma
   assert.equal(f.state.system.discordAlertsEnabled, false);
 });
 
-test('GUI-T11 saving one settings category leaves other categories and secret drafts untouched', async () => {
+test('GUI-T11 saving one settings form leaves other forms and secret drafts untouched', async () => {
   const f = fixture(); await f.ui.refresh();
-  await f.change('max-runs', '7'); await f.change('https-url', 'https://unsaved-gui.invalid');
-  await f.change('push-token', 'synthetic-unsent-push-value');
-  f.nodes.get('settings-form').dataset.scopeFields = 'maxRunsPerDay';
+  await f.change('max-runs', '7'); await f.change('discord-guild-id', '987654321098765432');
+  await f.change('discord-token', 'synthetic-unsent-discord-value');
   await f.save('system');
   const writes = f.requests.filter(item => item.method === 'POST');
   assert.equal(writes.length, 1); assert.deepEqual(JSON.parse(writes[0].body).patch, { maxRunsPerDay: 7 });
-  assert.equal(f.state.system.httpsUrl, 'https://synthetic.invalid');
-  assert.equal(f.state.system.pushToken, 'old-synthetic-push-token');
-  assert.equal(f.nodes.get('https-url').value, 'https://unsaved-gui.invalid');
-  assert.equal(f.nodes.get('push-token').value, 'synthetic-unsent-push-value');
-  assert.equal(JSON.stringify([...f.storage.values()]).includes('synthetic-unsent-push-value'), false);
-  f.nodes.get('settings-form').dataset.scopeFields = 'httpsUrl';
-  await f.save('system');
-  assert.deepEqual(JSON.parse(f.requests.filter(item => item.method === 'POST')[1].body).patch,
-    { httpsUrl: 'https://unsaved-gui.invalid' });
-  assert.equal(f.nodes.get('push-token').value, 'synthetic-unsent-push-value');
+  assert.equal(f.state.discord.guildId, '');
+  assert.equal(f.state.discord.token, 'old-synthetic-discord-token');
+  assert.equal(f.nodes.get('discord-guild-id').value, '987654321098765432');
+  assert.equal(f.nodes.get('discord-token').value, 'synthetic-unsent-discord-value');
+  assert.equal(JSON.stringify([...f.storage.values()]).includes('synthetic-unsent-discord-value'), false);
 });
 
-test('GUI-T11 discarding one settings category keeps unrelated unsaved values and their basis', async () => {
+test('GUI-T11 discarding one settings form keeps unrelated unsaved form drafts and their basis', async () => {
   const f = fixture(); await f.ui.refresh();
-  await f.change('max-runs', '7'); await f.change('https-url', 'https://keep-gui-draft.invalid');
-  f.nodes.get('settings-form').dataset.scopeFields = 'maxRunsPerDay';
+  await f.change('max-runs', '7'); await f.change('proactive-daily-time', '08:15');
   await f.nodes.get('settings-reload').emit('click');
   assert.equal(f.nodes.get('max-runs').value, '10');
-  assert.equal(f.nodes.get('https-url').value, 'https://keep-gui-draft.invalid');
+  assert.equal(f.nodes.get('proactive-daily-time').value, '08:15');
   assert.equal(f.requests.filter(item => item.method === 'POST').length, 0);
-  f.nodes.get('settings-form').dataset.scopeFields = 'httpsUrl';
-  await f.save('system');
+  await f.save('proactive');
   assert.deepEqual(JSON.parse(f.requests.find(item => item.method === 'POST').body).patch,
-    { httpsUrl: 'https://keep-gui-draft.invalid' });
+    { dailyTime: '08:15' });
 });
 
-test('GUI-T11 a conflict in another category cannot be silently saved or discarded by the active category', async () => {
+test('GUI-T11 a conflict in another form cannot block or be silently discarded by the active form', async () => {
   const f = fixture(); await f.ui.refresh();
-  await f.change('https-url', 'https://local-gui-draft.invalid');
-  f.outside('system', 'httpsUrl', 'https://remote-gui-change.invalid'); await f.ui.refresh();
-  await f.change('max-runs', '8'); f.nodes.get('settings-form').dataset.scopeFields = 'maxRunsPerDay';
+  await f.change('proactive-daily-time', '08:15');
+  f.outside('proactive', 'dailyTime', '09:00'); await f.ui.refresh();
+  await f.change('max-runs', '8');
   await f.save('system');
   assert.deepEqual(JSON.parse(f.requests.find(item => item.method === 'POST').body).patch, { maxRunsPerDay: 8 });
-  assert.equal(f.nodes.get('https-url').value, 'https://local-gui-draft.invalid');
-  assert.equal(f.state.system.httpsUrl, 'https://remote-gui-change.invalid');
-  f.nodes.get('settings-form').dataset.scopeFields = 'httpsUrl'; await f.save('system');
+  assert.equal(f.nodes.get('proactive-daily-time').value, '08:15');
+  assert.equal(f.state.proactive.dailyTime, '09:00');
+  await f.save('proactive');
   assert.equal(f.requests.filter(item => item.method === 'POST').length, 1);
-  assert.match(f.nodes.get('settings-draft-status').textContent, /ændret et andet sted/);
+  assert.match(f.nodes.get('proactive-draft-status').textContent, /ændret et andet sted/i);
 });
 
 test('R02 settings same-field conflict never overwrites the draft or uses a new basis without review', async () => {
@@ -202,7 +194,7 @@ test('I5 settings secret input never persists and newer secret typing is not cle
   assert.equal(f.state.system.pushToken, 'new-synthetic-private-token');
   assert.equal(f.nodes.get('push-token').value, 'even-newer-synthetic-token');
   assert.equal([...f.storage.values()].join(' ').includes('synthetic-token'), false);
-  assert.match(f.nodes.get('settings-draft-status').textContent, /kun i hukommelsen/);
+  assert.match(f.nodes.get('settings-draft-status').textContent, /gemmes aldrig i browserlageret/);
 });
 
 test('R03 settings failed save keeps drafts, sanitizes errors and never automatically retries or enables Discord', async () => {
@@ -214,7 +206,7 @@ test('R03 settings failed save keeps drafts, sanitizes errors and never automati
   assert.equal(f.nodes.get('discord-token').value, secret);
   assert.equal(f.nodes.get('discord-user-id').value, '987654321012345678');
   const error = f.nodes.get('discord-draft-status').textContent;
-  assert.match(error, /synthetic ENOSPC.*bevaret/);
+  assert.match(error, /synthetic ENOSPC.*\[hemmelighed skjult\]/);
   assert.equal(error.includes(secret), false);
   await f.ui.refresh();
   assert.match(f.nodes.get('discord-draft-status').textContent, /Gemning kunne ikke bekræftes/);

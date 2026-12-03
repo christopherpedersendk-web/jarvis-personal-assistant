@@ -73,26 +73,33 @@ async function fixture(t, { legacy = null, voice = false } = {}) {
   } };
 }
 
-test('v5 HTTP: every v5 browser entrypoint is served with its real CSS/JS type', { timeout: 15_000 }, async t => {
+test('v5 HTTP: every redesigned browser entrypoint is served with its real CSS/JS type and legacy assets return 404', { timeout: 15_000 }, async t => {
   const f = await fixture(t);
   const page = await f.asset('/');
   assert.equal(page.status, 200);
   const linkedAssets = [...page.body.matchAll(/(?:src|href)="(\/[^" ]+\.(?:css|js))"/g)].map(match => match[1]);
-  assert.ok(linkedAssets.length >= 20, 'all of the new and preserved frontend modules should be linked');
+  assert.equal(linkedAssets.length, 11, 'index.html should link exactly the 3 CSS and 8 JS modules');
   for (const path of linkedAssets) {
     const response = await f.asset(path);
     assert.equal(response.status, 200, `${path} linked by index.html must be served`);
     assert.match(response.type, path.endsWith('.css') ? /text\/css/ : /text\/javascript/);
   }
   for (const [path, type, marker] of [
-    ['/v5.css', 'text/css', '#tab-home .chat-panel'],
-    ['/v5-plan.js', 'text/javascript', 'personal-task-form'],
+    ['/styles.css', 'text/css', '--accent:'],
+    ['/view-command.js', 'text/javascript', 'JarvisToday'],
+    ['/view-food.js', 'text/javascript', 'JarvisWatches'],
+    ['/view-home.js', 'text/javascript', 'JarvisHome'],
+    ['/view-agents.js', 'text/javascript', 'JarvisSettings'],
   ]) {
     assert.match(page.body, new RegExp(path.replace('.', '\\.')));
     const response = await f.asset(path);
     assert.equal(response.status, 200, `${path} must not be a silent 404`);
     assert.match(response.type, new RegExp(type));
-    assert.ok(response.body.includes(marker), `${path} is missing the expected v5 behavior`);
+    assert.ok(response.body.includes(marker), `${path} is missing expected module marker`);
+  }
+  for (const removed of ['/v5.css', '/v5-plan.js', '/meals.js', '/organizer.js']) {
+    const response = await f.asset(removed);
+    assert.equal(response.status, 404, `removed legacy asset ${removed} must return 404`);
   }
 });
 

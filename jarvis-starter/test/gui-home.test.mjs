@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { readFile } from 'node:fs/promises';
 
-const source = await readFile(new URL('../public/smart-home.js', import.meta.url), 'utf8');
+const source = await readFile(new URL('../public/view-home.js', import.meta.url), 'utf8');
 const home = vm.runInNewContext(`${source}\nJarvisHome;`);
 
 test('GUI-T06 configuration, unknown connection and stale status cannot imply a connected device', () => {

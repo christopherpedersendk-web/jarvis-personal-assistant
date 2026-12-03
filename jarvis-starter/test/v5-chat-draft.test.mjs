@@ -151,7 +151,7 @@ test('confirmed no-actions API failure shows its cause and preserves a usable dr
   const f = fixture({ api: async () => { throw Object.assign(new Error('OpenAI-kvoten er opbrugt.'), { status: 502, code: 'CHAT_QUOTA', outcome: 'no_actions' }); } });
   f.type('hej'); await f.controller.submit();
   assert.equal(f.calls.length, 1); assert.equal(f.field.value, 'hej'); assert.equal(f.send.disabled, false);
-  assert.equal(f.review.hidden, true); assert.match(f.status.textContent, /kvoten.*ikke.*udføre handlinger/);
+  assert.equal(f.review.hidden, true); assert.match(f.status.textContent, /kvoten.*bevaret.*ikke genforsøgt/);
 });
 
 test('a known diagnostic never unblocks an uncertain action, even with a normally safe HTTP rejection status', async () => {

@@ -53,7 +53,8 @@ globalThis.fetch = async (url, options) => {
     await request(path,{},401,false);
     assert.equal((await request(path,{},409)).code,'CAPABILITY_DEFERRED');
   }
-  for (const path of ['/browser-workspace.js', '/browser-workspace.css']) assert.equal((await fetch(base + path)).status, 200);
+  for (const path of ['/api.js', '/view-command.js', '/styles.css']) assert.equal((await fetch(base + path)).status, 200);
+  for (const removed of ['/browser-workspace.js', '/browser-workspace.css']) assert.equal((await fetch(base + removed)).status, 404);
   for (const [path, body] of [['/api/browser', undefined], ['/api/browser/sites', {}], ['/api/browser/preview', {}], ['/api/browser/read', {}], ['/api/browser/draft', {}]]) await request(path, body, 401, false);
   assert.deepEqual((await request('/api/browser')).origins, []);
   await request('/api/browser/sites', { origins: ['https://restaurant.example.org'], expectedRevision: 1 });

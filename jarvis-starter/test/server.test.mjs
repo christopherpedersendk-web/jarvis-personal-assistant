@@ -33,7 +33,7 @@ test('local server protects endpoints and persists preferences without a paid AP
   const page = await fetch(base);
   assert.equal(page.status, 200);
   assert.match(await page.text(), /JARVIS/);
-  for (const asset of ['/organizer.js','/organizer.css','/dashboard.css','/intelligence.js','/intelligence.css','/meals.js','/meals.css']) {
+  for (const asset of ['/styles.css','/layout.css','/components.css','/api.js','/gui-navigation.js','/chat-draft.js','/view-command.js','/view-food.js','/view-home.js','/view-agents.js','/app.js']) {
     const response = await fetch(`${base}${asset}`);
     assert.equal(response.status, 200, `${asset} must be served to both Windows and iPhone browsers`);
   }

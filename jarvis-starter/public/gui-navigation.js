@@ -1,78 +1,152 @@
-// GUI routes are a projection of existing domains. Object IDs and unrelated
-// query parameters survive the migration; this module never mutates data.
+// Canonical 4-view navigation router and legacy ?view= / ?source= alias resolver.
+// Never mutates data; preserves unrelated query parameters and deep-link source IDs.
 (() => {
-  const mainViews = ['home', 'plan', 'smart-home', 'watches', 'settings'];
-  const planSections = ['tasks', 'calendar', 'meals', 'notes', 'web'];
-  const taskKinds = ['personal', 'agent', 'projects'];
-  const settingsSections = ['profile', 'notifications', 'integrations', 'skills', 'automations', 'system', 'device'];
-  const names = { home: 'I dag', plan: 'Planlægning', 'smart-home': 'Hjem', watches: 'Overvågninger', settings: 'Indstillinger' };
-  const sectionNames = { tasks: 'Opgaver', calendar: 'Kalender', meals: 'Madplan', notes: 'Noter og lister', web: 'Webarbejde',
-    profile: 'Om dig og hukommelse', notifications: 'Notifikationer', integrations: 'Integrationer',
-    skills: 'Skills', automations: 'Automatiseringer', system: 'System og opdateringer', device: 'Denne enhed' };
-  const aliases = {
-    tasks: { view: 'plan', section: 'tasks', kind: 'agent' },
-    projects: { view: 'plan', section: 'tasks', kind: 'projects' },
-    meals: { view: 'plan', section: 'meals' }, organizer: { view: 'plan', section: 'notes' },
-    calendar: { view: 'plan', section: 'calendar' }, secretary: { view: 'home', attention: true },
-    system: { view: 'settings', section: 'system' }, knowledge: { view: 'home', panel: 'search' },
+  const mainViews = ['home', 'food', 'home-network', 'agents'];
+  const foodTabs = ['meals', 'watches', 'receipts'];
+
+  const names = {
+    home: 'I dag',
+    food: 'Mad & Indkøb',
+    'home-network': 'Hjem & Netværk',
+    agents: 'Agenter & Indstillinger',
   };
+
+  const tabNames = {
+    meals: 'Madplan & Dagligvarer',
+    watches: 'Overvågninger, Gaver & Abonnementer',
+    receipts: 'Kvitteringer & Garanti',
+  };
+
+  const aliases = {
+    home: { view: 'home' },
+    secretary: { view: 'home', attention: true },
+    knowledge: { view: 'home', panel: 'search' },
+    meals: { view: 'food', tab: 'meals' },
+    watches: { view: 'food', tab: 'watches' },
+    receipts: { view: 'food', tab: 'receipts' },
+    'smart-home': { view: 'home-network' },
+    'home-network': { view: 'home-network' },
+    settings: { view: 'agents' },
+    system: { view: 'agents' },
+    agents: { view: 'agents' },
+    plan: { view: 'home' },
+    tasks: { view: 'home' },
+    projects: { view: 'home' },
+    calendar: { view: 'home' },
+    organizer: { view: 'home' },
+  };
+
   function sourceRoute(source) {
-    const type = typeof source === 'string' ? source.split(':')[0] : '';
-    if (['memory', 'claim'].includes(type)) return { view: 'settings', section: 'profile' };
-    if (type === 'skill') return { view: 'settings', section: 'skills' };
-    if (type === 'organizer') return { view: 'plan', section: 'notes' };
-    if (type === 'project') return { view: 'plan', section: 'tasks', kind: 'projects' };
-    if (type === 'task') return { view: 'plan', section: 'tasks', kind: 'agent' };
-    if (['personal-task', 'follow-up'].includes(type)) return { view: 'plan', section: 'tasks', kind: 'personal' };
-    if (['household', 'household-day', 'household-rhythm', 'recipe', 'meal-profile', 'meal-plan', 'shopping-draft', 'nemlig-proposal'].includes(type)) return { view: 'plan', section: 'meals' };
-    if (type === 'google-calendar') return { view: 'plan', section: 'calendar' };
+    if (typeof source !== 'string' || !source.includes(':')) return null;
+    const type = source.split(':')[0];
+    if (['household', 'household-day', 'household-rhythm', 'recipe', 'meal-profile', 'meal-plan', 'shopping-draft', 'nemlig-proposal', 'grocery'].includes(type)) {
+      return { view: 'food', tab: 'meals' };
+    }
+    if (['price-watch', 'subscription', 'gift'].includes(type)) {
+      return { view: 'food', tab: 'watches' };
+    }
+    if (type === 'receipt') {
+      return { view: 'food', tab: 'receipts' };
+    }
+    if (['smart-home', 'home-network'].includes(type)) {
+      return { view: 'home-network', tab: null };
+    }
+    if (['memory', 'claim', 'skill', 'openclaw'].includes(type)) {
+      return { view: 'agents', tab: null };
+    }
+    if (['organizer', 'project', 'task', 'personal-task', 'follow-up', 'google-calendar'].includes(type)) {
+      return { view: 'home', tab: null };
+    }
     return null;
   }
+
   function resolve(view = 'home', options = {}) {
-    const alias = aliases[view] || {};
-    const sourceId = typeof options.sourceId === 'string' && options.sourceId.length <= (options.sourceId.startsWith('google-calendar:') ? 2000 : 300) ? options.sourceId : null;
+    const rawView = typeof view === 'string' ? view : 'home';
+    const alias = Object.hasOwn(aliases, rawView) ? aliases[rawView] : {};
+    const sourceId = typeof options.sourceId === 'string' && options.sourceId.length <= (options.sourceId.startsWith('google-calendar:') ? 2000 : 300)
+      ? options.sourceId
+      : null;
+
+    // Legacy ?view=plan&section=meals maps cleanly to food/meals
+    const legacySectionMap = rawView === 'plan' && options.section === 'meals'
+      ? { view: 'food', tab: 'meals' }
+      : {};
+
     const target = options.preserveDestination ? null : sourceRoute(sourceId);
     const explicit = Object.fromEntries(Object.entries(options).filter(([, value]) => value !== undefined));
-    const candidate = { view, ...alias, ...explicit, ...(target ? { panel: ['search', 'chat'].includes(explicit.panel) ? explicit.panel : null, ...target } : {}) };
+
+    const candidate = {
+      view: rawView,
+      ...alias,
+      ...legacySectionMap,
+      ...explicit,
+      ...(target ? { panel: explicit.panel === 'search' ? 'search' : null, ...target } : {}),
+    };
+
     const main = mainViews.includes(candidate.view) ? candidate.view : 'home';
-    const section = main === 'plan' ? (planSections.includes(candidate.section) ? candidate.section : 'tasks')
-      : main === 'settings' ? (settingsSections.includes(candidate.section) ? candidate.section : 'profile') : null;
-    const kind = main === 'plan' && section === 'tasks' ? (taskKinds.includes(candidate.kind) ? candidate.kind : 'personal') : null;
-    const panel = ['search', 'chat'].includes(candidate.panel) ? candidate.panel : null;
-    let legacyView = main;
-    if (main === 'plan' && section === 'meals') legacyView = 'meals';
-    if (main === 'plan' && section === 'notes') legacyView = 'organizer';
-    if (main === 'plan' && kind === 'projects') legacyView = 'projects';
-    if (main === 'settings' && section === 'profile') legacyView = 'knowledge';
-    return Object.freeze({ view: main, section, kind, panel, sourceId, legacyView,
-      attention: candidate.attention === true,
-      title: names[main], label: [names[main], sectionNames[section]].filter(Boolean).join(' · ') });
-  }
-  function fromURL(value) {
-    const url = new URL(value);
-    return resolve(url.searchParams.get('view') || 'home', {
-      section: url.searchParams.get('section') || undefined,
-      kind: url.searchParams.get('kind') || undefined,
-      panel: url.searchParams.get('panel') || undefined,
-      sourceId: url.searchParams.get('source'),
-      attention: url.searchParams.get('attention') === '1' || url.searchParams.get('view') === 'secretary',
-      // Monitor sources are resolved after their existing task is read.
-      preserveDestination: url.searchParams.get('view') === 'watches',
+    const tab = main === 'food'
+      ? (foodTabs.includes(candidate.tab) ? candidate.tab : 'meals')
+      : null;
+    const panel = candidate.panel === 'search' ? 'search' : null;
+    const attention = main === 'home' && candidate.attention === true;
+
+    return Object.freeze({
+      view: main,
+      tab,
+      panel,
+      sourceId,
+      attention,
+      title: names[main],
+      label: [names[main], tab ? tabNames[tab] : null].filter(Boolean).join(' · '),
     });
   }
+
+  function fromURL(value) {
+    const url = new URL(value);
+    const rawView = url.searchParams.get('view') || 'home';
+    return resolve(rawView, {
+      tab: url.searchParams.get('tab') || undefined,
+      section: url.searchParams.get('section') || undefined,
+      panel: url.searchParams.get('panel') || undefined,
+      sourceId: url.searchParams.get('source'),
+      attention: url.searchParams.get('attention') === '1' || rawView === 'secretary',
+      preserveDestination: rawView === 'watches' || rawView === 'receipts',
+    });
+  }
+
   function toURL(value, route) {
     const url = new URL(value);
-    for (const [key, val] of Object.entries({ view: route.view, section: route.section,
-      kind: route.kind, panel: route.panel, source: route.sourceId,
-      attention: route.view === 'home' && route.attention ? '1' : null })) {
-      if (val) url.searchParams.set(key, val); else url.searchParams.delete(key);
+    for (const key of ['section', 'kind']) url.searchParams.delete(key);
+    const params = {
+      view: route.view,
+      tab: route.view === 'food' && route.tab ? route.tab : null,
+      panel: route.panel || null,
+      source: route.sourceId || null,
+      attention: route.view === 'home' && route.attention ? '1' : null,
+    };
+    for (const [key, val] of Object.entries(params)) {
+      if (val) url.searchParams.set(key, val);
+      else url.searchParams.delete(key);
     }
     return url;
   }
+
   function context(route) {
-    return { label: route.label, sourceId: route.sourceId || null,
-      view: route.view, section: route.section, kind: route.kind };
+    return {
+      label: route.label,
+      sourceId: route.sourceId || null,
+      view: route.view,
+      tab: route.tab || null,
+    };
   }
-  globalThis.JarvisNavigation = Object.freeze({ resolve, fromURL, toURL, sourceRoute, context,
-    mainViews: Object.freeze(mainViews), planSections: Object.freeze(planSections), settingsSections: Object.freeze(settingsSections) });
+
+  globalThis.JarvisNavigation = Object.freeze({
+    resolve,
+    fromURL,
+    toURL,
+    sourceRoute,
+    context,
+    mainViews: Object.freeze(mainViews),
+    foodTabs: Object.freeze(foodTabs),
+  });
 })();

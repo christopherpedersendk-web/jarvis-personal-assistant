@@ -67,10 +67,23 @@ test('Maps query is encoded without injecting extra parameters', () => {
   assert.equal(url.searchParams.get('query'), 'A & B, x&api=evil#fragment');
 });
 test('chat links use safe anchors while HTML remains inert text', async () => {
-  const source = await readFile(new URL('../public/app.js', import.meta.url), 'utf8');
-  const a = source.indexOf('function appendChatLinks('), b = source.indexOf('\nfunction acceptHistoryPage(', a);
-  const render = vm.runInNewContext(source.slice(a,b) + '\nappendChatLinks', { URL, document: { createTextNode: text => ({ text }), createElement: tag => ({ tag }) } });
-  const children = []; render({ append: x => children.push(x) }, '<img src=x onerror=alert(1)> https://example.org/menu. javascript:alert(1)');
+  const source = await readFile(new URL('../public/api.js', import.meta.url), 'utf8');
+  const fakeDoc = {
+    createTextNode: text => ({ text }),
+    createElement: tag => {
+      const node = {
+        tag,
+        attrs: {},
+        setAttribute(k, v) { this[k] = v; this.attrs[k] = v; },
+        append(...items) { (this.children ||= []).push(...items); },
+      };
+      return node;
+    },
+  };
+  const ctx = { URL, document: fakeDoc };
+  vm.runInNewContext(source, ctx);
+  const children = [];
+  ctx.JarvisApi.appendSafeLinks({ append: x => children.push(x) }, '<img src=x onerror=alert(1)> https://example.org/menu. javascript:alert(1)');
   const link = children.find(x => x.tag === 'a');
   assert.equal(link.href, 'https://example.org/menu'); assert.equal(link.rel, 'noopener noreferrer');
   assert.equal(children.filter(x => x.tag).length, 1); assert.match(children[0].text, /<img/);

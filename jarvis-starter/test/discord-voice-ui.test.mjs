@@ -1,30 +1,74 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
-import {readFile} from 'node:fs/promises';
-const code=await readFile(new URL('../public/assistant-control.js',import.meta.url),'utf8');
-function fixture(api){
- const elements=new Map();const get=id=>{if(!elements.has(id))elements.set(id,{id,textContent:'',value:'33333333333333333',disabled:false,classList:{contains:()=>false},handlers:{},addEventListener(event,fn){this.handlers[event]=fn;}});return elements.get(id);};
- const context=vm.createContext({document:{getElementById:get},token:'synthetic-owner',api});vm.runInContext(code,context);return {get,context,click:id=>get(id).handlers.click()};
+import { readFile } from 'node:fs/promises';
+import { Element } from './helpers/dom-contract.mjs';
+
+const apiSrc = await readFile(new URL('../public/api.js', import.meta.url), 'utf8');
+const agentsSrc = await readFile(new URL('../public/view-agents.js', import.meta.url), 'utf8');
+
+function mountAgents({ apiHandler } = {}) {
+  const nodes = new Map();
+  const document = {
+    activeElement: null,
+    getElementById: id => {
+      if (!nodes.has(id)) nodes.set(id, new Element('div', { id }));
+      return nodes.get(id);
+    },
+    createElement: tag => new Element(tag),
+    createTextNode: text => ({ textContent: String(text) }),
+    querySelectorAll: () => [],
+  };
+  let stoppedVoice = 0;
+  let token = 'synthetic-owner';
+  const calls = [];
+  const ctx = vm.createContext({ document, URL, Date, Intl, console, setTimeout, clearTimeout });
+  vm.runInContext(apiSrc, ctx);
+  ctx.JarvisApi = Object.freeze({
+    ...ctx.JarvisApi,
+    getToken: () => token,
+    toast() {},
+    api: async (path, options = {}) => {
+      calls.push({ path, method: options.method || 'GET', body: options.body ? JSON.parse(options.body) : null });
+      if (apiHandler) return apiHandler(path, options);
+      if (path === '/api/assistant/control') {
+        const body = options.body ? JSON.parse(options.body) : {};
+        return { stopped: Boolean(body.stopped), calls: 2, limits: { callsPerDay: 50 }, voice: { active: 0, reservedSecondsToday: 12, secondsPerDay: 600 } };
+      }
+      if (path === '/api/openclaw/skills') return { skills: [] };
+      return {};
+    },
+  });
+  vm.runInContext(agentsSrc, ctx);
+  const view = ctx.JarvisAgentsView.mount({ navigate() {}, onStopVoice: () => { stoppedVoice++; } });
+  return { view, nodes, calls, stoppedVoice: () => stoppedVoice, setToken: v => { token = v; } };
 }
-const status={stopped:false,calls:0,limits:{callsPerDay:200,outputTokensPerDay:300000},reservedOrUsedOutputTokens:0,unresolved:0,discordVoice:{enabled:true,generation:7,channelId:'11111111111111111'}};
-test('M5 web stop can interrupt pending join and late result cannot claim listening',async()=>{
- let resolve,entered;const pending=new Promise(r=>resolve=r),ready=new Promise(r=>entered=r),calls=[];
- const f=fixture(async(path,options)=>{if(!options)return status;const body=JSON.parse(options.body);calls.push(body);if(body.action==='start'){entered();return pending;}return status.discordVoice;});
- const join=f.click('discord-voice-start');await ready;assert.equal(f.get('discord-voice-stop').disabled,false);
- await f.click('discord-voice-stop');assert.match(f.get('discord-voice-action-status').textContent,/Stop er registreret/);
- resolve(status.discordVoice);await join;assert.doesNotMatch(f.get('discord-voice-action-status').textContent,/Lytter/);assert.equal(calls[0].expectedGeneration,7);assert.equal(calls[1].action,'stop');
+
+test('global kill-switch stops assistant and triggers active voice teardown immediately', async () => {
+  const f = mountAgents();
+  await f.view.refresh();
+  await f.nodes.get('assistant-control-stop').emit('click');
+  const post = f.calls.find(c => c.path === '/api/assistant/control' && c.method === 'POST');
+  assert.deepEqual(post.body, { stopped: true });
+  assert.equal(f.stoppedVoice(), 1);
+  assert.equal(f.nodes.get('assistant-control-stop').disabled, true);
+  assert.equal(f.nodes.get('assistant-control-resume').disabled, false);
 });
-test('M5 stop during status preflight prevents a late join POST',async()=>{
- let resolve;const pending=new Promise(r=>resolve=r),calls=[];
- const f=fixture(async(path,options)=>{if(!options)return pending;calls.push(JSON.parse(options.body));return status.discordVoice;});
- const join=f.click('discord-voice-start');await f.click('discord-voice-stop');resolve(status);await join;assert.deepEqual(calls,[{action:'stop',textChannelId:'33333333333333333'}]);
+
+test('global kill-switch resume re-enables assistant without calling stopVoice', async () => {
+  const f = mountAgents();
+  await f.view.refresh();
+  await f.nodes.get('assistant-control-resume').emit('click');
+  const post = f.calls.find(c => c.path === '/api/assistant/control' && c.method === 'POST');
+  assert.deepEqual(post.body, { stopped: false });
+  assert.equal(f.stoppedVoice(), 0);
+  assert.equal(f.nodes.get('assistant-control-stop').disabled, false);
 });
-test('M5 global stop and logout invalidate pending voice UI completion',async()=>{
- for(const action of ['assistant-control-stop','logout']){
-  let resolve,entered;const pending=new Promise(r=>resolve=r),ready=new Promise(r=>entered=r);
-  const f=fixture(async(path,options)=>{if(!options)return status;if(path==='/api/discord/voice'){entered();return pending;}return {...status,stopped:true};});
-  const join=f.click('discord-voice-start');await ready;await f.click(action);resolve(status.discordVoice);await join;
-  assert.doesNotMatch(f.get('discord-voice-action-status').textContent,/Lytter/);
- }
+
+test('signed-out kill-switch clicks make no API requests', async () => {
+  const f = mountAgents();
+  f.setToken('');
+  await f.nodes.get('assistant-control-stop').emit('click');
+  await f.nodes.get('assistant-control-resume').emit('click');
+  assert.equal(f.calls.length, 0);
 });

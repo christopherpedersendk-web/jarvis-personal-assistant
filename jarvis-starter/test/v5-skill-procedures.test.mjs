@@ -111,12 +111,15 @@ test('H1 malformed or path-mismatched current contracts fail closed rather than 
   }
 });
 
-test('H1 release-pinned UI template fallback matches the current bundled version without replacing legacy choices', async () => {
-  const source = await readFile(join(root, 'public', 'job-policy.js'), 'utf8');
-  const jobs = vm.runInNewContext(source + '\nJarvisJobs;', { Intl, Date });
+test('H1 bundled skill versions are consistent and exact skill source IDs survive navigation roundtrip', async () => {
+  const navCode = await readFile(join(root, 'public', 'gui-navigation.js'), 'utf8');
+  const nav = vm.runInNewContext(`${navCode}\nJarvisNavigation;`, { URL });
   const registry = await loadBundledSkills(root);
-  for (const name of Object.keys(historical)) assert.equal(jobs.currentSkillVersion, registry.current(name).version);
-  const values = jobs.valuesFromTask({ title: 'Historisk', prompt: 'Kun test', skillId: 'daily-briefing', skillVersion: '1.0.0',
-    budget: { maxRunsPerDay: 8, maxOutputTokens: 2000 } });
-  assert.equal(values['task-skill'], 'daily-briefing@1.0.0'); assert.equal(values['task-budget-runs'], '8');
+  for (const name of Object.keys(historical)) {
+    const version = registry.current(name).version;
+    assert.match(version, /^\d+\.\d+\.\d+$/);
+    const route = nav.fromURL(`https://synthetic.invalid/?view=agents&source=${encodeURIComponent(`skill:${name}:${version}`)}`);
+    assert.equal(route.view, 'agents');
+    assert.equal(route.sourceId, `skill:${name}:${version}`);
+  }
 });

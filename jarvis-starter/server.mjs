@@ -1358,18 +1358,12 @@ async function route(req, res) {
   }
 
   if (req.method !== 'GET' && req.method !== 'HEAD') return json(res, 405, { error: 'Metoden understøttes ikke.' });
-  const files = { '/': 'index.html', '/app.js': 'app.js', '/v5-plan.js': 'v5-plan.js', '/v5.css': 'v5.css', '/organizer.js': 'organizer.js', '/intelligence.js': 'intelligence.js', '/intelligence.css': 'intelligence.css', '/meals.js': 'meals.js', '/meals.css': 'meals.css', '/memory-v49.js': 'memory-v49.js', '/memory-v49.css': 'memory-v49.css', '/smart-home.js': 'smart-home.js', '/smart-home.css': 'smart-home.css', '/system-health.js': 'system-health.js', '/system-health.css': 'system-health.css', '/styles.css': 'styles.css', '/tasks.css': 'tasks.css', '/code.css': 'code.css', '/projects.css': 'projects.css', '/secretary.css': 'secretary.css', '/dashboard.css': 'dashboard.css', '/organizer.css': 'organizer.css' };
-  files['/assistant-control.js'] = 'assistant-control.js';
-  files['/master-data.js'] = 'master-data.js';
-  files['/commerce.js'] = 'commerce.js';
-  files['/self-development.js'] = 'self-development.js';
-  files['/browser-workspace.js'] = 'browser-workspace.js';
-  files['/browser-workspace.css'] = 'browser-workspace.css';
-  files['/job-policy.js'] = 'job-policy.js';
-  files['/v5-projects.js'] = 'v5-projects.js';
-  files['/settings-drafts.js'] = 'settings-drafts.js';
-  files['/chat-draft.js'] = 'chat-draft.js';
-  for (const asset of ['gui-navigation.js', 'gui-shell.js', 'gui-watches.js', 'gui-today.js', 'gui-calendar.js', 'gui.css', 'gui-v6-hub.js', 'gui-v6-hub.css']) files[`/${asset}`] = asset;
+  const files = { '/': 'index.html' };
+  for (const asset of [
+    'styles.css', 'layout.css', 'components.css',
+    'api.js', 'gui-navigation.js', 'chat-draft.js',
+    'view-command.js', 'view-food.js', 'view-home.js', 'view-agents.js', 'app.js',
+  ]) files[`/${asset}`] = asset;
   const file = files[path];
   if (!file) return json(res, 404, { error: 'Siden findes ikke.' });
   const type = file.endsWith('.html') ? 'text/html' : file.endsWith('.css') ? 'text/css' : 'text/javascript';

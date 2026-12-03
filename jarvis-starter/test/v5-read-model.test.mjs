@@ -47,7 +47,7 @@ test('A2/J1 summary preserves unknown latest outcome and counts queued/retrying 
   assert.equal(summary.runningCount, 1); assert.equal(summary.scheduledCount, 1); assert.equal(summary.latestTask.status, 'unknown');
 });
 
-const healthSource = await readFile(new URL('../public/system-health.js', import.meta.url), 'utf8');
+const healthSource = await readFile(new URL('../public/view-agents.js', import.meta.url), 'utf8');
 const presentation = vm.runInNewContext(`${healthSource}\nJarvisHealth.presentation;`);
 test('K2/I1 normal or unavailable observations do not become fabricated incidents or a successful backup', () => {
   const result = presentation({ storage: { ready: true }, discord: { status: 'disabled' }, backup: { result: 'unavailable' } });
@@ -59,5 +59,5 @@ test('A4/K2 storage failure and unknown delivery remain visible outside collapse
   const result = presentation({ storage: { ready: false, reason: 'Gemning er usikker' },
     discord: { status: 'connected', unknownMessageCount: 1, ingressGap: { status: 'requires_review' } }, backup: { result: 'timeout' } });
   assert.equal(result.storage, 'Ikke klar'); assert.equal(result.warnings.length, 3);
-  assert.ok(result.warnings.some(text => /Ingen automatisk gentagelse/.test(text)));
+  assert.ok(result.warnings.some(text => /uafklarede beskeder|hul i modtagelsen/.test(text)));
 });

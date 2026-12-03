@@ -1,0 +1,542 @@
+// View 2: Food & Shopping (Mad & Indkøb)
+// Exports window.JarvisWatches (pure freshness/DST/URL safety helpers) and window.JarvisFoodView.
+(() => {
+  const active = new Set(['scheduled', 'queued', 'running']);
+  const paused = new Set(['paused', 'interrupted']);
+  const currencies = new Set(['DKK', 'EUR', 'NOK', 'SEK', 'USD', 'GBP']);
+  const instant = value => typeof value === 'string' && value.trim() && Number.isFinite(Date.parse(value))
+    ? Date.parse(value)
+    : null;
+
+  function sourceUrl(value) {
+    if (typeof value !== 'string' || /[\u0000-\u001F\u007F]/.test(value) || !/^https:\/\/[^\s/?#]+(?:[/?#][^\s]*)?$/i.test(value)) return null;
+    try {
+      const url = new URL(value);
+      return url.protocol === 'https:' && !url.username && !url.password ? url.href : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function knownObservation(run) {
+    const item = run?.observation;
+    return Boolean(item && !run.errorKind && run.status !== 'failed' && sourceUrl(item.source)
+      && typeof item.subject === 'string' && item.subject.trim()
+      && ((typeof item.value === 'number' && Number.isFinite(item.value))
+        || (typeof item.value === 'string' && item.value.trim())));
+  }
+
+  function formatTime(value, timeZone = 'Europe/Copenhagen') {
+    if (instant(value) === null) return 'Tidspunkt ukendt';
+    try {
+      return new Intl.DateTimeFormat('da-DK', {
+        timeZone, dateStyle: 'short', timeStyle: 'short', hourCycle: 'h23',
+      }).format(new Date(value));
+    } catch {
+      return new Intl.DateTimeFormat('da-DK', {
+        timeZone: 'UTC', dateStyle: 'short', timeStyle: 'short', hourCycle: 'h23',
+      }).format(new Date(value)) + ' UTC';
+    }
+  }
+
+  const localParts = (formatter, date) => Object.fromEntries(
+    formatter.formatToParts(date).map(part => [part.type, part.value]),
+  );
+
+  function nextDailyCheck(after, clock, timeZone) {
+    if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(clock || '')) return null;
+    try {
+      const formatter = new Intl.DateTimeFormat('en-GB', {
+        timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
+        hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+      });
+      const p = localParts(formatter, new Date(after));
+      const [hour, minute] = clock.split(':').map(Number);
+      for (let day = 1; day <= 3; day++) {
+        const wall = Date.UTC(Number(p.year), Number(p.month) - 1, Number(p.day) + day, hour, minute);
+        const wanted = new Date(wall);
+        const candidates = new Set();
+        for (let hours = -24; hours <= 24; hours += 6) {
+          const probe = wall + hours * 3600000;
+          const part = localParts(formatter, new Date(probe));
+          const offset = Date.UTC(Number(part.year), Number(part.month) - 1, Number(part.day), Number(part.hour), Number(part.minute)) - probe;
+          const candidate = wall - offset;
+          const actual = localParts(formatter, new Date(candidate));
+          if (Number(actual.year) === wanted.getUTCFullYear()
+            && Number(actual.month) === wanted.getUTCMonth() + 1
+            && Number(actual.day) === wanted.getUTCDate()
+            && Number(actual.hour) === hour
+            && Number(actual.minute) === minute
+            && candidate > after) {
+            candidates.add(candidate);
+          }
+        }
+        if (candidates.size) return Math.min(...candidates);
+      }
+    } catch { /* An unknown schedule cannot establish freshness. */ }
+    return null;
+  }
+
+  const parameterKey = value => JSON.stringify(Object.entries(value || {}).sort(([a], [b]) => a.localeCompare(b)));
+
+  function presentation(task, now = Date.now()) {
+    const runs = Array.isArray(task.runs) ? task.runs : [];
+    const latest = runs[0] || null;
+    const known = runs.find(knownObservation) || null;
+    const observation = known?.observation || null;
+    const group = active.has(task.status) ? 'active' : paused.has(task.status) ? 'paused' : 'other';
+    const operationLabel = ({
+      scheduled: 'Aktiv', queued: 'Aktiv · venter i kø', running: 'Aktiv · kontrollerer',
+      paused: 'Pauset', interrupted: 'Afbrudt · kræver gennemgang',
+      completed: 'Afsluttet', failed: 'Stoppet efter fejl', archived: 'Arkiveret',
+    })[task.status] || 'Tilstand ukendt';
+
+    let check = 'untried';
+    let checkLabel = 'Endnu ikke kontrolleret';
+    if (latest?.errorKind || latest?.status === 'failed' || (!latest && task.lastRunStatus === 'failed')) {
+      check = latest?.errorKind === 'unknown' ? 'unknown' : 'failed';
+      checkLabel = check === 'unknown' ? 'Kontrollens udfald er uafklaret' : 'Kontrol mislykkedes';
+    } else if (latest) {
+      check = knownObservation(latest) ? 'success' : 'unknown';
+      checkLabel = check === 'success'
+        ? (latest.observation.status === 'unknown' ? 'Kontrol gennemført · ændring endnu ikke afgjort' : 'Kontrol gennemført')
+        : 'Ingen brugbar observation fra seneste kontrol';
+    } else if (task.lastRunStatus) {
+      check = 'unknown';
+      checkLabel = 'Kontrolhistorik ikke tilgængelig';
+    }
+
+    const observedAt = instant(observation?.observedAt) === null ? null : observation.observedAt;
+    const lastSuccessAt = instant(known?.at) === null ? null : known.at;
+    const attempted = (task.status === 'running' && task.activeRun?.startedAt) || latest?.startedAt || latest?.at;
+    const lastAttemptAt = instant(attempted) === null ? null : attempted;
+    const timeZone = task.timeZone || 'Europe/Copenhagen';
+    const changedCriteria = Boolean(known?.binding && (
+      (typeof known.binding.prompt === 'string' && known.binding.prompt !== task.prompt)
+      || (known.binding.parameters && parameterKey(known.binding.parameters) !== parameterKey(task.parameters))
+    ));
+    const measured = instant(observedAt);
+    const nowMs = Number.isFinite(Number(now)) ? Number(now) : Date.parse(now);
+    let expires = null;
+    let freshness = 'unknown';
+    let freshnessLabel = 'Aktualitet ukendt';
+    if (measured !== null && measured <= nowMs && !changedCriteria) {
+      if (task.dailyTime) expires = nextDailyCheck(measured, task.dailyTime, timeZone);
+      else if (Number.isFinite(Number(task.intervalMinutes)) && Number(task.intervalMinutes) > 0) {
+        expires = measured + Number(task.intervalMinutes) * 60000;
+      }
+      if (expires !== null) {
+        freshness = nowMs >= expires ? 'stale' : (known === latest && check === 'success' ? 'fresh' : 'unknown');
+        freshnessLabel = freshness === 'stale'
+          ? 'Forældet i forhold til kontrolplanen'
+          : freshness === 'fresh'
+            ? 'Inden for kontrolplanens interval'
+            : 'Aktualitet ukendt efter seneste kontrol';
+      }
+    }
+    if (changedCriteria) freshnessLabel = 'Aktualitet ukendt · kriterierne er ændret siden målingen';
+    const unit = typeof observation?.unit === 'string' ? observation.unit : '';
+    const price = currencies.has(unit.toUpperCase());
+    let value = observation ? String(observation.value) : null;
+    if (observation && typeof observation.value === 'number') {
+      value = price
+        ? new Intl.NumberFormat('da-DK', { style: 'currency', currency: unit.toUpperCase() }).format(observation.value)
+        : new Intl.NumberFormat('da-DK').format(observation.value) + (unit ? ` ${unit}` : '');
+    } else if (observation && unit) {
+      value += ` ${unit}`;
+    }
+    const nextRunAt = group === 'active' && task.status !== 'running' && instant(task.nextRunAt) !== null ? task.nextRunAt : null;
+    return {
+      group, operation: task.status, operationLabel, check, checkLabel, freshness, freshnessLabel,
+      criteria: String(task.prompt || ''), changedCriteria, observation, value,
+      valueLabel: price ? 'Senest kendte pris' : 'Senest kendte måling',
+      source: sourceUrl(observation?.source), observedAt, lastAttemptAt, lastSuccessAt, nextRunAt,
+      nextRunLabel: instant(nextRunAt) !== null && instant(nextRunAt) > nowMs ? 'Næste kontrol' : 'Planlagt kontrol',
+      timeZone,
+      schedule: task.dailyTime ? `Dagligt kl. ${task.dailyTime}` : task.intervalMinutes ? `Hver ${task.intervalMinutes} minutter` : 'En enkelt kontrol',
+    };
+  }
+
+  globalThis.JarvisWatches = Object.freeze({ presentation, formatTime, sourceUrl });
+
+  if (typeof document === 'undefined') return;
+
+  function mount({ navigate, onAskChat }) {
+    const { api, toast, el, pill, safeUrl, getToken } = globalThis.JarvisApi;
+    const byId = id => document.getElementById(id);
+
+    let activeTab = 'meals';
+    let receiptFilter = 'all';
+    let receiptQuery = '';
+
+    function setTab(tab, { silent = false } = {}) {
+      activeTab = ['meals', 'watches', 'receipts'].includes(tab) ? tab : 'meals';
+      for (const btn of document.querySelectorAll('[data-food-tab]')) {
+        const selected = btn.dataset.foodTab === activeTab;
+        btn.classList.toggle('active', selected);
+        btn.setAttribute('aria-selected', String(selected));
+      }
+      for (const name of ['meals', 'watches', 'receipts']) {
+        byId(`food-tab-${name}`)?.classList.toggle('hidden', name !== activeTab);
+      }
+      if (!silent) navigate('food', { tab: activeTab });
+      refreshActiveTab();
+    }
+
+    for (const btn of document.querySelectorAll('[data-food-tab]')) {
+      btn.addEventListener('click', () => setTab(btn.dataset.foodTab));
+    }
+
+    byId('food-ask-mealplan')?.addEventListener('click', () => {
+      onAskChat('Lav en opdateret madplan for denne uge til familien.');
+    });
+
+    function renderStoreComparison(res) {
+      const out = byId('grocery-compare-results');
+      if (!out) return;
+      out.replaceChildren();
+      const stores = res?.stores || [];
+      if (!stores.length) {
+        out.append(el('p', { className: 'muted small-text', text: 'Ingen butikspriser fundet.' }));
+        return;
+      }
+      for (const store of stores) {
+        const isCheapest = store.store === res.cheapestStore;
+        const href = safeUrl(store.cartUrl);
+        out.append(el('article', { className: `store-card${isCheapest ? ' cheapest' : ''}` },
+          el('div', { className: 'card-head' },
+            el('strong', { text: store.label || store.store }),
+            isCheapest ? pill('green', 'Billigst') : null,
+          ),
+          el('span', { className: 'metric-strong', text: `${store.totalDkk} kr.` }),
+          el('span', { className: 'muted small-text', text: `Inkl. ${store.deliveryDkk ?? 0} kr. levering` }),
+          href
+            ? el('a', { href, target: '_blank', rel: 'noopener noreferrer', className: 'small-text', text: 'Åbn butik ↗' })
+            : null,
+        ));
+      }
+    }
+
+    byId('grocery-compare-plan')?.addEventListener('click', async () => {
+      const out = byId('grocery-compare-results');
+      if (out) out.replaceChildren(el('p', { className: 'muted small-text', text: 'Sammenligner aktuel madplan hos Nemlig.com, BilkaToGo og REMA 1000 …' }));
+      try {
+        renderStoreComparison(await api('/api/grocery/compare-meal-plan', { method: 'POST', body: '{}' }));
+      } catch (error) {
+        if (out) out.replaceChildren(el('p', { className: 'text-error small-text', text: error.message }));
+      }
+    });
+
+    byId('grocery-compare-form')?.addEventListener('submit', async event => {
+      event.preventDefault();
+      const input = byId('grocery-compare-input');
+      const names = (input?.value || '').split(',').map(s => s.trim()).filter(Boolean);
+      if (!names.length) return;
+      const out = byId('grocery-compare-results');
+      if (out) out.replaceChildren(el('p', { className: 'muted small-text', text: 'Sammenligner priser hos Nemlig.com, BilkaToGo og REMA 1000 …' }));
+      try {
+        renderStoreComparison(await api('/api/grocery/compare', {
+          method: 'POST',
+          body: JSON.stringify({ items: names.map(name => ({ name, quantity: 1 })) }),
+        }));
+      } catch (error) {
+        if (out) out.replaceChildren(el('p', { className: 'text-error small-text', text: error.message }));
+      }
+    });
+
+    async function refreshMealsTab() {
+      if (!getToken()) return;
+      const [mealsRes, grocRes] = await Promise.allSettled([
+        api('/api/meals'),
+        api('/api/grocery/status'),
+      ]);
+
+      // Week's meal cards
+      const grid = byId('meals-week-grid');
+      if (grid) {
+        grid.replaceChildren();
+        const plans = mealsRes.status === 'fulfilled' ? (mealsRes.value.plans || []).filter(p => !p.archived) : [];
+        const activePlan = plans[0] || null;
+        const days = activePlan?.days || [];
+        if (!days.length) {
+          grid.append(el('p', { className: 'muted small-text', text: 'Ingen aktiv madplan endnu. Bed JARVIS i Chat eller Discord om at lave ugens madplan.' }));
+        } else {
+          for (const day of days) {
+            grid.append(el('article', { className: 'card stack-sm' },
+              el('div', { className: 'card-head' },
+                el('strong', { text: day.date || day.day || 'Dag' }),
+                day.leftovers ? pill('green', 'Rester') : null,
+              ),
+              el('span', { text: day.title || day.dish || 'Ikke planlagt' }),
+              day.servings ? el('span', { className: 'muted small-text', text: `${day.servings} portioner` }) : null,
+            ));
+          }
+        }
+      }
+
+      // Pending grocery cart proposals
+      const propList = byId('grocery-proposals-list');
+      if (propList) {
+        propList.replaceChildren();
+        const pending = grocRes.status === 'fulfilled'
+          ? (grocRes.value.proposals || []).filter(p => p.status === 'pending')
+          : [];
+        if (!pending.length) {
+          propList.append(el('p', { className: 'muted small-text', text: 'Ingen indkøbskurve afventer godkendelse.' }));
+        } else {
+          for (const p of pending) {
+            propList.append(el('div', { className: 'list-row' },
+              el('div', { className: 'stack-sm' },
+                el('strong', { text: `${p.storeLabel || p.store}: ${(p.additions || []).length} varer` }),
+                el('span', { className: 'muted small-text', text: 'Aldrig automatisk betaling · stopper før checkout' }),
+              ),
+              el('div', { className: 'row-actions' },
+                el('button', {
+                  type: 'button',
+                  className: 'primary compact-btn',
+                  text: 'Fyld kurv (uden betaling)',
+                  onClick: async () => {
+                    try {
+                      await api(`/api/grocery/proposals/${encodeURIComponent(p.id)}/approve`, {
+                        method: 'POST',
+                        body: JSON.stringify({ approvedByOwner: true, expectedRevision: p.revision }),
+                      });
+                      toast('Kurv godkendt uden betaling.');
+                      refreshMealsTab();
+                    } catch (error) { toast(error.message); }
+                  },
+                }),
+                el('button', {
+                  type: 'button',
+                  className: 'secondary compact-btn',
+                  text: 'Afvis',
+                  onClick: async () => {
+                    try {
+                      await api(`/api/grocery/proposals/${encodeURIComponent(p.id)}/decline`, {
+                        method: 'POST',
+                        body: JSON.stringify({ expectedRevision: p.revision }),
+                      });
+                      toast('Kurvforslag afvist.');
+                      refreshMealsTab();
+                    } catch (error) { toast(error.message); }
+                  },
+                }),
+              ),
+            ));
+          }
+        }
+      }
+    }
+
+    byId('price-watches-check')?.addEventListener('click', async () => {
+      const btn = byId('price-watches-check');
+      btn.disabled = true;
+      try {
+        await api('/api/price-watches/check', { method: 'POST', body: '{}' });
+        toast('Prisovervågninger opdateret.');
+        await refreshWatchesTab();
+      } catch (error) {
+        toast(error.message);
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    async function refreshWatchesTab() {
+      if (!getToken()) return;
+      const [watchesRes, giftsRes, subsRes] = await Promise.allSettled([
+        api('/api/price-watches'),
+        api('/api/gifts/plan?days=60'),
+        api('/api/subscriptions'),
+      ]);
+
+      // Price watches
+      const watchesList = byId('price-watches-list');
+      if (watchesList) {
+        watchesList.replaceChildren();
+        const watches = watchesRes.status === 'fulfilled' ? (watchesRes.value.watches || []) : [];
+        if (!watches.length) {
+          watchesList.append(el('p', { className: 'muted small-text', text: 'Ingen aktive prisovervågninger. Opret nye i Chat eller Discord.' }));
+        } else {
+          for (const w of watches) {
+            const hit = w.lastPriceDkk != null && w.targetPriceDkk != null && w.lastPriceDkk <= w.targetPriceDkk;
+            watchesList.append(el('div', { className: 'list-row' },
+              el('div', { className: 'stack-sm' },
+                el('strong', { text: `${w.title} (${w.store || 'Butik'})` }),
+                el('span', { className: 'muted small-text', text: `Seneste: ${w.lastPriceDkk ?? '–'} kr. · Mål: ${w.targetPriceDkk ?? '–'} kr.` }),
+              ),
+              el('div', { className: 'row-actions' },
+                pill(hit ? 'green' : 'neutral', hit ? 'Under mål' : 'Overvåger'),
+                el('button', {
+                  type: 'button',
+                  className: 'secondary compact-btn',
+                  text: 'Fjern',
+                  onClick: async () => {
+                    try {
+                      await api(`/api/price-watches/${encodeURIComponent(w.id)}`, { method: 'DELETE' });
+                      toast('Prisovervågning fjernet.');
+                      refreshWatchesTab();
+                    } catch (error) { toast(error.message); }
+                  },
+                }),
+              ),
+            ));
+          }
+        }
+      }
+
+      // Upcoming birthdays & gifts
+      const giftsList = byId('gifts-list');
+      if (giftsList) {
+        giftsList.replaceChildren();
+        const occasions = giftsRes.status === 'fulfilled' ? (giftsRes.value.upcomingOccasions || []) : [];
+        if (!occasions.length) {
+          giftsList.append(el('p', { className: 'muted small-text', text: 'Ingen kommende mærkedage de næste 60 dage.' }));
+        } else {
+          for (const occ of occasions) {
+            giftsList.append(el('div', { className: 'list-row' },
+              el('div', { className: 'stack-sm' },
+                el('strong', { text: occ.person || occ.title || 'Mærkedag' }),
+                el('span', { className: 'muted small-text', text: `${occ.date || ''}${occ.ideas?.length ? ` · Idéer: ${occ.ideas.join(', ')}` : ''}` }),
+              ),
+              occ.daysUntil != null ? pill(occ.daysUntil <= 14 ? 'yellow' : 'neutral', `Om ${occ.daysUntil} dage`) : null,
+            ));
+          }
+        }
+      }
+
+      // Subscriptions KPIs + list
+      const kpis = byId('subscriptions-kpis');
+      const subsList = byId('subscriptions-list');
+      const subsData = subsRes.status === 'fulfilled' ? subsRes.value : null;
+      if (kpis) {
+        kpis.replaceChildren(
+          el('div', { className: 'kpi-box' },
+            el('span', { className: 'muted small-text', text: 'Månedligt forbrug' }),
+            el('span', { className: 'kpi-value', text: `${Math.round(subsData?.totalMonthlyDkk || 0)} kr./md` }),
+          ),
+          el('div', { className: 'kpi-box' },
+            el('span', { className: 'muted small-text', text: 'Årligt totalt' }),
+            el('span', { className: 'kpi-value', text: `${Math.round(subsData?.totalYearlyDkk || 0)} kr./år` }),
+          ),
+          el('div', { className: 'kpi-box' },
+            el('span', { className: 'muted small-text', text: 'Fornyelser (14 dage)' }),
+            el('span', { className: 'kpi-value', text: String((subsData?.upcomingRenewals || []).length) }),
+          ),
+        );
+      }
+      if (subsList) {
+        subsList.replaceChildren();
+        const subs = subsData?.subscriptions || [];
+        if (!subs.length) {
+          subsList.append(el('p', { className: 'muted small-text', text: 'Ingen registrerede abonnementer endnu.' }));
+        } else {
+          for (const sub of subs) {
+            subsList.append(el('div', { className: 'list-row' },
+              el('div', { className: 'stack-sm' },
+                el('strong', { text: sub.name || sub.merchant || 'Abonnement' }),
+                el('span', { className: 'muted small-text', text: `${sub.amountDkk ?? 0} kr. · ${sub.cadence || 'månedlig'}${sub.nextRenewalDate ? ` · Næste: ${sub.nextRenewalDate}` : ''}` }),
+              ),
+              el('button', {
+                type: 'button',
+                className: 'secondary compact-btn',
+                text: 'Fjern',
+                onClick: async () => {
+                  try {
+                    await api(`/api/subscriptions/${encodeURIComponent(sub.id)}`, { method: 'DELETE' });
+                    toast('Abonnement fjernet.');
+                    refreshWatchesTab();
+                  } catch (error) { toast(error.message); }
+                },
+              }),
+            ));
+          }
+        }
+      }
+    }
+
+    function warrantyBadge(receipt) {
+      const expiresMs = Date.parse(receipt.warrantyExpiresAt || '');
+      if (!Number.isFinite(expiresMs)) return pill('neutral', 'Ukendt garanti');
+      const daysLeft = Math.ceil((expiresMs - Date.now()) / 86400000);
+      if (daysLeft < 0) return pill('red', 'Udløbet');
+      if (daysLeft <= 90) return pill('yellow', `${daysLeft} dage tilbage`);
+      return pill('green', `${daysLeft} dage tilbage`);
+    }
+
+    async function refreshReceiptsTab() {
+      const list = byId('receipts-list');
+      if (!list || !getToken()) return;
+      const params = new URLSearchParams();
+      if (receiptQuery) params.set('q', receiptQuery);
+      if (receiptFilter === 'expiring') params.set('expiringDays', '30');
+      const queryStr = params.toString() ? `?${params.toString()}` : '';
+      try {
+        const data = await api(`/api/receipts${queryStr}`);
+        const items = data.receipts || [];
+        list.replaceChildren();
+        if (!items.length) {
+          list.append(el('p', { className: 'muted small-text', text: 'Ingen kvitteringer fundet. Send !kvittering med foto i Discord for 2-års reklamationsret.' }));
+          return;
+        }
+        for (const r of items) {
+          const amt = r.amountDkk ? ` · ${r.amountDkk} kr.` : '';
+          list.append(el('div', { className: 'list-row' },
+            el('div', { className: 'stack-sm' },
+              el('strong', { text: `${r.itemTitle} (${r.merchant || 'Ukendt butik'})` }),
+              el('span', { className: 'muted small-text', text: `Købt: ${r.purchasedAt || 'ukendt'}${amt} · Garanti til ${r.warrantyExpiresAt || 'ukendt'}` }),
+            ),
+            el('div', { className: 'row-actions' },
+              warrantyBadge(r),
+              el('button', {
+                type: 'button',
+                className: 'secondary compact-btn',
+                text: 'Fjern',
+                onClick: async () => {
+                  try {
+                    await api(`/api/receipts/${encodeURIComponent(r.id)}`, { method: 'DELETE' });
+                    toast('Kvittering fjernet.');
+                    refreshReceiptsTab();
+                  } catch (error) { toast(error.message); }
+                },
+              }),
+            ),
+          ));
+        }
+      } catch (error) {
+        list.replaceChildren(el('p', { className: 'text-error small-text', text: error.message }));
+      }
+    }
+
+    byId('receipts-search-form')?.addEventListener('submit', event => {
+      event.preventDefault();
+      receiptQuery = (byId('receipts-search-input')?.value || '').trim();
+      refreshReceiptsTab();
+    });
+
+    for (const btn of document.querySelectorAll('[data-receipt-filter]')) {
+      btn.addEventListener('click', () => {
+        receiptFilter = btn.dataset.receiptFilter;
+        for (const other of document.querySelectorAll('[data-receipt-filter]')) {
+          const activeBtn = other.dataset.receiptFilter === receiptFilter;
+          other.classList.toggle('active', activeBtn);
+          other.setAttribute('aria-pressed', String(activeBtn));
+        }
+        refreshReceiptsTab();
+      });
+    }
+
+    function refreshActiveTab() {
+      if (activeTab === 'meals') return refreshMealsTab();
+      if (activeTab === 'watches') return refreshWatchesTab();
+      return refreshReceiptsTab();
+    }
+
+    return Object.freeze({
+      setTab,
+      refresh: refreshActiveTab,
+    });
+  }
+
+  globalThis.JarvisFoodView = Object.freeze({ mount });
+})();

@@ -137,15 +137,18 @@ test('D4 event display is bounded to six conflicts per day while reporting the a
   assert.equal(view.events.length, 30); assert.equal(view.dinnerDays[0].eventCount, 30); assert.equal(view.dinnerDays[0].events.length, 6);
 });
 
-const mealSource = await readFile(new URL('../public/meals.js', import.meta.url), 'utf8');
-const uiSource = mealSource.slice(mealSource.indexOf('function mealCalendarTimestamp('), mealSource.indexOf('function mealEnhanceStaticUI('));
-const FixedDate = class extends Date { static now() { return Date.parse(instant); } };
-const observe = vm.runInNewContext(`${uiSource}\nmealCalendarObservation;`, { Date: FixedDate, Intl });
-test('D4 rendered calendar wording distinguishes unknown, stale, busy and observed no-conflict without confirming attendance', () => {
-  const base = { ready: true, cacheState: 'ready', expiresAt: '2026-11-05T09:05:00Z', dinnerDays: [{ date: '2026-11-05', status: 'no_conflict', events: [], eventCount: 0 }] };
-  assert.match(observe(base, '2026-11-05').text, /Ingen registrerede konflikter.*Ikke bevis for fremmøde/);
-  assert.equal(observe(base, '2026-11-06').state, 'unknown');
-  assert.match(observe({ ...base, expiresAt: '2026-11-05T08:59:59Z' }, '2026-11-05').text, /forældede.*ikke ledig tid/);
-  assert.match(observe({ ...base, ready: false, cacheState: 'unavailable' }, '2026-11-05').text, /læsning fejlede/);
-  assert.match(observe({ ...base, dinnerDays: [{ date: '2026-11-05', status: 'busy', eventCount: 2, events: [] }] }, '2026-11-05').text, /2 registrerede tidskonflikter.*Fremmøde afgøres ikke/);
+const commandSource = await readFile(new URL('../public/view-command.js', import.meta.url), 'utf8');
+const todayHelpers = vm.runInNewContext(`${commandSource}\nJarvisToday;`, { Date, Intl });
+test('D4 rendered calendar summary distinguishes unknown, stale, disconnected, busy and empty without false certainty', () => {
+  const base = {
+    connectionState: 'connected', ready: true, cacheState: 'ready',
+    expiresAt: '2026-11-05T09:05:00Z',
+    coverage: { start: '2026-11-04T23:00:00.000Z', end: '2026-11-05T23:00:00.000Z' },
+    events: [],
+  };
+  assert.equal(todayHelpers.calendarSummary(base, instant).state, 'empty');
+  assert.equal(todayHelpers.calendarSummary({ ...base, connectionState: 'not_connected' }, instant).state, 'disconnected');
+  assert.equal(todayHelpers.calendarSummary({ ...base, expiresAt: '2026-11-05T08:59:59Z' }, instant).state, 'unknown');
+  assert.match(todayHelpers.calendarSummary({ ...base, ready: false, cacheState: 'stale' }, instant).label, /forældede/);
+  assert.equal(todayHelpers.calendarSummary({ ...base, events: [{ id: '1', start: '2026-11-05T10:00:00Z', end: '2026-11-05T11:00:00Z' }] }, instant).state, 'ready');
 });
