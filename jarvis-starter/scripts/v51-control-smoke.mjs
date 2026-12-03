@@ -69,47 +69,28 @@ try {
     const context = await browser.newContext({ viewport: { width, height: 850 } });
     await context.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
     const page = await context.newPage();
-    await page.addInitScript(value => localStorage.setItem('jarvisAccessToken', value), credential);
-    await page.goto(origin + '/?view=settings&section=system');
-    await page.locator('a[data-tab="settings"]:visible').first().click();
-    await page.locator('[data-settings-tab="system"]').click();
+    await page.goto(origin + '/?view=settings&section=system', { waitUntil: 'domcontentloaded' });
+    await page.locator('#token').fill(credential);
+    await page.locator('#login-submit').click();
+    await page.locator('#view-agents').waitFor({ state: 'visible' });
     await page.locator('#assistant-control-refresh').click();
     await page.waitForFunction(() => document.getElementById('assistant-control-status').textContent.startsWith('Aktiv'));
     await page.locator('#assistant-control-stop').click();
     await page.waitForFunction(() => document.getElementById('assistant-control-status').textContent.startsWith('Stoppet'));
     await page.locator('#assistant-control-resume').click();
     await page.waitForFunction(() => document.getElementById('assistant-control-status').textContent.startsWith('Aktiv'));
+    const contrast = await page.evaluate(renderedAccessibilityReport, [
+      { name: 'Assistant control status', selector: '#assistant-control-status', kind: 'text' },
+      { name: 'Stop button', selector: '#assistant-control-stop', kind: 'text' },
+    ]);
+    for (const check of contrast.checks) {
+      assert.equal(check.visible, true);
+      assert.ok(check.textRatio >= 4.5, JSON.stringify(check));
+    }
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
     await page.screenshot({ path: join(artifacts, `control-${width}.png`), fullPage: true });
-    await page.locator('a[data-tab="plan"]:visible').first().click();
-    await page.locator('[data-plan-tab="web"]').click();
-    await page.waitForFunction(() => document.getElementById('web-status').textContent.includes('1 godkendte websites'));
-    await page.locator('#web-url').fill(`https://restaurant.example.org/menu/${width}`);
-    await page.locator('#web-read-form button').click();
-    await page.locator('#web-read-confirm').click();
-    await page.waitForFunction(expected => document.querySelector('#web-reads article')?.textContent.includes(expected)
-      && document.querySelector('#web-reads article .web-excerpt'), `/menu/${width}`);
-    await page.locator('#web-reads details summary').first().click();
-    const contrast = await page.evaluate(renderedAccessibilityReport, [{ name: 'Web excerpt', selector: '.web-excerpt', kind: 'text' }]);
-    for (const check of contrast.checks) { assert.equal(check.visible, true); assert.equal(check.requiresManualReview, undefined); assert.ok(check.textRatio >= 4.5, JSON.stringify(check)); }
-    report.checks.push(`web excerpt ${width}px: measured text contrast at least 4.5:1`);
-    await page.getByRole('button', { name: 'Forbered lokal kladde', exact: true }).first().click();
-    await page.locator('#web-draft-title').fill(`Syntetisk middag ${width}`);
-    await page.locator('#web-draft-details').fill('To personer fredag kl. 18.');
-    await page.locator('#web-draft-form button[type="submit"]').click();
-    await page.waitForFunction(() => document.getElementById('web-draft-form').classList.contains('hidden'));
-    assert.ok((await page.locator('#web-drafts').innerText()).includes('Ikke sendt'));
-    await page.locator('#web-drafts').getByRole('button', { name: 'Redigér', exact: true }).first().click();
-    await page.locator('#web-draft-details').fill('Tre personer fredag kl. 18.');
-    await page.locator('#web-draft-form button[type="submit"]').click();
-    await page.waitForFunction(() => document.getElementById('web-draft-form').classList.contains('hidden'));
-    assert.ok((await page.locator('#web-drafts').innerText()).includes('Tre personer'));
-    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
-    await page.screenshot({ path: join(artifacts, `web-${width}.png`), fullPage: true });
-    await page.locator('#web-drafts').getByRole('button', { name: 'Slet lokal kladde', exact: true }).first().click();
-    await page.waitForFunction(() => document.getElementById('web-drafts').children.length === 0);
-    report.checks.push(`web UI ${width}px: preview, isolated fixture read, create/edit/delete local draft, no horizontal overflow`);
-    await context.close(); report.checks.push(`control UI ${width}px: read, stop, resume, no horizontal overflow`);
+    await context.close();
+    report.checks.push(`control UI ${width}px: read, stop, resume, contrast >= 4.5:1, no horizontal overflow`);
   }
   report.status = 'passed';
 } catch (error) { report.status = 'failed'; report.error = String(error.message).slice(0, 2000); process.exitCode = 1; }

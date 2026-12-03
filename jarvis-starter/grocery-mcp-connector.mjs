@@ -462,7 +462,7 @@ export class GroceryMcpService {
       const prev = Number(existing.get(productId)?.quantity || 0);
       const target = prev + quantity;
       if (target > 99) throw new Error('Maksimalt 99 stk. af samme vare i en foreslået kurv.');
-      return { productId, name: cached.name, add: quantity, previous: prev, target };
+      return { productId, name: cached.name, priceDkk: cached.priceDkk, add: quantity, previous: prev, target };
     });
 
     const proposal = {
@@ -503,7 +503,7 @@ export class GroceryMcpService {
     return proposal;
   }
 
-  async approve(id, approvedByOwner, expectedRevision = null) {
+  async approve(id, approvedByOwner, expectedRevision = null, channel = 'web') {
     if (approvedByOwner !== true) {
       throw new Error('Kurvændringen kræver udtrykkelig godkendelse af ejeren.');
     }
@@ -520,6 +520,7 @@ export class GroceryMcpService {
       await this.transact(['groceryProposals'], async () => {
         const current = this.#pending(id, expectedRevision);
         current.status = 'applying';
+        current.decisionChannel = channel;
         current.approvedAt = this.now().toISOString();
         await this.save();
       });
@@ -556,7 +557,7 @@ export class GroceryMcpService {
     }
   }
 
-  async decline(id) {
+  async decline(id, channel = 'web') {
     if (this.applying) throw new Error('Der behandles allerede en kurv. Vent et øjeblik.');
     return this.transact(['groceryProposals'], async () => {
       const proposal = (this.state.groceryProposals || []).find(x => x.id === id);
@@ -564,6 +565,7 @@ export class GroceryMcpService {
         throw new Error('Kurvforslaget kan ikke afvises.');
       }
       proposal.status = 'declined';
+      proposal.decisionChannel = channel;
       proposal.declinedAt = this.now().toISOString();
       await this.save();
       return { ...proposal };

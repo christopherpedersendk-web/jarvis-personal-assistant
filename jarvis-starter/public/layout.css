@@ -337,3 +337,11 @@
     font-size: 11px;
   }
 }
+
+.app-shell {display:block}
+.conversation-header, .main-content {width:min(100%, 56rem);margin-inline:auto;padding:1rem}
+.conversation-header {display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--border)}
+.conversation-header a {display:inline-flex;align-items:center;gap:.6rem;min-height:44px;color:inherit;text-decoration:none}
+.command-grid {display:block}
+.attention {position:sticky;top:0;z-index:2;background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:0 1rem;max-height:65dvh;overflow:auto}
+summary {cursor:pointer;padding:12px 0}

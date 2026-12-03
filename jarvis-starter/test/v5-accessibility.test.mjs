@@ -50,25 +50,11 @@ function report(target, kind = 'text', { focus = false } = {}) {
   return renderedAccessibilityReport([{ name: 'sample', selector: '#sample', kind }], document).checks[0];
 }
 
-test('K1 4-view navigation retains all four visible labels on desktop and switches to 4-column bottom bar on mobile', async () => {
+test('conversation and settings are the only persistent destinations', async () => {
   const html = await readFile(new URL('../public/index.html', import.meta.url), 'utf8');
-  const desktopNav = html.match(/<nav class="nav-list"[^>]*>([\s\S]*?)<\/nav>/)?.[1];
-  assert.ok(desktopNav, 'desktop primary navigation is present');
-  assert.deepEqual(
-    [...desktopNav.matchAll(/<a [^>]*data-view="([^"]+)"[^>]*>[\s\S]*?<span>([^<]+)<\/span>/g)].map(m => [m[1], m[2]]),
-    [
-      ['home', 'I dag'],
-      ['food', 'Mad &amp; Indkøb'],
-      ['home-network', 'Hjem &amp; Netværk'],
-      ['agents', 'Agenter &amp; Indstillinger'],
-    ],
-  );
-  const mobileNav = html.match(/<nav class="mobile-nav"[^>]*>([\s\S]*?)<\/nav>/)?.[1];
-  assert.ok(mobileNav, 'mobile 4-column bottom navigation is present');
-  assert.equal([...mobileNav.matchAll(/data-view=/g)].length, 4);
-  const mobileCss = layoutCss.slice(layoutCss.indexOf('@media (max-width: 767px)'));
-  assert.match(mobileCss, /\.mobile-nav\s*\{[\s\S]*?display:\s*grid;[\s\S]*?grid-template-columns:\s*repeat\(4,\s*minmax\(0,\s*1fr\)\)/);
-  assert.match(mobileCss, /\.sidebar\s*\{\s*display:\s*none;\s*\}/);
+  const header = html.match(/<header class="conversation-header">([\s\S]*?)<\/header>/)[1];
+  assert.deepEqual([...header.matchAll(/data-view="([^"]+)"/g)].map(match => match[1]), ['home','agents']);
+  assert.doesNotMatch(html, /class="mobile-nav"/);
 });
 
 test('K5 contrast math keeps full precision and detects low-contrast text rather than rounding a pass', () => {

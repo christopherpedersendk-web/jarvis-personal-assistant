@@ -32,73 +32,19 @@
   </section>
 
   <div id="workspace" class="app-shell hidden">
-    <header class="mobile-header">
-      <div class="brand-row compact">
-        <span class="brand-mark" aria-hidden="true">J</span>
-        <span class="brand-name">JARVIS</span>
-      </div>
-      <div class="mobile-header-actions">
-        <span id="mobile-connection-dot" class="status-dot dot-neutral" aria-hidden="true"></span>
-        <button id="mobile-search-open" type="button" class="ghost icon-btn" aria-label="Søg (Ctrl+K)">Søg</button>
-      </div>
+    <header class="conversation-header">
+      <a href="?view=home" data-view="home" aria-label="Til samtalen"><span class="brand-mark">J</span> JARVIS</a>
+      <a href="?view=agents" data-view="agents">Indstillinger</a>
     </header>
-
-    <aside class="sidebar" aria-label="Hovednavigation">
-      <div class="sidebar-top">
-        <div class="brand-row">
-          <span class="brand-mark" aria-hidden="true">J</span>
-          <span class="brand-name">JARVIS</span>
-        </div>
-        <button id="global-search-open" type="button" class="search-trigger" aria-label="Søg i noter og kvitteringer">
-          <span>Søg …</span>
-          <kbd>⌘K</kbd>
-        </button>
-        <nav class="nav-list" aria-label="Primære visninger">
-          <a href="?view=home" class="nav-link active" data-view="home" aria-current="page">
-            <span class="nav-icon" aria-hidden="true">☀</span>
-            <span>I dag</span>
-          </a>
-          <a href="?view=food" class="nav-link" data-view="food">
-            <span class="nav-icon" aria-hidden="true">🛒</span>
-            <span>Mad &amp; Indkøb</span>
-          </a>
-          <a href="?view=home-network" class="nav-link" data-view="home-network">
-            <span class="nav-icon" aria-hidden="true">⌂</span>
-            <span>Hjem &amp; Netværk</span>
-          </a>
-          <a href="?view=agents" class="nav-link" data-view="agents">
-            <span class="nav-icon" aria-hidden="true">⚙</span>
-            <span>Agenter &amp; Indstillinger</span>
-          </a>
-        </nav>
-      </div>
-      <div class="sidebar-footer">
-        <span id="connection" class="connection-pill">Ikke forbundet</span>
-        <div class="sidebar-footer-actions">
-          <button id="refresh" type="button" class="ghost compact-btn">Opdater</button>
-          <button id="logout" type="button" class="ghost compact-btn">Log ud</button>
-        </div>
-      </div>
-    </aside>
-
     <main id="main-content" class="main-content" tabindex="-1">
       <!-- View 1: Command Center (I dag) -->
       <section id="view-home" class="view-panel" data-view-panel="home" aria-labelledby="heading-home">
-        <header class="view-header">
-          <div>
-            <h1 id="heading-home">I dag</h1>
-          </div>
-          <span class="tiny-badge">Chat · Stemme · Discord</span>
-        </header>
-
-        <section aria-label="Live overblik">
-          <div id="glance-grid" class="glance-grid"></div>
-        </section>
-
+        <details id="approvals-panel" class="attention hidden"><summary id="attention-label">Afventer dit svar</summary><div id="approvals-list" class="stack-sm"></div></details>
+        <details id="decision-log" class="hidden"><summary>Tidligere beslutninger</summary><div id="decision-items"></div></details>
         <div class="command-grid">
           <section id="chat-panel" class="card chat-card" aria-label="Samtale og stemme">
             <div class="card-head">
-              <h2>Samtale</h2>
+              <h1 id="heading-home">Din samtale</h1>
               <div class="row-actions">
                 <span id="history-count" class="muted small-text"></span>
                 <button id="history-older" type="button" class="ghost compact-btn hidden">Vis ældre</button>
@@ -109,7 +55,7 @@
             <div id="chat-chips" class="chip-row" aria-label="Hurtige forslag"></div>
             <form id="message-form" class="composer">
               <label class="sr-only" for="message">Skriv til JARVIS</label>
-              <textarea id="message" rows="2" maxlength="5000" placeholder="Skriv til JARVIS om madplan, indkøb, priser, hjemmet eller kode …"></textarea>
+              <textarea id="message" rows="2" maxlength="5000" placeholder="Skriv til JARVIS …"></textarea>
               <div class="composer-bar">
                 <div class="voice-controls">
                   <button id="voice-toggle" type="button" class="secondary">
@@ -124,13 +70,7 @@
             <p id="history-status" class="muted small-text" role="status" aria-live="polite"></p>
           </section>
 
-          <section id="approvals-panel" class="card approvals-card" aria-labelledby="heading-approvals">
-            <div class="card-head">
-              <h2 id="heading-approvals">Afventer godkendelse</h2>
-              <span class="pill pill-neutral">Aldrig automatisk betaling</span>
-            </div>
-            <div id="approvals-list" class="stack-sm"></div>
-          </section>
+
         </div>
       </section>
 
@@ -233,7 +173,7 @@
             <h1 id="heading-home-network">Hjem &amp; Netværk</h1>
           </div>
           <button id="home-refresh" type="button" class="secondary">Opdater</button>
-        </header>
+        </header><div id="glance-grid" class="glance-grid"></div>
 
         <section id="home-overall-banner" class="card banner-card" aria-live="polite"></section>
 
@@ -273,7 +213,7 @@
             <h1 id="heading-agents">Agenter &amp; Indstillinger</h1>
           </div>
           <button id="agents-refresh" type="button" class="secondary">Opdater status</button>
-        </header>
+        </header><div class="row-actions"><button id="global-search-open" class="secondary">Søg</button><a href="?view=food" data-view="food">Mad og indkøb</a><a href="?view=home-network" data-view="home-network">Hjem og netværk</a></div>
 
         <section class="stack-md">
           <h2 class="section-title">Agenter &amp; Funktioner</h2>
@@ -390,24 +330,7 @@
       </section>
     </main>
 
-    <nav class="mobile-nav" aria-label="Mobilnavigation">
-      <a href="?view=home" class="mobile-nav-link active" data-view="home" aria-current="page">
-        <span class="nav-icon" aria-hidden="true">☀</span>
-        <span>I dag</span>
-      </a>
-      <a href="?view=food" class="mobile-nav-link" data-view="food">
-        <span class="nav-icon" aria-hidden="true">🛒</span>
-        <span>Indkøb</span>
-      </a>
-      <a href="?view=home-network" class="mobile-nav-link" data-view="home-network">
-        <span class="nav-icon" aria-hidden="true">⌂</span>
-        <span>Hjem</span>
-      </a>
-      <a href="?view=agents" class="mobile-nav-link" data-view="agents">
-        <span class="nav-icon" aria-hidden="true">⚙</span>
-        <span>Agenter</span>
-      </a>
-    </nav>
+
   </div>
 
   <div id="search-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="search-modal-title">

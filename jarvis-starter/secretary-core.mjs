@@ -320,12 +320,13 @@ export class SecretaryCore {
     return item;
   }
 
-  async decideAction(id, decision) {
+  async decideAction(id, decision, channel = 'web') {
     const item = this.state.approvals.find(x => x.id === id && x.status === 'pending');
     if (!item) throw new Error('Handlingen findes ikke eller er allerede behandlet.');
     if (!['approve', 'reject'].includes(decision)) throw new Error('Ugyldig beslutning.');
     // Approval is explicitly NOT execution; a future browser adapter must re-check authorization.
     item.status = decision === 'approve' ? 'approved_not_executed' : 'rejected';
+    item.decisionChannel = channel;
     item.decidedAt = this.now().toISOString();
     await this.save();
     return item;

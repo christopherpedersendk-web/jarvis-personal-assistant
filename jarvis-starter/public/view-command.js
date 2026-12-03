@@ -78,12 +78,7 @@
   if (typeof document === 'undefined') return;
 
   const STATUS_LABELS = { green: 'Grøn · OK', yellow: 'Gul · Advarsel', red: 'Rød · Kritisk', unknown: 'Ikke opsat' };
-  const QUICK_PROMPTS = [
-    'Lav madplan for ugen',
-    'Sammenlign priser på kylling, mælk og rugbrød',
-    'Status på hjemmet og netværket',
-    'Tjek mine pakker og regninger',
-  ];
+  const QUICK_PROMPTS = ['Hvad kan du hjælpe med?'];
 
   function mount({ navigate, onRefreshAll, getAiReady }) {
     const { api, toast, el, pill, appendSafeLinks, getToken } = globalThis.JarvisApi;
@@ -148,7 +143,7 @@
         const bubble = el('div', { className: `bubble ${item.role === 'user' ? 'user' : 'assistant'}` },
           el('span', {
             className: 'meta',
-            text: `${item.role === 'user' ? 'DIG' : 'JARVIS'} · ${item.channel === 'voice' ? 'TALE' : 'TEKST'}`,
+            text: `${item.role === 'user' ? 'DIG' : 'JARVIS'} · ${item.channel === 'voice' ? 'TALE' : item.channel === 'discord' ? 'DISCORD' : 'WEB'}`,
           }),
           content);
         list.append(bubble);
@@ -543,14 +538,17 @@
     }
 
     // Inline one-click Approval Cards
+    let latestApprovalRefresh = 0;
     async function refreshApprovals() {
+      const refreshId = ++latestApprovalRefresh;
       const list = byId('approvals-list');
       if (!list || !getToken()) return;
 
-      const [secRes, grocRes, devRes] = await Promise.allSettled([
+      const [secRes, grocRes, devRes, discordRes] = await Promise.allSettled([
         api('/api/secretary'),
         api('/api/grocery/status'),
         api('/api/self-development'),
+        api('/api/discord/settings'),
       ]);
 
       const cards = [];
@@ -566,7 +564,7 @@
             el('span', { className: 'muted small-text', text: 'Aldrig automatisk betaling' }),
           ),
           el('strong', { text: item.title || item.summary || 'Afventende godkendelse' }),
-          item.detail ? el('p', { className: 'muted small-text', text: item.detail }) : null,
+          (item.description || item.detail) ? el('p', { className: 'muted small-text', text: item.description || item.detail }) : null,
           el('div', { className: 'row-actions' },
             el('button', {
               type: 'button',
@@ -576,7 +574,7 @@
                 try {
                   await api(`/api/approvals/${encodeURIComponent(item.id)}/decision`, {
                     method: 'POST',
-                    body: JSON.stringify({ decision: 'approved' }),
+                    body: JSON.stringify({ decision: 'approve' }),
                   });
                   toast('Godkendelse registreret.');
                   refreshApprovals();
@@ -591,7 +589,7 @@
                 try {
                   await api(`/api/approvals/${encodeURIComponent(item.id)}/decision`, {
                     method: 'POST',
-                    body: JSON.stringify({ decision: 'rejected' }),
+                    body: JSON.stringify({ decision: 'reject' }),
                   });
                   toast('Forslag afvist.');
                   refreshApprovals();
@@ -613,7 +611,7 @@
             el('span', { className: 'muted small-text', text: 'Aldrig automatisk betaling' }),
           ),
           el('strong', { text: `${p.storeLabel || p.store}: ${(p.additions || []).length} varer` }),
-          el('p', { className: 'muted small-text', text: 'Fylder kurven uden at gennemføre betaling.' }),
+          el('p', { className: 'muted small-text', text: (p.additions || []).map(a => a.add + ' × ' + a.name + (Number.isFinite(a.priceDkk) ? ' à ' + a.priceDkk.toLocaleString('da-DK') + ' kr.' : ' · pris ukendt')).join(' · ') + '. Du betaler selv hos butikken. Afvis for at lukke forslaget.' }),
           el('div', { className: 'row-actions' },
             el('button', {
               type: 'button',
@@ -651,7 +649,7 @@
 
       // 3. Self-development / PR status (read-only status; M18.4 auto-approve is hard-off)
       const devItems = devRes.status === 'fulfilled'
-        ? (devRes.value.proposals || devRes.value.jobs || []).filter(j => ['pending', 'draft', 'ready', 'running'].includes(j.status))
+        ? (devRes.value.proposals || devRes.value.jobs || []).filter(j => ['pending', 'ready'].includes(j.status))
         : [];
       for (const job of devItems.slice(0, 3)) {
         cards.push(el('article', { className: 'approval-item' },
@@ -664,12 +662,31 @@
         ));
       }
 
-      list.replaceChildren();
-      if (!cards.length) {
-        list.append(el('p', { className: 'muted small-text', text: 'Alt er godkendt og opdateret.' }));
-      } else {
-        for (const card of cards) list.append(card);
+      if (!getToken() || refreshId !== latestApprovalRefresh) return;
+      const discord = discordRes.value;
+      if (discord?.enabled && ['error', 'disconnected'].includes(discord.status)) {
+        cards.push(el('article', {className:'approval-item'},
+          el('p', {text:'Discord er afbrudt. Du kan fortsætte her.'}),
+          el('button', {type:'button', text:'Se forbindelse', onClick:() => navigate('agents')})));
       }
+      const incomplete = [secRes, grocRes, devRes].some(result => result.status === 'rejected');
+      if (incomplete) cards.push(el('p', {text: 'Nogle beslutninger kunne ikke hentes. Prøv igen om lidt.'}));
+      list.replaceChildren(...cards);
+      const panel = byId('approvals-panel');
+      panel.classList.toggle('hidden', !cards.length);
+      byId('attention-label').textContent = incomplete ? 'Kontrollér beslutninger' : cards.length + ' afventer dit svar';
+      if (!cards.length) panel.open = false;
+
+      const receipts = [...(secRes.value?.approvals || []), ...(grocRes.value?.proposals || [])]
+        .filter(row => row.decidedAt || row.approvedAt || row.declinedAt)
+        .map(row => {
+          const at = row.decidedAt || row.approvedAt || row.declinedAt;
+          const label = ['declined', 'rejected'].includes(row.status) ? 'Afvist' : 'Godkendt';
+          const origin = row.decisionChannel === 'discord' ? ' i Discord' : row.decisionChannel === 'web' ? ' på web' : '';
+          return { at, text: (row.title || row.storeLabel || 'Kurv') + ' · ' + label + origin + ' · ' + new Date(at).toLocaleString('da-DK') };
+        }).sort((a, b) => b.at.localeCompare(a.at));
+      byId('decision-log').classList.toggle('hidden', !receipts.length);
+      byId('decision-items').replaceChildren(...receipts.map(row => el('p', {text: row.text})));
     }
 
     function clearState() {

@@ -44,7 +44,7 @@ test('Command Center renders quick-prompt chips when empty and hides them once h
   const f = mountCommand();
   f.view.acceptHistoryPage({ items: [], revision: 'rev-1', total: 0, nextCursor: null });
   assert.equal(f.nodes.get('chat-chips').classList.contains('hidden'), false);
-  assert.equal(f.nodes.get('chat-chips').children.length, 4);
+  assert.equal(f.nodes.get('chat-chips').children.length, 1);
   f.view.acceptHistoryPage({ items: [{ role: 'user', text: 'Hej JARVIS', channel: 'text' }], revision: 'rev-2', total: 1, nextCursor: null });
   assert.equal(f.nodes.get('chat-chips').classList.contains('hidden'), true);
   assert.match(f.nodes.get('messages').text(), /Hej JARVIS/);

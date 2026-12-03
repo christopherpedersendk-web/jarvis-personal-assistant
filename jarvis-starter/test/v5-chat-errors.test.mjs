@@ -1,3 +1,4 @@
+import { conversationHistory } from '../conversation-context.mjs';
 import {discordDevelopmentReply} from '../codex-bridge.mjs';
 import {discordChannelReply} from '../discord-channels.mjs';
 import { invokeControlledTool } from '../controlled-tool.mjs';
@@ -21,13 +22,13 @@ function fixture({ response, save = async () => {}, configured = true } = {}) {
   const handler = async (name, args) => { effects.push({ name, args }); return name === 'search_web' ? { sources: [{ url: 'https://example.org/menu' }] } : name === 'get_maps_link' ? { url: 'https://www.google.com/maps/search/?api=1&query=Test' } : { saved: true }; };
   const result = vm.runInNewContext(source.slice(from, to) + '\n({ processTextMessage, discord, classifyChatFailure })', {
     JSON, assistantTools, voiceExtraTools, validateAssistantTool, secretaryTools, secretaryWrites, providerControl, invokeControlledTool,
-    state: { history: [] }, process: { env: {} }, validApiKey: configured, planningTools,
+    conversationHistory, save, mutateV5: async (_keys, change) => change(), state: { history }, process: { env: {} }, validApiKey: configured, planningTools,
     organizerTools: [tool], knowledgeTools: [], homeTools: [],
     instructions: async () => 'Synthetic instructions', outputText: value => value.text || '',
     openaiJson: async (path, options) => { calls.push(structuredClone(options.body)); return response(calls.length, options.body); },
     handleOrganizerTool: handler, handlePlanningTool: handler, handleHomeTool: handler, handleSecretaryTool: handler,
     actionJournal: { invoke: async (call, args, dispatch, channel) => dispatch(call.name, args, { channel }) },
-    chatWorkQueue: queue, addMessage: async (...args) => { await save(...args); history.push(args); },
+    chatWorkQueue: queue,
     DiscordGateway: class { constructor(options) { this.onMessage = options.onMessage; } },
     discordDevelopmentReply, discordChannelReply, discordChannels:{}, isRecipeCaptureRequest: () => false,
   });
@@ -105,4 +106,13 @@ for (const channel of ['text', 'discord']) test(`${channel}: restaurant research
   assert.match(answer, /https:\/\/www.google.com\/maps/);
   assert.deepEqual(f.effects.map(e => e.name), names);
   assert.equal(f.calls[2].input.filter(item => item.type === 'function_call_output').length, 2);
+});
+
+test('web resumes an owner DM using the previous turn and guild chat stays separate', async () => {
+  const f = fixture({ response: async () => ({ output: [], text: 'Weekendlisten er gemt.' }) });
+  await f.discord.onMessage('Gem weekendlisten', { ownerId:'owner', channelId:'dm', guildId:'' });
+  await f.processTextMessage('Hvad står der på listen?');
+  assert.equal(f.calls[1].input[1].content, 'Weekendlisten er gemt.');
+  await f.discord.onMessage('Hej', { ownerId:'owner', channelId:'kanal', guildId:'server' });
+  assert.equal(f.calls[2].input.length, 1);
 });

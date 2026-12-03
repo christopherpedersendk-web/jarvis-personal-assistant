@@ -1,3 +1,4 @@
+import { conversationHistory } from './conversation-context.mjs';
 import {configuredCodexBridge} from './codex-bridge-config.mjs';
 import { createCommerceRoutes } from './routes/commerce.mjs';
 import { createSelfDevelopmentRoutes } from './routes/self-development.mjs';
@@ -940,9 +941,9 @@ function classifyChatFailure(error, effectsPossible = false) {
   return error;
 }
 
-async function textReply(message, channel = 'text', progress = {}) {
+async function textReply(message, channel = 'text', progress = {}, scope = channel === 'text' ? 'owner' : channel) {
   const researchLinks = new Set();
-  const history = state.history.filter(item => !item.untrustedResearch && (item.channel || 'text') === channel).slice(-24).map(({ role, text }) => ({ role, content: text }));
+  const history = conversationHistory(state.history, scope);
   const input = [...history, { role: 'user', content: message }];
   for (let round = 0; round <= 3; round++) {
     const result = await openaiJson('/responses', { method: 'POST', timeoutMs: 90_000, body: {
@@ -992,7 +993,7 @@ async function textReply(message, channel = 'text', progress = {}) {
   throw Object.assign(new Error('For mange trin til at færdiggøre listeændringen.'), { code: 'CHAT_STEP_LIMIT' });
 }
 
-function processTextMessage(message, channel = 'text') {
+function processTextMessage(message, channel = 'text', conversationScope = channel === 'text' ? 'owner' : channel) {
   // Explicit owner input only, before any model call. Public page text/results
   // never enter general assistant history, tools or personal memory.
   if (/^!web(?:\s|$)/iu.test(message)) return browserResearch.command(message).catch(error => {
@@ -1005,10 +1006,17 @@ function processTextMessage(message, channel = 'text') {
     if (!validApiKey) throw Object.assign(new Error('OpenAI API-nøglen er ikke konfigureret.'), { code: 'CHAT_NOT_CONFIGURED' });
     return chatWorkQueue.enqueue(`Assistent · ${channel}`, () => providerControl.run(async () => {
       try {
-        const answer = await textReply(message, channel, progress);
+        const answer = await textReply(message, channel, progress, conversationScope);
         progress.effectsPossible = true; // A failed history save may already be published.
-        await addMessage('user', message, channel);
-        await addMessage('assistant', answer, channel, progress.research === true);
+        await mutateV5(['history'], async () => {
+          const at = new Date().toISOString();
+          state.history.push(
+            { role: 'user', text: message.slice(0, 6000), channel, conversationScope, at },
+            { role: 'assistant', text: answer.slice(0, 6000), channel, conversationScope, at,
+              ...(progress.research ? { untrustedResearch: true } : {}) },
+          );
+          await save();
+        });
         return answer;
       } catch (error) { throw classifyChatFailure(error, progress.effectsPossible); }
     }, scope)).promise.catch(error => { throw classifyChatFailure(error, progress.effectsPossible); });
@@ -1034,10 +1042,10 @@ const discord = new DiscordGateway({
   onInteraction: async ({ kind, decision, approvalId }) => {
     if (kind === 'grocery') {
       return decision === 'approve'
-        ? groceryMcp.approve(approvalId, true)
-        : groceryMcp.decline(approvalId);
+        ? groceryMcp.approve(approvalId, true, null, 'discord')
+        : groceryMcp.decline(approvalId, 'discord');
     }
-    return secretary.decideAction(approvalId, decision);
+    return secretary.decideAction(approvalId, decision, 'discord');
   },
   onMessage: async (message, metadata = {}) => {
   const developmentAnswer=await discordDevelopmentReply(codexBridge,message,metadata);if(developmentAnswer!==null)return developmentAnswer;
@@ -1083,7 +1091,8 @@ const discord = new DiscordGateway({
     return `Fanget **${captured.count}** punkt(er):\n${captured.summary}`;
   }
   if(metadata.mediaCount)return discordMedia.analyze(message,metadata);
-  return processTextMessage(message, 'discord');
+  const conversationScope = metadata.guildId ? 'guild:' + metadata.channelId : 'owner';
+  return processTextMessage(message, 'discord', conversationScope);
 } });
 const discordAudio=createDiscordAudio({apiKey,control:providerControl,env:process.env});
 discordMedia=new DiscordMedia({state,transact:mutateV5,save,control:providerControl,config:()=>discordConfig,

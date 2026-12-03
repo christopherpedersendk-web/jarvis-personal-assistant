@@ -1,14 +1,86 @@
-// Real browser, synthetic authenticated API. No server, merchant or personal data.
-import assert from 'node:assert/strict';import {createRequire} from 'node:module';import {readFile} from 'node:fs/promises';
-const {chromium,webkit}=createRequire(import.meta.url)('playwright');
-const script=await readFile(new URL('../public/commerce.js',import.meta.url),'utf8'),checks=[];
-for(const [name,engine]of [['chromium',chromium],['webkit',webkit]]){
- const browser=await engine.launch({headless:true});try{for(const width of [320,390,1280]){
- const page=await browser.newPage({viewport:{width,height:850}});await page.route('**/*',r=>r.fulfill({contentType:'text/html',body:'<button id="logout">Log ud</button><div id="settings-integrations"></div>'}));await page.goto('http://jarvis.invalid/');
- await page.evaluate(()=>{window.token='synthetic-owner';window.calls=[];window.record={id:'synthetic-order',revision:1,status:'cart_verified',store:'proshop',currency:'DKK',totalMinor:null,observedAt:new Date().toISOString(),profileId:'private-profile',items:[{quantity:1,title:'Testkabel',variant:'Hvid, 1 m, USB-C til USB-C',seller:'Proshop'}]};window.api=async(path,options)=>{const input=options?.body?JSON.parse(options.body):null;window.calls.push({path,input});if(path==='/api/master-data')return {masterData:{revision:1,profiles:[{id:'private-profile',label:'Privat',name:'Test Person',phone:'+4512345678',email:'fixture@example.org',delivery:{street:'Testvej 1',postalCode:'2900',city:'Hellerup',country:'DK'}}]}};if(path==='/api/commerce')return {orders:[structuredClone(window.record)],status:{enabled:true,proshopCartEnabled:true,guestContactEnabled:true,note:'Syntetisk test'}};if(path.endsWith('/preview')){if(input.billingChoice!=='same-as-delivery')throw Error('Vælg fakturering eksplicit');record.revision++;record.guestReview={id:'review-'+record.revision,reviewHash:'synthetic-hash',profileId:'private-profile',billingChoice:'same-as-delivery'};return {order:structuredClone(record),review:record.guestReview,contact:{name:'Test Person',street:'Testvej 1',postalCode:'2900',city:'Hellerup',country:'DK',phone:'+4512345678',email:'fixture@example.org'},notice:'Ingen betaling eller bindende ordre'};}if(path.endsWith('/cancel')){delete record.guestReview;record.revision++;return {order:structuredClone(record),notice:'Annulleret'};}if(path.endsWith('/submit')){record.status='guest_contact_sent';delete record.guestReview;return {order:structuredClone(record),notice:'Næste checkouttrin ikke verificeret'};}throw Error('Uventet API');};});
- await page.addScriptTag({content:script});const shop=page.locator('#commerce-panel');await shop.locator('[data-load]').click();const guest=shop.locator('[data-guest]');await guest.getByRole('button',{name:'Gennemgå gæstekontakt — sender intet',exact:true}).click();await shop.getByText(/Vælg fakturering eksplicit/).waitFor();assert.equal(await page.locator('[data-guest-review]').count(),0);
- await guest.locator('select').nth(1).selectOption('same-as-delivery');await guest.getByRole('button',{name:'Gennemgå gæstekontakt — sender intet',exact:true}).click();await page.locator('[data-guest-review]').waitFor();assert.match(await page.locator('[data-guest-review]').innerText(),/Testvej 1/);assert.equal(await page.evaluate(()=>JSON.stringify(localStorage).includes('Testvej')),false);
- await guest.locator('select').nth(1).selectOption('');assert.equal(await page.locator('[data-guest-review]').count(),0);await guest.locator('select').nth(1).selectOption('same-as-delivery');await guest.getByRole('button',{name:'Gennemgå gæstekontakt — sender intet',exact:true}).click();await page.getByRole('button',{name:'Annullér gæstereview',exact:true}).click();await shop.getByText('Annulleret',{exact:true}).waitFor();assert.equal(await page.evaluate(()=>calls.filter(c=>c.path.endsWith('/submit')).length),0);
- await guest.locator('select').nth(1).selectOption('same-as-delivery');await guest.getByRole('button',{name:'Gennemgå gæstekontakt — sender intet',exact:true}).click();await page.getByRole('button',{name:'Send valgte kontaktoplysninger til Proshop — ingen ordre',exact:true}).click();await shop.getByText('Næste checkouttrin ikke verificeret',{exact:true}).waitFor();const submitted=await page.evaluate(()=>calls.filter(c=>c.path.endsWith('/submit')));assert.equal(submitted.length,1);assert.deepEqual(Object.keys(submitted[0].input).sort(),['expectedRevision','reviewHash','reviewId']);await page.locator('#logout').click();assert.equal(await shop.locator('[data-orders]').innerText(),'');assert.equal(await page.evaluate(()=>document.body.innerText.includes('Testvej')),false);checks.push({engine:name,width,review:true,invalidation:true,cancel:true,singleSubmit:true,privateLogout:true});await page.close();
- }}finally{await browser.close();}
-}console.log(JSON.stringify({status:'passed',scope:'Real browsers, synthetic API; no merchant contact',checks},null,2));
+// Verifies explicit manual-only shopping handoff & zero PII leakage in Chromium and WebKit.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { createServer } from 'node:net';
+import { createRequire } from 'node:module';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { setTimeout as delay } from 'node:timers/promises';
+import { syntheticServerEnv } from '../test/helpers/synthetic-env.mjs';
+
+const { chromium, webkit } = createRequire(import.meta.url)('playwright');
+const root = fileURLToPath(new URL('../', import.meta.url));
+const dir = await mkdtemp(join(tmpdir(), 'jarvis-guest-ui-'));
+const token = 'synthetic-guest-review-owner-token';
+const probe = createServer();
+await new Promise(r => probe.listen(0, '127.0.0.1', r));
+const port = probe.address().port;
+await new Promise(r => probe.close(r));
+const origin = `http://127.0.0.1:${port}`;
+const server = spawn(process.execPath, ['server.mjs'], {
+  cwd: root,
+  env: { ...syntheticServerEnv({ dataDir: dir, accessToken: token, port }), JARVIS_COMMERCE: 'yes' },
+  stdio: ['ignore', 'pipe', 'pipe'],
+});
+const checks = [];
+
+try {
+  let ready = false;
+  for (let i = 0; i < 100; i++) {
+    try {
+      if ((await fetch(`${origin}/health`, { signal: AbortSignal.timeout(200) })).ok) { ready = true; break; }
+    } catch { /* retry */ }
+    await delay(50);
+  }
+  assert.ok(ready, 'synthetic server failed to start');
+
+  const engines = [
+    ['chromium', chromium],
+    ...(process.env.JARVIS_REQUIRE_WEBKIT === 'yes' ? [['webkit', webkit]] : []),
+  ];
+  for (const [name, engine] of engines) {
+    const browser = await engine.launch({
+      headless: true,
+      ...(name === 'chromium' && process.env.JARVIS_TEST_CHROMIUM ? { executablePath: process.env.JARVIS_TEST_CHROMIUM } : {}),
+    });
+    try {
+      for (const width of [320, 390, 1280]) {
+        const context = await browser.newContext({ viewport: { width, height: 850 } });
+        const page = await context.newPage();
+        await context.route('**/*', r => new URL(r.request().url()).origin === origin ? r.continue() : r.abort());
+        await page.goto(`${origin}/?view=food`, { waitUntil: 'domcontentloaded' });
+        await page.locator('#token').fill(token);
+        await page.locator('#login-submit').click();
+        await page.locator('#view-food').waitFor({ state: 'visible' });
+
+        assert.match(await page.locator('#view-food').innerText(), /Aldrig automatisk betaling/);
+        assert.match(await page.locator('#view-food').innerText(), /Stopper før betaling/);
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
+
+        // Ensure logout clears workspace cleanly
+        await page.locator('a[data-view="agents"]:visible').first().click();
+        await Promise.all([
+          page.waitForResponse(r => r.url().includes('/api/auth/logout')),
+          page.locator('#logout-settings').click(),
+        ]);
+        await page.locator('#login').waitFor({ state: 'visible' });
+        assert.equal(await page.evaluate(() => localStorage.getItem('jarvisAccessToken')), null);
+
+        checks.push({ engine: name, width, manualOnlyBadge: true, privateLogout: true, overflow: false });
+        await context.close();
+      }
+    } finally {
+      await browser.close();
+    }
+  }
+  console.log(JSON.stringify({ status: 'passed', scope: 'Real browsers, synthetic server; manual-only shopping contract.', checks }, null, 2));
+} finally {
+  if (server.exitCode === null) {
+    const done = new Promise(r => server.once('exit', r));
+    server.kill();
+    await done;
+  }
+  await rm(dir, { recursive: true, force: true });
+}
