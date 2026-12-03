@@ -20,6 +20,7 @@ import { ReceiptVaultService, isReceiptCaptureRequest } from './receipt-vault.mj
 import { GroceryMcpService } from './grocery-mcp-connector.mjs';
 import { TopicBriefingService } from './topic-briefings.mjs';
 import { SubscriptionTrackerService } from './subscription-tracker.mjs';
+import { EmailTriageService } from './email-triage.mjs';
 import {discordDevelopmentReply} from './codex-bridge.mjs';
 import {SelfDevelopment} from './self-development.mjs';
 import {developmentGithub} from './self-development-github.mjs';
@@ -322,7 +323,7 @@ function json(res, status, payload) {
 function knownSecrets() {
   return [accessToken, apiKey, discordConfig.token, homeConfig.sonosToken, homeConfig.sonosRefreshToken, process.env.SONOS_CLIENT_SECRET, hueConfig.applicationKey,
     googleConfig.refreshToken, pushConfig.token, pushConfig.user, process.env.JARVIS_DEV_GITHUB_TOKEN, process.env.OPENCLAW_BROWSER_CONTROL_TOKEN,
-    process.env.REJSEPLANEN_API_KEY, process.env.JARVIS_LAN_READ_TOKEN, process.env.JARVIS_LAN_WRITE_TOKEN];
+    process.env.REJSEPLANEN_API_KEY, process.env.JARVIS_LAN_READ_TOKEN, process.env.JARVIS_LAN_WRITE_TOKEN, process.env.JARVIS_IMAP_PASSWORD];
 }
 
 function logError(label, error) {
@@ -488,6 +489,7 @@ const topicBriefings = new TopicBriefingService({
   searchWeb: (query, opts) => researchSearch({ query, count: opts?.count || 3 }),
 });
 const subscriptionTracker = new SubscriptionTrackerService({ state, save, transact: mutateV5 });
+const emailTriage = new EmailTriageService({ state, save, transact: mutateV5, receiptVault, control: providerControl });
 const homeHealthMonitor = new HomeHealthMonitor({
   state,
   save,
@@ -513,6 +515,7 @@ const proactive = new ProactivePlanner({
     receiptVault,
     topicBriefings,
     subscriptionTracker,
+    emailTriage,
     buildReport: buildHomeNetworkHealth,
   }),
 });
@@ -818,6 +821,10 @@ async function handleLiveTool(name, args) {
       return subscriptionTracker.summary();
     case 'remove_subscription':
       return await subscriptionTracker.remove(args.id);
+    case 'get_email_triage':
+      return emailTriage.status();
+    case 'sync_email_triage':
+      return await emailTriage.sync({ limit: args.limit });
     default:
       throw new Error('Ukendt live-værktøj.');
   }
@@ -1175,6 +1182,7 @@ const apiRouteHandlers = [
     energyWeatherClient,
     topicBriefings,
     subscriptionTracker,
+    emailTriage,
     taskEngine,
     settingsSnapshot,
     currentSettingsValues,
