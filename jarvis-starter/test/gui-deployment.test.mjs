@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { UpdateManager } from '../update-manager.mjs';
 
-const code = await readFile(new URL('../public/system-health.js', import.meta.url), 'utf8');
+const code = await readFile(new URL('../public/view-agents.js', import.meta.url), 'utf8');
 const health = vm.runInNewContext(`${code}\nJarvisHealth;`);
 const sha = '1'.repeat(40), otherSha = '2'.repeat(40), testedAt = '2026-11-05T09:00:00.000Z';
 const staged = () => ({ version: 'v5.0.1', sha, testedSha: sha, testedAt, packageVersion: '5.0.1', schemaVersion: 1, readableFrom: 0 });

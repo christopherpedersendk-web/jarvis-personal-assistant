@@ -1,0 +1,859 @@
+// View 4: Agents & Settings (Agenter & Indstillinger)
+// Exports window.JarvisHealth (updater & health pure helpers),
+// window.JarvisSettings (per-field compare-and-set drafts & secret safety),
+// and window.JarvisAgentsView (12-card Feature & Agent Overview + OpenClaw + Kill-Switch).
+(() => {
+  const JarvisHealth = Object.freeze({
+    presentation(health = {}) {
+      const discord = ({
+        disabled: 'Slået fra', connecting: 'Forbinder', reconnecting: 'Genopretter forbindelse',
+        connected: 'Forbundet', error: 'Forbindelsesfejl',
+      })[health.discord?.status] || 'Ikke verificeret';
+      const backupResult = health.backup?.result;
+      const knownBackupFailure = ['exit-code', 'timeout', 'signal', 'core-dump', 'failed'].includes(backupResult);
+      const backup = backupResult === 'success' && health.backup?.lastFinished
+        ? 'Seneste kørsel afsluttet uden fejl'
+        : knownBackupFailure ? 'Seneste observerede kørsel fejlede' : 'Ikke verificeret';
+      const warnings = [];
+      if (health.storage?.ready === false) warnings.push(health.storage.reason || 'Lageret er ikke klar til at gemme.');
+      if (knownBackupFailure) warnings.push('Den seneste observerede backupkørsel fejlede.');
+      if (health.discord?.status === 'error' || health.discord?.dedupeStatus === 'error') warnings.push('Discord kræver kontrol.');
+      if (health.discord?.unknownMessageCount > 0 || health.discord?.ingressGap?.status === 'requires_review') {
+        warnings.push('Discord har uafklarede beskeder eller et hul i modtagelsen.');
+      }
+      return {
+        discord,
+        backup,
+        storage: health.storage?.ready === true ? 'Klar' : health.storage?.ready === false ? 'Ikke klar' : 'Ikke verificeret',
+        warnings,
+      };
+    },
+    updatePresentation(updates) {
+      if (!updates) {
+        return {
+          text: 'Opdateringsstatus er endnu ikke verificeret.',
+          canCheck: false, canStage: false, canApprove: false,
+          tested: false, alreadyApproved: false, target: null,
+        };
+      }
+      const staged = updates.staged;
+      const available = updates.available;
+      const dated = value => typeof value === 'string' && Number.isFinite(Date.parse(value));
+      const validRelease = value => /^v\d+\.\d+\.\d+$/.test(value?.version || '') && /^[0-9a-f]{40}$/.test(value?.sha || '');
+      const busy = updates.checkOperation?.status === 'running' || updates.stageOperation?.status === 'running';
+      const interrupted = updates.busy && (
+        (updates.checkOperation?.status === 'running' && !updates.busy.check)
+        || (updates.stageOperation?.status === 'running' && !updates.busy.stage)
+      );
+      const uncertain = updates.publicationUnknown === true;
+      const storageReady = updates.storage?.ready === true && !uncertain;
+      const stageUnknown = updates.stageOperation?.status === 'unknown';
+      const tested = validRelease(staged) && staged.testedSha === staged.sha && staged.packageVersion === staged.version.slice(1)
+        && Number.isSafeInteger(staged.schemaVersion) && staged.schemaVersion >= 0
+        && Number.isSafeInteger(staged.readableFrom) && staged.readableFrom >= 0 && staged.readableFrom <= staged.schemaVersion
+        && staged.version === available?.version && staged.sha === available?.sha && dated(staged.testedAt) && !stageUnknown;
+      const approved = storageReady && tested && updates.approved?.version === staged.version && updates.approved?.sha === staged.sha
+        && updates.approved?.testedSha === staged.sha && updates.approved?.packageVersion === staged.packageVersion
+        && updates.approved?.testedAt === staged.testedAt && dated(updates.approved?.approvedAt);
+      const notes = [
+        `Installeret: ${updates.currentVersion || 'ukendt'}`,
+        `Tilgængelig: ${validRelease(available) ? `${available.version} (${available.sha.slice(0, 7)})` : 'ingen'}`,
+        `Testet: ${tested ? `${staged.version} (${staged.testedSha.slice(0, 7)})` : 'intet verificeret grundlag'}`,
+      ];
+      if (tested) {
+        notes.push(`Testtidspunkt: ${new Intl.DateTimeFormat('da-DK', {
+          timeZone: 'Europe/Copenhagen', dateStyle: 'short', timeStyle: 'short', hourCycle: 'h23',
+        }).format(new Date(staged.testedAt))} (dansk tid)`);
+      }
+      if (uncertain) notes.push('Gemningens udfald er ukendt. Nye handlinger er låst.');
+      else if (!storageReady) notes.push('Opdateringslageret er ikke verificeret klar.');
+      else if (stageUnknown) notes.push('Afbrudt tests udfald er ukendt. Ingen automatisk gentagelse.');
+      else notes.push(`Godkendt: ${approved ? `${staged.version}` : 'ingen'}`);
+      if (interrupted) notes.push('Seneste journalføring er ikke afsluttet.');
+      else if (busy) notes.push(updates.stageOperation?.status === 'running' ? 'Hentning og test kører.' : 'Versionskontrol kører.');
+      if (!updates.configured) notes.push('GitHub deploy key ikke konfigureret.');
+      if (updates.error) notes.push(String(updates.error).slice(0, 300));
+      const ready = updates.configured === true && storageReady && !busy;
+      return {
+        text: notes.join(' · '),
+        canCheck: ready,
+        canStage: ready && validRelease(available) && !stageUnknown,
+        canApprove: ready && tested && !approved,
+        configured: updates.configured === true,
+        tested,
+        alreadyApproved: approved,
+        message: notes.join(' · '),
+        currentVersion: updates.currentVersion || 'Ukendt',
+        availableVersion: validRelease(available) ? available.version : null,
+        testedVersion: tested ? staged.version : null,
+        testedAt: tested ? staged.testedAt : null,
+        approvedVersion: approved ? staged.version : null,
+        target: tested ? { version: staged.version, sha: staged.sha, testedAt: staged.testedAt } : null,
+      };
+    },
+    updates(snapshot) {
+      return JarvisHealth.updatePresentation(snapshot);
+    },
+  });
+
+  const JarvisSettings = (() => {
+    const definitions = Object.freeze({
+      system: {
+        path: '/api/settings', form: 'settings-form', status: 'settings-draft-status', submit: 'settings-submit', reload: 'settings-reload',
+        fields: {
+          maxRunsPerDay: ['max-runs', 'number', 'Daglig kørselsgrænse'],
+          remindersEnabled: ['reminders-enabled', 'checkbox', 'Lokale påmindelser'],
+          discordAlertsEnabled: ['discord-alerts-enabled', 'checkbox', 'Discord-advarsler'],
+          httpsUrl: ['https-url', 'text', 'HTTPS-adresse'],
+          pushUser: ['push-user', 'secret', 'Pushover User Key'],
+          pushToken: ['push-token', 'secret', 'Pushover App Token'],
+        },
+      },
+      discord: {
+        path: '/api/discord/settings', form: 'discord-form', status: 'discord-draft-status', submit: 'discord-submit', reload: 'discord-reload',
+        fields: {
+          enabled: ['discord-enabled', 'checkbox', 'Discord aktiv'],
+          userId: ['discord-user-id', 'text', 'Dit Discord User ID'],
+          guildId: ['discord-guild-id', 'text', 'Discord Server ID'],
+          reportChannelId: ['discord-report-channel-id', 'text', 'Rapportkanal ID'],
+          token: ['discord-token', 'secret', 'Discord Bot Token'],
+        },
+      },
+      proactive: {
+        path: '/api/proactive/settings', readPath: '/api/proactive', snapshotKey: 'settings', form: 'proactive-form',
+        status: 'proactive-draft-status', submit: 'proactive-submit', reload: 'proactive-reload',
+        fields: {
+          dailyEnabled: ['proactive-daily', 'checkbox', 'Daglig briefing'],
+          weeklyEnabled: ['proactive-weekly', 'checkbox', 'Ugentlig opsamling'],
+          discordEnabled: ['proactive-discord', 'checkbox', 'Discord-levering'],
+          dailyTime: ['proactive-daily-time', 'time', 'Dagligt tidspunkt'],
+          weeklyTime: ['proactive-weekly-time', 'time', 'Ugentligt tidspunkt'],
+          quietStart: ['proactive-quiet-start', 'time', 'Stilletid fra'],
+          quietEnd: ['proactive-quiet-end', 'time', 'Stilletid til'],
+        },
+      },
+    });
+
+    const secretPattern = /\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{16,})\b|\b(?:api[_ -]?key|password|adgangskode|access[_ -]?token|refresh[_ -]?token|client[_ -]?secret)\s*["']?\s*[=:]\s*["']?[^\s,"'}]+/iu;
+    const digest = value => (value && typeof value === 'object' && typeof value.digest === 'string' ? value.digest : null);
+
+    function sensitive(value, owner = '') {
+      const text = String(value);
+      if (secretPattern.test(text) || (owner.length >= 6 && text.includes(owner))) return true;
+      try { const url = new URL(text); return Boolean(url.username || url.password); } catch { return false; }
+    }
+
+    function validate(field, raw, type) {
+      if (type === 'checkbox') return raw === true;
+      if (typeof raw !== 'string') throw new Error('Et indstillingsfelt har et ugyldigt format.');
+      const value = raw.trim();
+      if (type === 'secret') {
+        if (!value || value.length > (field === 'token' ? 300 : 200)) {
+          throw new Error('Indtast en gyldig nøgle, eller lad feltet være tomt for at beholde den gemte nøgle.');
+        }
+        return value;
+      }
+      if (field === 'maxRunsPerDay') {
+        const number = Number(value);
+        if (!value || !Number.isInteger(number) || number < 1 || number > 100) {
+          throw new Error('Daglig grænse skal være et helt tal mellem 1 og 100.');
+        }
+        return number;
+      }
+      if (type === 'time' && !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value)) {
+        throw new Error('Tidspunktet skal være HH:MM i Europe/Copenhagen.');
+      }
+      if (field === 'httpsUrl' && value) {
+        let url;
+        try { url = new URL(value); } catch { throw new Error('HTTPS-adressen er ugyldig.'); }
+        if (url.protocol !== 'https:' || url.username || url.password || value.length > 500) {
+          throw new Error('Brug en HTTPS-adresse uden brugernavn eller adgangskode.');
+        }
+      }
+      if (['userId', 'guildId', 'reportChannelId'].includes(field) && value && !/^\d{15,22}$/.test(value)) {
+        throw new Error('Discord-ID skal være 15–22 cifre.');
+      }
+      if (value.length > 500 || sensitive(value)) {
+        throw new Error('Et almindeligt indstillingsfelt er for langt eller indeholder følsomme oplysninger.');
+      }
+      return value;
+    }
+
+    function attach({ document, api, getToken, storage, confirm = msg => globalThis.confirm(msg) }) {
+      const byId = id => document.getElementById(id);
+      let storageAccessible = true;
+      if (storage === undefined) {
+        try { storage = globalThis.sessionStorage; } catch { storageAccessible = false; }
+      }
+
+      function group(kind) {
+        const config = definitions[kind];
+        const form = byId(config.form);
+        const status = byId(config.status);
+        const submit = byId(config.submit);
+        const reload = byId(config.reload);
+        if (!form || !status || !submit || !reload) {
+          return Object.freeze({ refresh: async () => {}, save: async () => {}, reset: () => {}, form });
+        }
+
+        const fieldMap = Object.fromEntries(
+          Object.entries(config.fields).map(([name, [id, type, label]]) => [name, { node: byId(id), type, label }]),
+        );
+        const draftKey = `jarvis:v5:settings-draft:${kind}`;
+        let owner = getToken();
+        let generation = 0;
+        let request = 0;
+        let latest = null;
+        let loaded = false;
+        let saving = false;
+        let storageReady = storageAccessible;
+        let lastError = '';
+        let lastSuccess = '';
+        let basis = {};
+        let dirty = new Set();
+        let conflicts = new Set();
+        let deferred = new Set();
+        const edits = Object.fromEntries(Object.keys(fieldMap).map(name => [name, 0]));
+
+        const raw = name => (fieldMap[name].type === 'checkbox' ? fieldMap[name].node.checked : fieldMap[name].node.value);
+        const publicValue = (name, snapshot) => (fieldMap[name].type === 'checkbox'
+          ? snapshot[name] === true
+          : String(snapshot[name] ?? ''));
+        const same = (name, left, right) => (fieldMap[name].type === 'checkbox'
+          ? left === right
+          : String(left ?? '').trim() === String(right ?? '').trim());
+        const put = (name, value) => {
+          if (fieldMap[name].type === 'checkbox') fieldMap[name].node.checked = value === true;
+          else fieldMap[name].node.value = String(value ?? '');
+        };
+        const nonSecretUnsafe = name => fieldMap[name].type !== 'secret' && sensitive(raw(name), owner || '');
+        const safeError = error => {
+          let msg = String(error?.message || 'Ukendt fejl');
+          for (const value of [owner, ...Object.keys(fieldMap).filter(n => fieldMap[n].type === 'secret').map(raw)]) {
+            if (typeof value === 'string' && value.trim()) msg = msg.split(value.trim()).join('[hemmelighed skjult]');
+          }
+          return msg.replace(new RegExp(secretPattern.source, 'giu'), '[hemmelighed skjult]').slice(0, 700);
+        };
+
+        function persist() {
+          const values = {};
+          const savedBasis = {};
+          for (const name of dirty) {
+            if (fieldMap[name].type !== 'secret' && !nonSecretUnsafe(name)) {
+              values[name] = raw(name);
+              if (basis[name]) savedBasis[name] = { ...basis[name] };
+            }
+          }
+          try {
+            if (!owner || !Object.keys(values).length) storage?.removeItem(draftKey);
+            else if (storage) storage.setItem(draftKey, JSON.stringify({ values, basis: savedBasis }));
+            else throw new Error('Browser storage unavailable');
+            storageReady = storageAccessible;
+          } catch {
+            storageReady = false;
+          }
+        }
+
+        function message(text = '') {
+          const scopeFields = Object.keys(fieldMap);
+          const scopeDirty = [...dirty];
+          const scopeConflicts = [...conflicts];
+          const secrets = scopeFields.filter(name => fieldMap[name].type === 'secret' && String(raw(name)).trim());
+          const blocked = scopeFields.some(nonSecretUnsafe);
+          const missingBasis = scopeDirty.some(name => typeof basis[name]?.hash !== 'string');
+          const conflictText = scopeConflicts.length
+            ? `Ændret et andet sted: ${scopeConflicts.map(n => fieldMap[n].label).join(', ')}. Gennemgå før gemning.`
+            : '';
+          const next = [
+            text || lastError || conflictText || lastSuccess || (scopeDirty.length ? 'Ugemte ændringer.' : ''),
+            deferred.size ? 'Et fokuseret felt har nye serverværdier.' : '',
+            !loaded || missingBasis ? 'Hent indstillingerne, før du gemmer.' : '',
+            secrets.length ? 'Nye nøgler gemmes aldrig i browserlageret.' : '',
+            blocked ? 'Fjern følsomme oplysninger fra almindelige felter.' : '',
+            !storageReady && dirty.size ? 'Browseren afviser kladdelagring.' : '',
+          ].filter(Boolean).join(' ');
+          if (status.textContent !== next) status.textContent = next;
+          status.classList.toggle('text-error', Boolean(lastError || scopeConflicts.length || blocked));
+          submit.disabled = saving || !loaded || missingBasis || scopeConflicts.length > 0 || blocked;
+          reload.disabled = saving;
+        }
+
+        function mark(name) {
+          edits[name]++;
+          lastSuccess = '';
+          if (fieldMap[name].type === 'secret') {
+            if (String(raw(name)).trim()) dirty.add(name);
+            else { dirty.delete(name); conflicts.delete(name); }
+          } else if (latest && same(name, raw(name), publicValue(name, latest)) && conflicts.has(name)) {
+            dirty.delete(name);
+            conflicts.delete(name);
+            basis[name] = { value: publicValue(name, latest), hash: digest(latest.basis?.[name]) };
+          } else if (basis[name] && same(name, raw(name), basis[name].value) && !conflicts.has(name)) {
+            dirty.delete(name);
+          } else {
+            dirty.add(name);
+          }
+          deferred.delete(name);
+          persist();
+          message();
+        }
+
+        function renderStatus(snapshot) {
+          if (kind === 'system') {
+            const elStatus = byId('settings-status');
+            if (elStatus) elStatus.textContent = `Pushover: ${snapshot.pushConfigured ? 'konfigureret' : 'mangler nøgler'}`;
+          } else if (kind === 'discord') {
+            const names = { disabled: 'Deaktiveret', connecting: 'Forbinder', reconnecting: 'Genopretter', connected: 'Forbundet', paused: 'Pauset', error: 'Fejl' };
+            const elStatus = byId('discord-status');
+            if (elStatus) {
+              elStatus.textContent = `Status: ${names[snapshot.status] || 'Ukendt'} · Token: ${snapshot.hasToken ? 'gemt' : 'mangler'}${snapshot.lastError ? ` · ${snapshot.lastError}` : ''}`;
+            }
+          } else {
+            const elStatus = byId('proactive-status');
+            if (elStatus) elStatus.textContent = 'Tider følger dansk tid (Europe/Copenhagen).';
+          }
+        }
+
+        function apply(snapshot, acknowledged = new Set()) {
+          if (!snapshot || typeof snapshot !== 'object' || !snapshot.basis || typeof snapshot.basis !== 'object') {
+            throw new Error('Serveren mangler et revisionsgrundlag for indstillingerne.');
+          }
+          latest = snapshot;
+          loaded = Object.keys(fieldMap).every(name => Boolean(digest(snapshot.basis[name])));
+          renderStatus(snapshot);
+          for (const [name, field] of Object.entries(fieldMap)) {
+            const next = { hash: digest(snapshot.basis[name]), ...(field.type === 'secret' ? {} : { value: publicValue(name, snapshot) }) };
+            if (acknowledged.has(name)) { basis[name] = next; conflicts.delete(name); }
+            if (field.type === 'secret') {
+              if (dirty.has(name) && basis[name]?.hash && basis[name].hash !== next.hash) conflicts.add(name);
+              else if (!dirty.has(name) || !basis[name]) basis[name] = next;
+              continue;
+            }
+            if (dirty.has(name)) {
+              if (!basis[name]) basis[name] = next;
+              else if (same(name, raw(name), next.value)) { basis[name] = next; dirty.delete(name); conflicts.delete(name); }
+              else if (basis[name].hash !== next.hash) conflicts.add(name);
+            } else if (document.activeElement === field.node && !same(name, raw(name), next.value) && basis[name]) {
+              deferred.add(name);
+            } else {
+              put(name, next.value);
+              basis[name] = next;
+              conflicts.delete(name);
+              deferred.delete(name);
+            }
+          }
+          persist();
+          message();
+        }
+
+        function reset() {
+          generation++;
+          request++;
+          dirty = new Set();
+          conflicts = new Set();
+          deferred = new Set();
+          basis = {};
+          latest = null;
+          loaded = false;
+          saving = false;
+          lastError = '';
+          lastSuccess = '';
+          for (const [name, field] of Object.entries(fieldMap)) put(name, field.type === 'checkbox' ? false : '');
+          try { storage?.removeItem(draftKey); } catch { /* ignore */ }
+          message();
+        }
+
+        async function refresh() {
+          if (!getToken()) return;
+          if (owner !== getToken()) { reset(); owner = getToken(); }
+          if (saving) return;
+          const read = ++request;
+          const scope = generation;
+          const currentOwner = getToken();
+          try {
+            const response = await api(config.readPath || config.path);
+            const snapshot = config.snapshotKey ? response?.[config.snapshotKey] : response;
+            if (read !== request || scope !== generation || currentOwner !== getToken()) return;
+            apply(snapshot);
+          } catch (error) {
+            if (read === request && scope === generation && currentOwner === getToken()) {
+              lastError = `Indstillinger kunne ikke hentes: ${safeError(error)}`;
+              message();
+            }
+          }
+        }
+
+        async function save(event) {
+          event.preventDefault();
+          if (saving) return;
+          const currentOwner = getToken();
+          const scope = generation;
+          try {
+            if (!currentOwner || !loaded) throw new Error('Hent et verificeret indstillingsgrundlag før gemning.');
+            for (const [name, field] of Object.entries(fieldMap)) {
+              if (field.type === 'secret') {
+                if (String(raw(name)).trim()) dirty.add(name); else dirty.delete(name);
+              } else if (!basis[name] || !same(name, raw(name), basis[name].value)) {
+                dirty.add(name);
+              }
+            }
+            if (conflicts.size) throw new Error('Et eller flere felter er ændret et andet sted. Genindlæs først.');
+            const patch = {};
+            const expectedBasis = {};
+            const submitted = {};
+            const versions = {};
+            for (const name of dirty) {
+              if (nonSecretUnsafe(name)) throw new Error('Fjern følsomme oplysninger fra almindelige felter.');
+              if (!basis[name]?.hash) throw new Error('Et ændret felt mangler revisionsgrundlag.');
+              patch[name] = validate(name, raw(name), fieldMap[name].type);
+              expectedBasis[name] = { digest: basis[name].hash };
+              submitted[name] = raw(name);
+              versions[name] = edits[name];
+            }
+            if (!Object.keys(patch).length) {
+              lastError = '';
+              lastSuccess = 'Ingen ændrede felter.';
+              message();
+              return;
+            }
+            saving = true;
+            request++;
+            lastError = '';
+            lastSuccess = '';
+            message('Gemmer ændrede felter …');
+            const result = await api(config.path, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ patch, expectedBasis }),
+            });
+            if (scope !== generation || currentOwner !== getToken()) return;
+            if (!result?.ok || !result.settings?.basis) throw new Error('Serverens svar bekræfter ikke de gemte værdier.');
+            for (const name of Object.keys(patch)) {
+              if (versions[name] === edits[name] && raw(name) === submitted[name]) {
+                dirty.delete(name);
+                if (fieldMap[name].type === 'secret') put(name, '');
+              } else if (fieldMap[name].type !== 'secret' || String(raw(name)).trim()) {
+                dirty.add(name);
+              }
+            }
+            lastSuccess = 'Gemt. Blanke nøglefelter bevarer gemte nøgler.';
+            apply(result.settings, new Set(Object.keys(patch)));
+          } catch (error) {
+            if (scope === generation && currentOwner === getToken()) {
+              lastError = `Gemning kunne ikke bekræftes: ${safeError(error)}`;
+              persist();
+              message();
+            }
+          } finally {
+            if (scope === generation && currentOwner === getToken()) {
+              saving = false;
+              message();
+            }
+          }
+        }
+
+        for (const [name, field] of Object.entries(fieldMap)) {
+          field.node.addEventListener('input', () => mark(name));
+          field.node.addEventListener('change', () => mark(name));
+          field.node.addEventListener('blur', () => {
+            if (deferred.has(name) && !dirty.has(name) && latest) {
+              put(name, publicValue(name, latest));
+              basis[name] = { value: publicValue(name, latest), hash: digest(latest.basis[name]) };
+              deferred.delete(name);
+              message();
+            }
+          });
+        }
+
+        form.addEventListener('submit', save);
+        reload.addEventListener('click', async () => {
+          if ((dirty.size || Object.keys(fieldMap).some(n => fieldMap[n].type === 'secret' && raw(n)))
+            && !confirm('Kassér ugemte ændringer og hent gemte værdier?')) return;
+          reset();
+          owner = getToken();
+          await refresh();
+        });
+
+        for (const id of ['logout', 'logout-settings']) {
+          byId(id)?.addEventListener('click', () => { reset(); owner = ''; });
+        }
+
+        try {
+          const saved = owner && storage?.getItem(draftKey);
+          if (saved && saved.length <= 15_000) {
+            const data = JSON.parse(saved);
+            if (data?.values && typeof data.values === 'object') {
+              for (const [name, value] of Object.entries(data.values)) {
+                if (!Object.hasOwn(fieldMap, name) || fieldMap[name].type === 'secret' || sensitive(value, owner || '')
+                  || !['boolean', 'string'].includes(typeof value) || String(value).length > 500) continue;
+                put(name, value);
+                dirty.add(name);
+                const base = data.basis?.[name];
+                if (base && typeof base.hash === 'string' && base.hash.length <= 200 && !sensitive(base.value, owner || '')) {
+                  basis[name] = { value: base.value, hash: base.hash };
+                }
+              }
+              if (dirty.size) lastSuccess = 'Ikke-hemmelig kladde gendannet.';
+            }
+          } else if (!owner) {
+            storage?.removeItem(draftKey);
+          }
+        } catch {
+          storageReady = false;
+        }
+
+        message();
+        return Object.freeze({ refresh, save, reset, form });
+      }
+
+      const system = group('system');
+      const discord = group('discord');
+      const proactive = group('proactive');
+      return Object.freeze({
+        refresh: () => Promise.all([system.refresh(), discord.refresh(), proactive.refresh()]),
+        refreshProactive: () => proactive.refresh(),
+        saveProactive: event => proactive.save(event),
+        saveSystem: event => system.save(event),
+        saveDiscord: event => discord.save(event),
+      });
+    }
+
+    return Object.freeze({ definitions, sensitive, validate, attach });
+  })();
+
+  globalThis.JarvisHealth = JarvisHealth;
+  globalThis.JarvisSettings = JarvisSettings;
+
+  if (typeof document === 'undefined') return;
+
+  function mount({ navigate, onStopVoice }) {
+    const { api, toast, el, pill, getToken } = globalThis.JarvisApi;
+    const byId = id => document.getElementById(id);
+
+    const settingsDrafts = JarvisSettings.attach({ document, api, getToken });
+    let latestUpdates = null;
+    let updateBusy = false;
+    let controlBusy = false;
+
+    function agentCard({ title, level, badge, metric, actionLabel, onAction }) {
+      return el('article', { className: 'agent-card' },
+        el('div', { className: 'stack-sm' },
+          el('div', { className: 'card-head' },
+            el('strong', { text: title }),
+            pill(level, badge),
+          ),
+          el('p', { className: 'muted small-text', text: metric }),
+        ),
+        actionLabel && onAction
+          ? el('div', { className: 'row-actions' },
+            el('button', { type: 'button', className: 'secondary compact-btn', text: actionLabel, onClick: onAction }),
+          )
+          : null,
+      );
+    }
+
+    function renderUpdatesUI(updates) {
+      latestUpdates = updates;
+      const p = JarvisHealth.updatePresentation(updates);
+      const statusEl = byId('update-status');
+      const checkBtn = byId('update-check');
+      const stageBtn = byId('update-stage');
+      const approveBtn = byId('update-approve');
+      if (statusEl) statusEl.textContent = p.text;
+      if (checkBtn) checkBtn.disabled = updateBusy || !p.canCheck;
+      if (stageBtn) {
+        stageBtn.disabled = updateBusy || !p.canStage;
+        stageBtn.textContent = p.availableVersion ? `Hent og test ${p.availableVersion}` : 'Hent og test';
+      }
+      if (approveBtn) {
+        approveBtn.disabled = updateBusy || !p.canApprove;
+        approveBtn.hidden = !p.canApprove;
+        approveBtn.textContent = p.testedVersion ? `Godkend testet ${p.testedVersion}` : 'Godkend testet version';
+      }
+    }
+
+    async function runUpdateAction(action) {
+      if (updateBusy || !getToken()) return;
+      const p = JarvisHealth.updatePresentation(latestUpdates);
+      let body = { action };
+      if (action === 'stage') {
+        if (!p.canStage || !latestUpdates?.available) return;
+        body = { action, version: latestUpdates.available.version, expectedSha: latestUpdates.available.sha };
+      } else if (action === 'approve') {
+        if (!p.canApprove || !p.target) return;
+        if (typeof globalThis.confirm === 'function'
+          && !globalThis.confirm(`Godkend testet opdatering ${p.target.version} (${p.target.sha})?`)) return;
+        body = { action, version: p.target.version, expectedSha: p.target.sha, expectedTestedAt: p.target.testedAt };
+      } else if (action === 'check' && !p.canCheck) {
+        return;
+      }
+      updateBusy = true;
+      renderUpdatesUI(latestUpdates);
+      try {
+        const result = await api('/api/updates/action', { method: 'POST', body: JSON.stringify(body) });
+        const nextSnapshot = result?.updates || result;
+        if (nextSnapshot && typeof nextSnapshot === 'object') renderUpdatesUI(nextSnapshot);
+        else renderUpdatesUI(await api('/api/updates'));
+        toast('Opdateringshandling gennemført.');
+      } catch (error) {
+        toast(error.message);
+      } finally {
+        updateBusy = false;
+        renderUpdatesUI(latestUpdates);
+      }
+    }
+
+    byId('update-check')?.addEventListener('click', () => runUpdateAction('check'));
+    byId('update-stage')?.addEventListener('click', () => runUpdateAction('stage'));
+    byId('update-approve')?.addEventListener('click', () => runUpdateAction('approve'));
+
+    function renderAssistantControl(data) {
+      const status = byId('assistant-control-status');
+      const stopBtn = byId('assistant-control-stop');
+      const resumeBtn = byId('assistant-control-resume');
+      if (!data || !status) return;
+      status.textContent = `${data.stopped ? 'Stoppet' : 'Aktiv'} · ${data.calls}/${data.limits?.callsPerDay || '—'} API-kald · Stemme: ${data.voice?.active || 0} aktive (${data.voice?.reservedSecondsToday || 0}/${data.voice?.secondsPerDay || '—'}s i dag)`;
+      if (stopBtn) stopBtn.disabled = Boolean(data.stopped);
+      if (resumeBtn) resumeBtn.disabled = !data.stopped;
+    }
+
+    async function loadAssistantControl(stopped) {
+      if ((controlBusy && stopped !== true) || !getToken()) return;
+      controlBusy = true;
+      try {
+        const data = await api('/api/assistant/control', stopped === undefined ? {} : {
+          method: 'POST',
+          body: JSON.stringify({ stopped }),
+        });
+        if (stopped === true && typeof onStopVoice === 'function') onStopVoice();
+        renderAssistantControl(data);
+        if (stopped !== undefined) toast(stopped ? 'Alt er stoppet.' : 'JARVIS er genoptaget.');
+      } catch (error) {
+        toast(error.message);
+      } finally {
+        controlBusy = false;
+      }
+    }
+
+    byId('assistant-control-refresh')?.addEventListener('click', () => loadAssistantControl());
+    byId('assistant-control-stop')?.addEventListener('click', () => loadAssistantControl(true));
+    byId('assistant-control-resume')?.addEventListener('click', () => loadAssistantControl(false));
+
+    byId('push-test')?.addEventListener('click', async () => {
+      try {
+        await api('/api/notifications/test', { method: 'POST', body: '{}' });
+        toast('Test-notifikation sendt.');
+      } catch (error) {
+        toast(error.message);
+      }
+    });
+
+    async function refreshOpenClawSkills() {
+      const list = byId('openclaw-skills-list');
+      if (!list || !getToken()) return null;
+      try {
+        const data = await api('/api/openclaw/skills');
+        const skills = data.skills || [];
+        list.replaceChildren();
+        if (!skills.length) {
+          list.append(el('p', { className: 'muted small-text', text: 'Ingen OpenClaw skills registreret.' }));
+          return skills;
+        }
+        for (const skill of skills) {
+          list.append(el('div', { className: 'list-row' },
+            el('div', { className: 'stack-sm' },
+              el('strong', { text: `${skill.skillId} (${skill.callsLastHour}/${skill.maxCallsPerHour} t)` }),
+              el('span', { className: 'muted small-text', text: skill.description || '' }),
+            ),
+            el('button', {
+              type: 'button',
+              className: `${skill.enabled ? 'primary' : 'secondary'} compact-btn`,
+              text: skill.enabled ? 'Aktiv' : 'Deaktiveret',
+              'aria-pressed': String(Boolean(skill.enabled)),
+              onClick: async () => {
+                try {
+                  await api(`/api/openclaw/skills/${encodeURIComponent(skill.skillId)}`, {
+                    method: 'POST',
+                    body: JSON.stringify({ enabled: !skill.enabled }),
+                  });
+                  await refreshOpenClawSkills();
+                } catch (error) { toast(error.message); }
+              },
+            }),
+          ));
+        }
+        return skills;
+      } catch (error) {
+        list.replaceChildren(el('p', { className: 'text-error small-text', text: error.message }));
+        return [];
+      }
+    }
+
+    async function refresh() {
+      if (!getToken()) return;
+
+      const [
+        discordRes, sysRes, controlRes, grocRes, transitRes, energyRes,
+        emailRes, topicsRes, watchesRes, openclawSkills, ollamaRes, homeRes, devRes, updatesRes,
+      ] = await Promise.all([
+        api('/api/discord/settings').catch(() => null),
+        api('/api/system-health').catch(() => null),
+        api('/api/assistant/control').catch(() => null),
+        api('/api/grocery/status').catch(() => null),
+        api('/api/transit/status').catch(() => null),
+        api('/api/energy-weather').catch(() => null),
+        api('/api/email-triage').catch(() => null),
+        api('/api/topics').catch(() => null),
+        api('/api/price-watches').catch(() => null),
+        refreshOpenClawSkills(),
+        api('/api/ollama/status').catch(() => null),
+        api('/api/home-network-health').catch(() => null),
+        api('/api/self-development').catch(() => null),
+        api('/api/updates').catch(() => null),
+      ]);
+
+      renderAssistantControl(controlRes);
+      renderUpdatesUI(updatesRes);
+      settingsDrafts.refresh().catch(() => {});
+
+      const grid = byId('agents-overview-grid');
+      if (!grid) return;
+
+      const healthPres = JarvisHealth.presentation(sysRes || {});
+      const pendingCarts = (grocRes?.proposals || []).filter(p => p.status === 'pending').length;
+      const enabledOpenClaw = (openclawSkills || []).filter(s => s.enabled).length;
+      const topicsList = topicsRes?.topics || [];
+      const watchesList = watchesRes?.watches || [];
+      const devJobs = (devRes?.proposals || devRes?.jobs || []).length;
+
+      const cards = [
+        agentCard({
+          title: 'Discord Bot & Stemme',
+          level: discordRes?.status === 'connected' ? 'green' : discordRes?.status === 'error' ? 'red' : 'neutral',
+          badge: healthPres.discord,
+          metric: discordRes?.hasToken ? 'Token gemt · Klar til beskeder og stemme' : 'Mangler bot-token i indstillinger',
+        }),
+        agentCard({
+          title: 'Web Stemme (Realtime)',
+          level: controlRes?.stopped ? 'red' : 'green',
+          badge: controlRes?.stopped ? 'Stoppet' : 'Aktiv',
+          metric: `${controlRes?.voice?.active || 0} aktive · ${controlRes?.voice?.reservedSecondsToday || 0}/${controlRes?.voice?.secondsPerDay || '—'} sek i dag`,
+          actionLabel: controlRes?.stopped ? 'Genoptag' : 'Stop',
+          onAction: () => loadAssistantControl(!controlRes?.stopped),
+        }),
+        agentCard({
+          title: 'HandleMCP Dagligvarer',
+          level: grocRes?.provider ? 'green' : 'neutral',
+          badge: pendingCarts ? `${pendingCarts} kurv(e)` : '3-butik klar',
+          metric: 'Nemlig.com · BilkaToGo · REMA 1000 (aldrig auto-betaling)',
+          actionLabel: 'Åbn Indkøb',
+          onAction: () => navigate('food', { tab: 'meals' }),
+        }),
+        agentCard({
+          title: 'Rejseplanen 2.0',
+          level: transitRes?.configured ? 'green' : 'neutral',
+          badge: transitRes?.configured ? 'Aktiv' : 'Ikke opsat',
+          metric: transitRes?.configured ? 'Live afgange fra Emdrup St.' : 'Tilføj REJSEPLANEN_API_KEY i .env',
+          actionLabel: 'Opdater',
+          onAction: () => refresh(),
+        }),
+        agentCard({
+          title: 'Energi & Vejr (DMI/DK2)',
+          level: energyRes?.spotPrices?.available || energyRes?.weather?.available ? 'green' : 'yellow',
+          badge: energyRes?.spotPrices?.available ? `${energyRes.spotPrices.current.priceDkkPerKwh} kr/kWh` : 'Utilgængelig',
+          metric: energyRes?.weather?.available ? `${energyRes.weather.current.temperatureC} °C · ${energyRes.weather.current.condition}` : 'Henter DMI HARMONIE',
+          actionLabel: 'Opdater',
+          onAction: () => refresh(),
+        }),
+        agentCard({
+          title: 'Email Triage (Pakker/Regninger)',
+          level: emailRes?.configured ? 'green' : 'neutral',
+          badge: emailRes?.configured ? 'Aktiv' : 'Ikke opsat',
+          metric: `${(emailRes?.parcels || []).length} pakker · ${(emailRes?.bills || []).length} regninger (read-only IMAPS)`,
+          actionLabel: 'Synkronisér',
+          onAction: async () => {
+            try {
+              await api('/api/email-triage/sync', { method: 'POST', body: '{}' });
+              toast('Email triage synkroniseret.');
+              refresh();
+            } catch (error) { toast(error.message); }
+          },
+        }),
+        agentCard({
+          title: 'Topic Briefings',
+          level: topicsList.length ? 'green' : 'neutral',
+          badge: `${topicsList.length} emner`,
+          metric: topicsList.length ? topicsList.slice(0, 2).map(t => t.topic || t.name).join(', ') : 'Ingen aktive emner endnu',
+          actionLabel: 'Kør nu',
+          onAction: async () => {
+            try {
+              await api('/api/topics/run', { method: 'POST', body: '{}' });
+              toast('Topic briefings kørt.');
+              refresh();
+            } catch (error) { toast(error.message); }
+          },
+        }),
+        agentCard({
+          title: 'Prisovervågning',
+          level: watchesList.length ? 'green' : 'neutral',
+          badge: `${watchesList.length} aktive`,
+          metric: 'Overvåger målpriser på tværs af danske butikker',
+          actionLabel: 'Tjek priser',
+          onAction: async () => {
+            try {
+              await api('/api/price-watches/check', { method: 'POST', body: '{}' });
+              toast('Prisovervågninger kontrolleret.');
+              refresh();
+            } catch (error) { toast(error.message); }
+          },
+        }),
+        agentCard({
+          title: 'OpenClaw Skills',
+          level: enabledOpenClaw ? 'green' : 'neutral',
+          badge: `${enabledOpenClaw}/${(openclawSkills || []).length} aktive`,
+          metric: 'Read-only offentlige skills med timebegrænsning',
+        }),
+        agentCard({
+          title: 'Ollama Lokal Fallback',
+          level: ollamaRes?.configured ? (ollamaRes?.reachable === false ? 'yellow' : 'green') : 'neutral',
+          badge: ollamaRes?.configured ? (ollamaRes.model || 'Konfigureret') : 'Ikke opsat',
+          metric: ollamaRes?.configured ? 'Lokal/Tailscale fallback klar' : 'Tilføj OLLAMA_URL i .env for lokal fallback',
+          actionLabel: 'Test',
+          onAction: async () => {
+            try {
+              const res = await api('/api/ollama/test', { method: 'POST', body: '{}' });
+              toast(res.reachable ? 'Ollama svarer.' : 'Ollama kunne ikke nås.');
+              refresh();
+            } catch (error) { toast(error.message); }
+          },
+        }),
+        agentCard({
+          title: 'Raspberry Pi LAN Agent',
+          level: homeRes?.overall === 'green' ? 'green' : homeRes?.overall === 'yellow' ? 'yellow' : homeRes?.overall === 'red' ? 'red' : 'neutral',
+          badge: homeRes?.configured ? 'Forbundet' : 'Ikke opsat',
+          metric: homeRes?.configured
+            ? `Grøn: ${homeRes.counts?.green || 0} · Gul: ${homeRes.counts?.yellow || 0} · Rød: ${homeRes.counts?.red || 0}`
+            : 'Pi-hole, ARP/SSH og IKEA-sensorer',
+          actionLabel: 'Åbn Hjem',
+          onAction: () => navigate('home-network'),
+        }),
+        agentCard({
+          title: 'Dev & PR Status',
+          level: devJobs ? 'yellow' : 'green',
+          badge: `v${sysRes?.version || updatesRes?.currentVersion || '6.0.1'}`,
+          metric: `${devJobs} dev-opgaver · Auto-approve er permanent slået fra (M18.4)`,
+        }),
+      ];
+
+      grid.replaceChildren(...cards);
+    }
+
+    byId('agents-refresh')?.addEventListener('click', () => {
+      refresh().then(() => toast('Agentstatus opdateret.')).catch(error => toast(error.message));
+    });
+
+    return Object.freeze({ refresh });
+  }
+
+  globalThis.JarvisAgentsView = Object.freeze({ mount });
+})();

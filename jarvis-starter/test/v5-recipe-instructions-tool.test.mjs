@@ -28,7 +28,7 @@ const TOOL = 'get_recipe_instructions';
 const STEPS = '1. Skyl risene.\n2. Kog dem efter pakkens anvisning.\n3. Vend med de tilberedte bønner.';
 const appRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 const serverSource = await readFile(new URL('../server.mjs', import.meta.url), 'utf8');
-const appSource = await readFile(new URL('../public/app.js', import.meta.url), 'utf8');
+const appSource = await readFile(new URL('../public/view-command.js', import.meta.url), 'utf8');
 
 function seed() {
   const recipe = { id: RECIPE, revision: 4, title: 'Gennemgået syntetisk risret', diet: 'vegan', minutes: 25, servings: 2,
@@ -262,7 +262,7 @@ async function httpFixture(t) {
 
 test('F2 actual voice browser dispatcher and authenticated HTTP route read only reviewed instructions', { timeout: 20_000 }, async t => {
   const f = await httpFixture(t), before = await f.disk(), requests = [], messages = [];
-  const begin = appSource.indexOf('async function handleVoiceTool('), end = appSource.indexOf('\nfunction stopVoice()', begin);
+  const begin = appSource.indexOf('async function handleVoiceTool('), end = appSource.indexOf('function stopVoice()', begin);
   assert.ok(begin >= 0 && end > begin);
   const voice = vm.runInNewContext(`${appSource.slice(begin, end)}\nhandleVoiceTool;`, {
     JSON, voiceLease:'synthetic-lease', handledCalls: new Set(), api: async (path, options) => {

@@ -1,0 +1,705 @@
+// View 1: Command Center (I dag)
+// Exports window.JarvisToday (DST-safe pure helpers) and window.JarvisCommandView.
+(() => {
+  const zone = 'Europe/Copenhagen';
+  const localDate = value => new Intl.DateTimeFormat('sv-SE', {
+    timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit',
+  }).format(new Date(value));
+  const dateOf = value => /^\d{4}-\d{2}-\d{2}$/.test(value || '')
+    ? value
+    : value && Number.isFinite(Date.parse(value)) ? localDate(value) : null;
+
+  function midnight(day) {
+    const wanted = Date.parse(`${day}T00:00:00Z`);
+    let instant = wanted;
+    for (let i = 0; i < 3; i++) {
+      const p = Object.fromEntries(new Intl.DateTimeFormat('sv-SE', {
+        timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit',
+        hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+      }).formatToParts(new Date(instant)).map(part => [part.type, part.value]));
+      const projected = Date.parse(`${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}:${p.second}Z`);
+      if (projected === wanted) break;
+      instant += wanted - projected;
+    }
+    return new Date(instant).toISOString();
+  }
+
+  function dayRange(value = new Date()) {
+    const date = localDate(value);
+    const next = new Date(Date.parse(`${date}T12:00:00Z`) + 86400000).toISOString().slice(0, 10);
+    return { date, start: midnight(date), end: midnight(next) };
+  }
+
+  function calendarSummary(cache, value = new Date()) {
+    const range = dayRange(value);
+    if (!cache) return { state: 'error', label: 'Kalenderen kunne ikke hentes', events: [] };
+    if (['not_configured', 'not_connected'].includes(cache.connectionState)) {
+      return { state: 'disconnected', label: 'Kalenderen er ikke tilsluttet', events: [] };
+    }
+    const covered = cache.coverage
+      && Date.parse(cache.coverage.start) <= Date.parse(range.start)
+      && Date.parse(cache.coverage.end) >= Date.parse(range.end);
+    const events = (cache.events || []).filter(event => event.allDay
+      ? event.start <= range.date && event.end > range.date
+      : (() => {
+        const start = Date.parse(event.start);
+        const end = Date.parse(event.end || event.start);
+        return start < Date.parse(range.end)
+          && (end > Date.parse(range.start) || (end === start && start >= Date.parse(range.start)));
+      })())
+      .sort((a, b) => String(a.start).localeCompare(String(b.start)));
+    const fresh = cache.ready === true && covered
+      && (!cache.expiresAt || Date.parse(cache.expiresAt) > new Date(value).getTime());
+    return {
+      state: fresh ? (events.length ? 'ready' : 'empty') : 'unknown',
+      events,
+      label: fresh
+        ? (events.length ? 'Aftaler i dag' : 'Ingen aftaler i dag')
+        : cache.cacheState === 'stale'
+          ? 'Kalenderens data er forældede'
+          : cache.connectionState === 'expired_login'
+            ? 'Kalenderlogin er udløbet'
+            : 'Kalenderens dækning er ukendt',
+      fetchedAt: cache.fetchedAt || null,
+    };
+  }
+
+  function agendaSource(item) {
+    const source = item?.source;
+    if (source?.kind === 'organizer' && source.collectionId && source.itemId) {
+      return `organizer:${source.collectionId}:${source.itemId}`;
+    }
+    if (source?.kind && source.id) return `${source.kind}:${source.id}`;
+    return null;
+  }
+
+  globalThis.JarvisToday = Object.freeze({ dayRange, calendarSummary, dateOf, agendaSource });
+
+  if (typeof document === 'undefined') return;
+
+  const STATUS_LABELS = { green: 'Grøn · OK', yellow: 'Gul · Advarsel', red: 'Rød · Kritisk', unknown: 'Ikke opsat' };
+  const QUICK_PROMPTS = [
+    'Lav madplan for ugen',
+    'Sammenlign priser på kylling, mælk og rugbrød',
+    'Status på hjemmet og netværket',
+    'Tjek mine pakker og regninger',
+  ];
+
+  function mount({ navigate, onRefreshAll, getAiReady }) {
+    const { api, toast, el, pill, appendSafeLinks, getToken } = globalThis.JarvisApi;
+    const byId = id => document.getElementById(id);
+
+    let historySnapshot = { items: [], revision: null, total: 0, nextCursor: null };
+    let peer = null;
+    let voiceLease = null;
+    let voiceGeneration = 0;
+    let voicePoll = null;
+    let microphone = null;
+    let remoteAudio = null;
+    let startingVoice = false;
+    const handledCalls = new Set();
+
+    function renderChips(show) {
+      const container = byId('chat-chips');
+      if (!container) return;
+      container.replaceChildren();
+      container.classList.toggle('hidden', !show);
+      if (!show) return;
+      for (const prompt of QUICK_PROMPTS) {
+        container.append(el('button', {
+          type: 'button',
+          className: 'chip',
+          text: prompt,
+          onClick: () => {
+            const field = byId('message');
+            if (!field) return;
+            field.value = prompt;
+            field.dispatchEvent(new Event('input', { bubbles: true }));
+            field.focus();
+          },
+        }));
+      }
+    }
+
+    function renderHistory(history) {
+      const list = byId('messages');
+      if (!list) return;
+      list.replaceChildren();
+      const countEl = byId('history-count');
+      if (countEl) {
+        countEl.textContent = historySnapshot.total > history.length
+          ? `${history.length} af ${historySnapshot.total} beskeder`
+          : `${history.length} beskeder`;
+      }
+      byId('history-older')?.classList.toggle('hidden', !historySnapshot.nextCursor);
+      renderChips(!history.length);
+
+      if (!history.length) {
+        list.append(el('p', {
+          className: 'muted small-text',
+          text: 'Skriv en besked eller start en stemmesamtale nedenfor.',
+        }));
+        return;
+      }
+
+      for (const item of history) {
+        const content = el('span');
+        appendSafeLinks(content, item.text);
+        const bubble = el('div', { className: `bubble ${item.role === 'user' ? 'user' : 'assistant'}` },
+          el('span', {
+            className: 'meta',
+            text: `${item.role === 'user' ? 'DIG' : 'JARVIS'} · ${item.channel === 'voice' ? 'TALE' : 'TEKST'}`,
+          }),
+          content);
+        list.append(bubble);
+      }
+      list.scrollTop = list.scrollHeight;
+    }
+
+    function acceptHistoryPage(page, { older = false } = {}) {
+      if (!older && page.revision && page.revision === historySnapshot.revision) return;
+      historySnapshot = {
+        ...page,
+        items: older ? [...(page.items || []), ...historySnapshot.items] : [...(page.items || [])],
+      };
+      renderHistory(historySnapshot.items);
+    }
+
+    function renderAiReadiness(aiReady) {
+      const banner = byId('chat-readiness');
+      if (!banner) return;
+      banner.classList.toggle('hidden', aiReady);
+      if (aiReady) {
+        banner.replaceChildren();
+        return;
+      }
+      banner.replaceChildren(
+        el('span', { text: 'Samtalen er ikke klar. Serverens OpenAI API-nøgle mangler. ' }),
+        el('a', {
+          href: '?view=agents#ai-setup',
+          text: 'Se opsætning',
+          onClick: event => {
+            event.preventDefault();
+            navigate('agents');
+          },
+        }),
+      );
+    }
+
+    // Older history pagination
+    byId('history-older')?.addEventListener('click', async () => {
+      const btn = byId('history-older');
+      const status = byId('history-status');
+      if (!historySnapshot.nextCursor || btn.disabled) return;
+      const original = historySnapshot;
+      const list = byId('messages');
+      const oldHeight = list.scrollHeight;
+      const oldTop = list.scrollTop;
+      btn.disabled = true;
+      if (status) status.textContent = 'Henter ældre beskeder …';
+      try {
+        const page = await api(`/api/history?cursor=${encodeURIComponent(original.nextCursor)}`);
+        if (historySnapshot !== original) {
+          if (status) status.textContent = 'Historikken blev opdateret imens.';
+          return;
+        }
+        acceptHistoryPage(page, { older: true });
+        list.scrollTop = oldTop + list.scrollHeight - oldHeight;
+        if (status) status.textContent = page.nextCursor ? 'Ældre beskeder indlæst.' : 'Alle gemte beskeder er vist.';
+      } catch (error) {
+        if (status) status.textContent = error.message;
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    // WebRTC Voice Lifecycle (preserving lease cleanup & polling invariants)
+    async function recordTranscript(role, text, eventId) {
+      if (!text?.trim()) return;
+      try {
+        await api('/api/transcript', {
+          method: 'POST',
+          body: JSON.stringify({ role, text, eventId }),
+        });
+        await onRefreshAll();
+      } catch (error) {
+        toast(`Transskript kunne ikke gemmes: ${error.message}`);
+      }
+    }
+
+    async function handleVoiceTool(channel, call) {
+      if (!call.call_id || handledCalls.has(call.call_id)) return;
+      handledCalls.add(call.call_id);
+      let output;
+      try {
+        const args = JSON.parse(call.arguments || '{}');
+        output = await api('/api/voice/tool', {
+          method: 'POST',
+          body: JSON.stringify({ name: call.name, args, callId: call.call_id, leaseId: voiceLease }),
+        });
+      } catch (error) {
+        output = { error: error.message };
+      }
+      if (channel.readyState !== 'open') return;
+      channel.send(JSON.stringify({
+        type: 'conversation.item.create',
+        item: { type: 'function_call_output', call_id: call.call_id, output: JSON.stringify(output) },
+      }));
+      channel.send(JSON.stringify({ type: 'response.create' }));
+    }
+
+    function stopVoice() {
+      voiceGeneration++;
+      startingVoice = false;
+      const toggleBtn = byId('voice-toggle');
+      const labelEl = byId('voice-toggle-label');
+      const statusEl = byId('voice-status');
+      const orb = byId('voice-orb');
+      if (toggleBtn) toggleBtn.disabled = false;
+      clearInterval(voicePoll);
+      voicePoll = null;
+      const leaseId = voiceLease;
+      voiceLease = null;
+      if (leaseId && getToken()) {
+        api('/api/voice/close', {
+          method: 'POST',
+          keepalive: true,
+          body: JSON.stringify({ leaseId }),
+        }).catch(error => toast(error.message));
+      }
+      peer?.close();
+      peer = null;
+      microphone?.getTracks().forEach(track => track.stop());
+      microphone = null;
+      if (remoteAudio) {
+        remoteAudio.pause();
+        remoteAudio.srcObject = null;
+        remoteAudio = null;
+      }
+      orb?.classList.remove('listening');
+      if (labelEl) labelEl.textContent = 'Start stemme';
+      if (statusEl) statusEl.textContent = getAiReady() ? 'Klar til stemme' : 'AI mangler opsætning';
+    }
+
+    async function startVoice() {
+      if (startingVoice) return;
+      if (!getAiReady()) {
+        toast('AI mangler opsætning på serveren.');
+        navigate('agents');
+        return;
+      }
+      startingVoice = true;
+      const generation = ++voiceGeneration;
+      const credential = getToken();
+      const responseMeta = {};
+      const current = () => generation === voiceGeneration && getToken() === credential;
+      const labelEl = byId('voice-toggle-label');
+      const statusEl = byId('voice-status');
+      const orb = byId('voice-orb');
+      if (labelEl) labelEl.textContent = 'Annuller';
+      if (statusEl) statusEl.textContent = 'Opretter stemmeforbindelse …';
+
+      try {
+        if (!window.isSecureContext) throw new Error('Mikrofonen kræver HTTPS eller localhost.');
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        if (!current()) {
+          stream.getTracks().forEach(track => track.stop());
+          return;
+        }
+        microphone = stream;
+        const sessionPeer = new RTCPeerConnection();
+        peer = sessionPeer;
+        remoteAudio = document.createElement('audio');
+        remoteAudio.autoplay = true;
+        remoteAudio.playsInline = true;
+        peer.ontrack = event => {
+          if (!current() || peer !== sessionPeer) return;
+          remoteAudio.srcObject = event.streams[0];
+          remoteAudio.play().catch(() => {});
+        };
+        microphone.getTracks().forEach(track => peer.addTrack(track, microphone));
+        const channel = peer.createDataChannel('oai-events');
+        channel.onmessage = event => {
+          if (!current() || peer !== sessionPeer) return;
+          let message;
+          try { message = JSON.parse(event.data); } catch { return; }
+          if (message.type === 'conversation.item.input_audio_transcription.completed') {
+            recordTranscript('user', message.transcript, message.event_id);
+          } else if (message.type === 'response.output_audio_transcript.done') {
+            recordTranscript('assistant', message.transcript, message.event_id);
+          } else if (message.type === 'response.output_item.done' && message.item?.type === 'function_call') {
+            handleVoiceTool(channel, message.item).catch(error => toast(error.message));
+          } else if (message.type === 'error') {
+            toast(`Stemmefejl: ${message.error?.message || 'Ukendt fejl'}`);
+          }
+        };
+        const offer = await sessionPeer.createOffer();
+        if (!current()) return;
+        await sessionPeer.setLocalDescription(offer);
+        if (!current()) return;
+        const sdp = await api('/api/realtime', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/sdp' },
+          body: offer.sdp,
+          responseMeta,
+        });
+        if (!current()) {
+          if (responseMeta.leaseId) {
+            fetch('/api/voice/close', {
+              method: 'POST',
+              credentials: 'same-origin',
+              keepalive: true,
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ leaseId: responseMeta.leaseId }),
+            }).catch(() => {});
+          }
+          return;
+        }
+        voiceLease = responseMeta.leaseId;
+        if (!voiceLease || !peer) throw new Error('Stemmesessionen kunne ikke bekræftes.');
+        await sessionPeer.setRemoteDescription({ type: 'answer', sdp });
+        if (!current()) return;
+        const pollingLease = voiceLease;
+        voicePoll = setInterval(async () => {
+          if (voiceLease !== pollingLease) return;
+          try {
+            const control = await api('/api/assistant/control');
+            if (voiceLease === pollingLease && (control.stopped || !control.voice?.active)) stopVoice();
+          } catch {
+            if (voiceLease === pollingLease) stopVoice();
+          }
+        }, 3000);
+        orb?.classList.add('listening');
+        if (labelEl) labelEl.textContent = 'Afslut stemme';
+        if (statusEl) statusEl.textContent = 'Lytter …';
+        peer.onconnectionstatechange = () => {
+          if (current() && peer === sessionPeer && ['failed', 'closed', 'disconnected'].includes(sessionPeer.connectionState)) {
+            stopVoice();
+          }
+        };
+      } catch (error) {
+        if (responseMeta.leaseId && voiceLease !== responseMeta.leaseId) {
+          fetch('/api/voice/close', {
+            method: 'POST',
+            credentials: 'same-origin',
+            keepalive: true,
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ leaseId: responseMeta.leaseId }),
+          }).catch(() => {});
+        }
+        if (current()) {
+          stopVoice();
+          toast(error.message);
+        }
+      } finally {
+        if (current()) {
+          startingVoice = false;
+          const btn = byId('voice-toggle');
+          if (btn) btn.disabled = false;
+        }
+      }
+    }
+
+    byId('voice-toggle')?.addEventListener('click', () => (peer || startingVoice ? stopVoice() : startVoice()));
+    window.addEventListener('pagehide', stopVoice);
+
+    async function loadTransitGlance() {
+      const status = await api('/api/transit/status');
+      if (!status?.configured) return { configured: false, stops: [], departures: [] };
+      return api('/api/transit/departures?limit=3');
+    }
+
+    // 4-Card Live Glance Strip
+    async function refreshGlance() {
+      const grid = byId('glance-grid');
+      if (!grid || !getToken()) return;
+
+      const [transitRes, energyRes, healthRes, emailRes, receiptsRes] = await Promise.allSettled([
+        loadTransitGlance(),
+        api('/api/energy-weather'),
+        api('/api/home-network-health'),
+        api('/api/email-triage'),
+        api('/api/receipts?expiringDays=30'),
+      ]);
+
+      grid.replaceChildren();
+
+      // Card 1: Rejseplanen Emdrup St.
+      const transit = transitRes.status === 'fulfilled' ? transitRes.value : null;
+      const deps = transit?.departures || [];
+      const transitCard = el('article', { className: 'glance-card' },
+        el('div', { className: 'card-head' },
+          el('span', { className: 'glance-title', text: transit?.stops?.[0]?.name || 'Emdrup St.' }),
+          pill(deps.length ? 'green' : 'neutral', deps.length ? 'Live' : 'Ikke opsat'),
+        ));
+      if (deps.length) {
+        const ul = el('ul', { className: 'clean-list' });
+        for (const dep of deps.slice(0, 3)) {
+          const delay = dep.cancelled ? ' AFLYST' : dep.delayMinutes > 0 ? ` (+${dep.delayMinutes}m)` : '';
+          ul.append(el('li', { className: 'small-text' },
+            `${dep.line} → ${dep.direction} · `,
+            el('strong', { text: `${dep.effectiveTime}${delay}` }),
+          ));
+        }
+        transitCard.append(ul);
+      } else {
+        transitCard.append(el('p', { className: 'muted small-text', text: 'Rejseplanen mangler API-nøgle i .env.' }));
+      }
+      grid.append(transitCard);
+
+      // Card 2: DMI Weather + DK2 Spot Prices
+      const ew = energyRes.status === 'fulfilled' ? energyRes.value : null;
+      const spot = ew?.spotPrices;
+      const weather = ew?.weather;
+      const ewCard = el('article', { className: 'glance-card' },
+        el('div', { className: 'card-head' },
+          el('span', { className: 'glance-title', text: 'Vejr & Elpris DK2' }),
+          pill(spot?.level || 'neutral', spot?.available ? `${spot.current.priceDkkPerKwh} kr/kWh` : 'Ukendt'),
+        ),
+        el('p', {
+          className: 'small-text',
+          text: weather?.available
+            ? `${weather.current.temperatureC} °C · ${weather.current.condition}`
+            : 'Vejrdata ikke tilgængelig',
+        }),
+        el('p', {
+          className: 'muted small-text',
+          text: spot?.cheapestWindow
+            ? `Billigste 3t: kl. ${spot.cheapestWindow.startHourDK.slice(11, 16)} (${spot.cheapestWindow.avgDkkPerKwh} kr)`
+            : (weather?.commuteAdvice || 'Ingen elprisdata lige nu.'),
+        }),
+      );
+      grid.append(ewCard);
+
+      // Card 3: Home & Network overall lamp
+      const health = healthRes.status === 'fulfilled' ? healthRes.value : null;
+      const overall = health?.overall || 'unknown';
+      const homeCard = el('article', {
+        className: 'glance-card interactive',
+        tabindex: '0',
+        role: 'button',
+        'aria-label': 'Åbn Hjem og Netværk',
+        onClick: () => navigate('home-network'),
+        onKeydown: event => {
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            navigate('home-network');
+          }
+        },
+      },
+        el('div', { className: 'card-head' },
+          el('span', { className: 'glance-title', text: 'Hjem & Netværk' }),
+          pill(overall === 'unknown' ? 'neutral' : overall, STATUS_LABELS[overall] || 'Ukendt'),
+        ),
+        el('p', {
+          className: 'small-text',
+          text: health?.configured
+            ? `Grøn: ${health.counts?.green || 0} · Gul: ${health.counts?.yellow || 0} · Rød: ${health.counts?.red || 0}`
+            : 'LAN-agent ikke forbundet',
+        }),
+        el('p', { className: 'muted small-text', text: 'Klik for trafiklys-overblik →' }),
+      );
+      grid.append(homeCard);
+
+      // Card 4: Active Parcels / Bills + Expiring Warranties
+      const email = emailRes.status === 'fulfilled' ? emailRes.value : null;
+      const parcels = email?.parcels || [];
+      const bills = email?.bills || [];
+      const expiring = receiptsRes.status === 'fulfilled' ? (receiptsRes.value.receipts || []) : [];
+      const totalItems = parcels.length + bills.length;
+      const parcelLevel = bills.length > 0 || expiring.length > 0 ? 'yellow' : (email?.configured || totalItems > 0 ? 'green' : 'neutral');
+      const parcelBadge = totalItems > 0
+        ? `${parcels.length} pakker · ${bills.length} regn.`
+        : expiring.length > 0
+          ? `${expiring.length} garanti udløber`
+          : (email?.configured ? 'Alt OK' : 'Ikke opsat');
+      const parcelSummary = totalItems > 0
+        ? [...parcels.slice(0, 1).map(p => `Pakke: ${p.carrier || p.subject || 'På vej'}`),
+          ...bills.slice(0, 1).map(b => `Regning: ${b.vendor || b.subject || 'Afventer'}`)].join(' · ')
+        : expiring.length > 0
+          ? `Udløber snart: ${expiring[0].itemTitle} (${expiring[0].merchant})`
+          : 'Ingen aktive pakker, regninger eller udløbende garantier.';
+
+      const parcelCard = el('article', {
+        className: 'glance-card interactive',
+        tabindex: '0',
+        role: 'button',
+        'aria-label': 'Åbn Kvitteringer og Garanti',
+        onClick: () => navigate('food', { tab: 'receipts' }),
+        onKeydown: event => {
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            navigate('food', { tab: 'receipts' });
+          }
+        },
+      },
+        el('div', { className: 'card-head' },
+          el('span', { className: 'glance-title', text: 'Pakker & Regninger' }),
+          pill(parcelLevel, parcelBadge),
+        ),
+        el('p', { className: 'muted small-text', text: parcelSummary }),
+      );
+      grid.append(parcelCard);
+    }
+
+    // Inline one-click Approval Cards
+    async function refreshApprovals() {
+      const list = byId('approvals-list');
+      if (!list || !getToken()) return;
+
+      const [secRes, grocRes, devRes] = await Promise.allSettled([
+        api('/api/secretary'),
+        api('/api/grocery/status'),
+        api('/api/self-development'),
+      ]);
+
+      const cards = [];
+
+      // 1. Secretary pending approvals
+      const secApprovals = secRes.status === 'fulfilled'
+        ? (secRes.value.approvals || []).filter(item => item.status === 'pending')
+        : [];
+      for (const item of secApprovals) {
+        cards.push(el('article', { className: 'approval-item' },
+          el('div', { className: 'card-head' },
+            pill('yellow', 'Forslag'),
+            el('span', { className: 'muted small-text', text: 'Aldrig automatisk betaling' }),
+          ),
+          el('strong', { text: item.title || item.summary || 'Afventende godkendelse' }),
+          item.detail ? el('p', { className: 'muted small-text', text: item.detail }) : null,
+          el('div', { className: 'row-actions' },
+            el('button', {
+              type: 'button',
+              className: 'primary compact-btn',
+              text: 'Godkend',
+              onClick: async () => {
+                try {
+                  await api(`/api/approvals/${encodeURIComponent(item.id)}/decision`, {
+                    method: 'POST',
+                    body: JSON.stringify({ decision: 'approved' }),
+                  });
+                  toast('Godkendelse registreret.');
+                  refreshApprovals();
+                } catch (error) { toast(error.message); }
+              },
+            }),
+            el('button', {
+              type: 'button',
+              className: 'secondary compact-btn',
+              text: 'Afvis',
+              onClick: async () => {
+                try {
+                  await api(`/api/approvals/${encodeURIComponent(item.id)}/decision`, {
+                    method: 'POST',
+                    body: JSON.stringify({ decision: 'rejected' }),
+                  });
+                  toast('Forslag afvist.');
+                  refreshApprovals();
+                } catch (error) { toast(error.message); }
+              },
+            }),
+          ),
+        ));
+      }
+
+      // 2. Pending HandleMCP grocery cart proposals
+      const grocProposals = grocRes.status === 'fulfilled'
+        ? (grocRes.value.proposals || []).filter(p => p.status === 'pending')
+        : [];
+      for (const p of grocProposals) {
+        cards.push(el('article', { className: 'approval-item' },
+          el('div', { className: 'card-head' },
+            pill('yellow', 'Indkøb'),
+            el('span', { className: 'muted small-text', text: 'Aldrig automatisk betaling' }),
+          ),
+          el('strong', { text: `${p.storeLabel || p.store}: ${(p.additions || []).length} varer` }),
+          el('p', { className: 'muted small-text', text: 'Fylder kurven uden at gennemføre betaling.' }),
+          el('div', { className: 'row-actions' },
+            el('button', {
+              type: 'button',
+              className: 'primary compact-btn',
+              text: 'Fyld kurv (uden betaling)',
+              onClick: async () => {
+                try {
+                  await api(`/api/grocery/proposals/${encodeURIComponent(p.id)}/approve`, {
+                    method: 'POST',
+                    body: JSON.stringify({ approvedByOwner: true, expectedRevision: p.revision }),
+                  });
+                  toast('Kurv godkendt (stopper før betaling).');
+                  refreshApprovals();
+                } catch (error) { toast(error.message); }
+              },
+            }),
+            el('button', {
+              type: 'button',
+              className: 'secondary compact-btn',
+              text: 'Afvis',
+              onClick: async () => {
+                try {
+                  await api(`/api/grocery/proposals/${encodeURIComponent(p.id)}/decline`, {
+                    method: 'POST',
+                    body: JSON.stringify({ expectedRevision: p.revision }),
+                  });
+                  toast('Kurvforslag afvist.');
+                  refreshApprovals();
+                } catch (error) { toast(error.message); }
+              },
+            }),
+          ),
+        ));
+      }
+
+      // 3. Self-development / PR status (read-only status; M18.4 auto-approve is hard-off)
+      const devItems = devRes.status === 'fulfilled'
+        ? (devRes.value.proposals || devRes.value.jobs || []).filter(j => ['pending', 'draft', 'ready', 'running'].includes(j.status))
+        : [];
+      for (const job of devItems.slice(0, 3)) {
+        cards.push(el('article', { className: 'approval-item' },
+          el('div', { className: 'card-head' },
+            pill('neutral', 'PR / Dev'),
+            el('span', { className: 'muted small-text', text: 'Manuel gennemgang kræves' }),
+          ),
+          el('strong', { text: job.title || job.summary || job.id }),
+          el('p', { className: 'muted small-text', text: `Status: ${job.status}` }),
+        ));
+      }
+
+      list.replaceChildren();
+      if (!cards.length) {
+        list.append(el('p', { className: 'muted small-text', text: 'Alt er godkendt og opdateret.' }));
+      } else {
+        for (const card of cards) list.append(card);
+      }
+    }
+
+    function clearState() {
+      stopVoice();
+      historySnapshot = { items: [], revision: null, total: 0, nextCursor: null };
+      renderHistory([]);
+      const status = byId('history-status');
+      if (status) status.textContent = '';
+      byId('glance-grid')?.replaceChildren();
+      byId('approvals-list')?.replaceChildren();
+    }
+
+    function prefillPrompt(text) {
+      const field = byId('message');
+      if (!field) return;
+      field.value = text;
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+      field.focus();
+    }
+
+    return Object.freeze({
+      acceptHistoryPage,
+      renderAiReadiness,
+      refreshGlance,
+      refreshApprovals,
+      stopVoice,
+      clearState,
+      prefillPrompt,
+    });
+  }
+
+  globalThis.JarvisCommandView = Object.freeze({ mount });
+})();

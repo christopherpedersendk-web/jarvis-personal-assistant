@@ -4,7 +4,7 @@ import vm from 'node:vm';
 import { readFile } from 'node:fs/promises';
 
 const context = vm.createContext({ Date, Intl });
-vm.runInContext(await readFile(new URL('../public/gui-today.js', import.meta.url), 'utf8'), context);
+vm.runInContext(await readFile(new URL('../public/view-command.js', import.meta.url), 'utf8'), context);
 const today = context.JarvisToday;
 const plain = value => JSON.parse(JSON.stringify(value));
 const now = '2026-11-05T10:00:00.000Z';

@@ -4,7 +4,7 @@ import vm from 'node:vm';
 import { readFile } from 'node:fs/promises';
 import { createGuiFixture, GUI_IDS, GUI_NOW } from '../scripts/fixtures/gui-redesign.mjs';
 
-const code = await readFile(new URL('../public/gui-watches.js', import.meta.url), 'utf8');
+const code = await readFile(new URL('../public/view-food.js', import.meta.url), 'utf8');
 const watches = vm.runInNewContext(`${code}\nJarvisWatches;`, { Date, Intl, URL });
 const fixture = await createGuiFixture();
 const make = id => structuredClone(fixture.tasks.find(task => task.id === id));

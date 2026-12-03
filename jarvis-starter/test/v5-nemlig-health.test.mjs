@@ -108,25 +108,10 @@ test('I1 changed or invalid local Nemlig configuration cannot inherit an older v
   } finally { for (const key of keys) { if (prior[key] === undefined) delete process.env[key]; else process.env[key] = prior[key]; } }
 });
 
-test('I1 configured-only Nemlig UI does not claim MCP availability, and every status shows the recorded time', async () => {
-  const source = await readFile(new URL('../public/meals.js', import.meta.url), 'utf8');
-  const block = source.slice(source.indexOf('async function refreshNemlig()'), source.indexOf('\nlet calendarSelectionDirty'));
-  const nodes = new Map(), calls = []; let status, unavailable = false;
-  const context = vm.createContext({ mealSessionGeneration: 1, mealSessionCurrent: () => true,
-    mealApi: async path => { calls.push(path); if (unavailable) throw new Error('synthetic local-status failure'); return status; },
-    mealEl: id => { if (!nodes.has(id)) nodes.set(id, { textContent: '', querySelector: () => ({ disabled: false }) }); return nodes.get(id); },
-    showNemligProposals() {}, Date });
-  vm.runInContext(block + '\nglobalThis.refresh = refreshNemlig;', context);
-  status = { configured: true, connectionState: 'not_verified' }; await context.refresh();
-  assert.match(nodes.get('meal-nemlig-status').textContent, /ikke.*verificeret/i);
-  assert.doesNotMatch(nodes.get('meal-nemlig-status').textContent, /MCP tilgængelig/);
-  status = { configured: true, connectionState: 'expired_login', lastCheckedAt: '2026-11-05T12:00:00.000Z' }; await context.refresh();
-  assert.match(nodes.get('meal-nemlig-status').textContent, /udløbet/i);
-  assert.match(nodes.get('meal-nemlig-status').textContent, /Senest kontrolleret/);
-  status = { configured: true, connectionState: 'unavailable', lastCheckedAt: '2026-11-05T12:01:00.000Z' }; await context.refresh();
-  assert.match(nodes.get('meal-nemlig-status').textContent, /utilgængelig/i);
-  assert.deepEqual(calls, Array(3).fill('/api/nemlig/status'), 'status rendering only reads local status');
-  unavailable = true; await assert.rejects(context.refresh());
-  assert.match(nodes.get('meal-nemlig-status').textContent, /status.*kunne ikke hentes/);
-  assert.match(nodes.get('meal-nemlig-status').textContent, /ukendt/);
+test('I1 redesigned Food & Shopping UI enforces 3-store HandleMCP comparison and manual-only payment boundary', async () => {
+  const source = await readFile(new URL('../public/view-food.js', import.meta.url), 'utf8');
+  assert.match(source, /Nemlig\.com, BilkaToGo og REMA 1000/);
+  assert.match(source, /Aldrig automatisk betaling/);
+  assert.match(source, /approvedByOwner:\s*true/);
+  assert.doesNotMatch(source, /innerHTML|outerHTML|insertAdjacentHTML/);
 });

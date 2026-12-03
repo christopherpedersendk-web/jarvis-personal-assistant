@@ -2,19 +2,20 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {readFile} from 'node:fs/promises';
-const source=await readFile(new URL('../public/app.js',import.meta.url),'utf8');
-const code=source.slice(source.indexOf('function stopVoice() {'),source.indexOf("$('voice-toggle').addEventListener('click'"));
+const source=await readFile(new URL('../public/view-command.js',import.meta.url),'utf8');
+const code=source.slice(source.indexOf('function stopVoice() {'),source.indexOf("byId('voice-toggle')?.addEventListener('click'"));
 const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {promise,resolve};};
 function fixture({media,api}={}){
  const closed=[],peers=[],elements=new Map();let stoppedTracks=0,tools=0;
  const stream={getTracks:()=>[{stop:()=>stoppedTracks++}]};
- const ctx={token:'synthetic-owner',voiceGeneration:0,voiceLease:null,voicePoll:null,peer:null,microphone:null,remoteAudio:null,startingVoice:false,aiReady:true,
-  $:id=>{if(!elements.has(id))elements.set(id,{classList:{add(){},remove(){}}});return elements.get(id);},
+ const ctx={voiceGeneration:0,voiceLease:null,voicePoll:null,peer:null,microphone:null,remoteAudio:null,startingVoice:false,
+  getToken:()=>'synthetic-owner',getAiReady:()=>true,navigate(){},
+  byId:id=>{if(!elements.has(id))elements.set(id,{classList:{add(){},remove(){}}});return elements.get(id);},
   window:{isSecureContext:true},navigator:{mediaDevices:{getUserMedia:()=>media?.promise||Promise.resolve(stream)}},
   document:{createElement:()=>({play:async()=>{},pause(){}})},
   RTCPeerConnection:class {constructor(){peers.push(this);}close(){this.closed=true;}addTrack(){}createDataChannel(){return this.channel={readyState:'open'};}async createOffer(){return {sdp:'synthetic-offer'};}async setLocalDescription(){}async setRemoteDescription(){this.remote=true;}},
   api:api||(async()=>''),fetch:async(_path,options)=>{closed.push(JSON.parse(options.body).leaseId);return {ok:true};},setInterval:()=>1,clearInterval(){},
-  toast(){},openAiSetup(){},recordTranscript(){},handleVoiceTool:async()=>{tools++;},JSON};
+  toast(){},recordTranscript(){},handleVoiceTool:async()=>{tools++;},JSON};
  vm.runInNewContext(code+'\nglobalThis.operations={startVoice,stopVoice};',ctx);
  return {ctx,stream,closed,peers,stoppedTracks:()=>stoppedTracks,tools:()=>tools,...ctx.operations};
 }
