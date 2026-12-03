@@ -21,6 +21,8 @@ import { GroceryMcpService } from './grocery-mcp-connector.mjs';
 import { TopicBriefingService } from './topic-briefings.mjs';
 import { SubscriptionTrackerService } from './subscription-tracker.mjs';
 import { EmailTriageService } from './email-triage.mjs';
+import { createOllamaClient } from './ollama-client.mjs';
+import { QuickCaptureService, isQuickCaptureRequest } from './quick-capture.mjs';
 import {discordDevelopmentReply} from './codex-bridge.mjs';
 import {SelfDevelopment} from './self-development.mjs';
 import {developmentGithub} from './self-development-github.mjs';
@@ -481,15 +483,18 @@ const priceWatchService = new PriceWatchService({
 const giftShopper = new GiftShopperService({ organizer, priceWatchService, secretary });
 const receiptVault = new ReceiptVaultService({ state, save, transact: mutateV5 });
 const groceryMcp = new GroceryMcpService({ state, save, transact: mutateV5 });
+const ollamaClient = createOllamaClient({ control: providerControl });
 const topicBriefings = new TopicBriefingService({
   state,
   save,
   transact: mutateV5,
   control: providerControl,
+  summarizer: ollamaClient,
   searchWeb: (query, opts) => researchSearch({ query, count: opts?.count || 3 }),
 });
 const subscriptionTracker = new SubscriptionTrackerService({ state, save, transact: mutateV5 });
 const emailTriage = new EmailTriageService({ state, save, transact: mutateV5, receiptVault, control: providerControl });
+const quickCapture = new QuickCaptureService({ organizer, personalTasks, subscriptionTracker });
 const homeHealthMonitor = new HomeHealthMonitor({
   state,
   save,
@@ -825,6 +830,8 @@ async function handleLiveTool(name, args) {
       return emailTriage.status();
     case 'sync_email_triage':
       return await emailTriage.sync({ limit: args.limit });
+    case 'quick_capture_notes':
+      return await quickCapture.capture(args.text, { sourceChannel: 'assistant' });
     default:
       throw new Error('Ukendt live-værktøj.');
   }
@@ -886,7 +893,7 @@ async function handleVoiceExtraTool(name, args) {
 const mutatingTools = new Set([
   ...secretaryWrites, 'create_research_task', 'remember_preference', 'prepare_action', 'create_code_project',
   'set_hue_light', 'activate_hue_scene', 'sonos_control',
-  'control_home_device', 'watch_product_price', 'remove_price_watch', 'prepare_gift_purchase', 'save_receipt', 'remove_receipt', 'propose_grocery_cart', 'subscribe_briefing_topic', 'remove_briefing_topic', 'add_subscription', 'remove_subscription',
+  'control_home_device', 'watch_product_price', 'remove_price_watch', 'prepare_gift_purchase', 'save_receipt', 'remove_receipt', 'propose_grocery_cart', 'subscribe_briefing_topic', 'remove_briefing_topic', 'add_subscription', 'remove_subscription', 'quick_capture_notes',
   'create_collection', 'add_collection_item', 'update_collection_item', 'remove_collection_item',
   'remember_personal_fact', 'update_meal_profile', 'create_meal_plan', 'propose_nemlig_basket',
   'update_household_defaults', 'update_household_day', 'save_recipe', 'edit_meal_plan', 'record_meal_outcome',
@@ -1071,6 +1078,10 @@ const discord = new DiscordGateway({
     const returnNote = saved.returnExpiresAt ? ` · Returret til ${saved.returnExpiresAt}` : '';
     return `Kvittering gemt i boksen: **${saved.itemTitle}** (${saved.merchant}${amountNote}).\nKøbsdato: ${saved.purchaseDate} · Reklamationsret/garanti (${saved.warrantyMonths} mdr.) udløber **${saved.warrantyExpiresAt}**${returnNote}.`;
   }
+  if (typeof isQuickCaptureRequest === 'function' && isQuickCaptureRequest(message)) {
+    const captured = await quickCapture.capture(message, { sourceChannel: 'discord' });
+    return `Fanget **${captured.count}** punkt(er):\n${captured.summary}`;
+  }
   if(metadata.mediaCount)return discordMedia.analyze(message,metadata);
   return processTextMessage(message, 'discord');
 } });
@@ -1183,6 +1194,8 @@ const apiRouteHandlers = [
     topicBriefings,
     subscriptionTracker,
     emailTriage,
+    ollamaClient,
+    quickCapture,
     taskEngine,
     settingsSnapshot,
     currentSettingsValues,

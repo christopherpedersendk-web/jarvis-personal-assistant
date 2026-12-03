@@ -44,6 +44,8 @@ export function createSettingsAndIntegrationsRoutes({
   topicBriefings,
   subscriptionTracker,
   emailTriage,
+  ollamaClient,
+  quickCapture,
   taskEngine,
   settingsSnapshot,
   currentSettingsValues,
@@ -536,6 +538,24 @@ export function createSettingsAndIntegrationsRoutes({
       try {
         const input = await bodyJson(req).catch(() => ({}));
         json(res, 200, await emailTriage.sync({ limit: input.limit }));
+      } catch (error) {
+        json(res, 400, { error: error.message });
+      }
+      return true;
+    }
+
+    if (req.method === 'GET' && path === '/api/ollama/status') {
+      json(res, 200, ollamaClient ? ollamaClient.status() : { configured: false });
+      return true;
+    }
+    if (req.method === 'POST' && path === '/api/ollama/test') {
+      json(res, 200, ollamaClient ? await ollamaClient.health() : { configured: false, reachable: false });
+      return true;
+    }
+    if (req.method === 'POST' && path === '/api/quick-capture') {
+      try {
+        const input = await bodyJson(req);
+        json(res, 201, await quickCapture.capture(input.text, { sourceChannel: 'web' }));
       } catch (error) {
         json(res, 400, { error: error.message });
       }
