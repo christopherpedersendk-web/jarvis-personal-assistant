@@ -1,11 +1,12 @@
 {
   "dependencies": {
     "@openclaw/parallel-plugin": "2026.11.1",
+    "npm": "file:vendor/npm-12.2.3-unbundled.tgz",
     "openclaw": "2026.11.1"
   },
   "overrides": {
     "zod": "4.6.6",
-    "npm": "12.2.3",
+    "npm": "$npm",
     "minimatch": "11.0.10",
     "cross-spawn": "7.1.2",
     "ws": "8.23.1",

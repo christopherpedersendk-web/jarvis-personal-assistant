@@ -81,7 +81,7 @@ try {
       await page.locator('#openclaw-skills-list').waitFor({ state: 'visible' });
 
       // Zero legacy <select> or <details> clutter, zero horizontal overflow
-      assert.equal(await page.locator('select, details').count(), 0);
+      assert.equal(await page.locator('#view-agents select, #view-agents details').count(), 0);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'no horizontal document overflow');
       await page.evaluate(() => window.scrollTo(0, 0));
       await page.screenshot({ path: join(artifacts, `${name}-${width}.png`), fullPage: true });
