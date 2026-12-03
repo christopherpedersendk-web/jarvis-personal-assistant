@@ -246,9 +246,10 @@
 
     async function refreshMealsTab() {
       if (!getToken()) return;
-      const [mealsRes, grocRes] = await Promise.allSettled([
+      const [mealsRes, grocRes, recipesRes] = await Promise.allSettled([
         api('/api/meals'),
         api('/api/grocery/status'),
+        api('/api/recipes'),
       ]);
 
       // Week's meal cards (backend stores plan entries in plan.dishes; fall back to plan.days)
@@ -344,6 +345,83 @@
                         body: JSON.stringify({ expectedRevision: p.revision }),
                       });
                       toast('Kurvforslag afvist.');
+                      refreshMealsTab();
+                    } catch (error) { toast(error.message); }
+                  },
+                }),
+              ),
+            ));
+          }
+        }
+      }
+
+      // Recipe Inbox & Saved Recipes
+      const recipeList = byId('recipes-inbox-list');
+      const recipeCount = byId('recipes-inbox-count');
+      const activeRecipes = recipesRes.status === 'fulfilled'
+        ? (recipesRes.value.recipes || []).filter(r => r && !r.archived && r.status !== 'archived')
+        : [];
+      if (recipeCount) {
+        const unconfirmed = activeRecipes.filter(r => r.status !== 'confirmed').length;
+        recipeCount.textContent = unconfirmed
+          ? `${unconfirmed} til review · ${activeRecipes.length} i alt`
+          : `${activeRecipes.length} gemte`;
+      }
+      if (recipeList) {
+        recipeList.replaceChildren();
+        if (!activeRecipes.length) {
+          recipeList.append(el('p', {
+            className: 'muted small-text',
+            text: 'Ingen opskrifter i indbakken endnu. Send opskriftstekst i Chat eller "Gem opskrift:" i Discord.',
+          }));
+        } else {
+          for (const r of activeRecipes.slice(0, 20)) {
+            const isConfirmed = r.status === 'confirmed';
+            const meta = [
+              r.servings ? `${r.servings} port.` : null,
+              r.minutes ? `${r.minutes} min.` : null,
+              Array.isArray(r.ingredients) && r.ingredients.length ? `${r.ingredients.length} ingr.` : null,
+            ].filter(Boolean).join(' · ');
+            recipeList.append(el('div', { className: 'list-row' },
+              el('div', { className: 'stack-sm' },
+                el('div', { className: 'row-actions' },
+                  el('strong', { text: r.title || 'Uden titel' }),
+                  pill(isConfirmed ? 'green' : 'yellow', isConfirmed ? 'Bekræftet' : 'Ubekræftet kladde'),
+                ),
+                meta ? el('span', { className: 'muted small-text', text: meta }) : null,
+              ),
+              el('div', { className: 'row-actions' },
+                !isConfirmed ? el('button', {
+                  type: 'button',
+                  className: 'primary compact-btn',
+                  text: 'Bekræft',
+                  onClick: async () => {
+                    try {
+                      await api(`/api/recipes/${encodeURIComponent(r.id)}`, {
+                        method: 'PUT',
+                        body: JSON.stringify({
+                          expectedRevision: r.revision,
+                          confirm: true,
+                          title: r.title || 'Opskrift',
+                          servings: r.servings || 4,
+                          minutes: r.minutes || 30,
+                          diet: r.diet || 'omnivore',
+                          ingredients: Array.isArray(r.ingredients) && r.ingredients.length ? r.ingredients : [{ name: r.title || 'Ingrediens', quantity: 1, unit: 'stk' }],
+                        }),
+                      });
+                      toast(`Opskrift bekræftet: ${r.title}`);
+                      refreshMealsTab();
+                    } catch (error) { toast(error.message); }
+                  },
+                }) : null,
+                el('button', {
+                  type: 'button',
+                  className: 'ghost compact-btn',
+                  text: 'Arkivér',
+                  onClick: async () => {
+                    try {
+                      await api(`/api/recipes/${encodeURIComponent(r.id)}/archive`, { method: 'POST', body: '{}' });
+                      toast(`Opskrift arkiveret: ${r.title}`);
                       refreshMealsTab();
                     } catch (error) { toast(error.message); }
                   },
