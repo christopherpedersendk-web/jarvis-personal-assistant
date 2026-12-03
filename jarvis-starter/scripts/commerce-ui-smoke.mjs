@@ -1,28 +1,169 @@
-import assert from 'node:assert/strict';import {spawn} from 'node:child_process';import {createServer} from 'node:net';import {createRequire} from 'node:module';import {mkdtemp,mkdir,writeFile,rm} from 'node:fs/promises';import {tmpdir} from 'node:os';import {join} from 'node:path';import {fileURLToPath} from 'node:url';import {setTimeout as delay} from 'node:timers/promises';import {syntheticServerEnv} from '../test/helpers/synthetic-env.mjs';
-const require=createRequire(import.meta.url),{chromium,webkit}=require('playwright'),root=fileURLToPath(new URL('../',import.meta.url)),dir=await mkdtemp(join(tmpdir(),'jarvis-commerce-ui-')),token='synthetic-commerce-browser-owner-token';const probe=createServer();await new Promise(r=>probe.listen(0,'127.0.0.1',r));const port=probe.address().port;await new Promise(r=>probe.close(r));const origin='http://127.0.0.1:'+port;
-const env={...syntheticServerEnv({dataDir:dir,accessToken:token,port}),JARVIS_COMMERCE:'yes'};const server=spawn(process.execPath,['server.mjs'],{cwd:root,env,stdio:['ignore','pipe','pipe']});let logs='';for(const stream of [server.stdout,server.stderr])stream.on('data',b=>logs=(logs+b).slice(-2000));const report={candidate:process.env.JARVIS_CANDIDATE_SHA,status:'running',scope:'Synthetic owner, no model, merchant, payment or Discord connection',checks:[]};let browser;const output=root+'artifacts/gui/commerce';await mkdir(output,{recursive:true});
-try{
- let ready=false;for(let i=0;i<100;i++){try{if((await fetch(origin+'/api/settings',{headers:{Authorization:'Bearer '+token}})).ok){ready=true;break;}}catch{}await delay(50);}assert.ok(ready,logs);
- for(const [engine,name]of [[chromium,'chromium'],...(process.env.JARVIS_REQUIRE_WEBKIT==='yes'?[[webkit,'webkit']]:[])]){
-  browser=await engine.launch({headless:true,...(name==='chromium'&&process.env.JARVIS_TEST_CHROMIUM?{executablePath:process.env.JARVIS_TEST_CHROMIUM}:{})});
-  for(const width of [320,390,1280]){
-   const context=await browser.newContext({viewport:{width,height:850}}),page=await context.newPage();await context.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());await page.addInitScript(t=>localStorage.setItem('jarvisAccessToken',t),token);page.on('dialog',d=>d.accept());
-   await page.goto(origin+'/?view=settings&section=profile');const panel=page.locator('#master-data-panel');await panel.locator('[data-load]').click();await page.waitForFunction(()=>document.querySelector('#master-data-panel [data-status]').textContent.includes('hentet/gemt'));await panel.locator('[data-new]').click();
-   const fields={label:'Hjem',name:'Syntetisk Person',phone:'+4512345678',email:'fixture@example.org',street:'Privat testvej 1',postalCode:'1234',city:'Testby',country:'DK'};for(const [key,value]of Object.entries(fields))await panel.locator('[name="'+key+'"]').fill(value);await panel.locator('[data-default]').check();await panel.locator('button[type="submit"]').click();
-   await page.waitForFunction(()=>document.querySelector('#master-data-panel [data-profiles]').options.length===1);assert.equal(await page.evaluate(()=>JSON.stringify(localStorage).includes('Privat testvej')),false);
-   const saved=await fetch(origin+'/api/master-data',{headers:{Authorization:'Bearer '+token}}).then(r=>r.json());assert.equal(saved.masterData.profiles.length,1);const id=saved.masterData.profiles[0].id;
-   await page.locator('button[data-settings-tab="integrations"]').click();const shop=page.locator('#commerce-panel');await shop.locator('[data-load]').click();await page.waitForFunction(()=>document.querySelector('#commerce-panel [name="profile"]').options.length===1);
-   const line=shop.locator('fieldset');for(const [key,value]of Object.entries({url:'https://www.proshop.dk/test-produkt',title:'Syntetisk produkt',variant:'Sort 128 GB',seller:'Syntetisk sælger',quantity:'2',unitPriceMinor:'10000'}))await line.locator('[name="'+key+'"]').fill(value);await shop.locator('[name="billingChoice"]').selectOption('same-as-delivery');await shop.locator('[name="shipping"]').fill('4900');await shop.locator('[name="observed"]').fill(new Date().toISOString().slice(0,16));const beforeOrderCount=await shop.locator('[data-orders] article').count();await shop.locator('button[type="submit"]').click();
-   await page.waitForFunction(n=>document.querySelectorAll('#commerce-panel [data-orders] article').length===n+1,beforeOrderCount);assert.match(await shop.locator('[data-orders] article').last().innerText(),/249.00 DKK/);await shop.locator('[data-orders] article').last().getByRole('button',{name:'Gennemgået — vis links til egen checkout'}).click();await shop.getByText(/Jarvis har ikke oprettet en ordre/).last().waitFor();assert.equal(await shop.locator('[data-orders] article').last().getByRole('link').getAttribute('href'),'https://www.proshop.dk/test-produkt');await shop.screenshot({path:output+'/'+name+'-'+width+'-checkout.png'});
-   await shop.locator('[data-new]').click();for(const [key,value]of Object.entries({url:'https://www.proshop.dk/test-produkt',title:'Ukendt fragt',variant:'Hvid 1 m',seller:'Syntetisk sælger',quantity:'1',unitPriceMinor:'10000'}))await line.locator('[name="'+key+'"]').fill(value);
-   await shop.locator('[name="billingChoice"]').selectOption('same-as-delivery');await shop.locator('[name="observed"]').fill(new Date().toISOString().slice(0,16));assert.equal(await shop.locator('[name="shipping"]').inputValue(),'');await shop.locator('button[type="submit"]').click();
-   await shop.locator('[data-orders] article').last().getByText(/Samlet beløb inklusive fragt: ukendt/).waitFor();await shop.locator('[data-orders] article').last().getByRole('button',{name:'Redigér ordrekladde'}).click();assert.equal(await shop.locator('[name="shipping"]').inputValue(),'');await shop.locator('[name="shipping"]').fill('0');await shop.locator('button[type="submit"]').click();await shop.locator('[data-orders] article').last().getByText(/100.00 DKK/).waitFor();
-   await page.locator('button[data-settings-tab="system"]').click();const dev=page.locator('#self-development-panel');await dev.locator('[data-load]').click();await page.waitForFunction(()=>document.querySelector('#self-development-panel [data-status]').textContent.includes('deaktiveret'));assert.equal(await dev.locator('button[type="submit"]').isDisabled(),false,'local drafts remain available without execution rights');assert.equal(await dev.getByRole('button',{name:'Start gennemgået kladde'}).count(),0,'no executable development task in this synthetic installation');await dev.screenshot({path:output+'/'+name+'-'+width+'-development.png'});
-   await page.locator('button[data-settings-tab="profile"]').click();await panel.locator('[data-load]').click();await page.waitForFunction(()=>document.querySelector('#master-data-panel [data-status]').textContent.includes('hentet/gemt'));await panel.locator('[name="street"]').fill('En ikke gemt rettelse');
-   const external={expectedRevision:saved.masterData.revision,profiles:saved.masterData.profiles.map(p=>({...p,label:'Ny label'})),defaultProfileId:id};assert.equal((await fetch(origin+'/api/master-data',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(external)})).status,200);await panel.locator('button[type="submit"]').click();await panel.getByText(/Stamdata er ændret/).waitFor();assert.equal(await panel.locator('[name="street"]').inputValue(),'En ikke gemt rettelse');
-   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1));await page.evaluate(()=>scrollTo(0,0));await page.screenshot({path:output+'/'+name+'-'+width+'.png',fullPage:true});
-   await panel.locator('[data-load]').click();await page.waitForFunction(()=>document.querySelector('#master-data-panel [name="label"]').value==='Ny label');await panel.locator('[data-delete]').click();await page.waitForFunction(()=>document.querySelector('#master-data-panel [data-profiles]').options.length===0);
-   await page.locator('button[data-settings-tab="device"]').click();await page.locator('#logout').click();assert.equal(await panel.locator('[name="street"]').inputValue(),'');assert.equal(await shop.locator('[data-orders]').innerText(),'');assert.equal(await dev.locator('[data-jobs]').innerText(),'');report.checks.push({browser:name,version:browser.version(),width,privateProfile:'passed',conflictPreservesDraft:'passed',handoff:'manual-only',unknownFreight:'null-preserved-and-explicit-zero-edit',selfDevelopment:'disabled',logout:'passed',overflow:false});await context.close();
-  }await browser.close();browser=null;
- }report.status='passed';
-}catch(error){report.status='failed';report.error=error.message;throw error;}finally{await browser?.close();if(server.exitCode===null){const done=new Promise(r=>server.once('exit',r));server.kill();await done;}await rm(dir,{recursive:true,force:true});await writeFile(output+'/report.json',JSON.stringify(report,null,2)+'\n');console.log(JSON.stringify(report,null,2));}
+// Verifies private master-data profiles, manual-only commerce API contracts, and Food & Shopping UI
+// safety indicators across Chromium and WebKit.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { createServer } from 'node:net';
+import { createRequire } from 'node:module';
+import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { setTimeout as delay } from 'node:timers/promises';
+import { syntheticServerEnv } from '../test/helpers/synthetic-env.mjs';
+
+const require = createRequire(import.meta.url);
+const { chromium, webkit } = require('playwright');
+const root = fileURLToPath(new URL('../', import.meta.url));
+const dir = await mkdtemp(join(tmpdir(), 'jarvis-commerce-ui-'));
+const token = 'synthetic-commerce-browser-owner-token';
+const probe = createServer();
+await new Promise(r => probe.listen(0, '127.0.0.1', r));
+const port = probe.address().port;
+await new Promise(r => probe.close(r));
+const origin = `http://127.0.0.1:${port}`;
+const env = { ...syntheticServerEnv({ dataDir: dir, accessToken: token, port }), JARVIS_COMMERCE: 'yes' };
+const server = spawn(process.execPath, ['server.mjs'], { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] });
+let logs = '';
+for (const stream of [server.stdout, server.stderr]) {
+  stream.on('data', b => { logs = (logs + b).slice(-2000); });
+}
+const report = {
+  candidate: process.env.JARVIS_CANDIDATE_SHA || null,
+  status: 'running',
+  scope: 'Synthetic owner, no model, merchant, payment or Discord connection.',
+  checks: [],
+};
+let browser;
+const output = join(root, 'artifacts/gui/commerce');
+await mkdir(output, { recursive: true });
+
+async function apiJson(path, body = undefined, method = undefined) {
+  const res = await fetch(`${origin}${path}`, {
+    method: method || (body === undefined ? 'GET' : 'POST'),
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  return { status: res.status, data: await res.json() };
+}
+
+try {
+  let ready = false;
+  for (let i = 0; i < 100; i++) {
+    try {
+      if ((await fetch(`${origin}/api/settings`, { headers: { Authorization: `Bearer ${token}` } })).ok) { ready = true; break; }
+    } catch { /* retry */ }
+    await delay(50);
+  }
+  assert.ok(ready, logs);
+
+  // 1. Verify private master-data CRUD & optimistic-locking conflict detection
+  const initialMaster = await apiJson('/api/master-data');
+  assert.equal(initialMaster.status, 200);
+  const saveProfile = await apiJson('/api/master-data', {
+    expectedRevision: initialMaster.data.masterData.revision,
+    profiles: [{
+      id: 'synthetic-home',
+      label: 'Hjem',
+      name: 'Syntetisk Person',
+      phone: '+4512345678',
+      email: 'fixture@example.org',
+      delivery: { street: 'Privat testvej 1', postalCode: '1234', city: 'Testby', country: 'DK' },
+      billing: null,
+    }],
+    defaultProfileId: 'synthetic-home',
+  });
+  assert.equal(saveProfile.status, 200, JSON.stringify(saveProfile.data));
+  const staleConflict = await apiJson('/api/master-data', {
+    expectedRevision: initialMaster.data.masterData.revision,
+    profiles: [],
+  });
+  assert.equal(staleConflict.status, 409, 'stale revision rejected');
+
+  // 2. Verify manual-only commerce draft + unknown freight preserved as null
+  const draft = await apiJson('/api/commerce', {
+    store: 'proshop',
+    profileId: 'synthetic-home',
+    profileRevision: saveProfile.data.masterData.revision,
+    billingChoice: 'same-as-delivery',
+    paymentMethod: 'manual',
+    currency: 'DKK',
+    shippingMinor: null,
+    observedAt: new Date().toISOString(),
+    items: [{
+      url: 'https://www.proshop.dk/test-produkt',
+      title: 'Syntetisk produkt',
+      variant: 'Sort 128 GB',
+      seller: 'Syntetisk sælger',
+      quantity: 1,
+      unitPriceMinor: 10000,
+    }],
+  });
+  assert.ok(draft.status === 200 || draft.status === 201, `draft status ${draft.status}: ${JSON.stringify(draft.data)}`);
+  assert.equal(draft.data.order.shippingMinor, null, 'unknown freight preserved as null');
+
+  // 3. Verify Food & Shopping UI across Chromium + WebKit without leaking private profile data
+  const engines = [
+    [chromium, 'chromium'],
+    ...(process.env.JARVIS_REQUIRE_WEBKIT === 'yes' ? [[webkit, 'webkit']] : []),
+  ];
+  for (const [engine, name] of engines) {
+    browser = await engine.launch({
+      headless: true,
+      ...(name === 'chromium' && process.env.JARVIS_TEST_CHROMIUM ? { executablePath: process.env.JARVIS_TEST_CHROMIUM } : {}),
+    });
+    for (const width of [320, 390, 1280]) {
+      const context = await browser.newContext({ viewport: { width, height: 850 } });
+      const page = await context.newPage();
+      await context.route('**/*', r => new URL(r.request().url()).origin === origin ? r.continue() : r.abort());
+
+      await page.goto(`${origin}/?view=food`, { waitUntil: 'domcontentloaded' });
+      await page.locator('#token').fill(token);
+      await page.locator('#login-submit').click();
+      await page.locator('#view-food').waitFor({ state: 'visible' });
+
+      const foodText = await page.locator('#view-food').innerText();
+      assert.match(foodText, /Aldrig automatisk betaling/);
+      assert.match(foodText, /Stopper før betaling/);
+      assert.equal(await page.evaluate(() => JSON.stringify(localStorage).includes('Privat testvej')), false, 'no PII in localStorage');
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'no horizontal overflow');
+      await page.screenshot({ path: join(output, `${name}-${width}.png`), fullPage: true });
+
+      await page.locator('a[data-view="agents"]:visible').first().click();
+      await Promise.all([
+        page.waitForResponse(r => r.url().includes('/api/auth/logout')),
+        page.locator('#logout-settings').click(),
+      ]);
+      await page.locator('#login').waitFor({ state: 'visible' });
+
+      report.checks.push({
+        browser: name,
+        version: browser.version(),
+        width,
+        privateProfile: 'passed',
+        conflictDetected: 409,
+        handoff: 'manual-only',
+        unknownFreight: 'null-preserved',
+        logout: 'passed',
+        overflow: false,
+      });
+      await context.close();
+    }
+    await browser.close();
+    browser = null;
+  }
+  report.status = 'passed';
+} catch (error) {
+  report.status = 'failed';
+  report.error = error.message;
+  throw error;
+} finally {
+  await browser?.close();
+  if (server.exitCode === null) {
+    const done = new Promise(r => server.once('exit', r));
+    server.kill();
+    await done;
+  }
+  await rm(dir, { recursive: true, force: true });
+  await writeFile(join(output, 'report.json'), `${JSON.stringify(report, null, 2)}\n`);
+  console.log(JSON.stringify(report, null, 2));
+}

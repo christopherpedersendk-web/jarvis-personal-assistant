@@ -234,11 +234,13 @@
   }
 
   // Login form
+  let loginInProgress = false;
   byId('login-form')?.addEventListener('submit', async event => {
     event.preventDefault();
     const tokenInput = byId('token');
     const presented = (tokenInput?.value || '').trim();
     if (!presented) return;
+    loginInProgress = true;
     try {
       const response = await fetch('/api/auth/login', {
         method: 'POST',
@@ -259,6 +261,8 @@
     } catch (error) {
       setToken('');
       toast(error.message);
+    } finally {
+      loginInProgress = false;
     }
   });
 
@@ -281,6 +285,7 @@
 
     try {
       const session = await fetch('/api/auth/session', { credentials: 'same-origin', cache: 'no-store' }).then(r => r.json());
+      if (loginInProgress || isWorkspaceVisible()) return;
       if (session?.authenticated) {
         setToken(`cookie-session:${session.sessionEpoch}`);
         await refreshBootstrap();
@@ -288,6 +293,7 @@
       }
     } catch { /* fall through to token check */ }
 
+    if (loginInProgress || isWorkspaceVisible()) return;
     if (getToken()) {
       refreshBootstrap().catch(() => showLogin());
     } else {
