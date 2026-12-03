@@ -307,6 +307,97 @@ export const liveTools = [
       additionalProperties: false,
     },
   },
+  {
+    type: 'function',
+    name: 'compare_meal_plan_groceries',
+    description: 'Sammenlign den aktuelle madplans indkøbsliste på tværs af Nemlig.com, BilkaToGo og REMA 1000 via HandleMCP og find den billigste butik.',
+    parameters: {
+      type: 'object',
+      properties: {
+        planId: { type: 'string', maxLength: 100 },
+        stores: {
+          type: 'array',
+          minItems: 1,
+          maxItems: 3,
+          items: { type: 'string', enum: ['nemlig', 'bilkatogo', 'rema1000'] },
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    type: 'function',
+    name: 'subscribe_briefing_topic',
+    description: 'Tilføj eller opdater et emne, som JARVIS skal undersøge og medtage i den daglige eller ugentlige Discord-rapport.',
+    parameters: {
+      type: 'object',
+      properties: {
+        topic: { type: 'string', minLength: 1, maxLength: 80 },
+        query: { type: 'string', maxLength: 200 },
+        cadence: { type: 'string', enum: ['daily', 'weekly'] },
+        maxSources: { type: 'integer', minimum: 1, maximum: 5 },
+      },
+      required: ['topic'],
+      additionalProperties: false,
+    },
+  },
+  {
+    type: 'function',
+    name: 'list_briefing_topics',
+    description: 'Vis alle emner der følges i daglige eller ugentlige rapporter.',
+    parameters: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    type: 'function',
+    name: 'remove_briefing_topic',
+    description: 'Fjern et emne fra de daglige/ugentlige rapporter ud fra dets ID.',
+    parameters: {
+      type: 'object',
+      properties: { id: { type: 'string', minLength: 1, maxLength: 100 } },
+      required: ['id'],
+      additionalProperties: false,
+    },
+  },
+  {
+    type: 'function',
+    name: 'add_subscription',
+    description: 'Registrér et abonnement eller en fast udgift for månedligt overblik og påmindelse 14 dage før fornyelse.',
+    parameters: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', minLength: 1, maxLength: 100 },
+        amountDkk: { type: 'number', minimum: 0.01 },
+        billingCycle: { type: 'string', enum: ['monthly', 'quarterly', 'yearly'] },
+        nextRenewalDate: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' },
+        category: { type: 'string', maxLength: 40 },
+        cancelUrl: { type: 'string', maxLength: 400 },
+        notes: { type: 'string', maxLength: 300 },
+      },
+      required: ['name', 'amountDkk', 'nextRenewalDate'],
+      additionalProperties: false,
+    },
+  },
+  {
+    type: 'function',
+    name: 'list_subscriptions',
+    description: 'Vis alle registrerede abonnementer, samlet månedlig/årlig udgift og kommende fornyelser.',
+    parameters: {
+      type: 'object',
+      properties: { category: { type: 'string', maxLength: 40 } },
+      additionalProperties: false,
+    },
+  },
+  {
+    type: 'function',
+    name: 'remove_subscription',
+    description: 'Fjern et registreret abonnement ud fra dets ID.',
+    parameters: {
+      type: 'object',
+      properties: { id: { type: 'string', minLength: 1, maxLength: 100 } },
+      required: ['id'],
+      additionalProperties: false,
+    },
+  },
 ];
 
 export const assistantTools = Object.freeze(availableAssistantTools([...knowledgeTools, ...organizerTools, ...homeTools, ...liveTools, ...planningTools, ...secretaryTools]));

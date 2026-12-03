@@ -18,6 +18,8 @@ import { GiftShopperService } from './gift-shopper.mjs';
 import { createEnergyWeatherClient } from './energy-weather.mjs';
 import { ReceiptVaultService, isReceiptCaptureRequest } from './receipt-vault.mjs';
 import { GroceryMcpService } from './grocery-mcp-connector.mjs';
+import { TopicBriefingService } from './topic-briefings.mjs';
+import { SubscriptionTrackerService } from './subscription-tracker.mjs';
 import {discordDevelopmentReply} from './codex-bridge.mjs';
 import {SelfDevelopment} from './self-development.mjs';
 import {developmentGithub} from './self-development-github.mjs';
@@ -478,6 +480,14 @@ const priceWatchService = new PriceWatchService({
 const giftShopper = new GiftShopperService({ organizer, priceWatchService, secretary });
 const receiptVault = new ReceiptVaultService({ state, save, transact: mutateV5 });
 const groceryMcp = new GroceryMcpService({ state, save, transact: mutateV5 });
+const topicBriefings = new TopicBriefingService({
+  state,
+  save,
+  transact: mutateV5,
+  control: providerControl,
+  searchWeb: (query, opts) => researchSearch({ query, count: opts?.count || 3 }),
+});
+const subscriptionTracker = new SubscriptionTrackerService({ state, save, transact: mutateV5 });
 const homeHealthMonitor = new HomeHealthMonitor({
   state,
   save,
@@ -501,6 +511,8 @@ const proactive = new ProactivePlanner({
     priceWatchService,
     energyWeatherClient,
     receiptVault,
+    topicBriefings,
+    subscriptionTracker,
     buildReport: buildHomeNetworkHealth,
   }),
 });
@@ -792,6 +804,20 @@ async function handleLiveTool(name, args) {
       }
       return { proposal };
     }
+    case 'compare_meal_plan_groceries':
+      return await groceryMcp.compareMealPlan(args);
+    case 'subscribe_briefing_topic':
+      return { topic: await topicBriefings.subscribe(args) };
+    case 'list_briefing_topics':
+      return { topics: topicBriefings.list() };
+    case 'remove_briefing_topic':
+      return await topicBriefings.remove(args.id);
+    case 'add_subscription':
+      return { subscription: await subscriptionTracker.add(args) };
+    case 'list_subscriptions':
+      return subscriptionTracker.summary();
+    case 'remove_subscription':
+      return await subscriptionTracker.remove(args.id);
     default:
       throw new Error('Ukendt live-værktøj.');
   }
@@ -853,7 +879,7 @@ async function handleVoiceExtraTool(name, args) {
 const mutatingTools = new Set([
   ...secretaryWrites, 'create_research_task', 'remember_preference', 'prepare_action', 'create_code_project',
   'set_hue_light', 'activate_hue_scene', 'sonos_control',
-  'control_home_device', 'watch_product_price', 'remove_price_watch', 'prepare_gift_purchase', 'save_receipt', 'remove_receipt', 'propose_grocery_cart',
+  'control_home_device', 'watch_product_price', 'remove_price_watch', 'prepare_gift_purchase', 'save_receipt', 'remove_receipt', 'propose_grocery_cart', 'subscribe_briefing_topic', 'remove_briefing_topic', 'add_subscription', 'remove_subscription',
   'create_collection', 'add_collection_item', 'update_collection_item', 'remove_collection_item',
   'remember_personal_fact', 'update_meal_profile', 'create_meal_plan', 'propose_nemlig_basket',
   'update_household_defaults', 'update_household_day', 'save_recipe', 'edit_meal_plan', 'record_meal_outcome',
@@ -1147,6 +1173,8 @@ const apiRouteHandlers = [
     priceWatchService,
     openClawSkillPolicy,
     energyWeatherClient,
+    topicBriefings,
+    subscriptionTracker,
     taskEngine,
     settingsSnapshot,
     currentSettingsValues,

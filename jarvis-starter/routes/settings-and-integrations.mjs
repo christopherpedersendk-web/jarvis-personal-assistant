@@ -41,6 +41,8 @@ export function createSettingsAndIntegrationsRoutes({
   priceWatchService,
   openClawSkillPolicy,
   energyWeatherClient,
+  topicBriefings,
+  subscriptionTracker,
   taskEngine,
   settingsSnapshot,
   currentSettingsValues,
@@ -469,6 +471,58 @@ export function createSettingsAndIntegrationsRoutes({
         json(res, 200, await energyWeatherClient.getSnapshot());
       } catch (error) {
         json(res, 502, { error: error.message });
+      }
+      return true;
+    }
+
+    if (req.method === 'GET' && path === '/api/topics') {
+      json(res, 200, { topics: topicBriefings?.list?.() || [] });
+      return true;
+    }
+    if (req.method === 'POST' && path === '/api/topics') {
+      try {
+        json(res, 201, { topic: await topicBriefings.subscribe(await bodyJson(req)) });
+      } catch (error) {
+        json(res, 400, { error: error.message });
+      }
+      return true;
+    }
+    if (req.method === 'POST' && path === '/api/topics/run') {
+      try {
+        json(res, 200, { results: await topicBriefings.runDue({ force: true }) });
+      } catch (error) {
+        json(res, 400, { error: error.message });
+      }
+      return true;
+    }
+    const deleteTopic = req.method === 'DELETE' && path.match(/^\/api\/topics\/([^/]+)$/);
+    if (deleteTopic) {
+      try {
+        json(res, 200, await topicBriefings.remove(decodeURIComponent(deleteTopic[1])));
+      } catch (error) {
+        json(res, 404, { error: error.message });
+      }
+      return true;
+    }
+
+    if (req.method === 'GET' && path === '/api/subscriptions') {
+      json(res, 200, subscriptionTracker ? subscriptionTracker.summary() : { count: 0, totalMonthlyDkk: 0, totalYearlyDkk: 0, upcomingRenewals: [], subscriptions: [] });
+      return true;
+    }
+    if (req.method === 'POST' && path === '/api/subscriptions') {
+      try {
+        json(res, 201, { subscription: await subscriptionTracker.add(await bodyJson(req)) });
+      } catch (error) {
+        json(res, 400, { error: error.message });
+      }
+      return true;
+    }
+    const deleteSub = req.method === 'DELETE' && path.match(/^\/api\/subscriptions\/([^/]+)$/);
+    if (deleteSub) {
+      try {
+        json(res, 200, await subscriptionTracker.remove(decodeURIComponent(deleteSub[1])));
+      } catch (error) {
+        json(res, 404, { error: error.message });
       }
       return true;
     }

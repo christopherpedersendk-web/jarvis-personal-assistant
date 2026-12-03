@@ -277,6 +277,8 @@ export function createDailyBriefingExtras({
   priceWatchService,
   energyWeatherClient = null,
   receiptVault = null,
+  topicBriefings = null,
+  subscriptionTracker = null,
   buildReport = buildHomeNetworkHealth,
 }) {
   return async function buildExtras(kind) {
@@ -386,6 +388,37 @@ export function createDailyBriefingExtras({
         detail,
         source: { kind: 'receipt-vault', count: expiring.length },
       });
+    }
+
+    const renewals = subscriptionTracker?.upcomingRenewals?.({ days: 14 }) || [];
+    if (renewals.length) {
+      const subSummary = subscriptionTracker.summary();
+      const detail = renewals
+        .slice(0, 3)
+        .map(r => `${r.name}: ${r.amountDkk} kr. om ${r.daysUntilRenewal}d`)
+        .join(' · ');
+      extras.push({
+        priority: 'high',
+        title: `Abonnementer fornyes snart (${subSummary.totalMonthlyDkk} kr/md)`,
+        detail,
+        source: { kind: 'subscriptions', count: renewals.length },
+      });
+    }
+
+    if (topicBriefings?.runDue) {
+      try {
+        const topicResults = await topicBriefings.runDue({ kind });
+        for (const item of topicResults.slice(0, 3)) {
+          extras.push({
+            priority: 'normal',
+            title: `Emnerapport: ${item.topic}`,
+            detail: item.summary,
+            source: { kind: 'topic-briefing', id: item.id },
+          });
+        }
+      } catch {
+        // Never block daily briefing on topic search failures.
+      }
     }
 
     return extras;
