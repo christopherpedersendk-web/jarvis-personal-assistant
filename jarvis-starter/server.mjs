@@ -940,6 +940,8 @@ function classifyChatFailure(error, effectsPossible = false) {
     code = error.code; message = 'Modellen afsluttede uden et tekstsvar.';
   } else if (error.code === 'CHAT_STEP_LIMIT') {
     code = error.code; message = 'Anmodningen krævede flere trin, end JARVIS kunne afslutte i én besked.';
+  } else if (error.code === 'CHAT_TOO_MANY_CALLS') {
+    code = error.code; message = error.message;
   }
   error.chatFailure = { code, message, requestId: error.requestId || null, outcome: effectsPossible ? 'unknown' : 'no_actions' };
   if (effectsPossible) error.unknownOutcome = true;
@@ -989,7 +991,7 @@ async function textReply(message, channel = 'text', progress = {}) {
       return answer + (missingLinks.length ? '\n\nLinks:\n' + missingLinks.join('\n') : '');
     }
     if (round === 3) break;
-    if (calls.length > 8) throw new Error('For mange ændringer i én besked. Del opgaven op.');
+    if (calls.length > 12) throw Object.assign(new Error('For mange ændringer i én besked (maks 12). Del opgaven op.'), { code: 'CHAT_TOO_MANY_CALLS' });
     input.push(...result.output);
     for (const call of calls) {
       let output;
