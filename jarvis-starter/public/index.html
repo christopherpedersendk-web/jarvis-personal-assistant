@@ -118,6 +118,14 @@
             </div>
             <div id="grocery-proposals-list" class="stack-sm"></div>
           </section>
+
+          <section class="card stack-md">
+            <div class="card-head">
+              <h2>Opskriftsindbakke &amp; Gemte opskrifter</h2>
+              <span id="recipes-inbox-count" class="pill pill-neutral">0 opskrifter</span>
+            </div>
+            <div id="recipes-inbox-list" class="stack-sm"></div>
+          </section>
         </div>
 
         <div id="food-tab-watches" class="food-tab-panel stack-lg hidden" role="tabpanel" aria-labelledby="tab-btn-watches">
@@ -275,6 +283,19 @@
               <p id="proactive-draft-status" class="muted small-text" role="status"></p>
               <button id="proactive-submit" type="submit" class="primary">Gem briefinger</button>
             </form>
+
+            <article class="card stack-md">
+              <div class="card-head">
+                <h3>Morgenrapport · Emner</h3>
+                <button id="briefing-topics-run" type="button" class="secondary compact-btn">Kør nu</button>
+              </div>
+              <form id="briefing-topic-form" class="inline-form">
+                <label class="sr-only" for="briefing-topic-input">Tilføj emne til morgenrapport</label>
+                <input id="briefing-topic-input" type="text" maxlength="80" placeholder="Tilføj emne (fx AI-nyheder, dansk økonomi)">
+                <button type="submit" class="secondary">Tilføj</button>
+              </form>
+              <div id="briefing-topics-list" class="stack-sm"></div>
+            </article>
 
             <form id="settings-form" class="card stack-md">
               <div class="card-head">

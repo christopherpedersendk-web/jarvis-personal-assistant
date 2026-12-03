@@ -817,7 +817,7 @@
           title: 'Ollama Lokal Fallback',
           level: ollamaRes?.configured ? (ollamaRes?.reachable === false ? 'yellow' : 'green') : 'neutral',
           badge: ollamaRes?.configured ? (ollamaRes.model || 'Konfigureret') : 'Ikke opsat',
-          metric: ollamaRes?.configured ? 'Lokal/Tailscale fallback klar' : 'Tilføj OLLAMA_URL i .env for lokal fallback',
+          metric: ollamaRes?.configured ? 'Lokal/Tailscale fallback klar' : 'Tilføj OLLAMA_BASE_URL i .env for lokal fallback',
           actionLabel: 'Test',
           onAction: async () => {
             try {
@@ -840,13 +840,74 @@
         agentCard({
           title: 'Dev & PR Status',
           level: devJobs ? 'yellow' : 'green',
-          badge: `v${sysRes?.version || updatesRes?.currentVersion || '6.0.1'}`,
+          badge: `v${sysRes?.version || updatesRes?.currentVersion || '6.1.0'}`,
           metric: `${devJobs} dev-opgaver · Auto-approve er permanent slået fra (M18.4)`,
         }),
       ];
 
       grid.replaceChildren(...cards);
+      renderBriefingTopics(topicsList);
     }
+
+    function renderBriefingTopics(topics = []) {
+      const container = byId('briefing-topics-list');
+      if (!container) return;
+      container.replaceChildren();
+      if (!topics.length) {
+        container.append(el('p', {
+          className: 'muted small-text',
+          text: 'Ingen emner endnu. Tilføj ovenfor eller bed JARVIS i Chat/Discord om at tilføje et emne.',
+        }));
+        return;
+      }
+      for (const t of topics) {
+        container.append(el('div', { className: 'list-row' },
+          el('div', { className: 'stack-sm' },
+            el('strong', { text: t.topic }),
+            el('span', { className: 'muted small-text', text: `${t.cadence === 'weekly' ? 'Ugentlig' : 'Daglig'}${t.query && t.query !== t.topic ? ` · ${t.query}` : ''}` }),
+          ),
+          el('button', {
+            type: 'button',
+            className: 'ghost compact-btn',
+            text: 'Fjern',
+            onClick: async () => {
+              try {
+                await api(`/api/topics/${encodeURIComponent(t.id)}`, { method: 'DELETE' });
+                toast(`Emne fjernet: ${t.topic}`);
+                refresh();
+              } catch (error) { toast(error.message); }
+            },
+          }),
+        ));
+      }
+    }
+
+    byId('briefing-topic-form')?.addEventListener('submit', async event => {
+      event.preventDefault();
+      const input = byId('briefing-topic-input');
+      const topic = (input?.value || '').trim();
+      if (!topic) return;
+      try {
+        await api('/api/topics', { method: 'POST', body: JSON.stringify({ topic, cadence: 'daily' }) });
+        if (input) input.value = '';
+        toast(`Emne tilføjet til morgenrapport: ${topic}`);
+        refresh();
+      } catch (error) { toast(error.message); }
+    });
+
+    byId('briefing-topics-run')?.addEventListener('click', async () => {
+      const btn = byId('briefing-topics-run');
+      if (btn) btn.disabled = true;
+      try {
+        await api('/api/topics/run', { method: 'POST', body: '{}' });
+        toast('Morgenrapport-emner kørt.');
+        refresh();
+      } catch (error) {
+        toast(error.message);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
 
     byId('agents-refresh')?.addEventListener('click', () => {
       refresh().then(() => toast('Agentstatus opdateret.')).catch(error => toast(error.message));

@@ -246,32 +246,60 @@
 
     async function refreshMealsTab() {
       if (!getToken()) return;
-      const [mealsRes, grocRes] = await Promise.allSettled([
+      const [mealsRes, grocRes, recipesRes] = await Promise.allSettled([
         api('/api/meals'),
         api('/api/grocery/status'),
+        api('/api/recipes'),
       ]);
 
-      // Week's meal cards
+      // Week's meal cards (backend stores plan entries in plan.dishes; fall back to plan.days)
       const grid = byId('meals-week-grid');
       if (grid) {
         grid.replaceChildren();
         const plans = mealsRes.status === 'fulfilled' ? (mealsRes.value.plans || []).filter(p => !p.archived) : [];
-        const activePlan = plans[0] || null;
-        const days = activePlan?.days || [];
+        const activePlan = plans.find(p => p.isActive) || plans[0] || null;
+        const days = activePlan?.dishes || activePlan?.days || [];
         if (!days.length) {
-          grid.append(el('p', { className: 'muted small-text', text: 'Ingen aktiv madplan endnu. Bed JARVIS i Chat eller Discord om at lave ugens madplan.' }));
+          grid.append(el('p', { className: 'muted small-text', text: 'Ingen aktiv madplan endnu. Bed JARVIS i Chat eller Discord om at lave og gemme ugens madplan.' }));
         } else {
           for (const day of days) {
+            const isLeftover = Boolean(day.leftoverFromDate || day.leftovers);
+            const metaParts = [];
+            if (day.servings) metaParts.push(`${day.servings} portioner`);
+            if (day.minutes) metaParts.push(`${day.minutes} min.`);
             grid.append(el('article', { className: 'card stack-sm' },
               el('div', { className: 'card-head' },
                 el('strong', { text: day.date || day.day || 'Dag' }),
-                day.leftovers ? pill('green', 'Rester') : null,
+                isLeftover ? pill('green', 'Rester') : null,
               ),
               el('span', { text: day.title || day.dish || 'Ikke planlagt' }),
-              day.servings ? el('span', { className: 'muted small-text', text: `${day.servings} portioner` }) : null,
+              metaParts.length ? el('span', { className: 'muted small-text', text: metaParts.join(' · ') }) : null,
+              el('button', {
+                type: 'button',
+                className: 'ghost compact-btn',
+                text: 'Byt ret',
+                onClick: () => onAskChat(`Byt retten på ${day.date || day.day || 'denne dag'} (${day.title || day.dish || ''}) til noget andet i madplanen.`),
+              }),
             ));
           }
         }
+      }
+
+      // HandleMCP live 3-store comparison availability
+      const handleConfigured = grocRes.status === 'fulfilled' && grocRes.value?.configured === true;
+      const comparePlanBtn = byId('grocery-compare-plan');
+      const compareForm = byId('grocery-compare-form');
+      const compareInput = byId('grocery-compare-input');
+      const compareSubmit = compareForm?.querySelector('button[type="submit"]');
+      const compareOut = byId('grocery-compare-results');
+      if (comparePlanBtn) comparePlanBtn.disabled = !handleConfigured;
+      if (compareInput) compareInput.disabled = !handleConfigured;
+      if (compareSubmit) compareSubmit.disabled = !handleConfigured;
+      if (!handleConfigured && compareOut && !compareOut.children.length) {
+        compareOut.append(el('p', {
+          className: 'muted small-text',
+          text: '3-butikssammenligning (Nemlig, BilkaToGo, REMA 1000) er ikke aktiveret endnu. Sæt HANDLE_MCP_ENABLE_LIVE=yes, HANDLE_MCP_DIR og HANDLE_MCP_UV i serverens .env for live-priser.',
+        }));
       }
 
       // Pending grocery cart proposals
@@ -317,6 +345,83 @@
                         body: JSON.stringify({ expectedRevision: p.revision }),
                       });
                       toast('Kurvforslag afvist.');
+                      refreshMealsTab();
+                    } catch (error) { toast(error.message); }
+                  },
+                }),
+              ),
+            ));
+          }
+        }
+      }
+
+      // Recipe Inbox & Saved Recipes
+      const recipeList = byId('recipes-inbox-list');
+      const recipeCount = byId('recipes-inbox-count');
+      const activeRecipes = recipesRes.status === 'fulfilled'
+        ? (recipesRes.value.recipes || []).filter(r => r && !r.archived && r.status !== 'archived')
+        : [];
+      if (recipeCount) {
+        const unconfirmed = activeRecipes.filter(r => r.status !== 'confirmed').length;
+        recipeCount.textContent = unconfirmed
+          ? `${unconfirmed} til review · ${activeRecipes.length} i alt`
+          : `${activeRecipes.length} gemte`;
+      }
+      if (recipeList) {
+        recipeList.replaceChildren();
+        if (!activeRecipes.length) {
+          recipeList.append(el('p', {
+            className: 'muted small-text',
+            text: 'Ingen opskrifter i indbakken endnu. Send opskriftstekst i Chat eller "Gem opskrift:" i Discord.',
+          }));
+        } else {
+          for (const r of activeRecipes.slice(0, 20)) {
+            const isConfirmed = r.status === 'confirmed';
+            const meta = [
+              r.servings ? `${r.servings} port.` : null,
+              r.minutes ? `${r.minutes} min.` : null,
+              Array.isArray(r.ingredients) && r.ingredients.length ? `${r.ingredients.length} ingr.` : null,
+            ].filter(Boolean).join(' · ');
+            recipeList.append(el('div', { className: 'list-row' },
+              el('div', { className: 'stack-sm' },
+                el('div', { className: 'row-actions' },
+                  el('strong', { text: r.title || 'Uden titel' }),
+                  pill(isConfirmed ? 'green' : 'yellow', isConfirmed ? 'Bekræftet' : 'Ubekræftet kladde'),
+                ),
+                meta ? el('span', { className: 'muted small-text', text: meta }) : null,
+              ),
+              el('div', { className: 'row-actions' },
+                !isConfirmed ? el('button', {
+                  type: 'button',
+                  className: 'primary compact-btn',
+                  text: 'Bekræft',
+                  onClick: async () => {
+                    try {
+                      await api(`/api/recipes/${encodeURIComponent(r.id)}`, {
+                        method: 'PUT',
+                        body: JSON.stringify({
+                          expectedRevision: r.revision,
+                          confirm: true,
+                          title: r.title || 'Opskrift',
+                          servings: r.servings || 4,
+                          minutes: r.minutes || 30,
+                          diet: r.diet || 'omnivore',
+                          ingredients: Array.isArray(r.ingredients) && r.ingredients.length ? r.ingredients : [{ name: r.title || 'Ingrediens', quantity: 1, unit: 'stk' }],
+                        }),
+                      });
+                      toast(`Opskrift bekræftet: ${r.title}`);
+                      refreshMealsTab();
+                    } catch (error) { toast(error.message); }
+                  },
+                }) : null,
+                el('button', {
+                  type: 'button',
+                  className: 'ghost compact-btn',
+                  text: 'Arkivér',
+                  onClick: async () => {
+                    try {
+                      await api(`/api/recipes/${encodeURIComponent(r.id)}/archive`, { method: 'POST', body: '{}' });
+                      toast(`Opskrift arkiveret: ${r.title}`);
                       refreshMealsTab();
                     } catch (error) { toast(error.message); }
                   },
