@@ -43,6 +43,7 @@ export function createSettingsAndIntegrationsRoutes({
   energyWeatherClient,
   topicBriefings,
   subscriptionTracker,
+  emailTriage,
   taskEngine,
   settingsSnapshot,
   currentSettingsValues,
@@ -523,6 +524,20 @@ export function createSettingsAndIntegrationsRoutes({
         json(res, 200, await subscriptionTracker.remove(decodeURIComponent(deleteSub[1])));
       } catch (error) {
         json(res, 404, { error: error.message });
+      }
+      return true;
+    }
+
+    if (req.method === 'GET' && path === '/api/email-triage') {
+      json(res, 200, emailTriage ? emailTriage.status() : { configured: false, parcels: [], bills: [] });
+      return true;
+    }
+    if (req.method === 'POST' && path === '/api/email-triage/sync') {
+      try {
+        const input = await bodyJson(req).catch(() => ({}));
+        json(res, 200, await emailTriage.sync({ limit: input.limit }));
+      } catch (error) {
+        json(res, 400, { error: error.message });
       }
       return true;
     }

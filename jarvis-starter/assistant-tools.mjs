@@ -398,6 +398,22 @@ export const liveTools = [
       additionalProperties: false,
     },
   },
+  {
+    type: 'function',
+    name: 'get_email_triage',
+    description: 'Vis seneste pakker på vej (PostNord/GLS/DAO/Bring/DHL/UPS), kommende regninger og auto-importerede ordrekvitteringer fra read-only IMAP.',
+    parameters: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    type: 'function',
+    name: 'sync_email_triage',
+    description: 'Læs de nyeste e-mails (read-only IMAPS EXAMINE — ændrer eller sletter aldrig mail) for at opdatere pakker, regninger og kvitteringsboks.',
+    parameters: {
+      type: 'object',
+      properties: { limit: { type: 'integer', minimum: 1, maximum: 25 } },
+      additionalProperties: false,
+    },
+  },
 ];
 
 export const assistantTools = Object.freeze(availableAssistantTools([...knowledgeTools, ...organizerTools, ...homeTools, ...liveTools, ...planningTools, ...secretaryTools]));

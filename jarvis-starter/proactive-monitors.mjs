@@ -279,6 +279,7 @@ export function createDailyBriefingExtras({
   receiptVault = null,
   topicBriefings = null,
   subscriptionTracker = null,
+  emailTriage = null,
   buildReport = buildHomeNetworkHealth,
 }) {
   return async function buildExtras(kind) {
@@ -418,6 +419,34 @@ export function createDailyBriefingExtras({
         }
       } catch {
         // Never block daily briefing on topic search failures.
+      }
+    }
+
+    if (emailTriage?.status) {
+      const triage = emailTriage.status();
+      if (triage.parcels?.length) {
+        const detail = triage.parcels
+          .slice(0, 3)
+          .map(p => `${p.carrier}${p.status === 'ready-for-pickup' ? ' (Klar til afhentning)' : ''}: ${p.subject.slice(0, 60)}`)
+          .join(' · ');
+        extras.push({
+          priority: triage.parcels.some(p => p.status === 'ready-for-pickup') ? 'high' : 'normal',
+          title: `Pakker (${triage.parcels.length})`,
+          detail,
+          source: { kind: 'email-parcels', count: triage.parcels.length },
+        });
+      }
+      if (triage.bills?.length) {
+        const detail = triage.bills
+          .slice(0, 3)
+          .map(b => `${b.subject.slice(0, 50)}${b.amountDkk ? ` (${b.amountDkk} kr.)` : ''} · forfald ${b.dueDate}`)
+          .join(' · ');
+        extras.push({
+          priority: 'high',
+          title: `Regninger fra indbakke (${triage.bills.length})`,
+          detail,
+          source: { kind: 'email-bills', count: triage.bills.length },
+        });
       }
     }
 
