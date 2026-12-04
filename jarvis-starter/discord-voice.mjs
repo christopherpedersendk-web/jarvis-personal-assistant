@@ -47,7 +47,7 @@ export class DiscordVoice {
    }});
    if(this.active!==session){await closeTransport(connection);throw new Error('Tilslutningen blev stoppet.');}
    session.connection=connection;this.assertActive(session.id);
-   await this.notify(session.textChannelId,`JARVIS er forbundet til <#${session.channelId}>. Jeg lytter kun til <@${ownerId}>; kun dig og botten må være i kanalen. Svarstemmen er AI-genereret. Skriv !stemme stop for at afbryde.`);
+   await this.notify(session.textChannelId,`ASTINUS er forbundet til <#${session.channelId}>. Jeg lytter kun til <@${ownerId}>; kun dig og botten må være i kanalen. Svarstemmen er AI-genereret. Skriv !stemme stop for at afbryde.`);
    this.assertActive(session.id);session.status='listening';
    await this.transact(['discordVoiceSessions'],async()=>{const e=(this.state.discordVoiceSessions||[]).find(e=>e.id===session.id);if(e)e.status='listening';await this.save();});
    this.assertActive(session.id);

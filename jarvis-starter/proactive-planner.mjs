@@ -214,7 +214,7 @@ export class ProactivePlanner {
           if (this.state.proactiveDigests.some(x => x.key === key) || !currentSettings[`${kind}Enabled`] ||
               currentSettings[`${kind}Time`] !== time || withinQuietHours(localClock(this.now()), currentSettings)) return null;
           const { entries, text } = formatDigest(kind, this.preview(now), extraEntries);
-          const title = kind === 'daily' ? 'JARVIS · Dagens overblik' : 'JARVIS · Ugens overblik';
+          const title = kind === 'daily' ? 'ASTINUS · Dagens overblik' : 'ASTINUS · Ugens overblik';
           const inboxId = entries.length ? randomUUID() : null;
           const next = { key, kind, at: now.toISOString(), itemCount: entries.length, inboxId,
             sourceRefs: entries.map(x => x.source).slice(0, 7), discordDelivered: false,

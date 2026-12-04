@@ -32,7 +32,15 @@ test('local server protects endpoints and persists preferences without a paid AP
 
   const page = await fetch(base);
   assert.equal(page.status, 200);
-  assert.match(await page.text(), /JARVIS/);
+  const html = await page.text();
+  assert.match(html, /<title>ASTINUS<\/title>/);
+  assert.match(html, /placeholder="Skriv til ASTINUS/);
+  assert.doesNotMatch(html, /https:\/\/fonts\./);
+  for (const name of ['cinzel', 'inter', 'jetbrains-mono']) {
+    const font = await fetch(base + '/fonts/' + name + '.woff2');
+    assert.equal(font.headers.get('content-type'), 'font/woff2');
+    assert.equal(Buffer.from(await font.arrayBuffer()).toString('ascii', 0, 4), 'wOF2');
+  }
   for (const asset of ['/styles.css','/layout.css','/components.css','/api.js','/gui-navigation.js','/chat-draft.js','/view-command.js','/view-food.js','/view-home.js','/view-agents.js','/app.js']) {
     const response = await fetch(`${base}${asset}`);
     assert.equal(response.status, 200, `${asset} must be served to both Windows and iPhone browsers`);

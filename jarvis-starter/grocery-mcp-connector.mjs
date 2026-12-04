@@ -375,6 +375,18 @@ export class GroceryMcpService {
     }
   }
 
+  async recover() {
+    if (!this.state.groceryProposals?.some(row => row.status === 'applying')) return;
+    await this.transact(['groceryProposals'], async () => {
+      for (const row of this.state.groceryProposals) {
+        if (row.status !== 'applying') continue;
+        row.status = 'unknown';
+        row.result = { verified: false, message: 'Opdateringen blev afbrudt. Kontrollér kurven hos butikken.' };
+      }
+      await this.save();
+    });
+  }
+
   status() {
     return {
       ...this.health.snapshot(this.#healthBasis(), this.enabled()),
@@ -383,7 +395,9 @@ export class GroceryMcpService {
       canPlaceOrder: false,
       approvalRequired: true,
       telemetryDisabled: true,
-      proposals: (this.state.groceryProposals || []).slice(0, 10),
+      proposals: (this.state.groceryProposals || []).map(row =>
+        row.status === 'pending' && !(Date.parse(row.expiresAt) > this.now().getTime())
+          ? { ...row, status: 'expired' } : row),
     };
   }
 
@@ -458,7 +472,11 @@ export class GroceryMcpService {
       return quantity === 1 ? name.slice(0,100) : quantity + ' x ' + name.slice(0,100);
     });
     const raw = await this.health.check(this.#healthBasis(), () =>
-      this.callTool('compare_basket', {items: cleanItems, stores: storeList}));
+      this.callTool('compare_basket', {items: cleanItems, stores: storeList}),
+      result => storeList.some(store => {
+        const quote = result?.stores?.[store];
+        return quote && !quote.error && Array.isArray(quote.lines) && money(quote.total) !== null;
+      }));
     const errors = {};
     const ranked = [];
     for (const store of storeList) {

@@ -102,3 +102,27 @@ test('Command Center clearState wipes chat log, glance cards, and approvals on l
   assert.equal(f.nodes.get('glance-grid').children.length, 0);
   assert.equal(f.nodes.get('approvals-list').children.length, 0);
 });
+
+test('Discord recovery, manual cart checks and draft reviews display their own status', async () => {
+  const answers = {'/api/discord/settings': {enabled:true,status:'reconnecting'}};
+  const f = mountCommand({apiHandler: path => answers[path] || {}});
+  const label = () => f.nodes.get('astinus-status-pill').text();
+  await f.view.refreshApprovals();
+  assert.match(label(), /genopretter/);
+  answers['/api/discord/settings'].status = 'paused';
+  await f.view.refreshApprovals();
+  assert.match(label(), /pause/);
+  answers['/api/discord/settings'].status = 'connected';
+  await f.view.refreshApprovals();
+  assert.match(label(), /Klar/);
+  answers['/api/grocery/status'] = {proposals:[{status:'unknown',store:'nemlig',approvedAt:'2026-12-01'}]};
+  await f.view.refreshApprovals();
+  assert.match(label(), /Kontrollér kurven/);
+  assert.match(f.nodes.get('decision-items').text(), /Ukendt udfald/);
+  const prUrl = 'https://github.com/christopherpedersendk-web/jarvis-personal-assistant/pull/42';
+  answers['/api/self-development'] = {jobs:[{id:'p',status:'draft_pr',prUrl}]};
+  await f.view.refreshApprovals();
+  assert.match(label(), /1 afventer dit svar/);
+  const link = f.nodes.get('approvals-list').findAll(n => n.tagName === 'A')[0];
+  assert.equal(link.getAttribute('href'), prUrl);
+});

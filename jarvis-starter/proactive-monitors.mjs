@@ -153,7 +153,7 @@ export class PriceWatchService {
             const reason = hitTarget
               ? `under målpris (${watch.targetPriceDkk} kr.)`
               : `faldt fra ${watch.lastPriceDkk} kr.`;
-            const title = `JARVIS · Prisfald: ${watch.title}`;
+            const title = `ASTINUS · Prisfald: ${watch.title}`;
             const text = `${watch.title} (${watch.store}) koster nu ${observedPrice} kr. (${reason}).\n${watch.url}`;
             await this.notify(title, text);
             alerts.push({ watchId: watch.id, title: watch.title, priceDkk: observedPrice, reason });
@@ -252,14 +252,14 @@ export class HomeHealthMonitor {
 
       if (newlyRed.length) {
         const lines = newlyRed.map(ind => `• [RØD] ${ind.label}: ${ind.detail || ind.value || 'Kritisk tilstand'}`);
-        const title = `JARVIS · Hjem & Netværk alarm (${newlyRed.length})`;
+        const title = `ASTINUS · Hjem & Netværk alarm (${newlyRed.length})`;
         const text = lines.join('\n').slice(0, 1800);
         await this.notify(title, text);
         notifications.push({ kind: 'red', count: newlyRed.length, indicators: newlyRed.map(i => i.id) });
       }
       if (recovered.length) {
         const lines = recovered.map(ind => `• [GRØN] ${ind.label}: ${ind.detail || ind.value || 'Normal'}`);
-        const title = `JARVIS · Hjem & Netværk gendannet (${recovered.length})`;
+        const title = `ASTINUS · Hjem & Netværk gendannet (${recovered.length})`;
         const text = lines.join('\n').slice(0, 1800);
         await this.notify(title, text);
         notifications.push({ kind: 'recovered', count: recovered.length, indicators: recovered.map(i => i.id) });

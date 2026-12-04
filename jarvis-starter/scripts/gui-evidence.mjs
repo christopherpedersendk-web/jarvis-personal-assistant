@@ -13,6 +13,9 @@ const sha256 = value => createHash('sha256').update(value).digest('hex');
 export async function publicAssetHashes() {
   const directory = join(appRoot, 'public');
   const files = (await readdir(directory)).filter(name => /\.(?:html|css|js)$/.test(name)).sort();
+  for (const font of (await readdir(join(directory, 'fonts'))).filter(name => name.endsWith('.woff2')).sort()) {
+    files.push('fonts/' + font);
+  }
   return Object.fromEntries(await Promise.all(files.map(async name => [name, sha256(await readFile(join(directory, name)))])));
 }
 

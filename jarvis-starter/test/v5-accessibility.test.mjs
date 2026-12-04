@@ -71,7 +71,7 @@ test('K5 redesigned styles.css palette tokens exceed WCAG AA contrast targets fo
   const field = element(
     { color: token('text'), backgroundColor: token('bg'), borderTopColor: token('border-control') },
     surface,
-    { placeholder: 'Skriv til JARVIS' },
+    { placeholder: 'Skriv til ASTINUS' },
   );
   const result = report(field, 'field');
   assert.ok(result.textRatio >= 4.5, `field text contrast ${result.textRatio} < 4.5`);

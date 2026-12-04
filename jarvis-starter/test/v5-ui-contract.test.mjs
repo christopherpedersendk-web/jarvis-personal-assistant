@@ -50,7 +50,7 @@ test('Danish 4-view UI contract: zero duplicate IDs, zero legacy forms/dropdowns
 
   // Every byId('...') in public/*.js references a real static ID in index.html, and zero unsafe DOM HTML sinks exist
   const publicFiles = await readdir(publicDir);
-  assert.equal(publicFiles.length, 12, 'public/ must contain exactly the 12 modular files');
+  assert.deepEqual(publicFiles.sort(), ['index.html', 'fonts', ...styles, ...scripts].sort());
   for (const file of scripts) {
     const src = await readFile(join(publicDir, file), 'utf8');
     assert.doesNotMatch(src, /\b(?:innerHTML|outerHTML|insertAdjacentHTML|document\.write)\b/, `unsafe HTML sink in ${file}`);
