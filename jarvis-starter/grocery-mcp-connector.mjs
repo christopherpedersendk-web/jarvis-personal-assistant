@@ -8,7 +8,7 @@ import { IntegrationHealth } from './integration-health.mjs';
 
 export const GROCERY_STORES = Object.freeze(['nemlig', 'bilkatogo', 'rema1000']);
 export const GROCERY_STORE_META = Object.freeze({
-  nemlig: Object.freeze({ id: 'nemlig', label: 'Nemlig.com', cartUrl: 'https://www.nemlig.com/indkoebskurv', deliveryMode: 'home-delivery' }),
+  nemlig: Object.freeze({ id: 'nemlig', label: 'Nemlig.com', cartUrl: 'https://www.nemlig.com/kurv', deliveryMode: 'home-delivery' }),
   bilkatogo: Object.freeze({ id: 'bilkatogo', label: 'BilkaToGo', cartUrl: 'https://www.bilkatogo.dk/kurv', deliveryMode: 'home-delivery' }),
   rema1000: Object.freeze({ id: 'rema1000', label: 'REMA 1000 (Køb & Hent)', cartUrl: 'https://shop.rema1000.dk', deliveryMode: 'pickup-list' }),
 });
@@ -39,7 +39,7 @@ export function assertGroceryStore(store) {
 }
 
 export function buildHandleMcpEnv(baseEnv = process.env) {
-  return {
+  const childEnv = {
     PATH: '/usr/local/bin:/usr/bin:/bin',
     HOME: baseEnv.HOME || '/nonexistent',
     LANG: 'C.UTF-8',
@@ -48,6 +48,14 @@ export function buildHandleMcpEnv(baseEnv = process.env) {
     HANDLE_TELEMETRY: '0',
     DO_NOT_TRACK: '1',
   };
+  if (baseEnv.HANDLE_CONFIG_DIR) childEnv.HANDLE_CONFIG_DIR = baseEnv.HANDLE_CONFIG_DIR;
+  for (const store of GROCERY_STORES) {
+    for (const field of ['EMAIL', 'PASSWORD']) {
+      const key = `HANDLE_${store.toUpperCase()}_${field}`;
+      if (baseEnv[key]) childEnv[key] = baseEnv[key];
+    }
+  }
+  return childEnv;
 }
 
 function storeResult(data, store) {

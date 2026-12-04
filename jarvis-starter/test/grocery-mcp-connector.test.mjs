@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { DurableState } from '../durable-state.mjs';
 import {
   GroceryMcpService,
+  GROCERY_STORE_META,
   buildHandleMcpEnv,
 } from '../grocery-mcp-connector.mjs';
 import {
@@ -30,6 +31,19 @@ test('buildHandleMcpEnv hardcodes telemetry off and strips unrelated secrets', (
   assert.equal(env.HANDLE_TELEMETRY, '0');
   assert.equal(env.DO_NOT_TRACK, '1');
   assert.equal(env.OPENAI_API_KEY, undefined);
+});
+
+test('HandleMCP receives only supported retailer login variables and the selected config directory', () => {
+  const settings = { HANDLE_CONFIG_DIR: '/srv/jarvis/grocery-login' };
+  for (const store of ['NEMLIG', 'BILKATOGO', 'REMA1000']) {
+    settings[`HANDLE_${store}_EMAIL`] = 'fixture@example.invalid';
+    settings[`HANDLE_${store}_PASSWORD`] = 'fixture-password';
+  }
+  const env = buildHandleMcpEnv({ ...settings, HANDLE_UNRELATED_PASSWORD: 'excluded' });
+  for (const [key, value] of Object.entries(settings)) assert.equal(env[key], value);
+  assert.equal(env.HANDLE_UNRELATED_PASSWORD, undefined);
+  assert.equal(buildHandleMcpEnv({}).HANDLE_CONFIG_DIR, undefined);
+  assert.equal(GROCERY_STORE_META.nemlig.cartUrl, 'https://www.nemlig.com/kurv');
 });
 
 test('GroceryMcpService compares Nemlig, BilkaToGo, and REMA 1000, lists offers/slots, and enforces basket fingerprinting', async () => {
