@@ -285,6 +285,62 @@
         }
       }
 
+      // Shopping list from active meal plan (spawns automatically from shoppingList or dish ingredients)
+      const activePlanForList = (mealsRes.status === 'fulfilled' ? (mealsRes.value.plans || []).filter(p => !p.archived) : [])
+        .find(p => p.isActive) || (mealsRes.status === 'fulfilled' ? (mealsRes.value.plans || []).filter(p => !p.archived)[0] : null);
+      const shoppingContainer = byId('meal-shopping-list');
+      const rebuildBtn = byId('meal-shopping-rebuild');
+      const copyBtn = byId('meal-shopping-copy');
+      const listItems = activePlanForList?.shoppingList?.length
+        ? activePlanForList.shoppingList
+        : (activePlanForList?.shoppingReview?.items || []);
+      if (rebuildBtn) {
+        rebuildBtn.disabled = !activePlanForList;
+        rebuildBtn.onclick = activePlanForList ? async () => {
+          rebuildBtn.disabled = true;
+          try {
+            await api(`/api/meals/plans/${encodeURIComponent(activePlanForList.id)}/shopping-list`, {
+              method: 'POST',
+              body: JSON.stringify({ expectedRevision: activePlanForList.revision }),
+            });
+            toast('Indkøbsliste opdateret fra madplanen.');
+            refreshMealsTab();
+          } catch (error) {
+            toast(error.message);
+          } finally {
+            rebuildBtn.disabled = false;
+          }
+        } : null;
+      }
+      if (copyBtn) {
+        copyBtn.disabled = !listItems.length;
+        copyBtn.onclick = listItems.length ? async () => {
+          const text = listItems.map(i => `${i.name}${i.quantity ? ` (${i.quantity}${i.unit ? ` ${i.unit}` : ''})` : ''}`).join('\n');
+          try {
+            await navigator.clipboard.writeText(text);
+            toast('Indkøbsliste kopieret til udklipsholder.');
+          } catch {
+            toast('Kunne ikke kopiere automatisk.');
+          }
+        } : null;
+      }
+      if (shoppingContainer) {
+        shoppingContainer.replaceChildren();
+        if (!activePlanForList) {
+          shoppingContainer.append(el('p', { className: 'muted small-text', text: 'Indkøbslisten vises automatisk her, så snart en madplan er oprettet.' }));
+        } else if (!listItems.length) {
+          shoppingContainer.append(el('p', { className: 'muted small-text', text: 'Madplanen har ingen beregnet indkøbsliste endnu. Tryk "Opdatér fra madplan" ovenfor.' }));
+        } else {
+          for (const item of listItems) {
+            const qty = item.quantity ? `${item.quantity}${item.unit ? ` ${item.unit}` : ''}` : '';
+            shoppingContainer.append(el('div', { className: 'list-row' },
+              el('span', { text: item.name || item.item || 'Vare' }),
+              qty ? el('span', { className: 'muted small-text', text: qty }) : null,
+            ));
+          }
+        }
+      }
+
       // HandleMCP live 3-store comparison availability
       const handleConfigured = grocRes.status === 'fulfilled' && grocRes.value?.configured === true;
       const comparePlanBtn = byId('grocery-compare-plan');
