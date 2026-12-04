@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { readFile } from 'node:fs/promises';
+import { lstat, readFile, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { schemaVersion, atomicStateWrite, readPrivateStateText } from './state-schema.mjs';
@@ -201,6 +201,13 @@ export class UpdateManager {
     let evidence;
     try {
       await prepareReleaseStaging(this.stagingDirectory);
+      try {
+        const existing = await lstat(folder);
+        if (existing.isSymbolicLink()) throw new Error('Stagingmappen må ikke være et symlink.');
+        await rm(folder, { recursive: true, force: true });
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error;
+      }
       await this.command('git', ['clone', '--depth', '1', '--branch', release.version, '--single-branch', this.repository, folder], { timeout: 90_000 });
       await checkedReleaseCheckout(this.stagingDirectory, folder);
       const { stdout } = await this.command('git', ['rev-parse', 'HEAD'], { cwd: folder, timeout: 5000 });
