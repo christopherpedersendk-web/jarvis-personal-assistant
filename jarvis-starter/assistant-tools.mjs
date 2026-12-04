@@ -327,6 +327,50 @@ export const liveTools = [
   },
   {
     type: 'function',
+    name: 'list_grocery_offers',
+    description: 'Find ugens tilbud, kampagner og gratis gaver hos Nemlig.com, BilkaToGo og REMA 1000 via HandleMCP (evt. filtreret på butik eller kategori). Perfekt til budget-madplaner.',
+    parameters: {
+      type: 'object',
+      properties: {
+        store: { type: 'string', enum: ['nemlig', 'bilkatogo', 'rema1000'] },
+        category: { type: 'string', maxLength: 80 },
+        limit: { type: 'integer', minimum: 1, maximum: 50 },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    type: 'function',
+    name: 'query_handle_mcp',
+    description: 'Kør et hvilket som helst read-only HandleMCP-værktøj hos Nemlig.com, BilkaToGo eller REMA 1000: search_products, list_offers, search_recipes, list_recipes, get_recipe, get_nutrition, compare_basket, get_cart, get_delivery_info, list_delivery_slots, get_orders, get_order.',
+    parameters: {
+      type: 'object',
+      properties: {
+        tool: {
+          type: 'string',
+          enum: [
+            'search_products', 'list_offers', 'search_recipes', 'list_recipes', 'get_recipe',
+            'get_nutrition', 'compare_basket', 'get_cart', 'get_delivery_info',
+            'list_delivery_slots', 'get_orders', 'get_order',
+          ],
+        },
+        store: { type: 'string', enum: ['nemlig', 'bilkatogo', 'rema1000'] },
+        query: { type: 'string', maxLength: 160 },
+        category: { type: 'string', maxLength: 80 },
+        tag: { type: 'string', maxLength: 80 },
+        recipeId: { type: 'string', maxLength: 100 },
+        productId: { type: 'string', maxLength: 100 },
+        orderId: { type: 'string', maxLength: 100 },
+        persons: { type: 'integer', minimum: 1, maximum: 20 },
+        page: { type: 'integer', minimum: 1, maximum: 50 },
+        limit: { type: 'integer', minimum: 1, maximum: 50 },
+      },
+      required: ['tool'],
+      additionalProperties: false,
+    },
+  },
+  {
+    type: 'function',
     name: 'subscribe_briefing_topic',
     description: 'Tilføj eller opdater et emne, som JARVIS skal undersøge og medtage i den daglige eller ugentlige Discord-rapport.',
     parameters: {

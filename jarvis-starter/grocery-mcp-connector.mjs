@@ -303,6 +303,43 @@ export class GroceryMcpService {
     );
   }
 
+  async callReadTool(toolName, args = {}) {
+    const allowed = new Set([
+      'search_products', 'list_offers', 'search_recipes', 'list_recipes', 'get_recipe',
+      'get_nutrition', 'compare_basket', 'get_cart', 'get_delivery_info',
+      'list_delivery_slots', 'get_orders', 'get_order',
+    ]);
+    const name = String(toolName || '').trim();
+    if (!allowed.has(name)) {
+      throw new Error(`HandleMCP-værktøjet "${name}" er ikke et tilladt læseværktøj. Brug propose_grocery_cart til kurvændringer.`);
+    }
+    const cleanArgs = args && typeof args === 'object' && !Array.isArray(args) ? { ...args } : {};
+    if (cleanArgs.store) cleanArgs.store = assertStore(cleanArgs.store);
+    const data = await this.callTool(name, cleanArgs);
+    return { tool: name, data };
+  }
+
+  async listOffers({ store, category, limit = 20 } = {}) {
+    const stores = store ? [assertStore(store)] : [...GROCERY_STORES];
+    const results = [];
+    for (const s of stores) {
+      try {
+        const args = { store: s };
+        if (category) args.category = String(category).trim().slice(0, 80);
+        const data = await this.callTool('list_offers', args);
+        const raw = Array.isArray(data) ? data : (Array.isArray(data?.offers) ? data.offers : Array.isArray(data?.products) ? data.products : []);
+        results.push({
+          store: s,
+          label: STORE_META[s].label,
+          offers: raw.slice(0, Math.min(50, Math.max(1, Number(limit) || 20))),
+        });
+      } catch (error) {
+        results.push({ store: s, label: STORE_META[s].label, offers: [], error: error.message });
+      }
+    }
+    return { stores: results };
+  }
+
   #healthBasis() {
     return !this.pool
       ? { adapter: 'injected' }
