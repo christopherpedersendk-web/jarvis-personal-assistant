@@ -143,3 +143,35 @@ test('GroceryMcpService compares Nemlig, BilkaToGo, and REMA 1000, lists offers/
   assert.equal(parsed.kind, 'grocery');
   assert.equal(parsed.decision, 'approve');
 });
+
+test('GroceryMcpService.listOffers and callReadTool work end-to-end and block write tools', async () => {
+  const state = { groceryProposals: [] };
+  const calls = [];
+  const svc = new GroceryMcpService({
+    state,
+    save: async () => {},
+    callTool: async (name, args) => {
+      calls.push({ name, args });
+      if (name === 'list_offers') return { offers: [{ product_id: 'o1', name: 'Øko Mælk', price: 12.95, is_offer: true }] };
+      if (name === 'search_products') return { products: [{ product_id: 'p1', name: 'Kylling', price: 49 }] };
+      if (name === 'list_delivery_slots') return { slots: [{ date: '2026-12-05', fee: 29 }] };
+      throw new Error(`unexpected tool: ${name}`);
+    },
+  });
+
+  const offers = await svc.listOffers({ store: 'bilkatogo', limit: 5 });
+  assert.equal(offers.stores.length, 1);
+  assert.equal(offers.stores[0].store, 'bilkatogo');
+  assert.equal(offers.stores[0].label, 'BilkaToGo');
+  assert.equal(offers.stores[0].offers[0].name, 'Øko Mælk');
+
+  const prod = await svc.callReadTool('search_products', { store: 'rema1000', query: 'kylling' });
+  assert.equal(prod.tool, 'search_products');
+  assert.equal(prod.data.products[0].name, 'Kylling');
+
+  const slots = await svc.callReadTool('list_delivery_slots', { store: 'nemlig' });
+  assert.equal(slots.data.slots[0].fee, 29);
+
+  await assert.rejects(() => svc.callReadTool('set_cart_quantities', { store: 'nemlig' }), /tilladt læseværktøj/);
+  assert.equal(calls.length, 3);
+});

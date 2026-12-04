@@ -335,11 +335,11 @@ export class GroceryMcpService {
               : Array.isArray(data?.products) ? data.products : null);
         results.push({
           store: s,
-          label: STORE_META[s].label,
+          label: GROCERY_STORE_META[s].label,
           ...(raw ? { offers: raw.slice(0, maxItems) } : { data }),
         });
       } catch (error) {
-        results.push({ store: s, label: STORE_META[s].label, offers: [], error: error.message });
+        results.push({ store: s, label: GROCERY_STORE_META[s].label, offers: [], error: error.message });
       }
     }
     return { stores: results };
