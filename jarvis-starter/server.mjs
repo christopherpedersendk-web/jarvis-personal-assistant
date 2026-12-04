@@ -482,7 +482,7 @@ const priceWatchService = new PriceWatchService({
   },
 });
 const giftShopper = new GiftShopperService({ organizer, priceWatchService, secretary });
-const receiptVault = new ReceiptVaultService({ state, save, transact: mutateV5 });
+const receiptVault = new ReceiptVaultService({ state, save, transact: mutateV5, dataDirectory: dataDir });
 const groceryMcp = new GroceryMcpService({ state, save, transact: mutateV5 });
 const ollamaClient = createOllamaClient({ control: providerControl });
 const topicBriefings = new TopicBriefingService({

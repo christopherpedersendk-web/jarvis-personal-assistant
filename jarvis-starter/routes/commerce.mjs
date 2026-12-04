@@ -27,6 +27,21 @@ export function createCommerceRoutes({
       }
       return true;
     }
+    const receiptMedia = req.method === 'GET' && path.match(/^\/api\/receipts\/([0-9a-f-]{36})\/media\/([0-9a-f-]{36})$/);
+    if (receiptMedia) {
+      try {
+        const media = await receiptVault.media(receiptMedia[1], receiptMedia[2]);
+        res.writeHead(200, {
+          'Content-Type': media.contentType,
+          'Cache-Control': 'private, no-store',
+          'X-Content-Type-Options': 'nosniff',
+        });
+        res.end(media.bytes);
+      } catch (error) {
+        json(res, 404, { error: error.message });
+      }
+      return true;
+    }
     const deleteReceipt = req.method === 'DELETE' && path.match(/^\/api\/receipts\/([^/]+)$/);
     if (deleteReceipt) {
       try {

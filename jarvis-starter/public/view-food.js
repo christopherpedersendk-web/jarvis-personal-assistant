@@ -675,13 +675,21 @@
         }
         for (const r of items) {
           const amt = r.amountDkk ? ` · ${r.amountDkk} kr.` : '';
+          const mediaLinks = (Array.isArray(r.media) ? r.media : []).map((m, idx) => el('a', {
+            href: `/api/receipts/${encodeURIComponent(r.id)}/media/${encodeURIComponent(m.id)}`,
+            target: '_blank',
+            rel: 'noopener noreferrer',
+            className: 'secondary compact-btn',
+            text: r.media.length > 1 ? `Billede ${idx + 1} ↗` : 'Vis kvittering ↗',
+          }));
           list.append(el('div', { className: 'list-row' },
             el('div', { className: 'stack-sm' },
               el('strong', { text: `${r.itemTitle} (${r.merchant || 'Ukendt butik'})` }),
-              el('span', { className: 'muted small-text', text: `Købt: ${r.purchasedAt || 'ukendt'}${amt} · Garanti til ${r.warrantyExpiresAt || 'ukendt'}` }),
+              el('span', { className: 'muted small-text', text: `Købt: ${r.purchaseDate || r.purchasedAt || 'ukendt'}${amt} · Garanti til ${r.warrantyExpiresAt || 'ukendt'}` }),
             ),
             el('div', { className: 'row-actions' },
               warrantyBadge(r),
+              ...mediaLinks,
               el('button', {
                 type: 'button',
                 className: 'secondary compact-btn',

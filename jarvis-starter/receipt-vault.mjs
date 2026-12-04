@@ -1,7 +1,12 @@
 import { randomUUID } from 'node:crypto';
+import { lstat, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { discordImageAttachment, fetchRecipeResource, imageMatchesType, MAX_RECIPE_IMAGE_BYTES } from './recipe-fetch.mjs';
 import { rejectSecrets } from './privacy.mjs';
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const IMAGE_EXTENSIONS = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' };
 
 export function isReceiptCaptureRequest(message) {
   const text = String(message || '').trim();
@@ -102,11 +107,13 @@ export function parseReceiptText(rawText, { now = new Date() } = {}) {
 }
 
 export class ReceiptVaultService {
-  constructor({ state, save, transact, now = () => new Date() }) {
+  constructor({ state, save, transact, now = () => new Date(), dataDirectory = null, fetchResource = fetchRecipeResource }) {
     this.state = state;
     this.save = save;
     this.transact = transact;
     this.now = now;
+    this.mediaDirectory = dataDirectory ? resolve(dataDirectory, 'receipt-media') : null;
+    this.fetchResource = fetchResource;
   }
 
   list({ query = '', expiringWithinDays = null } = {}) {
@@ -156,6 +163,7 @@ export class ReceiptVaultService {
     notes = '',
     sourceChannel = 'manual',
     imageRefs = [],
+    media = [],
   }) {
     const cleanMerchant = String(merchant || '').trim().slice(0, 80);
     const cleanTitle = String(itemTitle || '').trim().slice(0, 140);
@@ -195,6 +203,7 @@ export class ReceiptVaultService {
       notes: cleanNotes,
       sourceChannel: String(sourceChannel || 'manual').slice(0, 24),
       imageRefs: (Array.isArray(imageRefs) ? imageRefs : []).slice(0, 3).map(ref => String(ref).slice(0, 300)),
+      media: (Array.isArray(media) ? media : []).slice(0, 3),
       createdAt: this.now().toISOString(),
     };
 
@@ -209,16 +218,73 @@ export class ReceiptVaultService {
     });
   }
 
+  async #storeDiscordAttachments(attachments = [], channelId = '') {
+    if (!this.mediaDirectory || !Array.isArray(attachments) || !attachments.length) return [];
+    await mkdir(this.mediaDirectory, { recursive: true, mode: 0o700 });
+    const dirStat = await lstat(this.mediaDirectory);
+    if (!dirStat.isDirectory() || dirStat.isSymbolicLink()) return [];
+
+    const stored = [];
+    for (const raw of attachments.slice(0, 3)) {
+      const checked = discordImageAttachment(raw, { channelId });
+      if (!checked) continue;
+      try {
+        const fetched = await this.fetchResource(checked.url, {
+          allowedTypes: Object.keys(IMAGE_EXTENSIONS),
+          maxBytes: MAX_RECIPE_IMAGE_BYTES,
+          timeoutMs: 15_000,
+        });
+        if (!imageMatchesType(fetched.bytes, fetched.contentType)) continue;
+        const ext = IMAGE_EXTENSIONS[fetched.contentType];
+        if (!ext) continue;
+        const id = randomUUID();
+        const fileName = `${id}.${ext}`;
+        await writeFile(join(this.mediaDirectory, fileName), fetched.bytes, { mode: 0o600 });
+        stored.push({
+          id,
+          fileName,
+          filename: checked.filename,
+          contentType: fetched.contentType,
+          size: fetched.bytes.length,
+        });
+      } catch {
+        // Keep metadata capture working even if a single attachment download fails
+      }
+    }
+    return stored;
+  }
+
+  async media(receiptId, mediaId) {
+    if (!this.mediaDirectory || !UUID.test(String(receiptId || '')) || !UUID.test(String(mediaId || ''))) {
+      throw new Error('Kvitteringsbilledet blev ikke fundet.');
+    }
+    const receipt = (this.state.receipts || []).find(item => item.id === receiptId);
+    const entry = receipt?.media?.find(item => item.id === mediaId);
+    const ext = entry ? IMAGE_EXTENSIONS[entry.contentType] : null;
+    if (!entry || !ext) throw new Error('Kvitteringsbilledet blev ikke fundet.');
+    const target = resolve(this.mediaDirectory, `${entry.id}.${ext}`);
+    if (!target.startsWith(`${this.mediaDirectory}/`)) throw new Error('Ugyldig billedsti.');
+    const stat = await lstat(target);
+    if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('Kvitteringsbilledet blev ikke fundet.');
+    return {
+      contentType: entry.contentType,
+      filename: entry.filename || `${entry.id}.${ext}`,
+      bytes: await readFile(target),
+    };
+  }
+
   async captureFromDiscord({ message, metadata = {}, ocrText = '' }) {
     const combined = [String(message || '').trim(), String(ocrText || '').trim()].filter(Boolean).join('\n');
     const parsed = parseReceiptText(combined, { now: this.now() });
     const imageRefs = (Array.isArray(metadata.attachments) ? metadata.attachments : [])
       .map(att => att?.filename || att?.id || '')
       .filter(Boolean);
+    const media = await this.#storeDiscordAttachments(metadata.attachments, metadata.channelId);
     return this.add({
       ...parsed,
       sourceChannel: 'discord',
       imageRefs,
+      media,
     });
   }
 
