@@ -196,6 +196,8 @@
       if (!out) return;
       out.replaceChildren();
       const stores = res?.stores || [];
+      if (res?.summary) out.append(el('p', {text: res.summary}));
+      for (const [id, error] of Object.entries(res?.errors || {})) out.append(el('p', {text: id + ": " + error}));
       if (!stores.length) {
         out.append(el('p', { className: 'muted small-text', text: 'Ingen butikspriser fundet.' }));
         return;
@@ -209,7 +211,7 @@
             isCheapest ? pill('green', 'Billigst') : null,
           ),
           el('span', { className: 'metric-strong', text: `${store.totalDkk} kr.` }),
-          el('span', { className: 'muted small-text', text: `Inkl. ${store.deliveryDkk ?? 0} kr. levering` }),
+          el('span', { className: 'muted small-text', text: store.unknownFee || (store.deliveryDkk == null ? 'Leveringspris ikke oplyst' : `Inkl. ${store.deliveryDkk} kr. levering`) }),
           href
             ? el('a', { href, target: '_blank', rel: 'noopener noreferrer', className: 'small-text', text: 'Åbn butik ↗' })
             : null,
@@ -381,11 +383,11 @@
                   text: 'Fyld kurv (uden betaling)',
                   onClick: async () => {
                     try {
-                      await api(`/api/grocery/proposals/${encodeURIComponent(p.id)}/approve`, {
+                      const result = await api(`/api/grocery/proposals/${encodeURIComponent(p.id)}/approve`, {
                         method: 'POST',
                         body: JSON.stringify({ approvedByOwner: true, expectedRevision: p.revision }),
                       });
-                      toast('Kurv godkendt uden betaling.');
+                      toast(result?.proposal?.status === 'completed' ? 'Kurven er opdateret. Du betaler selv.' : 'Kontrollér kurven hos butikken. Opdateringen er ikke fuldt bekræftet.');
                       refreshMealsTab();
                     } catch (error) { toast(error.message); }
                   },

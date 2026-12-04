@@ -49,26 +49,25 @@ test('GroceryMcpService compares Nemlig, BilkaToGo, and REMA 1000, lists offers/
     callTool: async (name, args) => {
       if (name === 'list_offers') {
         return {
-          offers: [
+          bilkatogo: [
             { product_id: 'btg-101', name: 'Øko Kyllingebryst', price: 39.95, is_offer: true },
           ],
         };
       }
       if (name === 'compare_basket') {
+        assert.deepEqual(args.items, ['2 x Kylling']);
         return {
-          stores: [
-            { store: 'bilkatogo', subtotal_dkk: 640, delivery_dkk: 49, total_dkk: 689 },
-            { store: 'nemlig', subtotal_dkk: 660, delivery_dkk: 59, total_dkk: 719 },
-            { store: 'rema1000', subtotal_dkk: 675, delivery_dkk: 29, total_dkk: 704 },
-          ],
+          cheapest: 'bilkatogo',
+          stores: Object.fromEntries([['bilkatogo',689],['nemlig',719],['rema1000',704]].map(([store,total]) =>
+            [store,{store,total,products_total:total-49,fees:{levering:49},lines:[],missing:[]}]))
         };
       }
       if (name === 'list_delivery_slots') {
         return {
-          slots: [
+          bilkatogo: {slots: [
             { start: '2026-12-03T16:00', end: '2026-12-03T18:00', price: 49 },
             { start: '2026-12-03T10:00', end: '2026-12-03T12:00', price: 29 },
-          ],
+          ]},
         };
       }
       if (name === 'get_cart') {
@@ -78,7 +77,7 @@ test('GroceryMcpService compares Nemlig, BilkaToGo, and REMA 1000, lists offers/
         writes.push(args);
         liveCart = [
           ...liveCart,
-          ...args.items.map(i => ({ product_id: i.product_id, name: 'Øko Kyllingebryst', quantity: i.quantity, price: 39.95 })),
+          ...Object.entries(args.items).map(([id,qty]) => ({ product_id: id, name: 'Øko Kyllingebryst', quantity: qty, price: 39.95 })),
         ];
         return { cart: { lines: liveCart, total_price: 103.9, delivery_price: 49 } };
       }
@@ -122,7 +121,7 @@ test('GroceryMcpService compares Nemlig, BilkaToGo, and REMA 1000, lists offers/
   assert.equal(approved.status, 'completed');
   assert.equal(writes.length, 1);
   assert.equal(writes[0].store, 'bilkatogo');
-  assert.equal(writes[0].items[0].quantity, 2);
+  assert.equal(writes[0].items['btg-101'], 2);
 
   // 5. Discord grocery approval button format & parsing
   const rows = buildApprovalComponents(
@@ -152,9 +151,9 @@ test('GroceryMcpService.listOffers and callReadTool work end-to-end and block wr
     save: async () => {},
     callTool: async (name, args) => {
       calls.push({ name, args });
-      if (name === 'list_offers') return { offers: [{ product_id: 'o1', name: 'Øko Mælk', price: 12.95, is_offer: true }] };
-      if (name === 'search_products') return { products: [{ product_id: 'p1', name: 'Kylling', price: 49 }] };
-      if (name === 'list_delivery_slots') return { slots: [{ date: '2026-12-05', fee: 29 }] };
+      if (name === 'list_offers') return { bilkatogo: [{ product_id: 'o1', name: 'Øko Mælk', price: 12.95, is_offer: true }] };
+      if (name === 'search_products') return { rema1000: [{ id: 'p1', name: 'Kylling', price: 49 }] };
+      if (name === 'list_delivery_slots') return { nemlig: {slots: [{ date: '2026-12-05', fee: 29 }]} };
       throw new Error(`unexpected tool: ${name}`);
     },
   });
@@ -167,10 +166,10 @@ test('GroceryMcpService.listOffers and callReadTool work end-to-end and block wr
 
   const prod = await svc.callReadTool('search_products', { store: 'rema1000', query: 'kylling' });
   assert.equal(prod.tool, 'search_products');
-  assert.equal(prod.data.products[0].name, 'Kylling');
+  assert.equal(prod.data.rema1000[0].name, 'Kylling');
 
   const slots = await svc.callReadTool('list_delivery_slots', { store: 'nemlig' });
-  assert.equal(slots.data.slots[0].fee, 29);
+  assert.equal(slots.data.nemlig.slots[0].fee, 29);
 
   await assert.rejects(() => svc.callReadTool('set_cart_quantities', { store: 'nemlig' }), /tilladt læseværktøj/);
   assert.equal(calls.length, 3);

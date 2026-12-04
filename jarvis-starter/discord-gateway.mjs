@@ -766,7 +766,7 @@ export class DiscordGateway {
         approvalId: parsed.approvalId,
       });
       const statusLabel = parsed.decision === 'approve'
-        ? (parsed.kind === 'grocery' ? '✅ Kurv opdateret (betal selv i butikken)' : '✅ Godkendt (uden automatisk betaling)')
+        ? (parsed.kind === 'grocery' ? (action?.status === 'completed' ? '✅ Kurv opdateret (betal selv i butikken)' : 'Kontrollér kurven hos butikken. Opdateringen er ikke fuldt bekræftet.') : '✅ Godkendt (uden automatisk betaling)')
         : '❌ Afvist';
       const base = parsed.messageContent || `**${action?.title || action?.storeLabel || 'Handling'}**`;
       const updated = `${base}\n\n**Beslutning:** ${statusLabel}`.slice(0, 1950);

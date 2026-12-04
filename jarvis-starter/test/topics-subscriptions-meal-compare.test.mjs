@@ -109,11 +109,12 @@ test('GroceryMcpService.compareMealPlan connects a shopping_ready meal plan dire
       assert.equal(name, 'compare_basket');
       seenItems = args.items;
       return {
-        stores: [
-          { store: 'nemlig', subtotal_dkk: 510, delivery_dkk: 49, total_dkk: 559 },
-          { store: 'bilkatogo', subtotal_dkk: 490, delivery_dkk: 49, total_dkk: 539 },
-          { store: 'rema1000', subtotal_dkk: 520, delivery_dkk: 29, total_dkk: 549 },
-        ],
+        cheapest: 'bilkatogo',
+        stores: {
+          nemlig: { products_total: 510, fees: { levering: 49 }, total: 559, lines: [] },
+          bilkatogo: { products_total: 490, fees: { levering: 49 }, total: 539, lines: [] },
+          rema1000: { products_total: 520, fees: { levering: 29 }, total: 549, lines: [] },
+        },
       };
     },
   });
@@ -123,7 +124,7 @@ test('GroceryMcpService.compareMealPlan connects a shopping_ready meal plan dire
   assert.equal(result.cheapestStore, 'bilkatogo');
   assert.equal(result.stores[0].totalDkk, 539);
   assert.deepEqual(seenItems, [
-    { name: 'Hakket oksekød', quantity: 2 },
-    { name: 'Sødmælk', quantity: 1 },
+    '2 x Hakket oksekød',
+    'Sødmælk',
   ]);
 });

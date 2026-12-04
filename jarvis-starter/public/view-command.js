@@ -622,11 +622,11 @@
               text: 'Fyld kurv (uden betaling)',
               onClick: async () => {
                 try {
-                  await api(`/api/grocery/proposals/${encodeURIComponent(p.id)}/approve`, {
+                  const result = await api(`/api/grocery/proposals/${encodeURIComponent(p.id)}/approve`, {
                     method: 'POST',
                     body: JSON.stringify({ approvedByOwner: true, expectedRevision: p.revision }),
                   });
-                  toast('Kurv godkendt (stopper før betaling).');
+                  toast(result?.proposal?.status === 'completed' ? 'Kurven er opdateret. Du betaler selv.' : 'Kontrollér kurven hos butikken. Opdateringen er ikke fuldt bekræftet.');
                   refreshApprovals();
                 } catch (error) { toast(error.message); }
               },

@@ -16,7 +16,7 @@ export const GROCERY_STORE_META = Object.freeze({
 export const GROCERY_READ_TOOLS = new Set([
   'list_offers',
   'search_products',
-  'get_product_details',
+  'search_recipes', 'list_recipes', 'get_recipe', 'get_nutrition', 'get_delivery_info', 'get_orders', 'get_order',
   'get_cart',
   'list_delivery_slots',
   'compare_basket',
@@ -50,6 +50,17 @@ export function buildHandleMcpEnv(baseEnv = process.env) {
   };
 }
 
+function storeResult(data, store) {
+  const part = data?.[store];
+  if (part?.error) throw new Error(String(part.error));
+  if (part == null) throw new Error('HandleMCP mangler svar fra ' + store);
+  return part;
+}
+
+function money(value) {
+  return value == null || value === '' || !Number.isFinite(Number(value)) ? null : Number(value);
+}
+
 function normalizeProduct(item, store) {
   if (!item || typeof item !== 'object') return null;
   const id = String(item.product_id ?? item.id ?? item.Id ?? item.ProductNumber ?? '').trim();
@@ -65,8 +76,8 @@ function normalizeProduct(item, store) {
     priceDkk: Number.isFinite(price) ? Math.round(price * 100) / 100 : null,
     unitPriceDkk: Number.isFinite(unitPrice) ? Math.round(unitPrice * 100) / 100 : null,
     unit: String(item.unit ?? item.Unit ?? '').trim().slice(0, 30) || null,
-    offer: Boolean(item.is_offer ?? item.offer ?? item.discount_label),
-    freeGift: Boolean(item.is_free_gift ?? item.free_gift),
+    offer: Boolean(item.on_offer ?? item.is_offer ?? item.offer ?? item.discount_label),
+    freeGift: Boolean(item.is_free_gift ?? item.free_gift ?? (price === 0)),
     available: item.available !== false && item.IsAvailable !== false,
   };
 }
@@ -82,6 +93,7 @@ function normalizeCartLine(line) {
   return {
     productId,
     quantity,
+    lineTotalDkk: money(line.line_total),
     name: String(line.name ?? line.Name ?? '').trim().slice(0, 120) || productId,
     priceDkk: Number.isFinite(price) ? Math.round(price * 100) / 100 : null,
   };
@@ -100,8 +112,8 @@ function summarizeCart(source, store) {
   if (new Set(lines.map(l => l.productId)).size !== lines.length) {
     throw new Error(`Kurven hos ${store} har dublerede vare-ID'er. Ingen ændringer tilladt.`);
   }
-  const totalPrice = Number(source.total_price ?? source.TotalPrice);
-  const deliveryPrice = Number(source.delivery_price ?? source.DeliveryPrice);
+  const totalPrice = money(source.total ?? source.total_price ?? source.TotalPrice);
+  const deliveryPrice = money(source.fees?.levering ?? source.delivery_price ?? source.DeliveryPrice);
   return {
     store,
     lines,
@@ -304,40 +316,34 @@ export class GroceryMcpService {
   }
 
   async callReadTool(toolName, args = {}) {
-    const allowed = new Set([
-      'search_products', 'list_offers', 'search_recipes', 'list_recipes', 'get_recipe',
-      'get_nutrition', 'compare_basket', 'get_cart', 'get_delivery_info',
-      'list_delivery_slots', 'get_orders', 'get_order',
-    ]);
     const name = String(toolName || '').trim();
-    if (!allowed.has(name)) {
-      throw new Error(`HandleMCP-værktøjet "${name}" er ikke et tilladt læseværktøj. Brug propose_grocery_cart til kurvændringer.`);
-    }
-    const cleanArgs = args && typeof args === 'object' && !Array.isArray(args) ? { ...args } : {};
-    if (cleanArgs.store) cleanArgs.store = assertGroceryStore(cleanArgs.store);
+    if (!GROCERY_READ_TOOLS.has(name)) throw new Error('Ikke et tilladt læseværktøj.');
+    const { store, recipeId, productId, orderId, page, tag, ...cleanArgs } = args;
+    const multi = ['search_products', 'list_offers', 'search_recipes', 'list_recipes', 'compare_basket', 'list_delivery_slots'].includes(name);
+    if (store && multi) cleanArgs.stores = [assertGroceryStore(store)];
+    else if (store) cleanArgs.store = assertGroceryStore(store);
+    if (tag) cleanArgs.tags = [tag];
+    if (recipeId) cleanArgs.recipe = recipeId;
+    if (productId) cleanArgs.product_ids = [productId];
+    if (orderId) cleanArgs.order_id = orderId;
+    if (page) cleanArgs.offset = (page - 1) * (cleanArgs.limit || 25);
     const data = await this.callTool(name, cleanArgs);
+    if (name === 'search_products' || name === 'list_offers') {
+      for (const id of cleanArgs.stores || GROCERY_STORES) {
+        if (Array.isArray(data?.[id])) this.rememberProducts(data[id], id);
+      }
+    }
     return { tool: name, data };
   }
 
-  async listOffers({ store, category, limit = 20 } = {}) {
+  async listOffers({ store, category, query, limit = 20 } = {}) {
     const stores = store ? [assertGroceryStore(store)] : [...GROCERY_STORES];
     const maxItems = Math.min(50, Math.max(1, Number(limit) || 20));
     const results = [];
     for (const s of stores) {
       try {
-        const args = { store: s };
-        if (category) args.category = String(category).trim().slice(0, 80);
-        const data = await this.callTool('list_offers', args);
-        const raw = Array.isArray(data)
-          ? data
-          : (Array.isArray(data?.offers) ? data.offers
-            : Array.isArray(data?.items) ? data.items
-              : Array.isArray(data?.products) ? data.products : null);
-        results.push({
-          store: s,
-          label: GROCERY_STORE_META[s].label,
-          ...(raw ? { offers: raw.slice(0, maxItems) } : { data }),
-        });
+        const { offers } = await this.offers({store: s, category, query, limit: maxItems});
+        results.push({store: s, label: GROCERY_STORE_META[s].label, offers});
       } catch (error) {
         results.push({ store: s, label: GROCERY_STORE_META[s].label, offers: [], error: error.message });
       }
@@ -373,31 +379,30 @@ export class GroceryMcpService {
     };
   }
 
-  async offers({ store = 'nemlig', query = '', limit = 15 } = {}) {
-    const storeId = assertGroceryStore(store);
-    const max = Math.min(30, Math.max(1, Number(limit) || 15));
-    const raw = await this.health.check(this.#healthBasis(), async () => {
-      const result = await this.callTool('list_offers', { store: storeId, ...(query ? { query: String(query).trim().slice(0, 80) } : {}), limit: max });
-      return Array.isArray(result) ? result : Array.isArray(result?.offers) ? result.offers : [];
-    });
-    const offers = raw.slice(0, max).map(item => normalizeProduct(item, storeId)).filter(Boolean);
-    for (const p of offers) this.#rememberProduct(storeId, p);
-    return { store: storeId, offers };
+  rememberProducts(rows, store) {
+    if (!Array.isArray(rows)) throw new Error('Ugyldig vareliste fra ' + store);
+    const products = rows.map(row => normalizeProduct(row, store)).filter(Boolean);
+    for (const product of products) this.#rememberProduct(store, product);
+    return products;
   }
 
-  async search({ store = 'nemlig', query, limit = 10 } = {}) {
-    const storeId = assertGroceryStore(store);
-    if (typeof query !== 'string' || query.trim().length < 2 || query.length > 100) {
-      throw new Error('Skriv et konkret varenavn (2–100 tegn).');
-    }
-    const max = Math.min(20, Math.max(1, Number(limit) || 10));
-    const raw = await this.health.check(this.#healthBasis(), async () => {
-      const result = await this.callTool('search_products', { store: storeId, query: query.trim(), limit: max });
-      return Array.isArray(result) ? result : Array.isArray(result?.products) ? result.products : [];
-    });
-    const products = raw.slice(0, max).map(item => normalizeProduct(item, storeId)).filter(Boolean);
-    for (const p of products) this.#rememberProduct(storeId, p);
-    return { store: storeId, products };
+  async offers({store = 'nemlig', query = '', category, limit = 15} = {}) {
+    const id = assertGroceryStore(store);
+    const args = {stores: [id], limit: Math.min(category ? 60 : 25, Math.max(1, Number(limit) || 15))};
+    if (category) args.category = category;
+    const term = query.trim().toLocaleLowerCase('da');
+    const offers = await this.health.check(this.#healthBasis(), async () =>
+      this.rememberProducts(storeResult(await this.callTool('list_offers', args), id), id));
+    return {store: id, offers: offers.filter(product => product.name.toLocaleLowerCase('da').includes(term)).slice(0,args.limit)};
+  }
+
+  async search({store = 'nemlig', query, limit = 10} = {}) {
+    const id = assertGroceryStore(store);
+    if (typeof query !== 'string' || query.trim().length < 2 || query.length > 100) throw new Error('Skriv et konkret varenavn (2–100 tegn).');
+    const args = {stores: [id], query: query.trim(), limit: Math.min(20, Math.max(1, Number(limit) || 10))};
+    const products = await this.health.check(this.#healthBasis(), async () =>
+      this.rememberProducts(storeResult(await this.callTool('search_products', args), id), id));
+    return {store: id, products};
   }
 
   async cart({ store = 'nemlig' } = {}) {
@@ -415,8 +420,10 @@ export class GroceryMcpService {
       throw new Error('Dato til leveringstider skal være YYYY-MM-DD.');
     }
     const raw = await this.health.check(this.#healthBasis(), async () => {
-      const result = await this.callTool('list_delivery_slots', { store: storeId, ...(cleanDate ? { date: cleanDate } : {}) });
-      return Array.isArray(result) ? result : Array.isArray(result?.slots) ? result.slots : [];
+      const result = await this.callTool('list_delivery_slots', { stores: [storeId], days: cleanDate ? 14 : 7 });
+      const { slots } = storeResult(result, storeId);
+      if (!Array.isArray(slots)) throw new Error('Ugyldige leveringstider.');
+      return slots.filter(slot => !cleanDate || slot.start?.slice(0, 10) === cleanDate);
     });
     const slots = raw
       .slice(0, 20)
@@ -440,37 +447,29 @@ export class GroceryMcpService {
       const name = typeof item === 'string' ? item.trim() : String(item?.name || '').trim();
       const quantity = typeof item === 'string' ? 1 : Math.max(1, Math.min(30, Math.round(Number(item?.quantity) || 1)));
       if (!name) throw new Error('Alle varer i prissammenligningen skal have et navn.');
-      return { name: name.slice(0, 100), quantity };
+      return quantity === 1 ? name.slice(0,100) : quantity + ' x ' + name.slice(0,100);
     });
-
-    const raw = await this.health.check(this.#healthBasis(), async () =>
-      this.callTool('compare_basket', { items: cleanItems, stores: storeList })
-    );
-    const rawStores = Array.isArray(raw?.stores) ? raw.stores : Array.isArray(raw) ? raw : [];
-    const ranked = rawStores
-      .map(entry => {
-        const id = assertGroceryStore(entry.store);
-        const subtotal = Number(entry.subtotal_dkk ?? entry.subtotalDkk ?? entry.products_total ?? 0);
-        const delivery = Number(entry.delivery_dkk ?? entry.deliveryDkk ?? entry.delivery_fee ?? 0);
-        const total = Number(entry.total_dkk ?? entry.totalDkk ?? (subtotal + delivery));
-        return {
-          store: id,
-          label: GROCERY_STORE_META[id].label,
-          cartUrl: GROCERY_STORE_META[id].cartUrl,
-          subtotalDkk: Math.round(subtotal * 100) / 100,
-          deliveryDkk: Math.round(delivery * 100) / 100,
-          totalDkk: Math.round(total * 100) / 100,
-          matchedItems: Number(entry.matched_items ?? entry.matchedItems ?? cleanItems.length),
-          missingItems: Array.isArray(entry.missing_items) ? entry.missing_items : [],
-          minimumOrderMet: entry.minimum_order_met !== false,
-        };
-      })
-      .sort((a, b) => a.totalDkk - b.totalDkk);
-
+    const raw = await this.health.check(this.#healthBasis(), () =>
+      this.callTool('compare_basket', {items: cleanItems, stores: storeList}));
+    const errors = {};
+    const ranked = [];
+    for (const store of storeList) {
+      const entry = raw?.stores?.[store];
+      if (!entry || entry.error || !Array.isArray(entry.lines) || money(entry.total) === null) {
+        errors[store] = entry?.error || 'Ufuldstændigt pristilbud';
+        continue;
+      }
+      this.rememberProducts(entry.lines.map(line => line.product).filter(Boolean), store);
+      ranked.push({store, label: GROCERY_STORE_META[store].label, cartUrl: GROCERY_STORE_META[store].cartUrl,
+        subtotalDkk: money(entry.products_total), deliveryDkk: money(entry.fees?.levering),
+        totalDkk: money(entry.total), fees: entry.fees, unknownFee: entry.unknown_fee,
+        matchedItems: entry.lines.filter(line => line.product).length, missingItems: entry.missing || [],
+        minimumOrderMet: entry.minimum_met ?? null, lines: entry.lines});
+    }
+    ranked.sort((a,b) => a.totalDkk - b.totalDkk);
     return {
-      itemCount: cleanItems.length,
-      cheapestStore: ranked[0]?.store || null,
-      stores: ranked,
+      itemCount: cleanItems.length, cheapestStore: ranked.some(row => row.store === raw.cheapest) ? raw.cheapest : null,
+      stores: ranked, errors, summary: raw?.summary,
       paymentBoundary: 'stops-before-payment',
     };
   }
@@ -503,7 +502,7 @@ export class GroceryMcpService {
       }
       const prev = Number(existing.get(productId)?.quantity || 0);
       const target = prev + quantity;
-      if (target > 99) throw new Error('Maksimalt 99 stk. af samme vare i en foreslået kurv.');
+      if (target > 50) throw new Error('Maksimalt 50 stk. af samme vare i en foreslået kurv.');
       return { productId, name: cached.name, priceDkk: cached.priceDkk, add: quantity, previous: prev, target };
     });
 
@@ -551,6 +550,9 @@ export class GroceryMcpService {
     }
     if (this.applying) throw new Error('Der behandles allerede en godkendt kurv.');
     const proposal = this.#pending(id, expectedRevision);
+    if (proposal.additions.some(({target}) => !Number.isInteger(target) || target < 1 || target > 50)) {
+      throw new Error('Kurvforslaget overskrider HandleMCP-grænsen. Opret et nyt forslag.');
+    }
     this.applying = true;
     try {
       const actual = await this.cart({ store: proposal.store });
@@ -573,13 +575,13 @@ export class GroceryMcpService {
         const result = await this.health.check(this.#healthBasis(), () =>
           this.callTool(GROCERY_WRITE_TOOL, {
             store: proposal.store,
-            items: proposal.additions.map(x => ({ product_id: x.productId, quantity: x.target })),
+            items: Object.fromEntries(proposal.additions.map(x => [x.productId, x.target])),
           })
         );
         const returnedCart = result?.cart ? summarizeCart(result.cart, proposal.store) : null;
         const returnedMap = new Map((returnedCart?.lines || []).map(l => [l.productId, l.quantity]));
-        const verified = !returnedCart || proposal.additions.every(a => returnedMap.get(a.productId) === a.target);
-        status = verified ? 'completed' : 'partial';
+        const verified = Boolean(returnedCart) && proposal.additions.every(a => returnedMap.get(a.productId) === a.target);
+        status = returnedCart ? (verified ? 'completed' : 'partial') : 'unknown';
         recordedResult = { cart: returnedCart, verified };
       } catch {
         status = 'unknown';
