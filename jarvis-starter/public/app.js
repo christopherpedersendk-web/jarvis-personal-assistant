@@ -147,7 +147,7 @@
 
   function applyRoute(route, { fromHistory = false, replace = false } = {}) {
     currentRoute = route;
-    document.title = `JARVIS · ${route.title}`;
+    document.title = `ASTINUS · ${route.title}`;
 
     for (const panel of document.querySelectorAll('[data-view-panel]')) {
       panel.classList.toggle('hidden', panel.dataset.viewPanel !== route.view);

@@ -679,6 +679,15 @@
       panel.classList.toggle('hidden', !cards.length);
       byId('attention-label').textContent = incomplete ? 'Kontrollér beslutninger' : cards.length + ' afventer dit svar';
       if (!cards.length) panel.open = false;
+      const statusPill = byId('astinus-status-pill');
+      if (statusPill) {
+        const pending = cards.length > 0;
+        statusPill.className = `pill ${pending ? 'pill-yellow' : 'pill-green'} mono-data`;
+        statusPill.replaceChildren(
+          el('span', { className: `status-dot ${pending ? 'dot-yellow' : 'dot-green'}`, 'aria-hidden': 'true' }),
+          el('span', { text: pending ? 'PENDING APPROVAL' : 'CHRONICLING' }),
+        );
+      }
 
       const receipts = [...(secRes.value?.approvals || []), ...(grocRes.value?.proposals || [])]
         .filter(row => row.decidedAt || row.approvedAt || row.declinedAt)

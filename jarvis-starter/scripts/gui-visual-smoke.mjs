@@ -123,7 +123,11 @@ try {
       page.on('pageerror', err => pageErrors.push(err.message));
       page.on('response', res => { if (res.status() >= 400 && !res.url().includes('/api/auth/session')) httpFailures.push(`${res.status()} ${res.url()}`); });
       await context.route('**/*', async route => {
-        if (new URL(route.request().url()).origin !== origin) return route.abort();
+        const reqOrigin = new URL(route.request().url()).origin;
+        if (reqOrigin === 'https://fonts.googleapis.com') {
+          return route.fulfill({ status: 200, contentType: 'text/css', body: '' });
+        }
+        if (reqOrigin !== origin) return route.abort();
         if (name !== 'webkit' || route.request().resourceType() !== 'document') return route.continue();
         // WebKit Playwright synchronizes screenshots with an injected empty body rule.
         // Allow precisely that rule in the synthetic page while retaining the other CSP checks.

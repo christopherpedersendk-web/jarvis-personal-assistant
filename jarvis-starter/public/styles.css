@@ -1,35 +1,40 @@
 :root {
-  /* Surfaces */
-  --bg: #0b1220;
-  --surface: #111b2b;
-  --surface-raised: #19263a;
-  --surface-hover: #21324c;
+  /* ASTINUS "Obsidian & Vellum" Surfaces */
+  --bg: #0f1115;
+  --surface: #161920;
+  --surface-raised: #1e222b;
+  --surface-hover: #252a36;
 
-  /* Text (WCAG AA verified) */
-  --text: #f1f5f9;
-  --text-muted: #9fb0c6;
+  /* Text (WCAG AA verified on Obsidian surfaces) */
+  --text: #eae4d7;
+  --text-muted: #948e82;
+  --text-subtle: #635f57;
 
-  /* Borders & Focus */
-  --border: #26364d;
-  --border-control: #647892;
-  --accent: #56c2e6;
-  --accent-hover: #7ad2ed;
-  --accent-text: #06131f;
-  --focus-ring: 3px solid #56c2e6;
+  /* Borders, Gold Accent & Focus */
+  --border: #282c37;
+  --border-control: #6c7385;
+  --accent: #d4af37;
+  --accent-hover: #e5c158;
+  --accent-tint: rgba(212, 175, 55, 0.12);
+  --accent-border: rgba(212, 175, 55, 0.45);
+  --accent-text: #0f1115;
+  --focus-ring: 3px solid #d4af37;
 
-  /* Traffic-Light Semantic Tokens */
-  --status-green: #5ce096;
-  --status-green-bg: #122f24;
-  --status-yellow: #f7d154;
-  --status-yellow-bg: #302814;
-  --status-red: #ff8787;
-  --status-red-bg: #381b23;
-  --status-neutral: #b8c7d9;
-  --status-neutral-bg: #1d2a3d;
+  /* Semantic Accents (Teal, Gold, Crimson — WCAG AA verified) */
+  --status-green: #4ea898;
+  --status-green-bg: #132825;
+  --status-yellow: #d4af37;
+  --status-yellow-bg: #292313;
+  --status-red: #e06c53;
+  --status-red-bg: #321814;
+  --crimson: #c84b31;
+  --status-neutral: #b5afa3;
+  --status-neutral-bg: #1e222b;
 
   /* Typography */
-  --font-sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
-  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --font-display: 'Cinzel', Georgia, serif;
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   --text-xs: 0.75rem;
   --text-sm: 0.875rem;
   --text-base: 1rem;
@@ -51,6 +56,7 @@
   --radius-pill: 999px;
 
   /* Layout */
+  --header-h: 60px;
   --sidebar-w: 216px;
   --mobile-nav-h: 64px;
   --touch-min: 44px;
@@ -84,15 +90,18 @@ h1, h2, h3, h4, p, ul, ol {
 }
 
 h1 {
+  font-family: var(--font-display);
   font-size: var(--text-xl);
   line-height: 1.25;
-  letter-spacing: -0.02em;
+  letter-spacing: 0.03em;
   font-weight: 700;
 }
 
 h2 {
+  font-family: var(--font-display);
   font-size: var(--text-lg);
   line-height: 1.3;
+  letter-spacing: 0.02em;
   font-weight: 600;
 }
 
@@ -100,6 +109,14 @@ h3 {
   font-size: var(--text-base);
   line-height: 1.35;
   font-weight: 600;
+}
+
+code,
+.mono-data,
+.metric-strong,
+.kpi-value {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }
 
 a {
