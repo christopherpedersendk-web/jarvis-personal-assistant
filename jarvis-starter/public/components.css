@@ -388,8 +388,8 @@ textarea::placeholder {
 }
 
 .bubble {
-  max-width: 88%;
-  padding: var(--space-3);
+  max-width: 100%;
+  padding: var(--space-3) var(--space-4);
   border-radius: var(--radius-md);
   display: flex;
   flex-direction: column;
@@ -401,14 +401,17 @@ textarea::placeholder {
 
 .bubble.user {
   align-self: flex-end;
+  max-width: 82%;
   background: var(--surface-raised);
-  border: 1px solid var(--border-control);
+  border: 1px solid var(--border);
 }
 
 .bubble.assistant {
-  align-self: flex-start;
-  background: var(--surface);
+  align-self: stretch;
+  width: 100%;
+  background: linear-gradient(90deg, rgba(212, 175, 55, 0.08) 0%, rgba(22, 25, 32, 0.96) 36%, var(--surface) 100%);
   border: 1px solid var(--border);
+  border-left: 2px solid var(--accent);
 }
 
 .bubble .meta {
@@ -631,4 +634,15 @@ textarea::placeholder {
     left: var(--space-4);
     right: var(--space-4);
   }
+}
+
+/* ASTINUS Approval Cards */
+.approval-item {
+  border: 1px solid var(--accent-border);
+  background: linear-gradient(180deg, var(--accent-tint) 0%, var(--surface-raised) 100%);
+  border-radius: var(--radius-md);
+  padding: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
 }

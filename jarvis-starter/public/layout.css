@@ -338,16 +338,139 @@
   }
 }
 
-.app-shell {display:block}
-.conversation-header, .main-content {width:min(100%, 56rem);margin-inline:auto;padding:1rem}
-.conversation-header {display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--border)}
-.conversation-header a {display:inline-flex;align-items:center;gap:.6rem;min-height:44px;color:inherit;text-decoration:none}
-.command-grid {display:block}
-.attention {position:sticky;top:0;z-index:2;background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:0 1rem;max-height:65dvh;overflow:auto}
-summary {cursor:pointer;padding:12px 0}
+.app-shell {
+  display: block;
+}
+
+.conversation-header {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  height: var(--header-h);
+  width: 100%;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  padding: 0 var(--space-5);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.header-brand-group,
+.header-actions-group {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.brand-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--touch-min);
+  color: var(--text);
+  text-decoration: none;
+}
+
+.brand-link:hover {
+  text-decoration: none;
+  color: var(--accent-hover);
+}
+
+.brand-wordmark {
+  font-family: var(--font-display);
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: var(--text);
+}
+
+.brand-crest {
+  background: var(--accent-tint);
+  color: var(--accent);
+  border: 1px solid var(--accent-border);
+}
+
+.header-nav-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--touch-min);
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  text-decoration: none;
+  border-bottom: 2px solid transparent;
+}
+
+.header-nav-link:hover {
+  background: var(--surface-raised);
+  color: var(--text);
+  text-decoration: none;
+}
+
+.header-nav-link.active {
+  color: var(--accent);
+  background: var(--accent-tint);
+  border-bottom-color: var(--accent);
+}
+
+.main-content {
+  width: min(100%, 64rem);
+  margin-inline: auto;
+  padding: var(--space-5);
+}
+
+.command-grid {
+  display: block;
+}
+
+.attention {
+  position: sticky;
+  top: calc(var(--header-h) + var(--space-2));
+  z-index: 20;
+  background: var(--surface);
+  border: 1px solid var(--accent-border);
+  border-radius: var(--radius-md);
+  padding: 0 var(--space-4);
+  max-height: 65dvh;
+  overflow: auto;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+
+summary {
+  cursor: pointer;
+  padding: 12px 0;
+  font-weight: 600;
+  color: var(--accent);
+}
 
 @media (max-width: 767px) {
+  .conversation-header {
+    padding: 0 var(--space-3);
+    gap: var(--space-2);
+  }
+
+  .brand-wordmark {
+    font-size: var(--text-sm);
+    letter-spacing: 0.08em;
+  }
+
   .main-content {
+    padding: var(--space-4);
     padding-bottom: calc(var(--mobile-nav-h) + var(--space-6) + env(safe-area-inset-bottom, 0px));
+  }
+
+  .mobile-nav-link.active {
+    border-top: 2px solid var(--accent);
+    background: var(--accent-tint);
+  }
+}
+
+@media (max-width: 420px) {
+  #astinus-status-pill {
+    display: none;
   }
 }
