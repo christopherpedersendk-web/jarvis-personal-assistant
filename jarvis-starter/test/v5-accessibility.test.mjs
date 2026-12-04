@@ -50,11 +50,12 @@ function report(target, kind = 'text', { focus = false } = {}) {
   return renderedAccessibilityReport([{ name: 'sample', selector: '#sample', kind }], document).checks[0];
 }
 
-test('conversation and settings are the only persistent destinations', async () => {
+test('header and mobile bottom navigation expose canonical destinations', async () => {
   const html = await readFile(new URL('../public/index.html', import.meta.url), 'utf8');
   const header = html.match(/<header class="conversation-header">([\s\S]*?)<\/header>/)[1];
-  assert.deepEqual([...header.matchAll(/data-view="([^"]+)"/g)].map(match => match[1]), ['home','agents']);
-  assert.doesNotMatch(html, /class="mobile-nav"/);
+  assert.deepEqual([...header.matchAll(/data-view="([^"]+)"/g)].map(match => match[1]), ['home', 'agents']);
+  const mobileNav = html.match(/<nav class="mobile-nav"[\s\S]*?>([\s\S]*?)<\/nav>/)[1];
+  assert.deepEqual([...mobileNav.matchAll(/data-view="([^"]+)"/g)].map(match => match[1]), ['home', 'food', 'home-network', 'agents']);
 });
 
 test('K5 contrast math keeps full precision and detects low-contrast text rather than rounding a pass', () => {
