@@ -345,3 +345,9 @@
 .command-grid {display:block}
 .attention {position:sticky;top:0;z-index:2;background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:0 1rem;max-height:65dvh;overflow:auto}
 summary {cursor:pointer;padding:12px 0}
+
+@media (max-width: 767px) {
+  .main-content {
+    padding-bottom: calc(var(--mobile-nav-h) + var(--space-6) + env(safe-area-inset-bottom, 0px));
+  }
+}
