@@ -213,7 +213,7 @@ export class RecipeMemory {
 
   capture(input = {}) { return this.serialize(() => this.captureOne(input)); }
 
-  async captureOne({ text = '', urls = [], attachments = [], source = {} }) {
+  async captureOne({ text = '', urls = [], attachments = [], source = {}, category: inputCategory = '' }) {
     if (typeof text !== 'string' || text.length > 10000 || !Array.isArray(urls) || urls.length > 3 || !Array.isArray(attachments) || attachments.length > 3) {
       throw new Error('Gem højst 10.000 tegn, tre links og tre billeder pr. opskrift.');
     }
@@ -232,7 +232,7 @@ export class RecipeMemory {
     const timestamp = this.now().toISOString();
     const deadline = Date.now() + 45_000;
     const title = plain(text.split('\n').find(line => line.trim() && !/^https:\/\//i.test(line.trim())) || (links[0] ? `Opskrift fra ${new URL(links[0]).hostname}` : 'Opskrift fra billede')).slice(0, 120);
-    const explicitCat = String(input.category || '').trim().toLowerCase();
+    const explicitCat = String(inputCategory || '').trim().toLowerCase();
     const category = CATEGORY_SET.has(explicitCat) ? explicitCat : inferRecipeCategory(title, text);
     const recipe = { id: randomUUID(), revision: 1, status: 'inbox', archived: false, confirmed: false,
       title, category,

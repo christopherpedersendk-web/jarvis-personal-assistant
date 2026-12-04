@@ -327,20 +327,6 @@ export const liveTools = [
   },
   {
     type: 'function',
-    name: 'list_grocery_offers',
-    description: 'Find ugens tilbud, kampagner og gratis gaver hos Nemlig.com, BilkaToGo og REMA 1000 via HandleMCP (evt. filtreret på butik eller kategori). Perfekt til budget-madplaner.',
-    parameters: {
-      type: 'object',
-      properties: {
-        store: { type: 'string', enum: ['nemlig', 'bilkatogo', 'rema1000'] },
-        category: { type: 'string', maxLength: 80 },
-        limit: { type: 'integer', minimum: 1, maximum: 50 },
-      },
-      additionalProperties: false,
-    },
-  },
-  {
-    type: 'function',
     name: 'query_handle_mcp',
     description: 'Kør et hvilket som helst read-only HandleMCP-værktøj hos Nemlig.com, BilkaToGo eller REMA 1000: search_products, list_offers, search_recipes, list_recipes, get_recipe, get_nutrition, compare_basket, get_cart, get_delivery_info, list_delivery_slots, get_orders, get_order.',
     parameters: {
