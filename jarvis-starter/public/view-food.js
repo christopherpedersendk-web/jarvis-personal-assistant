@@ -411,7 +411,17 @@
         }
       }
 
-      // Recipe Inbox & Saved Recipes
+      // Recipe Inbox & Saved Recipes (with meal-type category tags & filters)
+      const CATEGORY_LABELS = {
+        all: 'Alle',
+        dinner: 'Aftensmad',
+        breakfast: 'Morgenmad',
+        lunch: 'Frokost',
+        snack: 'Snacks',
+        dessert: 'Dessert',
+        baking: 'Bagværk',
+        drink: 'Drikke',
+      };
       const recipeList = byId('recipes-inbox-list');
       const recipeCount = byId('recipes-inbox-count');
       const activeRecipes = recipesRes.status === 'fulfilled'
@@ -424,15 +434,35 @@
           : `${activeRecipes.length} gemte`;
       }
       if (recipeList) {
-        recipeList.replaceChildren();
-        if (!activeRecipes.length) {
-          recipeList.append(el('p', {
-            className: 'muted small-text',
-            text: 'Ingen opskrifter i indbakken endnu. Send opskriftstekst i Chat eller "Gem opskrift:" i Discord.',
-          }));
-        } else {
-          for (const r of activeRecipes.slice(0, 20)) {
+        const renderFilteredRecipes = (selectedCat = 'all') => {
+          recipeList.replaceChildren();
+          const filterRow = el('div', { className: 'row-actions' });
+          for (const [key, label] of Object.entries(CATEGORY_LABELS)) {
+            const count = key === 'all' ? activeRecipes.length : activeRecipes.filter(r => (r.category || 'dinner') === key).length;
+            if (key !== 'all' && count === 0) continue;
+            filterRow.append(el('button', {
+              type: 'button',
+              className: `secondary compact-btn${selectedCat === key ? ' active' : ''}`,
+              'aria-pressed': String(selectedCat === key),
+              text: `${label} (${count})`,
+              onClick: () => renderFilteredRecipes(key),
+            }));
+          }
+          if (activeRecipes.length) recipeList.append(filterRow);
+
+          const visible = selectedCat === 'all'
+            ? activeRecipes
+            : activeRecipes.filter(r => (r.category || 'dinner') === selectedCat);
+          if (!visible.length) {
+            recipeList.append(el('p', {
+              className: 'muted small-text',
+              text: 'Ingen opskrifter i denne kategori endnu. Send opskriftstekst i Chat eller "Gem opskrift:" i Discord.',
+            }));
+            return;
+          }
+          for (const r of visible.slice(0, 25)) {
             const isConfirmed = r.status === 'confirmed';
+            const catLabel = CATEGORY_LABELS[r.category || 'dinner'] || 'Aftensmad';
             const meta = [
               r.servings ? `${r.servings} port.` : null,
               r.minutes ? `${r.minutes} min.` : null,
@@ -442,6 +472,7 @@
               el('div', { className: 'stack-sm' },
                 el('div', { className: 'row-actions' },
                   el('strong', { text: r.title || 'Uden titel' }),
+                  pill('neutral', catLabel),
                   pill(isConfirmed ? 'green' : 'yellow', isConfirmed ? 'Bekræftet' : 'Ubekræftet kladde'),
                 ),
                 meta ? el('span', { className: 'muted small-text', text: meta }) : null,
@@ -459,6 +490,7 @@
                           expectedRevision: r.revision,
                           confirm: true,
                           title: r.title || 'Opskrift',
+                          category: r.category || 'dinner',
                           servings: r.servings || 4,
                           minutes: r.minutes || 30,
                           diet: r.diet || 'omnivore',
@@ -485,7 +517,8 @@
               ),
             ));
           }
-        }
+        };
+        renderFilteredRecipes('all');
       }
     }
 

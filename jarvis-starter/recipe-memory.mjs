@@ -10,6 +10,19 @@ import { rejectSecrets } from './privacy.mjs';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const SNOWFLAKE = /^\d{15,22}$/;
 const THEMES = new Set(['everyday', 'child_friendly', 'vegan', 'vegetarian', 'date', 'party', 'quick']);
+export const RECIPE_CATEGORIES = Object.freeze(['dinner', 'breakfast', 'lunch', 'snack', 'dessert', 'baking', 'drink']);
+const CATEGORY_SET = new Set(RECIPE_CATEGORIES);
+
+export function inferRecipeCategory(title = '', text = '') {
+  const hay = `${title} ${text}`.toLowerCase();
+  if (/\b(morgenmad|breakfast|havregrød|grød|yoghurt|granola|pandekag|vaffel|omelet|røræg|spejlæg|chiagrød|overnight)\b/.test(hay)) return 'breakfast';
+  if (/\b(snack|mellemmåltid|madpakke|bar|energikugl|dip|hummus|nødder|popcorn|chips|stænger)\b/.test(hay)) return 'snack';
+  if (/\b(frokost|lunch|sandwich|wrap|rugbrød|smørrebrød|pastasalat|salat\b)\b/.test(hay)) return 'lunch';
+  if (/\b(dessert|kage|brownie|tærte|muffin|cupcake|is\b|sorbet|tiramisu|chokolademousse|cookie|småkag)\b/.test(hay)) return 'dessert';
+  if (/\b(bagværk|brød|boller|surdej|focaccia|pizzadej|kanelsnegl|rundstyk)\b/.test(hay)) return 'baking';
+  if (/\b(smoothie|juice|kaffe|latte|te\b|drink|cocktail|lemonade|kakao)\b/.test(hay)) return 'drink';
+  return 'dinner';
+}
 const UNITS = new Set(['g', 'kg', 'ml', 'l', 'dl', 'cl', 'stk', 'fed', 'tsk', 'spsk', 'pakke']);
 const IMAGE_EXTENSIONS = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' };
 const MAX_MEDIA_STORAGE = 100_000_000;
@@ -76,6 +89,11 @@ function recipeFields(value, { partial = false } = {}) {
   if (!partial || Object.hasOwn(value, 'themes')) {
     if (!Array.isArray(value.themes) || value.themes.length > 7 || value.themes.some(theme => !THEMES.has(theme))) throw new Error('Vælg et understøttet opskriftstema.');
     out.themes = [...new Set(value.themes)];
+  }
+  if (Object.hasOwn(value, 'category') && value.category !== undefined && value.category !== null && value.category !== '') {
+    const cat = String(value.category).trim().toLowerCase();
+    if (!CATEGORY_SET.has(cat)) throw new Error('Vælg en gyldig opskriftskategori (dinner, breakfast, lunch, snack, dessert, baking, drink).');
+    out.category = cat;
   }
   if (!partial || Object.hasOwn(value, 'ingredients')) out.ingredients = value.ingredients?.length ? ingredientList(value.ingredients) : [];
   return out;
@@ -152,6 +170,7 @@ function candidateFields(value) {
 
 function publicRecipe(recipe) {
   const { captureKey, ...out } = recipe;
+  if (!out.category) out.category = inferRecipeCategory(out.title, out.text);
   return copy(out);
 }
 
@@ -212,8 +231,11 @@ export class RecipeMemory {
     if (this.state.recipes.filter(item => !item.archived).length >= 200 || this.state.recipes.length >= 500) throw new Error('Opskriftshukommelsen er fuld. Arkivér gamle opskrifter, før du gemmer flere.');
     const timestamp = this.now().toISOString();
     const deadline = Date.now() + 45_000;
+    const title = plain(text.split('\n').find(line => line.trim() && !/^https:\/\//i.test(line.trim())) || (links[0] ? `Opskrift fra ${new URL(links[0]).hostname}` : 'Opskrift fra billede')).slice(0, 120);
+    const explicitCat = String(input.category || '').trim().toLowerCase();
+    const category = CATEGORY_SET.has(explicitCat) ? explicitCat : inferRecipeCategory(title, text);
     const recipe = { id: randomUUID(), revision: 1, status: 'inbox', archived: false, confirmed: false,
-      title: plain(text.split('\n').find(line => line.trim() && !/^https:\/\//i.test(line.trim())) || (links[0] ? `Opskrift fra ${new URL(links[0]).hostname}` : 'Opskrift fra billede')).slice(0, 120),
+      title, category,
       text: plain(text), instructions: '', diet: 'unknown', minutes: null, servings: null, themes: [], ingredients: [], ingredientLines: [],
       links: [], media: [], source: origin, extraction: { status: 'saved-only', messages: [] },
       processingStatus: 'received', feedback: { favorite: false, doNotSuggest: false },
