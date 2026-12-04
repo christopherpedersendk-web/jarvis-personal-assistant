@@ -88,3 +88,42 @@ test('ReceiptVaultService stores receipts, defaults to 2-year Danish reklamation
   await vault.remove(recent.id);
   assert.equal(vault.list().length, 1);
 });
+
+test('Receipt photos survive failed metadata deletion and startup removes interrupted deletions', async t => {
+  const { mkdtemp, readdir, readFile, rm, copyFile } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const directory = await mkdtemp(join(tmpdir(), 'astinus-receipt-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  let fail = false;
+  const store = new DurableState({ initial: {}, write: async () => { if (fail) throw new Error('disk'); } });
+  await store.initialize();
+  const bytes = Buffer.from('89504e470d0a1a0a00000000', 'hex');
+  const vault = new ReceiptVaultService({ state: store.state, save: () => store.save(),
+    transact: (...args) => store.transact(...args), dataDirectory: directory,
+    fetchResource: async () => ({ bytes, contentType: 'image/png' }) });
+  const channelId = '12345678901234567', id = '98765432109876543';
+  const record = await vault.captureFromDiscord({ message: '!kvittering Test - Lampe', metadata: { channelId,
+    attachments: [{ id, filename: 'bon.png', size: bytes.length, url: 'https://cdn.discordapp.com/attachments/' + channelId + '/' + id + '/bon.png' }] } });
+  const image = record.media[0];
+  const dir = join(directory, 'receipt-media');
+  const file = join(dir, image.fileName);
+  assert.deepEqual((await vault.media(record.id, image.id)).bytes, bytes);
+  fail = true;
+  await assert.rejects(vault.remove(record.id), /disk/);
+  assert.deepEqual(await readFile(file), bytes);
+  fail = false;
+  await copyFile(file, join(dir, '12345678-1234-1234-1234-123456789abc.png'));
+  await vault.recoverMedia();
+  assert.deepEqual(await readdir(dir), [image.fileName]);
+  await vault.remove(record.id);
+  assert.deepEqual(await readdir(dir), []);
+});
+
+test('Receipt dates reject impossible days and clamp warranty end to the target month', async () => {
+  const vault = new ReceiptVaultService(await createState());
+  const item = {merchant: 'Test', itemTitle: 'Lampe'};
+  await assert.rejects(vault.add({...item, purchaseDate: '2026-02-31'}), /Købsdato/);
+  const leap = await vault.add({...item, purchaseDate: '2024-02-29', warrantyMonths: 12});
+  assert.equal(leap.warrantyExpiresAt, '2025-02-28');
+});

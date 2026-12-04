@@ -627,7 +627,7 @@
         });
         if (stopped === true && typeof onStopVoice === 'function') onStopVoice();
         renderAssistantControl(data);
-        if (stopped !== undefined) toast(stopped ? 'Alt er stoppet.' : 'JARVIS er genoptaget.');
+        if (stopped !== undefined) toast(stopped ? 'Alt er stoppet.' : 'ASTINUS er genoptaget.');
       } catch (error) {
         toast(error.message);
       } finally {
@@ -856,7 +856,7 @@
       if (!topics.length) {
         container.append(el('p', {
           className: 'muted small-text',
-          text: 'Ingen emner endnu. Tilføj ovenfor eller bed JARVIS i Chat/Discord om at tilføje et emne.',
+          text: 'Ingen emner endnu. Tilføj ovenfor eller bed ASTINUS i Chat/Discord om at tilføje et emne.',
         }));
         return;
       }

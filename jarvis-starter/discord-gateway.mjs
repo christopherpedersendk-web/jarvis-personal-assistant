@@ -529,7 +529,7 @@ export class DiscordGateway {
   gapWarning() {
     const gap = this.pendingGap?.gap || this.ingressGap;
     return gap?.status === 'requires_review'
-      ? 'Discord kunne ikke bekræfte alle beskeder efter en afbrydelse. Gennemgå JARVIS og send eventuelle manglende ønsker som nye beskeder.' : '';
+      ? 'Discord kunne ikke bekræfte alle beskeder efter en afbrydelse. Gennemgå ASTINUS og send eventuelle manglende ønsker som nye beskeder.' : '';
   }
 
   markResumeUnavailable(reason) {
@@ -584,7 +584,7 @@ export class DiscordGateway {
     const token = this.config.token;
     let safeText = formatDiscordTables(redactSecrets(String(text || ''), [token]));
     if (safeText.length > MAX_REPLY_LENGTH)
-      safeText = `${safeText.slice(0, MAX_REPLY_LENGTH - 65)}\nSvaret er forkortet. Se resten i JARVIS.`;
+      safeText = `${safeText.slice(0, MAX_REPLY_LENGTH - 65)}\nSvaret er forkortet. Se resten i ASTINUS.`;
     if (!safeText.trim()) throw discordError('DISCORD_EMPTY_REPLY', 'Assistenten returnerede intet svar.', { deliveryNotAttempted: true });
     let sentChunks = 0;
     const requireSession = () => {
@@ -654,7 +654,7 @@ export class DiscordGateway {
     const existing = channels.filter(c => c.name === 'jarvis-rapporter');
     if (existing.length) throw new Error('Kanalen jarvis-rapporter findes allerede. Gennemgå dens adgang og gem kanal-ID; der oprettes ikke en dublet.');
     const channel = await api(`/guilds/${config.guildId}/channels`, { method: 'POST', body: JSON.stringify({
-      name: 'jarvis-rapporter', type: 0, topic: 'JARVIS · planlagte rapporter og kildehenvisninger',
+      name: 'jarvis-rapporter', type: 0, topic: 'ASTINUS · planlagte rapporter og kildehenvisninger',
       permission_overwrites: [
         { id: config.guildId, type: 0, allow: '0', deny: '1024' },
         { id: config.userId, type: 1, allow: '68608', deny: '0' },
@@ -711,10 +711,10 @@ export class DiscordGateway {
     const generation = this.generation;
     const token = this.config.token;
     const lines = [
-      `**JARVIS · Afventer din godkendelse**`,
+      `**ASTINUS · Afventer din godkendelse**`,
       `**${String(approval.title || approval.storeLabel || 'Handling').slice(0, 140)}**`,
       String(approval.description || '').slice(0, 1200),
-      '_Godkendelse registrerer kun beslutningen — JARVIS gennemfører aldrig betaling automatisk._',
+      '_Godkendelse registrerer kun beslutningen — ASTINUS gennemfører aldrig betaling automatisk._',
     ].filter(Boolean);
     const content = redactSecrets(lines.join('\n'), [token]).slice(0, 1900);
     const dmRes = await this.fetcher('https://discord.com/api/v10/users/@me/channels', {
@@ -923,7 +923,7 @@ export class DiscordGateway {
     } catch (error) {
       outcome = 'unknown';
       if (context.generation === this.generation)
-        this.lastError = 'Discord-beskeden havde et ukendt eller delvist resultat. Kontroller JARVIS før en ny handling.';
+        this.lastError = 'Discord-beskeden havde et ukendt eller delvist resultat. Kontroller ASTINUS før en ny handling.';
       const stage = replyAttempted ? 'delivery' : 'processing';
       // Only fixed public messages/codes enter status; never API bodies or user text.
       if (context.generation === this.generation) this.lastFailure = { at: new Date().toISOString(), stage,
@@ -934,8 +934,8 @@ export class DiscordGateway {
       if (!replyAttempted && context.generation === this.generation && !this.dedupeFailure) {
         const diagnostic = error.chatFailure?.message ? error.chatFailure.message + ' ' : '';
         try { await this.sendReply(context.channelId, diagnostic + (error.chatFailure?.outcome === 'no_actions'
-          ? 'JARVIS nåede ikke at udføre handlinger. Beskeden er ikke genforsøgt.'
-          : 'Jeg modtog din besked, men kunne ikke færdiggøre den. Kontrollér JARVIS, før du gentager en handling; noget kan allerede være udført. Se Discord-status under Indstillinger → Integrationer.'), context.generation); }
+          ? 'ASTINUS nåede ikke at udføre handlinger. Beskeden er ikke genforsøgt.'
+          : 'Jeg modtog din besked, men kunne ikke færdiggøre den. Kontrollér ASTINUS, før du gentager en handling; noget kan allerede være udført. Se Discord-status under Indstillinger → Integrationer.'), context.generation); }
         catch (deliveryError) { this.logError('Discord-fejlbesked', deliveryError, context.token); }
       }
       // Never retry a handler or send a second response after an attempted reply.

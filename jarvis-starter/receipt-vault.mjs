@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { lstat, mkdir, readFile, writeFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { lstat, mkdir, readFile, readdir, unlink, writeFile } from 'node:fs/promises';
+import { join, resolve, dirname } from 'node:path';
 import { discordImageAttachment, fetchRecipeResource, imageMatchesType, MAX_RECIPE_IMAGE_BYTES } from './recipe-fetch.mjs';
 import { rejectSecrets } from './privacy.mjs';
 
@@ -16,7 +16,8 @@ export function isReceiptCaptureRequest(message) {
 
 function addMonthsIso(isoDate, months) {
   const [year, month, day] = isoDate.split('-').map(Number);
-  const date = new Date(Date.UTC(year, month - 1 + months, day));
+  const lastDay = new Date(Date.UTC(year, month + months, 0)).getUTCDate();
+  const date = new Date(Date.UTC(year, month - 1 + months, Math.min(day, lastDay)));
   return date.toISOString().slice(0, 10);
 }
 
@@ -152,7 +153,11 @@ export class ReceiptVaultService {
     });
   }
 
-  async add({
+  async add(input) {
+    return this.#add(input, []);
+  }
+
+  async #add({
     merchant,
     itemTitle,
     amountDkk = null,
@@ -163,8 +168,7 @@ export class ReceiptVaultService {
     notes = '',
     sourceChannel = 'manual',
     imageRefs = [],
-    media = [],
-  }) {
+  }, media) {
     const cleanMerchant = String(merchant || '').trim().slice(0, 80);
     const cleanTitle = String(itemTitle || '').trim().slice(0, 140);
     if (!cleanMerchant) throw new Error('Angiv butik eller forhandler til kvitteringen.');
@@ -175,7 +179,8 @@ export class ReceiptVaultService {
 
     const todayIso = this.now().toISOString().slice(0, 10);
     const dateIso = purchaseDate ? String(purchaseDate).trim() : todayIso;
-    if (!ISO_DATE.test(dateIso)) throw new Error('Købsdato skal være YYYY-MM-DD.');
+    const parsedDate = new Date(dateIso + 'T00:00:00Z');
+    if (!ISO_DATE.test(dateIso) || !Number.isFinite(parsedDate.getTime()) || parsedDate.toISOString().slice(0, 10) !== dateIso) throw new Error('Købsdato skal være YYYY-MM-DD.');
 
     const amount = amountDkk === null || amountDkk === undefined || amountDkk === ''
       ? null
@@ -263,7 +268,7 @@ export class ReceiptVaultService {
     const ext = entry ? IMAGE_EXTENSIONS[entry.contentType] : null;
     if (!entry || !ext) throw new Error('Kvitteringsbilledet blev ikke fundet.');
     const target = resolve(this.mediaDirectory, `${entry.id}.${ext}`);
-    if (!target.startsWith(`${this.mediaDirectory}/`)) throw new Error('Ugyldig billedsti.');
+    if (dirname(target) !== this.mediaDirectory) throw new Error('Ugyldig billedsti.');
     const stat = await lstat(target);
     if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('Kvitteringsbilledet blev ikke fundet.');
     return {
@@ -280,18 +285,33 @@ export class ReceiptVaultService {
       .map(att => att?.filename || att?.id || '')
       .filter(Boolean);
     const media = await this.#storeDiscordAttachments(metadata.attachments, metadata.channelId);
-    return this.add({
+    return this.#add({
       ...parsed,
       sourceChannel: 'discord',
       imageRefs,
-      media,
-    });
+    }, media);
+  }
+
+  // Only run the full sweep during startup, before new captures can write files.
+  async recoverMedia() {
+    if (!this.mediaDirectory || !Array.isArray(this.state.receipts)) return;
+    let stat;
+    try { stat = await lstat(this.mediaDirectory); }
+    catch (error) { if (error.code === 'ENOENT') return; throw error; }
+    if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('Ugyldig billedmappe.');
+    const referenced = new Set((this.state.receipts || []).flatMap(receipt =>
+      (receipt.media || []).map(entry => entry.id + '.' + IMAGE_EXTENSIONS[entry.contentType])));
+    for (const entry of await readdir(this.mediaDirectory, { withFileTypes: true })) {
+      const [id, ext, extra] = entry.name.split('.');
+      if (entry.isFile() && UUID.test(id) && Object.values(IMAGE_EXTENSIONS).includes(ext) &&
+          extra === undefined && !referenced.has(entry.name)) await unlink(join(this.mediaDirectory, entry.name));
+    }
   }
 
   async remove(id) {
     const cleanId = String(id || '').trim();
     if (!cleanId) throw new Error('Angiv kvitterings-ID.');
-    return this.transact(['receipts'], async () => {
+    const result = await this.transact(['receipts'], async () => {
       this.state.receipts ||= [];
       const idx = this.state.receipts.findIndex(item => item.id === cleanId);
       if (idx === -1) throw new Error('Kvitteringen blev ikke fundet.');
@@ -299,5 +319,20 @@ export class ReceiptVaultService {
       await this.save();
       return { removed };
     });
+    if (this.mediaDirectory && result.removed.media?.length) {
+      const dir = await lstat(this.mediaDirectory).catch(error => {
+        if (error.code !== 'ENOENT') throw error;
+      });
+      if (dir && (!dir.isDirectory() || dir.isSymbolicLink())) throw new Error('Ugyldig billedmappe.');
+      for (const entry of result.removed.media) {
+        const ext = IMAGE_EXTENSIONS[entry.contentType];
+        if (!dir || !UUID.test(entry.id) || !ext || this.state.receipts.some(receipt =>
+          receipt.media?.some(other => other.id === entry.id && other.contentType === entry.contentType))) continue;
+        await unlink(join(this.mediaDirectory, entry.id + '.' + ext)).catch(error => {
+          if (error.code !== 'ENOENT') throw error;
+        });
+      }
+    }
+    return result;
   }
 }

@@ -313,7 +313,7 @@ function headers(extra = {}) {
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'no-referrer',
     'X-Frame-Options': 'DENY',
-    'Content-Security-Policy': "default-src 'self'; connect-src 'self' https://api.openai.com; img-src 'self' data:; style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; script-src 'self'; media-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+    'Content-Security-Policy': "default-src 'self'; connect-src 'self' https://api.openai.com; img-src 'self' data:; style-src 'self'; font-src 'self'; script-src 'self'; media-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
     ...extra,
   };
 }
@@ -545,7 +545,7 @@ async function instructions(query = '', { boundSkill = null } = {}) {
     'Tilgængelige listeoverskrifter (detaljer kan hentes via funktioner):', organizer.summary().map(x => `${x.title} · ${x.type} · ID ${x.id}`).join('\n').slice(0, 2000) || '(Ingen)',
     'Relevante, versionsstyrede arbejdsprocedurer (skills):', procedureContext || '(Ingen specifik procedure)',
     ...(boundSkill?[]:['Valg af procedure i samtalen:',skills.selectionGuide()]),
-    'Madplanlægning: brug de faktiske, eksplicit gemte madpræferencer og madplaner; priser skal slås op og må aldrig opfindes. Nemlig-kurven må KUN ændres efter særskilt godkendelse i JARVIS-brugerfladen. Ingen bestillinger eller betalinger.',
+    'Madplanlægning: brug de faktiske, eksplicit gemte madpræferencer og madplaner; priser skal slås op og må aldrig opfindes. Nemlig-kurven må KUN ændres efter særskilt godkendelse i ASTINUS-brugerfladen. Ingen bestillinger eller betalinger.',
     'Sekretærens redigerbare instruktionsdokument (underordnet systemets sikkerhedsregler):', state.playbook].join('\n\n');
 }
 
@@ -649,7 +649,7 @@ const taskEngine = new TaskEngine({
     await secretary.addInbox({ title: `${task.title}: ${outcomeLabel}`,
       text: ['completed','unknown'].includes(status) ? latest.slice(0, 1800) : 'Opgaven fejlede. Åbn opgaven for detaljer.',
       kind: task.category || 'research', taskId: task.id });
-    const delivered = await notifyDiscord(`JARVIS · ${task.title}: ${outcomeLabel}`,
+    const delivered = await notifyDiscord(`ASTINUS · ${task.title}: ${outcomeLabel}`,
       ['completed','unknown'].includes(status) ? latest : 'Åbn opgaven i Command Center for detaljer.', true);
     if (state.settings.discordAlertsEnabled === true && !delivered) throw new Error('Rapporten er gemt i indbakken, men Discord-levering kunne ikke bekræftes.');
     if (notificationsEnabled(pushConfig)) await sendPushover(pushConfig, taskNotification(task, status));
@@ -696,7 +696,7 @@ async function generateProjectFiles({ project, request }) {
     body: {
       model: process.env.OPENAI_CODE_MODEL || process.env.OPENAI_TEXT_MODEL || 'gpt-6.1-sol',
       instructions: [
-        'Du er JARVIS, en erfaren kodeagent, der bygger små, vedligeholdelige projekter i en dedikeret mappe.',
+        'Du er ASTINUS, en erfaren kodeagent, der bygger små, vedligeholdelige projekter i en dedikeret mappe.',
         'Returnér kun filer der skal oprettes/ændres. Maks. 12 filer pr. iteration, maks. 45.000 tegn pr. fil.',
         'Brug relative stier uden .. eller punktmapper. Byg helst uden dependencies (ren HTML/CSS/JS eller Python).',
         'Foreslå eventuelle npm-pakker i packages som præcist pakkenavn@x.y.z; installer dem IKKE. Ingen latest, ranges, URL, Git eller filstier.',
@@ -938,13 +938,13 @@ function classifyChatFailure(error, effectsPossible = false) {
   } else if (['TimeoutError', 'AbortError'].includes(error.name)) {
     code = 'CHAT_TIMEOUT'; message = 'Ventetiden på modelsvar udløb.';
   } else if (error.code === 'JOB_QUEUE_FULL') {
-    code = 'CHAT_QUEUE_FULL'; message = 'JARVIS har for mange ventende samtaler. Vent på de igangværende svar.';
+    code = 'CHAT_QUEUE_FULL'; message = 'ASTINUS har for mange ventende samtaler. Vent på de igangværende svar.';
   } else if (error.code === 'CHAT_NOT_CONFIGURED') {
     code = error.code; message = 'OpenAI API-nøglen er ikke konfigureret på serveren.';
   } else if (error.code === 'CHAT_EMPTY_REPLY') {
     code = error.code; message = 'Modellen afsluttede uden et tekstsvar.';
   } else if (error.code === 'CHAT_STEP_LIMIT') {
-    code = error.code; message = 'Anmodningen krævede flere trin, end JARVIS kunne afslutte i én besked.';
+    code = error.code; message = 'Anmodningen krævede flere trin, end ASTINUS kunne afslutte i én besked.';
   } else if (error.code === 'CHAT_TOO_MANY_CALLS') {
     code = error.code; message = error.message;
   }
@@ -1057,7 +1057,7 @@ async function handleMasterMessage(message,metadata){
     const identity=JSON.stringify([metadata.ownerId,metadata.channelId,providerControl.current().generation,discordConfig.configurationRevision||0]);
     if(message.startsWith('!stamdata gem ')){let input;try{input=JSON.parse(message.slice(14));}catch{throw new Error('Ugyldige strukturerede stamdata; intet er gemt.');}const review=masterDataReviews.preview(input,identity);return `Gennemgå dine indtastede adresseprofiler: ${review.profiles.map(p=>p.label).join(', ')}. Standard: ${review.defaultProfileId||'intet valg'}. Godkend inden to minutter med !stamdata godkend ${review.id}.`;}
     if(message.startsWith('!stamdata godkend ')){await masterDataReviews.approve(message.slice(18).trim(),identity);return 'Stamdata er gemt én gang. Ældre checkoutgodkendelser gælder ikke længere.';}
-    return 'Vedligehold kontakt og adresser privat i Jarvis-indstillingerne. En eksplicit !stamdata gem med strukturerede profilfelter opretter kun et tidsbegrænset review; !stamdata godkend gemmer det. Ingen adresse udledes fra almindelig samtale.';
+    return 'Vedligehold kontakt og adresser privat i ASTINUS-indstillingerne. En eksplicit !stamdata gem med strukturerede profilfelter opretter kun et tidsbegrænset review; !stamdata godkend gemmer det. Ingen adresse udledes fra almindelig samtale.';
   }
  return null;
 }
@@ -1135,6 +1135,8 @@ discordVoice=new DiscordVoice({state,transact:mutateV5,save,control:providerCont
   if(channel.id!==textChannelId||channel.guild_id!==guildId||channel.type!==0)throw new Error('Vælg en tekstkanal i den konfigurerede Discord-server.');
  },...discordAudio,reply:message=>processTextMessage(message,'discord'),notify:discord.sendVoiceReply.bind(discord)});
 await stateStore.initialize();
+await receiptVault.recoverMedia();
+await groceryMcp.recover();
 // Finish constructor migrations before transactions freeze the state. Revoke
 // previous sessions before opening HTTP or starting the Discord gateway.
 await voiceSessions.closeAll();
@@ -1397,12 +1399,13 @@ async function route(req, res) {
   const files = { '/': 'index.html' };
   for (const asset of [
     'styles.css', 'layout.css', 'components.css',
+    'fonts/cinzel.woff2', 'fonts/inter.woff2', 'fonts/jetbrains-mono.woff2',
     'api.js', 'gui-navigation.js', 'chat-draft.js',
     'view-command.js', 'view-food.js', 'view-home.js', 'view-agents.js', 'app.js',
   ]) files[`/${asset}`] = asset;
   const file = files[path];
   if (!file) return json(res, 404, { error: 'Siden findes ikke.' });
-  const type = file.endsWith('.html') ? 'text/html' : file.endsWith('.css') ? 'text/css' : 'text/javascript';
+  const type = file.endsWith('.woff2') ? 'font/woff2' : file.endsWith('.html') ? 'text/html' : file.endsWith('.css') ? 'text/css' : 'text/javascript';
   const content = await readFile(resolve(publicRoot, file));
   if (!file.endsWith('.html')) {
     const etag = `"${createHash('sha256').update(content).digest('base64url').slice(0, 22)}"`;
@@ -1410,7 +1413,7 @@ async function route(req, res) {
       res.writeHead(304, headers({ 'Cache-Control': 'private, no-cache', ETag: etag }));
       return res.end();
     }
-    res.writeHead(200, headers({ 'Content-Type': `${type}; charset=utf-8`, 'Cache-Control': 'private, no-cache', ETag: etag }));
+    res.writeHead(200, headers({ 'Content-Type': type === 'font/woff2' ? type : `${type}; charset=utf-8`, 'Cache-Control': 'private, no-cache', ETag: etag }));
     if (req.method === 'HEAD') return res.end();
     return res.end(content);
   }
@@ -1430,7 +1433,7 @@ const server = http.createServer((req, res) => {
 });
 
 server.listen(port, host, () => {
-  console.log(`JARVIS kører på http://${host}:${port}`);
+  console.log(`ASTINUS kører på http://${host}:${port}`);
   console.log(validApiKey ? 'API-nøgle: konfigureret' : 'API-nøgle: mangler (se .env)');
   console.log('Kun lokal adgang. Brug privat HTTPS-tunnel til iPhone; åbn ikke porten offentligt.');
   console.log(`Baggrundsopgaver: højst ${taskEngine.maxRunsPerDay} API-kørsler pr. UTC-døgn.`);
@@ -1479,7 +1482,7 @@ async function checkForUpdates() {
   try {
     const result = await updates.check();
     if (result.available && result.available.version !== previous)
-      await notifyDiscord('JARVIS · Ny version', `${result.available.version} kan hentes og testes under System Health.`);
+      await notifyDiscord('ASTINUS · Ny version', `${result.available.version} kan hentes og testes under System Health.`);
   } catch (error) { logError('Versionskontrol:', error); }
 }
 const updateTimer = setInterval(checkForUpdates, 6 * 60 * 60_000);

@@ -143,7 +143,7 @@
         const bubble = el('div', { className: `bubble ${item.role === 'user' ? 'user' : 'assistant'}` },
           el('span', {
             className: 'meta',
-            text: `${item.role === 'user' ? 'DIG' : 'JARVIS'} · ${item.channel === 'voice' ? 'TALE' : item.channel === 'discord' ? 'DISCORD' : 'WEB'}`,
+            text: `${item.role === 'user' ? 'DIG' : 'ASTINUS'} · ${item.channel === 'voice' ? 'TALE' : item.channel === 'discord' ? 'DISCORD' : 'WEB'}`,
           }),
           content);
         list.append(bubble);
@@ -652,7 +652,7 @@
 
       // 3. Self-development / PR status (read-only status; M18.4 auto-approve is hard-off)
       const devItems = devRes.status === 'fulfilled'
-        ? (devRes.value.proposals || devRes.value.jobs || []).filter(j => ['pending', 'ready'].includes(j.status))
+        ? (devRes.value.proposals || devRes.value.jobs || []).filter(j => ['pending', 'ready', 'draft_pr'].includes(j.status))
         : [];
       for (const job of devItems.slice(0, 3)) {
         cards.push(el('article', { className: 'approval-item' },
@@ -661,23 +661,38 @@
             el('span', { className: 'muted small-text', text: 'Manuel gennemgang kræves' }),
           ),
           el('strong', { text: job.title || job.summary || job.id }),
-          el('p', { className: 'muted small-text', text: `Status: ${job.status}` }),
+          job.status === 'draft_pr' && /^https:\/\/github\.com\/christopherpedersendk-web\/jarvis-personal-assistant\/pull\/\d+$/.test(job.prUrl)
+            ? el('a', { href: job.prUrl, text: 'Gennemgå ændringer på GitHub', target: '_blank', rel: 'noopener noreferrer' })
+            : el('p', { className: 'muted small-text', text: `Status: ${job.status}` }),
         ));
       }
 
       if (!getToken() || refreshId !== latestApprovalRefresh) return;
       const discord = discordRes.value;
-      if (discord?.enabled && ['error', 'disconnected'].includes(discord.status)) {
+      const decisions = secApprovals.length + grocProposals.length + devItems.length;
+      const outcomes = grocRes.value?.proposals || [];
+      const uncertain = outcomes.filter(p => ['unknown', 'partial'].includes(p.status));
+      for (const p of uncertain) {
+        cards.push(el('article', {className: 'approval-item'},
+          el('strong', {text: p.storeLabel || p.store}),
+          el('p', {text: 'Kurvopdateringen er ikke bekræftet. Kontrollér kurven hos butikken, før du opretter et nyt forslag.'})));
+      }
+      const discordLabels = {error: 'Discord er afbrudt', disconnected: 'Discord er afbrudt',
+        reconnecting: 'Discord genopretter forbindelsen', paused: 'Discord er sat på pause'};
+      const discordLabel = discord?.enabled && discordLabels[discord.status];
+      if (discordLabel) {
         cards.push(el('article', {className:'approval-item'},
-          el('p', {text:'Discord er afbrudt. Du kan fortsætte her.'}),
+          el('p', {text: discordLabel + '. Du kan fortsætte her.'}),
           el('button', {type:'button', text:'Se forbindelse', onClick:() => navigate('agents')})));
       }
-      const incomplete = [secRes, grocRes, devRes].some(result => result.status === 'rejected');
-      if (incomplete) cards.push(el('p', {text: 'Nogle beslutninger kunne ikke hentes. Prøv igen om lidt.'}));
+      const incomplete = [secRes, grocRes, devRes, discordRes].some(result => result.status === 'rejected');
+      if (incomplete) cards.push(el('p', {text: 'Status kunne ikke hentes. Prøv igen om lidt.'}));
+      const label = incomplete ? 'Status kunne ikke hentes' : decisions ? decisions + ' afventer dit svar'
+        : uncertain.length ? 'Kontrollér kurven' : discordLabel || 'Klar';
       list.replaceChildren(...cards);
       const panel = byId('approvals-panel');
       panel.classList.toggle('hidden', !cards.length);
-      byId('attention-label').textContent = incomplete ? 'Kontrollér beslutninger' : cards.length + ' afventer dit svar';
+      byId('attention-label').textContent = label;
       if (!cards.length) panel.open = false;
       const statusPill = byId('astinus-status-pill');
       if (statusPill) {
@@ -685,15 +700,18 @@
         statusPill.className = `pill ${pending ? 'pill-yellow' : 'pill-green'} mono-data`;
         statusPill.replaceChildren(
           el('span', { className: `status-dot ${pending ? 'dot-yellow' : 'dot-green'}`, 'aria-hidden': 'true' }),
-          el('span', { text: pending ? 'PENDING APPROVAL' : 'CHRONICLING' }),
+          el('span', { text: label }),
         );
       }
 
       const receipts = [...(secRes.value?.approvals || []), ...(grocRes.value?.proposals || [])]
-        .filter(row => row.decidedAt || row.approvedAt || row.declinedAt)
+        .filter(row => row.decidedAt || row.approvedAt || row.declinedAt || row.status === 'expired')
         .map(row => {
-          const at = row.decidedAt || row.approvedAt || row.declinedAt;
-          const label = ['declined', 'rejected'].includes(row.status) ? 'Afvist' : 'Godkendt';
+          const at = row.decidedAt || row.approvedAt || row.declinedAt || row.expiresAt || row.createdAt || '';
+          const labels = {declined: 'Afvist', rejected: 'Afvist', unknown: 'Ukendt udfald – kontrollér kurven',
+            partial: 'Delvist opdateret – kontrollér kurven', expired: 'Udløbet – bed om et nyt forslag',
+            applying: 'Kurven opdateres', completed: row.store ? 'Kurven er opdateret' : 'Godkendt'};
+          const label = labels[row.status] || 'Godkendt';
           const origin = row.decisionChannel === 'discord' ? ' i Discord' : row.decisionChannel === 'web' ? ' på web' : '';
           return { at, text: (row.title || row.storeLabel || 'Kurv') + ' · ' + label + origin + ' · ' + new Date(at).toLocaleString('da-DK') };
         }).sort((a, b) => b.at.localeCompare(a.at));

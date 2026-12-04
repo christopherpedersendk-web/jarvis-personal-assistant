@@ -188,3 +188,25 @@ test('GroceryMcpService.listOffers and callReadTool work end-to-end and block wr
   await assert.rejects(() => svc.callReadTool('set_cart_quantities', { store: 'nemlig' }), /tilladt læseværktøj/);
   assert.equal(calls.length, 3);
 });
+
+test('Startup recovers interrupted approvals without replay and excludes expired decisions', async () => {
+  const storage = await createState({ groceryProposals: [{id:'interrupted', status:'applying'},
+    {id:'old', status:'pending', expiresAt:'2020-01-01'}] });
+  let calls = 0;
+  const service = new GroceryMcpService({...storage, callTool: async () => { calls++; }});
+  await service.recover();
+  await service.recover();
+  assert.equal(storage.state.groceryProposals[0].status, 'unknown');
+  assert.equal(service.status().proposals[1].status, 'expired');
+  await assert.rejects(service.approve('interrupted', true), /behandlet/);
+  await assert.rejects(service.approve('old', true), /udløbet/);
+  assert.equal(calls, 0);
+});
+
+test('Store failures remain visible when HandleMCP returns no usable price', async () => {
+  const service = new GroceryMcpService({...await createState(), callTool: async () => ({
+    stores: {nemlig: {error:'Login kræves'}} })});
+  const comparison = await service.compareBasket({items:['mælk'], stores:['nemlig']});
+  assert.equal(comparison.errors.nemlig, 'Login kræves');
+  assert.equal(service.status().connectionState, 'unavailable');
+});

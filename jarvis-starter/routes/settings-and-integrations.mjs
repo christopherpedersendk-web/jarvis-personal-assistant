@@ -750,7 +750,7 @@ export function createSettingsAndIntegrationsRoutes({
       setLastTestNotificationAt(Date.now());
       try {
         await sendPushover(pushConfig, {
-          title: 'JARVIS · Forbindelsen virker',
+          title: 'ASTINUS · Forbindelsen virker',
           message: 'Din iPhone kan nu modtage opdateringer om baggrundsopgaver.',
         });
         json(res, 200, { ok: true });

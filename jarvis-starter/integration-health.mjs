@@ -15,13 +15,18 @@ export class IntegrationHealth {
       lastCheckedAt: record?.checkedAt || null, lastSuccessfulAt: record?.successfulAt || null,
       lastError: record?.error || '' };
   }
-  async check(config, action) {
+  async check(config, action, usable = () => true) {
     const generation = ++this.generation;
     const identity = this.identity(config);
     const successfulAt = this.observation?.identity === identity ? this.observation.successfulAt : null;
     try {
       const result = await action();
       const timestamp = this.now().toISOString();
+      if (!usable(result)) {
+        if (generation === this.generation) this.observation = { identity, state: 'unavailable',
+          checkedAt: timestamp, successfulAt, error: 'Ingen butik leverede et brugbart svar.' };
+        return result;
+      }
       if (generation === this.generation)
         this.observation = { identity, state: 'connected', checkedAt: timestamp, successfulAt: timestamp, error: '' };
       return result;

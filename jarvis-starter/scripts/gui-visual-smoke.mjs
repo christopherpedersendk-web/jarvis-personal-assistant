@@ -124,9 +124,6 @@ try {
       page.on('response', res => { if (res.status() >= 400 && !res.url().includes('/api/auth/session')) httpFailures.push(`${res.status()} ${res.url()}`); });
       await context.route('**/*', async route => {
         const reqOrigin = new URL(route.request().url()).origin;
-        if (reqOrigin === 'https://fonts.googleapis.com') {
-          return route.fulfill({ status: 200, contentType: 'text/css', body: '' });
-        }
         if (reqOrigin !== origin) return route.abort();
         if (name !== 'webkit' || route.request().resourceType() !== 'document') return route.continue();
         // WebKit Playwright synchronizes screenshots with an injected empty body rule.
@@ -139,6 +136,12 @@ try {
 
       // Real cookie login flow
       await page.goto(origin, { waitUntil: 'domcontentloaded' });
+      const loadedFonts = await page.evaluate(async () => Promise.all(
+        ['Cinzel', 'Inter', 'JetBrains Mono'].map(async family => {
+          const faces = await document.fonts.load('16px "' + family + '"');
+          return faces.length > 0 && faces.every(face => face.status === 'loaded');
+        })));
+      assert.ok(loadedFonts.every(Boolean), 'All three local typefaces load');
       await page.locator('#token').fill(token);
       await page.locator('#login-submit').click();
       await page.locator('#workspace').waitFor({ state: 'visible' });

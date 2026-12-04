@@ -23,7 +23,7 @@ export async function sendPushover(config, { title, message }, fetcher = fetch) 
   });
   if (config.url) {
     fields.set('url', config.url);
-    fields.set('url_title', 'Åbn JARVIS');
+    fields.set('url_title', 'Åbn ASTINUS');
   }
   let response;
   try {
@@ -46,6 +46,6 @@ export async function sendPushover(config, { title, message }, fetcher = fetch) 
 export function taskNotification(task, status) {
   const name = task.title.replace(/[\r\n\t]/g, ' ').slice(0, 90);
   return status === 'completed'
-    ? { title: 'JARVIS · Opgave færdig', message: `"${name}" er færdig. Åbn JARVIS for at se resultatet.` }
-    : { title: 'JARVIS · Opgave fejlede', message: `"${name}" kunne ikke afsluttes. Se fejlen i JARVIS.` };
+    ? { title: 'ASTINUS · Opgave færdig', message: `"${name}" er færdig. Åbn ASTINUS for at se resultatet.` }
+    : { title: 'ASTINUS · Opgave fejlede', message: `"${name}" kunne ikke afsluttes. Se fejlen i ASTINUS.` };
 }

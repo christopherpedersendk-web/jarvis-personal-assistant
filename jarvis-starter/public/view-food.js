@@ -262,7 +262,7 @@
         const activePlan = plans.find(p => p.isActive) || plans[0] || null;
         const days = activePlan?.dishes || activePlan?.days || [];
         if (!days.length) {
-          grid.append(el('p', { className: 'muted small-text', text: 'Ingen aktiv madplan endnu. Bed JARVIS i Chat eller Discord om at lave og gemme ugens madplan.' }));
+          grid.append(el('p', { className: 'muted small-text', text: 'Ingen aktiv madplan endnu. Bed ASTINUS i Chat eller Discord om at lave og gemme ugens madplan.' }));
         } else {
           for (const day of days) {
             const isLeftover = Boolean(day.leftoverFromDate || day.leftovers);
