@@ -285,6 +285,30 @@
             <div id="home-events-list" class="stack-sm"></div>
           </section>
         </div>
+
+        <section class="card stack-md">
+          <div class="card-head">
+            <h2>Husstandens Dokumentboks</h2>
+            <span class="pill pill-neutral">PDF · Manualer · Policer (Lokal RAG)</span>
+          </div>
+          <form id="doc-upload-form" class="inline-form">
+            <label class="sr-only" for="doc-upload-title">Dokumenttitel</label>
+            <input id="doc-upload-title" type="text" placeholder="Titel (fx Rejseforsikring 2026)">
+            <label class="sr-only" for="doc-upload-category">Kategori</label>
+            <input id="doc-upload-category" type="text" placeholder="Kategori (forsikring, manual, bolig, bil, skole)">
+            <label class="sr-only" for="doc-upload-file">Dokumentfil</label>
+            <input id="doc-upload-file" type="file" accept=".pdf,.txt,.md,.csv,.json,application/pdf,text/plain,text/markdown" required>
+            <button id="doc-upload-submit" type="submit" class="primary compact-btn">Gem dokument</button>
+          </form>
+          <form id="doc-search-form" class="inline-form">
+            <label class="sr-only" for="doc-search-input">Søg i dokumenter</label>
+            <input id="doc-search-input" type="search" placeholder="Søg lokalt i manualer, policer og noter …">
+            <button id="doc-search-submit" type="submit" class="secondary compact-btn">Søg</button>
+            <button id="doc-search-clear" type="button" class="ghost compact-btn">Ryd</button>
+          </form>
+          <div id="doc-search-results" class="stack-sm"></div>
+          <div id="doc-vault-list" class="stack-sm"></div>
+        </section>
       </section>
 
       <!-- View 4: Agents & Settings (Agenter & Indstillinger) -->
