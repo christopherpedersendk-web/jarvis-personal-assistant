@@ -90,7 +90,7 @@ export class ProviderControl {
       const retained = s.entries.filter(e => unresolved(e) || e.day >= day(new Date(this.now().getTime() - 30 * 86400000)));
       if (retained.length >= 5000) throw fail('API_LEDGER_FULL', 'Forbrugsjournalen kræver gennemgang før nye kald.');
       const record = { id: randomUUID(), requestId: scope.requestId, day: day(this.now()),
-        model: String(body.model || '').slice(0, 100), inputBytes, reservedOutput, reservedHostedToolCalls, inputTokens: null, outputTokens: null,
+        model: String(body.model || '').slice(0, 100), inputBytes, reservedOutput, reservedHostedToolCalls, inputTokens: null, cachedInputTokens: null, outputTokens: null,
         status: 'reserved', startedAt: this.now().toISOString(), durationMs: null, responseId: null };
       this.state.providerControl = { ...s, entries: [...retained, record] };
       await this.save();
@@ -107,6 +107,8 @@ export class ProviderControl {
       if (['completed', 'failed', 'cancelled', 'incomplete'].includes(status)) {
         for (const [target, key] of [['inputTokens', 'input_tokens'], ['outputTokens', 'output_tokens']])
           if (Number.isSafeInteger(result?.usage?.[key]) && result.usage[key] >= 0) record[target] = result.usage[key];
+        const cached = result?.usage?.input_tokens_details?.cached_tokens;
+        if (Number.isSafeInteger(cached) && cached >= 0) record.cachedInputTokens = cached;
       }
       await this.save();
     });
