@@ -598,5 +598,39 @@ test('Automation rules CRUD and secret-authenticated inbound webhooks work end-t
   assert.equal(finalSnap.webhooks.length, 0);
 });
 
+test('Household Document Vault HTTP upload, FTS5 search, sandboxed CSP file download, and delete work end-to-end', { timeout: 15_000 }, async t => {
+  const f = await fixture(t);
+  const minimalPdf = Buffer.from(
+    '%PDF-1.4\n1 0 obj\n<< /Length 64 >>\nstream\nBT /F1 12 Tf 72 720 Td (Husforsikring selvrisiko 2500 DKK) Tj ET\nendstream\nendobj\n%%EOF\n',
+    'latin1',
+  );
+
+  const uploaded = (await f.api('POST', '/api/documents/upload', {
+    title: 'Husforsikring 2026',
+    category: 'forsikring',
+    filename: 'husforsikring.pdf',
+    contentType: 'application/pdf',
+    dataBase64: minimalPdf.toString('base64'),
+  }, 201)).data.document;
+  assert.equal(uploaded.category, 'forsikring');
+  assert.ok(uploaded.chunkCount >= 1);
+
+  const found = (await f.api('GET', '/api/documents/search?q=selvrisiko%202500')).data;
+  assert.equal(found.matches.length, 1);
+  assert.equal(found.matches[0].documentId, uploaded.id);
+
+  // Verify strict sandboxed CSP and nosniff headers on file download
+  const fileRes = await fetch(`${f.base}/api/documents/${uploaded.id}/file`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  assert.equal(fileRes.status, 200);
+  assert.equal(fileRes.headers.get('content-type'), 'application/pdf');
+  assert.match(fileRes.headers.get('content-security-policy') || '', /default-src 'none'; sandbox/);
+  assert.equal(fileRes.headers.get('x-content-type-options'), 'nosniff');
+
+  await f.api('DELETE', `/api/documents/${uploaded.id}`);
+  assert.equal((await f.api('GET', '/api/documents')).data.documents.length, 0);
+});
+
 
 

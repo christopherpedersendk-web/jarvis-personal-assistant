@@ -71,6 +71,7 @@ export function createAssistantRoutes({
   conversationArchive = null,
   sessionWrapUp = null,
   automationRules = null,
+  documentVault = null,
 }) {
   return async function handleAssistantRoutes(req, res, path) {
     if (req.method === 'GET' && path === '/api/assistant/control') {
@@ -1005,6 +1006,86 @@ export function createAssistantRoutes({
         json(res, 200, { ...removed, automations: automationRules.snapshot() });
       } catch (error) {
         json(res, 404, { error: error.message });
+      }
+      return true;
+    }
+
+    if (req.method === 'GET' && path === '/api/documents') {
+      if (!documentVault) {
+        json(res, 503, { error: 'Dokumentboksen er ikke tilgængelig.' });
+        return true;
+      }
+      const category = new URL(req.url, 'http://localhost').searchParams.get('category') || null;
+      json(res, 200, { documents: documentVault.listDocuments({ category }) });
+      return true;
+    }
+
+    if (req.method === 'GET' && path === '/api/documents/search') {
+      if (!documentVault) {
+        json(res, 503, { error: 'Dokumentboksen er ikke tilgængelig.' });
+        return true;
+      }
+      try {
+        const params = new URL(req.url, 'http://localhost').searchParams;
+        const q = params.get('q') || '';
+        const category = params.get('category') || null;
+        const limit = Number(params.get('limit') || 6);
+        json(res, 200, documentVault.search(q, { category, limit }));
+      } catch (error) {
+        json(res, 400, { error: error.message });
+      }
+      return true;
+    }
+
+    if (req.method === 'POST' && path === '/api/documents/upload') {
+      if (!documentVault) {
+        json(res, 503, { error: 'Dokumentboksen er ikke tilgængelig.' });
+        return true;
+      }
+      try {
+        const input = await bodyJson(req, 15_000_000);
+        const doc = await documentVault.addDocument(input || {});
+        json(res, 201, { document: doc, documents: documentVault.listDocuments() });
+      } catch (error) {
+        json(res, 400, { error: error.message });
+      }
+      return true;
+    }
+
+    const docFileMatch = path.match(/^\/api\/documents\/([0-9a-f-]{36})\/file$/);
+    if (req.method === 'GET' && docFileMatch) {
+      if (!documentVault) {
+        json(res, 503, { error: 'Dokumentboksen er ikke tilgængelig.' });
+        return true;
+      }
+      try {
+        const file = await documentVault.readFile(docFileMatch[1]);
+        const safeName = file.filename.replace(/["\\\r\n]/g, '_');
+        res.writeHead(200, headers({
+          'Content-Type': file.contentType,
+          'Content-Disposition': `attachment; filename="${safeName}"`,
+          'Content-Security-Policy': "default-src 'none'; sandbox",
+          'X-Content-Type-Options': 'nosniff',
+          'Cache-Control': 'private, no-store',
+        }));
+        res.end(file.buffer);
+      } catch (error) {
+        json(res, error.status || 404, { error: error.message });
+      }
+      return true;
+    }
+
+    const docDeleteMatch = path.match(/^\/api\/documents\/([0-9a-f-]{36})$/);
+    if (req.method === 'DELETE' && docDeleteMatch) {
+      if (!documentVault) {
+        json(res, 503, { error: 'Dokumentboksen er ikke tilgængelig.' });
+        return true;
+      }
+      try {
+        const removed = await documentVault.deleteDocument(docDeleteMatch[1]);
+        json(res, 200, { ...removed, documents: documentVault.listDocuments() });
+      } catch (error) {
+        json(res, error.status || 404, { error: error.message });
       }
       return true;
     }
