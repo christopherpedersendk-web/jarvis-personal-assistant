@@ -31,6 +31,8 @@ import { GroceryMcpService } from './grocery-mcp-connector.mjs';
 import { TopicBriefingService } from './topic-briefings.mjs';
 import { SubscriptionTrackerService } from './subscription-tracker.mjs';
 import { EmailTriageService } from './email-triage.mjs';
+import { EmailAssistantService } from './email-client.mjs';
+import { WebPushService } from './web-push.mjs';
 import { createOllamaClient } from './ollama-client.mjs';
 import { QuickCaptureService, isQuickCaptureRequest } from './quick-capture.mjs';
 import {discordDevelopmentReply} from './codex-bridge.mjs';
@@ -133,6 +135,7 @@ let discordConfig = { enabled: false, token: '', userId: '', guildId: '' };
 let homeConfig = { sonosToken: '', sonosHouseholdId: '' };
 let hueConfig = { bridgeIp: '', applicationKey: '', certificateFingerprint: '' };
 let googleConfig = { refreshToken: '' };
+let vapidConfig = null;
 let masterDataConfig=emptyMasterData();
 try {
   const savedPrivate = JSON.parse(await readFile(privateSettingsPath, 'utf8'));
@@ -142,6 +145,7 @@ try {
   homeConfig = { ...homeConfig, ...(savedPrivate.smartHome || {}) };
   hueConfig = { ...hueConfig, ...(savedPrivate.hue || {}) };
   googleConfig = { ...googleConfig, ...(savedPrivate.googleCalendar || {}) };
+  if (savedPrivate.vapid && typeof savedPrivate.vapid === 'object') vapidConfig = savedPrivate.vapid;
 } catch (error) { if (error.code !== 'ENOENT') throw error; }
 let lastTestNotificationAt = 0;
 
@@ -229,7 +233,7 @@ const voiceSessions = new VoiceSessions({ state, transact: mutateV5, save, contr
 // Never publish a new in-memory credential or configuration before rename succeeds.
 let privateSettings = {
   push: { ...pushConfig }, discord: { ...discordConfig }, smartHome: { ...homeConfig },
-  hue: { ...hueConfig }, googleCalendar: { ...googleConfig }, masterData:masterDataConfig,
+  hue: { ...hueConfig }, googleCalendar: { ...googleConfig }, vapid: vapidConfig, masterData:masterDataConfig,
 };
 const settingsReview = new SettingsReview();
 function currentSettingsValues(scope, next = privateSettings) {
@@ -255,6 +259,7 @@ function publishPrivateSettings(next) {
   homeConfig = next.smartHome;
   hueConfig = next.hue;
   googleConfig = next.googleCalendar;
+  vapidConfig = next.vapid || null;
   masterDataConfig=next.masterData;
 }
 function persistPrivateSettings(change = () => {}, stateChange = () => {}) {
@@ -264,7 +269,7 @@ function persistPrivateSettings(change = () => {}, stateChange = () => {}) {
     if(JSON.stringify(next.discord)!==JSON.stringify(privateSettings.discord))next.discord.configurationRevision=(privateSettings.discord.configurationRevision||0)+1;
     stateChange();
     stateStore.stageFile('private-settings.json', JSON.stringify({ ...next.push, discord: next.discord, smartHome: next.smartHome,
-      hue: next.hue, googleCalendar: next.googleCalendar,masterData:next.masterData }), () => publishPrivateSettings(next));
+      hue: next.hue, googleCalendar: next.googleCalendar, vapid: next.vapid || null, masterData:next.masterData }), () => publishPrivateSettings(next));
     await save();
   });
 }
@@ -367,8 +372,11 @@ function json(res, status, payload, extraHeaders = {}) {
 function knownSecrets() {
   return [accessToken, apiKey, process.env.ANTHROPIC_API_KEY, process.env.GEMINI_API_KEY, process.env.OPENROUTER_API_KEY,
     discordConfig.token, homeConfig.sonosToken, homeConfig.sonosRefreshToken, process.env.SONOS_CLIENT_SECRET, hueConfig.applicationKey,
-    googleConfig.refreshToken, pushConfig.token, pushConfig.user, process.env.JARVIS_DEV_GITHUB_TOKEN, process.env.OPENCLAW_BROWSER_CONTROL_TOKEN,
-    process.env.REJSEPLANEN_API_KEY, process.env.JARVIS_LAN_READ_TOKEN, process.env.JARVIS_LAN_WRITE_TOKEN, process.env.JARVIS_IMAP_PASSWORD];
+    googleConfig.refreshToken, pushConfig.token, pushConfig.user, vapidConfig?.privateKey, process.env.VAPID_PRIVATE_KEY,
+    process.env.JARVIS_DEV_GITHUB_TOKEN, process.env.OPENCLAW_BROWSER_CONTROL_TOKEN,
+    process.env.REJSEPLANEN_API_KEY, process.env.JARVIS_LAN_READ_TOKEN, process.env.JARVIS_LAN_WRITE_TOKEN,
+    process.env.JARVIS_IMAP_PASSWORD, process.env.JARVIS_SMTP_PASSWORD,
+    process.env.ASTINUS_MAIL_IMAP_PASSWORD, process.env.ASTINUS_MAIL_SMTP_PASSWORD];
 }
 
 function logError(label, error) {
@@ -486,6 +494,9 @@ const shopping = new ShoppingPlanner({ state, meals, nemlig, save, transact: mut
 const googleCalendar = new GoogleCalendarReadOnly({
   refreshToken: googleConfig.refreshToken || '',
   calendarId: googleConfig.calendarId || 'primary',
+  state,
+  save,
+  transact: mutateV5,
   saveRefreshToken: async refreshToken => persistPrivateSettings(next => { next.googleCalendar.refreshToken = refreshToken; }),
   saveCalendarId: async calendarId => persistPrivateSettings(next => { next.googleCalendar.calendarId = calendarId; }),
 });
@@ -514,6 +525,9 @@ const hue = new HueBridge();
 boundIntegration(hue, ['resources', 'control', 'scene', 'pair']);
 boundIntegration(smartHome, ['sonos', 'sonosGroups']);
 async function notifyDiscord(title, detail, report = false) {
+  if (typeof webPush !== 'undefined' && webPush && typeof webPush.sendAll === 'function') {
+    webPush.sendAll({ title: String(title || 'ASTINUS'), body: String(detail || '').slice(0, 300), url: '/?view=home' }).catch(() => {});
+  }
   if (state.settings.discordAlertsEnabled !== true) return false;
   return report ? discord.notifyReport(`**${title}**\n${String(detail || '')}`) : discord.notifyOwner(`${title}\n${String(detail || '').slice(0, 1700)}`);
 }
@@ -560,6 +574,23 @@ const topicBriefings = new TopicBriefingService({
 const subscriptionTracker = new SubscriptionTrackerService({ state, save, transact: mutateV5 });
 const emailTriage = new EmailTriageService({ state, save, transact: mutateV5, receiptVault, control: providerControl });
 const quickCapture = new QuickCaptureService({ organizer, personalTasks, subscriptionTracker });
+const emailAssistant = new EmailAssistantService({
+  state,
+  save,
+  transact: mutateV5,
+  control: providerControl,
+  receiptVault,
+  documentVault,
+  quickCapture,
+  secretary,
+});
+const webPush = new WebPushService({
+  state,
+  save,
+  transact: mutateV5,
+  getVapidKeys: () => vapidConfig,
+  saveVapidKeys: keys => persistPrivateSettings(next => { next.vapid = keys; }),
+});
 const homeHealthMonitor = new HomeHealthMonitor({
   state,
   save,
@@ -1107,6 +1138,82 @@ async function handleLiveTool(name, args, { scope = 'owner' } = {}) {
         throw Object.assign(new Error('Subagent-opgaver kan kun vises i ejerens private kanal.'), { noActionTaken: true });
       }
       return { jobs: subagentWorker.list() };
+    case 'search_emails':
+      if (scope !== 'owner') {
+        throw Object.assign(new Error('E-mails kan kun læses i ejerens private kanal.'), { noActionTaken: true });
+      }
+      return await emailAssistant.searchEmails({
+        account: args?.account || 'personal',
+        query: args?.query || '',
+        limit: args?.limit || 15,
+      });
+    case 'read_email':
+      if (scope !== 'owner') {
+        throw Object.assign(new Error('E-mails kan kun læses i ejerens private kanal.'), { noActionTaken: true });
+      }
+      return await emailAssistant.readEmail({
+        account: args?.account || 'personal',
+        uid: args?.uid,
+      });
+    case 'propose_email_sort': {
+      if (scope !== 'owner') {
+        throw Object.assign(new Error('Batch-sortering kan kun oprettes i ejerens private kanal.'), { noActionTaken: true });
+      }
+      const outcome = await emailAssistant.proposeBatchSort({
+        account: args?.account || 'personal',
+        limit: args?.limit || 20,
+      });
+      if (outcome.batch?.id && typeof discord?.notifyOwnerApproval === 'function') {
+        const preview = outcome.batch.moves.slice(0, 6).map(m => `• ${m.folder}: ${m.subject || m.from}`).join('\n');
+        discord.notifyOwnerApproval({
+          id: outcome.batch.id,
+          title: `Batch-sortering (${outcome.batch.moves.length} mails · ${outcome.batch.account})`,
+          description: `${preview}${outcome.batch.moves.length > 6 ? `\n… +${outcome.batch.moves.length - 6} flere` : ''}`,
+        }, { prefix: 'email_sort' }).catch(() => {});
+      }
+      return outcome;
+    }
+    case 'propose_email_send': {
+      if (scope !== 'owner') {
+        throw Object.assign(new Error('E-mailudkast kan kun oprettes i ejerens private kanal.'), { noActionTaken: true });
+      }
+      const outcome = await emailAssistant.proposeSend({
+        account: args?.account || 'personal',
+        to: args?.to,
+        subject: args?.subject,
+        body: args?.body,
+        inReplyTo: args?.inReplyTo || '',
+        allowAutoHousehold: false,
+      });
+      if (outcome.draft?.id && typeof discord?.notifyOwnerApproval === 'function') {
+        discord.notifyOwnerApproval({
+          id: outcome.draft.id,
+          title: `Send mail (${outcome.draft.account}) → ${outcome.draft.to}`,
+          description: `Emne: ${outcome.draft.subject}\n\n${String(outcome.draft.body || '').slice(0, 800)}`,
+        }, { prefix: 'email_send' }).catch(() => {});
+      }
+      return outcome;
+    }
+    case 'propose_calendar_event': {
+      if (scope !== 'owner') {
+        throw Object.assign(new Error('Kalenderforslag kan kun oprettes i ejerens private kanal.'), { noActionTaken: true });
+      }
+      const outcome = await googleCalendar.proposeEvent({
+        summary: args?.summary,
+        start: args?.start,
+        end: args?.end,
+        location: args?.location || '',
+        description: args?.description || '',
+      });
+      if (outcome.proposal?.id && typeof discord?.notifyOwnerApproval === 'function') {
+        discord.notifyOwnerApproval({
+          id: outcome.proposal.id,
+          title: `Kalenderaftale · ${outcome.proposal.summary}`,
+          description: `Tid: ${outcome.proposal.start} → ${outcome.proposal.end}${outcome.proposal.location ? `\nSted: ${outcome.proposal.location}` : ''}`,
+        }, { prefix: 'calendar' }).catch(() => {});
+      }
+      return outcome;
+    }
     default:
       throw new Error('Ukendt live-værktøj.');
   }
@@ -1196,6 +1303,7 @@ const mutatingTools = new Set([
   'register_pulse_item', 'update_pulse_context', 'snooze_pulse_item', 'resolve_pulse_item', 'configure_pulse',
   'create_automation_rule', 'toggle_automation_rule', 'delete_automation_rule', 'call_mcp_tool',
   'propose_playbook_draft', 'delegate_subagent_research',
+  'propose_email_sort', 'propose_email_send', 'propose_calendar_event',
 ]);
 
 async function invokeToolWithJournal(call, args, handler, channel) {
@@ -1576,6 +1684,21 @@ const discord = new DiscordGateway({
         ? playbookDrafts.approve(approvalId)
         : playbookDrafts.remove(approvalId);
     }
+    if (kind === 'email_send') {
+      return decision === 'approve'
+        ? emailAssistant.approveSend(approvalId)
+        : emailAssistant.rejectSend(approvalId);
+    }
+    if (kind === 'email_sort') {
+      return decision === 'approve'
+        ? emailAssistant.approveSortBatch(approvalId)
+        : emailAssistant.rejectSortBatch(approvalId);
+    }
+    if (kind === 'calendar') {
+      return decision === 'approve'
+        ? googleCalendar.approveProposal(approvalId)
+        : googleCalendar.rejectProposal(approvalId);
+    }
     return secretary.decideAction(approvalId, decision, 'discord');
   },
   onMessage: async (message, metadata = {}) => {
@@ -1875,6 +1998,8 @@ const apiRouteHandlers = [
     isQuickCaptureRequest,
     playbookDrafts,
     subagentWorker,
+    emailAssistant,
+    webPush,
   }),
 ];
 

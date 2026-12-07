@@ -81,6 +81,8 @@ export function createAssistantRoutes({
   isQuickCaptureRequest = () => false,
   playbookDrafts = null,
   subagentWorker = null,
+  emailAssistant = null,
+  webPush = null,
 }) {
   return async function handleAssistantRoutes(req, res, path) {
     if (req.method === 'GET' && path === '/api/assistant/control') {
@@ -1425,6 +1427,222 @@ export function createAssistantRoutes({
         json(res, 200, { job, jobs: subagentWorker.list() });
       } catch (error) {
         json(res, error.status || 400, { error: error.message });
+      }
+      return true;
+    }
+
+    if (req.method === 'GET' && path === '/api/email/status') {
+      if (!emailAssistant) {
+        json(res, 503, { error: 'E-mailassistenten er ikke tilgængelig.' });
+        return true;
+      }
+      json(res, 200, emailAssistant.status());
+      return true;
+    }
+
+    if (req.method === 'GET' && path === '/api/email/search') {
+      if (!emailAssistant) {
+        json(res, 503, { error: 'E-mailassistenten er ikke tilgængelig.' });
+        return true;
+      }
+      try {
+        const params = new URL(req.url, 'http://localhost').searchParams;
+        const account = params.get('account') === 'assistant' ? 'assistant' : 'personal';
+        const q = params.get('q') || '';
+        const limit = Number(params.get('limit') || 15);
+        json(res, 200, await emailAssistant.searchEmails({ account, query: q, limit }));
+      } catch (error) {
+        json(res, error.code === 'ASSISTANT_STOPPED' ? 409 : 400, { error: error.message, code: error.code });
+      }
+      return true;
+    }
+
+    const emailReadMatch = path.match(/^\/api\/email\/message\/(\d{1,12})$/);
+    if (req.method === 'GET' && emailReadMatch) {
+      if (!emailAssistant) {
+        json(res, 503, { error: 'E-mailassistenten er ikke tilgængelig.' });
+        return true;
+      }
+      try {
+        const params = new URL(req.url, 'http://localhost').searchParams;
+        const account = params.get('account') === 'assistant' ? 'assistant' : 'personal';
+        json(res, 200, await emailAssistant.readEmail({ account, uid: emailReadMatch[1] }));
+      } catch (error) {
+        json(res, error.status || 400, { error: error.message, code: error.code });
+      }
+      return true;
+    }
+
+    if (req.method === 'POST' && path === '/api/email/sort/propose') {
+      if (!emailAssistant) {
+        json(res, 503, { error: 'E-mailassistenten er ikke tilgængelig.' });
+        return true;
+      }
+      try {
+        const input = await bodyJson(req, 12_000, true);
+        const outcome = await emailAssistant.proposeBatchSort(input || {});
+        json(res, 200, { ...outcome, email: emailAssistant.status() });
+      } catch (error) {
+        json(res, error.code === 'ASSISTANT_STOPPED' ? 409 : 400, { error: error.message, code: error.code });
+      }
+      return true;
+    }
+
+    const emailSortAction = path.match(/^\/api\/email\/sort\/([0-9a-f-]{36})\/(approve|reject)$/);
+    if (req.method === 'POST' && emailSortAction) {
+      if (!emailAssistant) {
+        json(res, 503, { error: 'E-mailassistenten er ikke tilgængelig.' });
+        return true;
+      }
+      try {
+        const outcome = emailSortAction[2] === 'approve'
+          ? await emailAssistant.approveSortBatch(emailSortAction[1])
+          : await emailAssistant.rejectSortBatch(emailSortAction[1]);
+        json(res, 200, { ...outcome, email: emailAssistant.status() });
+      } catch (error) {
+        json(res, error.status || 400, { error: error.message, code: error.code });
+      }
+      return true;
+    }
+
+    if (req.method === 'POST' && path === '/api/email/drafts') {
+      if (!emailAssistant) {
+        json(res, 503, { error: 'E-mailassistenten er ikke tilgængelig.' });
+        return true;
+      }
+      try {
+        const input = await bodyJson(req);
+        const outcome = await emailAssistant.proposeSend({ ...(input || {}), allowAutoHousehold: false });
+        json(res, 201, { ...outcome, email: emailAssistant.status() });
+      } catch (error) {
+        json(res, error.code === 'ASSISTANT_STOPPED' ? 409 : 400, { error: error.message, code: error.code });
+      }
+      return true;
+    }
+
+    const emailDraftAction = path.match(/^\/api\/email\/drafts\/([0-9a-f-]{36})\/(approve|reject)$/);
+    if (req.method === 'POST' && emailDraftAction) {
+      if (!emailAssistant) {
+        json(res, 503, { error: 'E-mailassistenten er ikke tilgængelig.' });
+        return true;
+      }
+      try {
+        const outcome = emailDraftAction[2] === 'approve'
+          ? await emailAssistant.approveSend(emailDraftAction[1])
+          : await emailAssistant.rejectSend(emailDraftAction[1]);
+        json(res, 200, { ...outcome, email: emailAssistant.status() });
+      } catch (error) {
+        json(res, error.status || 400, { error: error.message, code: error.code });
+      }
+      return true;
+    }
+
+    if (req.method === 'POST' && path === '/api/email/assistant/ingest') {
+      if (!emailAssistant) {
+        json(res, 503, { error: 'E-mailassistenten er ikke tilgængelig.' });
+        return true;
+      }
+      try {
+        const input = await bodyJson(req, 12_000, true);
+        const outcome = await emailAssistant.ingestAssistantInbox(input || {});
+        json(res, 200, { ...outcome, email: emailAssistant.status() });
+      } catch (error) {
+        json(res, error.code === 'ASSISTANT_STOPPED' ? 409 : 400, { error: error.message, code: error.code });
+      }
+      return true;
+    }
+
+    if (req.method === 'GET' && path === '/api/calendar/proposals') {
+      json(res, 200, {
+        canEdit: Boolean(googleCalendar?.allowWrite),
+        proposals: typeof googleCalendar?.listProposals === 'function' ? googleCalendar.listProposals() : [],
+      });
+      return true;
+    }
+
+    if (req.method === 'POST' && path === '/api/calendar/proposals') {
+      try {
+        const input = await bodyJson(req);
+        const outcome = await googleCalendar.proposeEvent(input || {});
+        json(res, 201, { ...outcome, proposals: googleCalendar.listProposals() });
+      } catch (error) {
+        json(res, 400, { error: error.message });
+      }
+      return true;
+    }
+
+    const calPropAction = path.match(/^\/api\/calendar\/proposals\/([0-9a-f-]{36})\/(approve|reject)$/);
+    if (req.method === 'POST' && calPropAction) {
+      try {
+        const outcome = calPropAction[2] === 'approve'
+          ? await googleCalendar.approveProposal(calPropAction[1])
+          : await googleCalendar.rejectProposal(calPropAction[1]);
+        json(res, 200, { ...outcome, proposals: googleCalendar.listProposals() });
+      } catch (error) {
+        json(res, error.status || 400, { error: error.message });
+      }
+      return true;
+    }
+
+    if (req.method === 'GET' && path === '/api/web-push/status') {
+      if (!webPush) {
+        json(res, 503, { error: 'Web Push er ikke tilgængelig.' });
+        return true;
+      }
+      try {
+        const ensure = new URL(req.url, 'http://localhost').searchParams.get('ensure') === 'yes';
+        if (ensure) await webPush.ensureVapidKeys();
+        json(res, 200, webPush.status());
+      } catch (error) {
+        json(res, 400, { error: error.message });
+      }
+      return true;
+    }
+
+    if (req.method === 'POST' && path === '/api/web-push/subscribe') {
+      if (!webPush) {
+        json(res, 503, { error: 'Web Push er ikke tilgængelig.' });
+        return true;
+      }
+      try {
+        const input = await bodyJson(req);
+        const sub = await webPush.subscribe(input || {});
+        json(res, 201, { ...sub, webPush: webPush.status() });
+      } catch (error) {
+        json(res, 400, { error: error.message });
+      }
+      return true;
+    }
+
+    if (req.method === 'DELETE' && path === '/api/web-push/subscribe') {
+      if (!webPush) {
+        json(res, 503, { error: 'Web Push er ikke tilgængelig.' });
+        return true;
+      }
+      try {
+        const input = await bodyJson(req, 12_000, true);
+        const out = await webPush.unsubscribe(input || {});
+        json(res, 200, { ...out, webPush: webPush.status() });
+      } catch (error) {
+        json(res, 400, { error: error.message });
+      }
+      return true;
+    }
+
+    if (req.method === 'POST' && path === '/api/web-push/test') {
+      if (!webPush) {
+        json(res, 503, { error: 'Web Push er ikke tilgængelig.' });
+        return true;
+      }
+      try {
+        const out = await webPush.sendAll({
+          title: 'ASTINUS · Testnotifikation',
+          body: 'Mobil Web Push (VAPID) virker fra din private ASTINUS-server.',
+          url: '/?view=agents',
+        });
+        json(res, 200, { ...out, webPush: webPush.status() });
+      } catch (error) {
+        json(res, 400, { error: error.message });
       }
       return true;
     }

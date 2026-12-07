@@ -784,5 +784,56 @@ test('v7.3.0 SSE /api/message/stream, /api/llm/providers cost breakdown, and /ap
   assert.match(memoRes.data.error, /OpenAI API-nøgle/i);
 });
 
+test('v7.4.0 Email drafts, Google Calendar proposals, and Native Web Push (VAPID) HTTP endpoints work end-to-end', { timeout: 15_000 }, async t => {
+  const { createECDH, randomBytes } = await import('node:crypto');
+  const f = await fixture(t);
+
+  // Email status & draft lifecycle (create -> reject)
+  const emailStatus = (await f.api('GET', '/api/email/status')).data;
+  assert.equal(typeof emailStatus.accounts.personal.imapConfigured, 'boolean');
+  assert.equal(typeof emailStatus.accounts.assistant.imapConfigured, 'boolean');
+  const draftRes = (await f.api('POST', '/api/email/drafts', {
+    account: 'personal',
+    to: 'modtager@eksempel.dk',
+    subject: 'Testudkast',
+    body: 'Hej fra ASTINUS test.',
+  }, 201)).data;
+  assert.equal(draftRes.status, 'pending_approval');
+  const rejectedDraft = (await f.api('POST', `/api/email/drafts/${draftRes.draft.id}/reject`, {})).data;
+  assert.equal(rejectedDraft.status, 'rejected');
+
+  // Calendar proposals lifecycle (create -> reject)
+  const calRes = (await f.api('POST', '/api/calendar/proposals', {
+    summary: 'Middag med venner',
+    start: '2026-12-15T18:00:00+01:00',
+    end: '2026-12-15T21:00:00+01:00',
+  }, 201)).data;
+  assert.equal(calRes.status, 'pending_approval');
+  const rejectedCal = (await f.api('POST', `/api/calendar/proposals/${calRes.proposal.id}/reject`, {})).data;
+  assert.equal(rejectedCal.status, 'rejected');
+
+  // Native Web Push VAPID auto-generation + subscribe + unsubscribe
+  const pushStatus = (await f.api('GET', '/api/web-push/status?ensure=yes')).data;
+  assert.equal(pushStatus.configured, true);
+  assert.ok(pushStatus.publicKey);
+
+  const ecdh = createECDH('prime256v1');
+  ecdh.generateKeys();
+  const subOut = (await f.api('POST', '/api/web-push/subscribe', {
+    endpoint: 'https://fcm.googleapis.com/fcm/send/http-test-device',
+    keys: {
+      p256dh: ecdh.getPublicKey().toString('base64url'),
+      auth: randomBytes(16).toString('base64url'),
+    },
+    label: 'Test PWA',
+  }, 201)).data;
+  assert.equal(subOut.subscribed, true);
+  assert.equal(subOut.webPush.subscriptionCount, 1);
+
+  const unsubOut = (await f.api('DELETE', '/api/web-push/subscribe', { id: subOut.id })).data;
+  assert.equal(unsubOut.removed, true);
+  assert.equal(unsubOut.webPush.subscriptionCount, 0);
+});
+
 
 
