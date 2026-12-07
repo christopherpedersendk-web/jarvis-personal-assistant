@@ -70,6 +70,7 @@ export function createAssistantRoutes({
   instructions,
   conversationArchive = null,
   sessionWrapUp = null,
+  automationRules = null,
 }) {
   return async function handleAssistantRoutes(req, res, path) {
     if (req.method === 'GET' && path === '/api/assistant/control') {
@@ -888,6 +889,122 @@ export function createAssistantRoutes({
         json(res, 200, await sessionWrapUp.run({ scope: 'owner', limit }));
       } catch (error) {
         json(res, 400, { error: error.message });
+      }
+      return true;
+    }
+
+    if (req.method === 'GET' && path === '/api/automations') {
+      if (!automationRules) {
+        json(res, 503, { error: 'Automatiseringsmotoren er ikke tilgængelig.' });
+        return true;
+      }
+      json(res, 200, automationRules.snapshot());
+      return true;
+    }
+
+    if (req.method === 'POST' && path === '/api/automations/rules') {
+      if (!automationRules) {
+        json(res, 503, { error: 'Automatiseringsmotoren er ikke tilgængelig.' });
+        return true;
+      }
+      try {
+        const input = await bodyJson(req);
+        const rule = await automationRules.createRule(input || {});
+        json(res, 201, { rule, automations: automationRules.snapshot() });
+      } catch (error) {
+        json(res, 400, { error: error.message });
+      }
+      return true;
+    }
+
+    const ruleToggle = path.match(/^\/api\/automations\/rules\/([^/]+)\/toggle$/);
+    if (req.method === 'POST' && ruleToggle) {
+      if (!automationRules) {
+        json(res, 503, { error: 'Automatiseringsmotoren er ikke tilgængelig.' });
+        return true;
+      }
+      try {
+        const input = await bodyJson(req);
+        const rule = await automationRules.toggleRule(decodeURIComponent(ruleToggle[1]), input?.enabled);
+        json(res, 200, { rule, automations: automationRules.snapshot() });
+      } catch (error) {
+        json(res, 400, { error: error.message });
+      }
+      return true;
+    }
+
+    const ruleRun = path.match(/^\/api\/automations\/rules\/([^/]+)\/run$/);
+    if (req.method === 'POST' && ruleRun) {
+      if (!automationRules) {
+        json(res, 503, { error: 'Automatiseringsmotoren er ikke tilgængelig.' });
+        return true;
+      }
+      try {
+        const outcome = await automationRules.runRuleNow(decodeURIComponent(ruleRun[1]));
+        json(res, 200, { ...outcome, automations: automationRules.snapshot() });
+      } catch (error) {
+        json(res, error.code === 'ASSISTANT_STOPPED' ? 409 : 400, { error: error.message, code: error.code });
+      }
+      return true;
+    }
+
+    const ruleDelete = path.match(/^\/api\/automations\/rules\/([^/]+)$/);
+    if (req.method === 'DELETE' && ruleDelete) {
+      if (!automationRules) {
+        json(res, 503, { error: 'Automatiseringsmotoren er ikke tilgængelig.' });
+        return true;
+      }
+      try {
+        const removed = await automationRules.deleteRule(decodeURIComponent(ruleDelete[1]));
+        json(res, 200, { ...removed, automations: automationRules.snapshot() });
+      } catch (error) {
+        json(res, 404, { error: error.message });
+      }
+      return true;
+    }
+
+    if (req.method === 'POST' && path === '/api/automations/webhooks') {
+      if (!automationRules) {
+        json(res, 503, { error: 'Automatiseringsmotoren er ikke tilgængelig.' });
+        return true;
+      }
+      try {
+        const input = await bodyJson(req);
+        const created = await automationRules.createWebhook(input || {});
+        json(res, 201, { ...created, automations: automationRules.snapshot() });
+      } catch (error) {
+        json(res, 400, { error: error.message });
+      }
+      return true;
+    }
+
+    const hookToggle = path.match(/^\/api\/automations\/webhooks\/([^/]+)\/toggle$/);
+    if (req.method === 'POST' && hookToggle) {
+      if (!automationRules) {
+        json(res, 503, { error: 'Automatiseringsmotoren er ikke tilgængelig.' });
+        return true;
+      }
+      try {
+        const input = await bodyJson(req);
+        const webhook = await automationRules.toggleWebhook(decodeURIComponent(hookToggle[1]), input?.enabled);
+        json(res, 200, { webhook, automations: automationRules.snapshot() });
+      } catch (error) {
+        json(res, 400, { error: error.message });
+      }
+      return true;
+    }
+
+    const hookDelete = path.match(/^\/api\/automations\/webhooks\/([^/]+)$/);
+    if (req.method === 'DELETE' && hookDelete) {
+      if (!automationRules) {
+        json(res, 503, { error: 'Automatiseringsmotoren er ikke tilgængelig.' });
+        return true;
+      }
+      try {
+        const removed = await automationRules.deleteWebhook(decodeURIComponent(hookDelete[1]));
+        json(res, 200, { ...removed, automations: automationRules.snapshot() });
+      } catch (error) {
+        json(res, 404, { error: error.message });
       }
       return true;
     }

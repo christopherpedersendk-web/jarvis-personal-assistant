@@ -549,5 +549,54 @@ test('Conversation archive search and zero-token session wrap-up HTTP endpoints 
   assert.equal(typeof wrapUp.claimProposalsCreated, 'number');
 });
 
+test('Automation rules CRUD and secret-authenticated inbound webhooks work end-to-end without browser session', { timeout: 15_000 }, async t => {
+  const f = await fixture(t);
+
+  // Create and immediately run a zero-token automation rule
+  const createdRule = (await f.api('POST', '/api/automations/rules', {
+    name: 'Ugentlig Pulse-opfølgning',
+    trigger: { type: 'schedule', time: '09:00', days: ['mon'] },
+    action: { type: 'pulse_item', title: 'Tjek elregning', priority: 'normal' },
+  }, 201)).data.rule;
+  const runRes = (await f.api('POST', `/api/automations/rules/${createdRule.id}/run`)).data;
+  assert.equal(runRes.ok, true);
+  assert.equal((await f.api('GET', '/api/pulse')).data.pulse.openCount, 1);
+
+  // Create an inbound webhook (iOS Shortcut style) and verify secret auth works WITHOUT master token
+  const createdHook = (await f.api('POST', '/api/automations/webhooks', {
+    name: 'iPhone Hurtig-Pulse',
+    action: 'pulse_item',
+  }, 201)).data;
+  assert.ok(createdHook.secret.startsWith('whsec_'));
+  assert.equal(createdHook.shortcutTemplate.path, `/api/webhooks/${createdHook.webhook.id}`);
+
+  // Reject wrong secret (401)
+  const badRes = await fetch(`${f.base}/api/webhooks/${createdHook.webhook.id}`, {
+    method: 'POST',
+    headers: { Authorization: 'Bearer whsec_invalid', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ title: 'Må ikke oprettes' }),
+  });
+  assert.equal(badRes.status, 401);
+
+  // Accept valid per-hook Bearer secret (200)
+  const okRes = await fetch(`${f.base}/api/webhooks/${createdHook.webhook.id}`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${createdHook.secret}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ title: 'Køb kaffe på vej hjem', priority: 'high' }),
+  });
+  assert.equal(okRes.status, 200);
+  const okData = await okRes.json();
+  assert.equal(okData.ok, true);
+  assert.equal(okData.outcome.action, 'pulse_item');
+  assert.equal((await f.api('GET', '/api/pulse')).data.pulse.openCount, 2);
+
+  // Cleanup rule & webhook
+  await f.api('DELETE', `/api/automations/rules/${createdRule.id}`);
+  await f.api('DELETE', `/api/automations/webhooks/${createdHook.webhook.id}`);
+  const finalSnap = (await f.api('GET', '/api/automations')).data;
+  assert.equal(finalSnap.rules.length, 0);
+  assert.equal(finalSnap.webhooks.length, 0);
+});
+
 
 

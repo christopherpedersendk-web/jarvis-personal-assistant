@@ -592,6 +592,68 @@ export const liveTools = [
       additionalProperties: false,
     },
   },
+  {
+    type: 'function',
+    name: 'list_automation_rules',
+    description: 'Vis brugerdefinerede automatiseringsregler (tidsplaner, intervaller, DK2-elprisgrænser) og konfigurerede indgående webhooks.',
+    parameters: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    type: 'function',
+    name: 'create_automation_rule',
+    description: 'Opret en nul-token automatiseringsregel med tidsplan (schedule), interval eller DK2-elprisgrænse (dk2_price_below) og sikker handling (notify, pulse_item, grocery_offers_digest, energy_weather_digest, session_wrap_up).',
+    parameters: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', minLength: 2, maxLength: 120 },
+        enabled: { type: 'boolean' },
+        cooldownMinutes: { type: 'integer', minimum: 5, maximum: 10080 },
+        triggerType: { type: 'string', enum: ['schedule', 'interval', 'dk2_price_below'] },
+        time: { type: 'string', pattern: '^([01]\\d|2[0-3]):([0-5]\\d)$' },
+        days: { type: 'array', items: { type: 'string', enum: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun', 'daily'] }, maxItems: 7 },
+        everyMinutes: { type: 'integer', minimum: 15, maximum: 10080 },
+        maxDkkPerKwh: { type: 'number', minimum: 0.01, maximum: 10 },
+        actionType: { type: 'string', enum: ['notify', 'pulse_item', 'grocery_offers_digest', 'energy_weather_digest', 'session_wrap_up'] },
+        title: { type: 'string', maxLength: 160 },
+        message: { type: 'string', maxLength: 600 },
+        notes: { type: 'string', maxLength: 280 },
+        priority: { type: 'string', enum: ['low', 'normal', 'high'] },
+        store: { type: 'string', maxLength: 40 },
+        query: { type: 'string', maxLength: 80 },
+        limit: { type: 'integer', minimum: 1, maximum: 15 },
+        channels: { type: 'array', items: { type: 'string', enum: ['web', 'discord'] }, maxItems: 2 },
+      },
+      required: ['name', 'triggerType', 'actionType'],
+      additionalProperties: false,
+    },
+  },
+  {
+    type: 'function',
+    name: 'toggle_automation_rule',
+    description: 'Aktivér eller sæt en automatiseringsregel på pause ud fra dens ID.',
+    parameters: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', minLength: 1, maxLength: 100 },
+        enabled: { type: 'boolean' },
+      },
+      required: ['id', 'enabled'],
+      additionalProperties: false,
+    },
+  },
+  {
+    type: 'function',
+    name: 'delete_automation_rule',
+    description: 'Slet en automatiseringsregel ud fra dens ID.',
+    parameters: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', minLength: 1, maxLength: 100 },
+      },
+      required: ['id'],
+      additionalProperties: false,
+    },
+  },
 ];
 
 export const assistantTools = Object.freeze(availableAssistantTools([...knowledgeTools, ...organizerTools, ...homeTools, ...liveTools, ...planningTools, ...secretaryTools]));
