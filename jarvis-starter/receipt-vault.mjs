@@ -259,7 +259,18 @@ export class ReceiptVaultService {
     return stored;
   }
 
-  async addFromUpload({ itemTitle, merchant = '', amountDkk = null, purchaseDate = '', notes = '', fileName = 'kvittering', contentType = '', dataBase64 = '' } = {}) {
+  async addFromUpload({
+    itemTitle = '',
+    merchant = '',
+    amountDkk = null,
+    purchaseDate = '',
+    warrantyMonths = null,
+    notes = '',
+    fileName = 'kvittering',
+    contentType = '',
+    dataBase64 = '',
+    ocrExtractor = null,
+  } = {}) {
     if (!this.mediaDirectory) throw new Error('Lokal billedlagring er ikke aktiveret.');
     const mime = String(contentType || '').split(';')[0].trim().toLowerCase();
     const ext = IMAGE_EXTENSIONS[mime];
@@ -273,6 +284,26 @@ export class ReceiptVaultService {
     if (!imageMatchesType(bytes, mime)) {
       throw new Error('Filens indhold matcher ikke den angivne billedtype.');
     }
+
+    // Optional AI vision OCR when explicitly requested and available, plus deterministic text parsing fallback
+    let ocrMeta = {};
+    if (typeof ocrExtractor === 'function') {
+      try {
+        const extracted = await ocrExtractor({ contentType: mime, dataBase64: rawB64 });
+        if (extracted && typeof extracted === 'object') ocrMeta = extracted;
+      } catch { /* Graceful fallback to deterministic parsing */ }
+    }
+    const hintText = [merchant, itemTitle, notes].filter(Boolean).join(' - ');
+    const parsed = hintText ? parseReceiptText(hintText) : {};
+
+    const finalMerchant = String(merchant || ocrMeta.merchant || parsed.merchant || '').trim() || 'Ukendt butik';
+    const finalTitle = String(itemTitle || ocrMeta.itemTitle || parsed.itemTitle || finalMerchant || 'Kvittering').trim();
+    const finalAmount = amountDkk !== null && amountDkk !== '' && amountDkk !== undefined
+      ? amountDkk
+      : (ocrMeta.amountDkk ?? parsed.amountDkk ?? null);
+    const finalDate = String(purchaseDate || ocrMeta.purchaseDate || parsed.purchaseDate || '').trim() || null;
+    const finalWarranty = warrantyMonths || ocrMeta.warrantyMonths || parsed.warrantyMonths || 24;
+
     await mkdir(this.mediaDirectory, { recursive: true, mode: 0o700 });
     const dirStat = await lstat(this.mediaDirectory);
     if (!dirStat.isDirectory() || dirStat.isSymbolicLink()) {
@@ -284,11 +315,12 @@ export class ReceiptVaultService {
     await writeFile(target, bytes, { mode: 0o600 });
     try {
       return await this.#add({
-        itemTitle: itemTitle || merchant || 'Kvittering',
-        merchant: String(merchant || '').trim() || 'Ukendt butik',
-        amountDkk,
-        purchaseDate: purchaseDate || null,
-        notes,
+        itemTitle: finalTitle,
+        merchant: finalMerchant,
+        amountDkk: finalAmount,
+        purchaseDate: finalDate,
+        warrantyMonths: finalWarranty,
+        notes: String(notes || ocrMeta.notes || '').trim(),
         sourceChannel: 'web',
       }, [{
         id,

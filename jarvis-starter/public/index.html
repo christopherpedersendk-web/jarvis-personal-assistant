@@ -232,11 +232,14 @@
             </form>
             <form id="receipt-upload-form" class="inline-form">
               <label class="sr-only" for="receipt-upload-title">Produkt eller titel</label>
-              <input id="receipt-upload-title" type="text" placeholder="Vare (fx Kaffemaskine)" required>
+              <input id="receipt-upload-title" type="text" placeholder="Vare (valgfri ved AI-aflæsning)">
               <label class="sr-only" for="receipt-upload-merchant">Butik</label>
               <input id="receipt-upload-merchant" type="text" placeholder="Butik (fx Elgiganten)">
+              <label class="sr-only" for="receipt-upload-amount">Beløb i DKK</label>
+              <input id="receipt-upload-amount" type="number" step="0.01" min="0" placeholder="Beløb kr.">
               <label class="sr-only" for="receipt-upload-file">Kvitteringsfoto</label>
               <input id="receipt-upload-file" type="file" accept="image/jpeg,image/png,image/webp" required>
+              <label class="small-text muted"><input id="receipt-upload-ocr" type="checkbox" checked> Læs data fra foto (AI)</label>
               <button id="receipt-upload-submit" type="submit" class="primary compact-btn">Upload foto</button>
             </form>
             <div id="receipts-list" class="stack-sm"></div>

@@ -501,4 +501,20 @@ test('Astinus Pulse HTTP: opt-in default, context update, item registration, sno
   assert.equal((await f.api('GET', '/api/pulse')).data.pulse.openCount, 0);
 });
 
+test('Zero-token shopping-list append adds HandleMCP offer directly to organizer shopping list', async t => {
+  const f = await fixture(t);
+  const appended = (await f.api('POST', '/api/meals/shopping-list/append', {
+    name: 'Økologisk sødmælk',
+    quantity: 2,
+    unit: 'stk',
+    note: 'bilkatogo · 14,95 kr.',
+  })).data;
+  assert.equal(appended.ok, true);
+  assert.equal(appended.target, 'organizer');
+  const col = (await f.api('GET', `/api/organizer/${appended.collectionId}`)).data.collection;
+  assert.equal(col.type, 'shopping');
+  assert.ok(col.items.some(i => i.text.includes('Økologisk sødmælk')));
+});
+
+
 

@@ -15,6 +15,7 @@ export function createMealsRoutes({
   nemlig,
   nemligClickIntents,
   groceryMcp,
+  organizer = null,
   providerControl,
   tokenDigest,
 }) {
@@ -231,6 +232,42 @@ export function createMealsRoutes({
         json(res, 200, { plan });
       } catch (error) {
         json(res, 409, { error: error.message });
+      }
+      return true;
+    }
+
+    if (req.method === 'POST' && path === '/api/meals/shopping-list/append') {
+      try {
+        const input = await bodyJson(req, 16_000);
+        const name = String(input?.name || '').replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 120);
+        if (!name) { json(res, 400, { error: 'Angiv et varenavn.' }); return true; }
+        const quantity = Math.max(1, Math.min(99, Number(input?.quantity) || 1));
+        const unit = String(input?.unit || 'stk').trim().slice(0, 24) || 'stk';
+        const note = String(input?.note || '').trim().slice(0, 160);
+        const allPlans = (meals.listPlans?.() || []).filter(p => !p.archived);
+        const readyPlan = allPlans.find(p => p.isActive && p.status === 'shopping_ready' && p.shoppingGeneratedAt && !p.householdStale && !p.profileStale && !p.recipeStale)
+          || allPlans.find(p => p.status === 'shopping_ready' && p.shoppingGeneratedAt && !p.householdStale && !p.profileStale && !p.recipeStale);
+        if (readyPlan) {
+          const existing = (readyPlan.shoppingList || []).find(i => String(i.name || '').toLowerCase() === name.toLowerCase() && String(i.unit || 'stk').toLowerCase() === unit.toLowerCase());
+          const nextQty = (Number(existing?.quantity) || 0) + quantity;
+          const updatedPlan = await meals.editShoppingList(readyPlan.id, {
+            expectedRevision: readyPlan.revision,
+            items: [{ name, quantity: nextQty, unit }],
+          });
+          json(res, 200, { ok: true, target: 'meal_plan', itemName: name, plan: updatedPlan });
+          return true;
+        }
+        if (organizer) {
+          let list = organizer.list().find(c => c.type === 'shopping');
+          if (!list) list = await organizer.create({ title: 'Indkøbsliste', type: 'shopping' });
+          const text = quantity > 1 ? `${name} (${quantity} ${unit})` : name;
+          const item = await organizer.addItem(list.id, { text, notes: note });
+          json(res, 200, { ok: true, target: 'organizer', itemName: name, collectionId: list.id, item });
+          return true;
+        }
+        json(res, 409, { error: 'Ingen aktiv indkøbsliste tilgængelig.' });
+      } catch (error) {
+        json(res, 400, { error: error.message });
       }
       return true;
     }

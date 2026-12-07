@@ -10,6 +10,7 @@ export function createCommerceRoutes({
   browserWorkspace,
   giftShopper,
   receiptVault,
+  extractReceiptFromImage = null,
 }) {
   return async function handleCommerceRoutes(req, res, path) {
     if (req.method === 'GET' && path === '/api/receipts') {
@@ -29,7 +30,11 @@ export function createCommerceRoutes({
     }
     if (req.method === 'POST' && path === '/api/receipts/upload') {
       try {
-        json(res, 201, { receipt: await receiptVault.addFromUpload(await bodyJson(req, 12_000_000)) });
+        const input = await bodyJson(req, 12_000_000);
+        const ocrExtractor = input?.useAiOcr === true && typeof extractReceiptFromImage === 'function'
+          ? extractReceiptFromImage
+          : null;
+        json(res, 201, { receipt: await receiptVault.addFromUpload({ ...(input || {}), ocrExtractor }) });
       } catch (error) {
         json(res, 400, { error: error.message });
       }
