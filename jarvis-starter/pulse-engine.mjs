@@ -8,15 +8,24 @@ function cleanText(value, max = 280) {
   return String(value ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, max);
 }
 
+function copenhagenClock(now = new Date()) {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Europe/Copenhagen',
+    year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).formatToParts(now).map(part => [part.type, part.value]));
+  return {
+    date: `${parts.year}-${parts.month}-${parts.day}`,
+    minutes: Number(parts.hour) * 60 + Number(parts.minute),
+  };
+}
+
 function isoDateLocal(now = new Date()) {
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
+  return copenhagenClock(now).date;
 }
 
 function minutesOfDay(now = new Date()) {
-  return now.getHours() * 60 + now.getMinutes();
+  return copenhagenClock(now).minutes;
 }
 
 function parseHHMM(value, fallback) {
@@ -112,61 +121,103 @@ export class PulseEngine {
       });
     }
 
-    // 2. Open personal tasks
+    // 2. Open personal tasks (PersonalTasks uses completed/cancelled/archived + deadline/dueAt)
     const tasks = Array.isArray(this.state.personalTasks) ? this.state.personalTasks : [];
     for (const task of tasks) {
-      if (!task?.id || task.status === 'done' || task.status === 'archived' || task.archivedAt) continue;
+      if (!task?.id || ['done', 'completed', 'cancelled', 'archived'].includes(task.status) || task.archivedAt) continue;
       const key = `task:${task.id}`;
       const ov = pulse.sourceOverrides[key];
       if (ov?.dropped || (ov?.snoozedUntil && Date.parse(ov.snoozedUntil) > nowMs)) continue;
+      const due = task.dueAt || task.deadline || null;
       unified.push({
         id: key,
         title: cleanText(task.title || task.text || 'Opgave', 160),
         kind: 'task',
-        notes: cleanText(task.notes || '', 200),
-        priority: task.dueAt && Date.parse(task.dueAt) <= nowMs + 48 * 3600 * 1000 ? 'high' : 'normal',
+        notes: cleanText(task.notes || task.purpose || '', 200),
+        priority: due && Date.parse(due) <= nowMs + 48 * 3600 * 1000 ? 'high' : 'normal',
         source: 'personal-tasks',
         updatedAt: task.updatedAt || task.createdAt || null,
         lastNudgedAt: ov?.lastNudgedAt || null,
       });
     }
 
-    // 3. Open follow-up cases
+    // 3. Open follow-up cases (FollowUpCases uses awaiting, nextCheckAt, stopCondition)
     const cases = Array.isArray(this.state.followUpCases) ? this.state.followUpCases : [];
     for (const c of cases) {
-      if (!c?.id || c.status === 'closed' || c.archivedAt) continue;
+      if (!c?.id || ['closed', 'completed', 'cancelled', 'archived'].includes(c.status) || c.archivedAt) continue;
       const key = `case:${c.id}`;
       const ov = pulse.sourceOverrides[key];
       if (ov?.dropped || (ov?.snoozedUntil && Date.parse(ov.snoozedUntil) > nowMs)) continue;
+      const checkAt = c.nextCheckAt || c.followUpAt || null;
       unified.push({
         id: key,
-        title: cleanText(c.title || 'Opfølgning', 160),
+        title: cleanText(c.title || c.awaiting || 'Opfølgning', 160),
         kind: 'follow-up',
-        notes: cleanText(c.summary || '', 200),
-        priority: c.followUpAt && Date.parse(c.followUpAt) <= nowMs + 24 * 3600 * 1000 ? 'high' : 'normal',
+        notes: cleanText(c.summary || c.stopCondition || '', 200),
+        priority: checkAt && Date.parse(checkAt) <= nowMs + 24 * 3600 * 1000 ? 'high' : 'normal',
         source: 'follow-up-cases',
         updatedAt: c.updatedAt || c.createdAt || null,
         lastNudgedAt: ov?.lastNudgedAt || null,
       });
     }
 
-    // 4. Expiring receipt warranties (within 30 days)
+    // 4. Expiring receipt warranties (ReceiptVaultService stores warrantyExpiresAt + itemTitle)
     const receipts = Array.isArray(this.state.receipts) ? this.state.receipts : [];
     for (const r of receipts) {
-      if (!r?.id || !r.warrantyUntil) continue;
-      const expMs = Date.parse(r.warrantyUntil);
+      const expiresAt = r?.warrantyExpiresAt || r?.warrantyUntil || null;
+      if (!r?.id || !expiresAt) continue;
+      const expMs = Date.parse(expiresAt);
       if (!Number.isFinite(expMs) || expMs < nowMs || expMs > nowMs + 30 * 24 * 3600 * 1000) continue;
       const key = `warranty:${r.id}`;
       const ov = pulse.sourceOverrides[key];
       if (ov?.dropped || (ov?.snoozedUntil && Date.parse(ov.snoozedUntil) > nowMs)) continue;
+      const label = [r.itemTitle || r.item, r.merchant].filter(Boolean).join(' · ') || 'Kvittering';
       unified.push({
         id: key,
-        title: cleanText(`Garanti udløber snart: ${r.merchant || r.item || 'Kvittering'}`, 160),
+        title: cleanText(`Garanti udløber snart: ${label}`, 160),
         kind: 'warranty',
-        notes: `Udløber ${r.warrantyUntil}`,
+        notes: `Udløber ${expiresAt}`,
         priority: expMs <= nowMs + 7 * 24 * 3600 * 1000 ? 'high' : 'normal',
         source: 'receipt-vault',
         updatedAt: r.createdAt || null,
+        lastNudgedAt: ov?.lastNudgedAt || null,
+      });
+    }
+
+    // 5. Failed background jobs needing owner attention
+    const bgTasks = Array.isArray(this.state.tasks) ? this.state.tasks : [];
+    for (const job of bgTasks) {
+      if (!job?.id || job.archived || (job.status !== 'failed' && job.lastRunStatus !== 'failed')) continue;
+      const key = `job:${job.id}`;
+      const ov = pulse.sourceOverrides[key];
+      if (ov?.dropped || (ov?.snoozedUntil && Date.parse(ov.snoozedUntil) > nowMs)) continue;
+      unified.push({
+        id: key,
+        title: cleanText(`Fejlet opgave: ${job.title || job.id}`, 160),
+        kind: 'monitor',
+        notes: cleanText(job.lastError || 'Sidste kørsel fejlede.', 200),
+        priority: 'high',
+        source: 'task-engine',
+        updatedAt: job.updatedAt || job.lastRunAt || null,
+        lastNudgedAt: ov?.lastNudgedAt || null,
+      });
+    }
+
+    // 6. Triggered price watches (observed price at or below target)
+    const watches = Array.isArray(this.state.priceWatches) ? this.state.priceWatches : [];
+    for (const w of watches) {
+      if (!w?.id || w.lastPriceDkk == null || w.targetPriceDkk == null || Number(w.lastPriceDkk) > Number(w.targetPriceDkk)) continue;
+      const key = `price:${w.id}`;
+      const ov = pulse.sourceOverrides[key];
+      if (ov?.dropped || (ov?.snoozedUntil && Date.parse(ov.snoozedUntil) > nowMs)) continue;
+      unified.push({
+        id: key,
+        title: cleanText(`Pris nået: ${w.title || w.store || 'Overvåget vare'} (${w.lastPriceDkk} kr.)`, 160),
+        kind: 'price-watch',
+        notes: cleanText(`Målpris ${w.targetPriceDkk} kr.${w.store ? ` · ${w.store}` : ''}`, 200),
+        priority: 'high',
+        source: 'price-watch',
+        updatedAt: w.lastCheckedAt || w.createdAt || null,
         lastNudgedAt: ov?.lastNudgedAt || null,
       });
     }
