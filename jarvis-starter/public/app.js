@@ -308,6 +308,10 @@
     bootstrap();
   }
 
+  if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+    navigator.serviceWorker.register('/sw.js').catch(() => {});
+  }
+
   // Calm visibility-aware polling
   setInterval(() => {
     if (getToken() && isWorkspaceVisible() && document.visibilityState === 'visible') {

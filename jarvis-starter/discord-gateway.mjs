@@ -5,7 +5,7 @@ import { open } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { discordImageAttachment } from './recipe-fetch.mjs';
-import { discordMediaMetadata } from './discord-media-boundary.mjs';
+import { discordMediaMetadata, discordVoiceMemoMetadata } from './discord-media-boundary.mjs';
 import { atomicStateWrite } from './state-schema.mjs';
 import { BoundedJobQueue } from './bounded-queue.mjs';
 import { redactSecrets } from './privacy.mjs';
@@ -167,10 +167,13 @@ export function parsePulseInteraction(event, config) {
 // Only these metadata are passed to the recipe intake. In particular, never pass
 // an entire Discord event, member profile, embed or bot token to extraction.
 export function discordMessageMetadata(event) {
-  return { messageId: String(event.id || ''), channelId: String(event.channel_id || ''),
-    ...discordMediaMetadata(event.attachments, String(event.channel_id || '')),
+  const channelId = String(event.channel_id || '');
+  const voice = discordVoiceMemoMetadata(event.attachments, channelId);
+  return { messageId: String(event.id || ''), channelId,
+    ...discordMediaMetadata(event.attachments, channelId),
+    voiceMemos: voice.voiceMemos,
     attachments: (Array.isArray(event.attachments) ? event.attachments : []).slice(0, 3)
-      .map(item => discordImageAttachment(item, { channelId: String(event.channel_id || '') })).filter(Boolean) };
+      .map(item => discordImageAttachment(item, { channelId })).filter(Boolean) };
 }
 
 export function splitDiscordMessage(value, max = 1900) {

@@ -10,7 +10,11 @@ const VALID_ACTION_TYPES = new Set([
   'grocery_offers_digest',
   'energy_weather_digest',
   'session_wrap_up',
+  'ha_mcp_propose_service',
 ]);
+const BLOCKED_HA_DOMAINS = new Set(['lock', 'alarm_control_panel']);
+const SAFE_HA_IDENT = /^[a-z0-9_]{2,60}$/;
+const SAFE_HA_ENTITY = /^[a-z0-9_]{2,40}\.[a-z0-9_]{1,80}$/;
 const VALID_WEBHOOK_ACTIONS = new Set([
   'inbox_note',
   'pulse_item',
@@ -146,6 +150,25 @@ function validateAction(action) {
       channels: normalizeChannels(action.channels),
     };
   }
+  if (action.type === 'ha_mcp_propose_service') {
+    const domain = cleanText(action.domain || '', 40).toLowerCase();
+    const service = cleanText(action.service || '', 60).toLowerCase();
+    const entityId = cleanText(action.entityId || '', 120).toLowerCase();
+    if (!SAFE_HA_IDENT.test(domain) || !SAFE_HA_IDENT.test(service) || !SAFE_HA_ENTITY.test(entityId)) {
+      throw new Error('Home Assistant-handling kræver gyldigt domain, service og entityId (fx switch.opvaskemaskine).');
+    }
+    if (BLOCKED_HA_DOMAINS.has(domain) || /unlock|disarm/i.test(service)) {
+      throw new Error('Låse og alarmer kan ikke styres via automatiseringsregler.');
+    }
+    return {
+      type: 'ha_mcp_propose_service',
+      serverId: cleanText(action.serverId || '', 100),
+      domain,
+      service,
+      entityId,
+      channels: normalizeChannels(action.channels),
+    };
+  }
   return { type: 'session_wrap_up' };
 }
 
@@ -184,6 +207,7 @@ export class AutomationRulesService {
     quickCapture = null,
     organizer = null,
     sessionWrapUp = null,
+    mcpRegistry = null,
     notifyDiscord = null,
     now = () => new Date(),
   } = {}) {
@@ -198,6 +222,7 @@ export class AutomationRulesService {
     this.quickCapture = quickCapture;
     this.organizer = organizer;
     this.sessionWrapUp = sessionWrapUp;
+    this.mcpRegistry = mcpRegistry;
     this.notifyDiscord = notifyDiscord;
     this.now = now;
   }
@@ -358,6 +383,29 @@ export class AutomationRulesService {
       if (!this.sessionWrapUp?.run) throw new Error('Opsamlingsmotoren er ikke tilgængelig.');
       const summary = await this.sessionWrapUp.run({ scope: 'owner', limit: 40 });
       return { action: 'session_wrap_up', ...summary };
+    }
+    if (action.type === 'ha_mcp_propose_service') {
+      if (!this.mcpRegistry) throw new Error('MCP-registret er ikke tilgængeligt.');
+      const servers = this.mcpRegistry.snapshot().servers || [];
+      const target = (action.serverId ? servers.find(s => s.id === action.serverId && s.enabled) : null)
+        || servers.find(s => s.preset === 'ha-mcp' && s.enabled);
+      if (!target) throw new Error('Ingen aktiv Home Assistant (ha-mcp) server er registreret.');
+      const proposal = await this.mcpRegistry.callTool({
+        serverId: target.id,
+        toolName: 'ha_call_service',
+        arguments: {
+          domain: action.domain,
+          service: action.service,
+          entity_id: action.entityId,
+        },
+      });
+      const body = [
+        `Home Assistant-forslag klar til godkendelse: ${action.domain}.${action.service} på ${action.entityId}.`,
+        contextNote,
+        proposal.approval?.id ? `Godkend i ASTINUS → Agenter & Indstillinger (ID ${proposal.approval.id}).` : '',
+      ].filter(Boolean).join('\n');
+      const delivered = await this.#deliver(action.channels, `ASTINUS · ${rule.name}`, body);
+      return { action: 'ha_mcp_propose_service', status: proposal.status, approvalId: proposal.approval?.id || null, delivered };
     }
     throw new Error('Ukendt automatiseringshandling.');
   }

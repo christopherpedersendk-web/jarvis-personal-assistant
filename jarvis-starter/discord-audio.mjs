@@ -21,7 +21,7 @@ export function createDiscordAudio({apiKey,control,fetcher=fetch,speechRenderer=
   const scope=control.current(),id=await control.reserve({model,max_output_tokens:1},scope);
   try {
    const result=await control.controlled(async stopped=>{
-    const response=await fetcher('https://api.openai.com/v1/audio/'+path,{method:'POST',redirect:'error',headers:{Authorization:`Bearer ${apiKey}`,...headers},body,signal:AbortSignal.any([stopped,signal,AbortSignal.timeout(30000)])});
+    const response=await fetcher('https://api.openai.com/v1/audio/'+path,{method:'POST',redirect:'error',headers:{Authorization:`Bearer ${apiKey}`,...headers},body,signal:AbortSignal.any([stopped,...(signal?[signal]:[]),AbortSignal.timeout(30000)])});
     if(!response.ok){await response.body?.cancel();throw new Error('Lydudbyderen afviste anmodningen.');}
     return boundedBody(response,maxBytes);
    },scope);
@@ -36,8 +36,19 @@ export function createDiscordAudio({apiKey,control,fetcher=fetch,speechRenderer=
    const data=JSON.parse((await request('transcriptions',form,{},signal,16000,model)).toString());
    if(typeof data.text!=='string'||data.text.length>5000)throw new Error('Transskriptionen er ugyldig.');return data.text;
  };
+ const transcribeAudioBuffer=async(buffer,{contentType='audio/ogg',filename='voice-memo.ogg',signal}={})=>{
+   if(!Buffer.isBuffer(buffer)||buffer.length<12||buffer.length>10*1024*1024)throw new Error('Ugyldig lydfil til transskription.');
+   const cleanType=String(contentType||'audio/ogg').split(';')[0].trim().toLowerCase();
+   const form=new FormData(),model=env.OPENAI_DISCORD_TRANSCRIBE_MODEL||'gpt-transcribe';
+   form.set('model',model);form.set(model.startsWith('gpt-transcribe')?'languages[]':'language','da');
+   form.set('file',new Blob([buffer],{type:cleanType}),String(filename||'voice-memo.ogg').slice(0,120));
+   const data=JSON.parse((await request('transcriptions',form,{},signal,16000,model)).toString());
+   if(typeof data.text!=='string'||data.text.length>5000)throw new Error('Transskriptionen er ugyldig.');
+   return data.text.trim();
+ };
  return {
   transcribeWav,
+  transcribeAudioBuffer,
   transcribe(pcm,signal){return transcribeWav(discordPcmToWav(pcm),signal);},
   async speak(text,signal){if(typeof text!=='string'||!text.trim()||text.length>1600)throw new Error('Talesvaret er for langt.');
    const model=env.OPENAI_DISCORD_TTS_MODEL||'gpt-realtime-2.1-mini',scope=control.current(),id=await control.reserve({model,max_output_tokens:1},scope);

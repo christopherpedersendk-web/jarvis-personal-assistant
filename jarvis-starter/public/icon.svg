@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192" role="img" aria-label="ASTINUS">
+  <rect width="192" height="192" rx="40" fill="#0b0d12"/>
+  <rect x="10" y="10" width="172" height="172" rx="32" fill="none" stroke="#d4af37" stroke-opacity="0.35" stroke-width="3"/>
+  <g transform="translate(36 36) scale(5)" fill="none" stroke="#e8c56b" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M2 5.5A2.5 2.5 0 0 1 4.5 3H12v18H4.5A2.5 2.5 0 0 1 2 18.5v-13Z"/>
+    <path d="M22 5.5A2.5 2.5 0 0 0 19.5 3H12v18h7.5a2.5 2.5 0 0 0 2.5-2.5v-13Z"/>
+    <circle cx="12" cy="12" r="2"/>
+    <path d="M12 7v3"/>
+    <path d="M12 14v3"/>
+  </g>
+</svg>

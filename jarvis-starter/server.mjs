@@ -43,6 +43,7 @@ import { BrowserResearch } from './browser-research.mjs';
 import { DiscordVoice } from './discord-voice.mjs';
 import { createDiscordAudio } from './discord-audio.mjs';
 import { DiscordMedia } from './discord-media.mjs';
+import { downloadDiscordVoiceMemo } from './discord-media-boundary.mjs';
 import { createIsolatedMedia } from './isolated-media.mjs';
 import { deferredHomeRoute } from './tool-policy.mjs';
 import { createIsolatedBrowser } from './isolated-browser.mjs';
@@ -581,6 +582,7 @@ const automationRules = new AutomationRulesService({
   quickCapture,
   organizer,
   sessionWrapUp,
+  mcpRegistry,
   notifyDiscord: (title, detail) => notifyDiscord(title, detail),
 });
 
@@ -968,6 +970,10 @@ async function handleLiveTool(name, args, { scope = 'owner' } = {}) {
         ...(args.store ? { store: args.store } : {}),
         ...(args.query ? { query: args.query } : {}),
         ...(args.limit ? { limit: args.limit } : {}),
+        ...(args.domain ? { domain: args.domain } : {}),
+        ...(args.service ? { service: args.service } : {}),
+        ...(args.entityId ? { entityId: args.entityId } : {}),
+        ...(args.serverId ? { serverId: args.serverId } : {}),
         ...(args.channels ? { channels: args.channels } : {}),
       };
       const rule = await automationRules.createRule({
@@ -1405,6 +1411,22 @@ const discord = new DiscordGateway({
     const captured = await quickCapture.capture(message, { sourceChannel: 'discord' });
     return `Fanget **${captured.count}** punkt(er):\n${captured.summary}`;
   }
+  if (!metadata.guildId && Array.isArray(metadata.voiceMemos) && metadata.voiceMemos.length) {
+    if (!validApiKey) return 'Talenote modtaget, men OpenAI API-nøglen mangler til transskription.';
+    const memo = await downloadDiscordVoiceMemo(metadata.voiceMemos[0]);
+    const transcript = await discordAudio.transcribeAudioBuffer(memo.buffer, {
+      contentType: memo.contentType,
+      filename: memo.filename,
+    });
+    if (!transcript) return 'Jeg kunne ikke høre tale i talenoten. Prøv igen lidt tættere på mikrofonen.';
+    const combined = message ? `${message}\n${transcript}` : transcript;
+    if (typeof isQuickCaptureRequest === 'function' && isQuickCaptureRequest(combined)) {
+      const captured = await quickCapture.capture(combined, { sourceChannel: 'discord' });
+      return `🎙️ *“${transcript}”*\n\nFanget **${captured.count}** punkt(er):\n${captured.summary}`;
+    }
+    const reply = await processTextMessage(combined, 'discord', 'owner');
+    return `🎙️ *“${transcript}”*\n\n${reply}`;
+  }
   if(metadata.mediaCount)return discordMedia.analyze(message,metadata);
   const conversationScope = metadata.guildId ? 'guild:' + metadata.channelId : 'owner';
   return processTextMessage(message, 'discord', conversationScope);
@@ -1792,18 +1814,25 @@ async function route(req, res) {
     'fonts/cinzel.woff2', 'fonts/inter.woff2', 'fonts/jetbrains-mono.woff2',
     'api.js', 'gui-navigation.js', 'chat-draft.js',
     'view-command.js', 'view-food.js', 'view-home.js', 'view-agents.js', 'app.js',
+    'manifest.json', 'sw.js', 'icon.svg',
   ]) files[`/${asset}`] = asset;
   const file = files[path];
   if (!file) return json(res, 404, { error: 'Siden findes ikke.' });
-  const type = file.endsWith('.woff2') ? 'font/woff2' : file.endsWith('.html') ? 'text/html' : file.endsWith('.css') ? 'text/css' : 'text/javascript';
+  const type = file.endsWith('.woff2') ? 'font/woff2'
+    : file.endsWith('.html') ? 'text/html'
+      : file.endsWith('.css') ? 'text/css'
+        : file.endsWith('.json') ? 'application/manifest+json'
+          : file.endsWith('.svg') ? 'image/svg+xml'
+            : 'text/javascript';
   const content = await readFile(resolve(publicRoot, file));
   if (!file.endsWith('.html')) {
     const etag = `"${createHash('sha256').update(content).digest('base64url').slice(0, 22)}"`;
+    const extra = file === 'sw.js' ? { 'Service-Worker-Allowed': '/' } : {};
     if (req.headers['if-none-match'] === etag) {
-      res.writeHead(304, headers({ 'Cache-Control': 'private, no-cache', ETag: etag }));
+      res.writeHead(304, headers({ 'Cache-Control': 'private, no-cache', ETag: etag, ...extra }));
       return res.end();
     }
-    res.writeHead(200, headers({ 'Content-Type': type === 'font/woff2' ? type : `${type}; charset=utf-8`, 'Cache-Control': 'private, no-cache', ETag: etag }));
+    res.writeHead(200, headers({ 'Content-Type': type === 'font/woff2' ? type : `${type}; charset=utf-8`, 'Cache-Control': 'private, no-cache', ETag: etag, ...extra }));
     if (req.method === 'HEAD') return res.end();
     return res.end(content);
   }

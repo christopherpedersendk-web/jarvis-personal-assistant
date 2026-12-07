@@ -248,6 +248,7 @@
 
     async function refreshMealsTab() {
       if (!getToken()) return;
+      refreshShoppingChecklist().catch(() => {});
       const [mealsRes, grocRes, recipesRes] = await Promise.allSettled([
         api('/api/meals'),
         api('/api/grocery/status'),
@@ -873,6 +874,109 @@
         refreshReceiptsTab();
       });
     }
+
+    let hideDoneChecklist = false;
+    let cachedChecklistCollection = null;
+
+    function renderShoppingChecklist() {
+      const host = byId('shopping-checklist-list');
+      const progressEl = byId('shopping-checklist-progress');
+      if (!host) return;
+      host.replaceChildren();
+      const col = cachedChecklistCollection;
+      const items = Array.isArray(col?.items) ? col.items : [];
+      const doneCount = items.filter(i => i.done).length;
+      if (progressEl) progressEl.textContent = `${doneCount} / ${items.length} i kurven`;
+
+      const visible = hideDoneChecklist ? items.filter(i => !i.done) : items;
+      if (!visible.length) {
+        host.append(el('p', {
+          className: 'muted small-text',
+          text: items.length ? 'Alle varer er krydset af i kurven.' : 'Ingen varer på indkøbslisten endnu.',
+        }));
+        return;
+      }
+
+      for (const item of visible) {
+        const checkbox = el('input', { type: 'checkbox' });
+        checkbox.checked = Boolean(item.done);
+        checkbox.addEventListener('change', async () => {
+          checkbox.disabled = true;
+          try {
+            await api(`/api/organizer/${encodeURIComponent(col.id)}/items/${encodeURIComponent(item.id)}`, {
+              method: 'PATCH',
+              body: JSON.stringify({ done: checkbox.checked }),
+            });
+            item.done = checkbox.checked;
+            renderShoppingChecklist();
+          } catch (error) {
+            checkbox.checked = !checkbox.checked;
+            toast(error.message);
+          } finally {
+            checkbox.disabled = false;
+          }
+        });
+        host.append(el('label', { className: 'list-row' },
+          el('div', { className: 'row-actions' },
+            checkbox,
+            el('div', { className: 'stack-sm' },
+              el('strong', { text: item.text }),
+              item.notes ? el('span', { className: 'muted small-text', text: item.notes }) : null,
+            ),
+          ),
+          item.done ? pill('green', 'I kurv') : pill('neutral', 'Mangler'),
+        ));
+      }
+    }
+
+    async function refreshShoppingChecklist() {
+      if (!getToken()) return;
+      const res = await api('/api/organizer');
+      const collections = Array.isArray(res?.collections) ? res.collections : [];
+      const summary = collections.find(c => c.type === 'shopping' && /indkøb/i.test(c.title))
+        || collections.find(c => c.type === 'shopping')
+        || null;
+      if (!summary) {
+        cachedChecklistCollection = null;
+        renderShoppingChecklist();
+        return;
+      }
+      const detail = await api(`/api/organizer/${encodeURIComponent(summary.id)}`);
+      cachedChecklistCollection = detail?.collection || null;
+      renderShoppingChecklist();
+    }
+
+    byId('checklist-hide-done')?.addEventListener('click', () => {
+      hideDoneChecklist = !hideDoneChecklist;
+      const btn = byId('checklist-hide-done');
+      if (btn) {
+        btn.setAttribute('aria-pressed', String(hideDoneChecklist));
+        btn.textContent = hideDoneChecklist ? 'Vis alle' : 'Skjul afkrydsede';
+      }
+      renderShoppingChecklist();
+    });
+
+    byId('checklist-add-form')?.addEventListener('submit', async event => {
+      event.preventDefault();
+      const input = byId('checklist-add-input');
+      const btn = byId('checklist-add-submit');
+      const name = (input?.value || '').trim();
+      if (!name) return;
+      if (btn) btn.disabled = true;
+      try {
+        await api('/api/meals/shopping-list/append', {
+          method: 'POST',
+          body: JSON.stringify({ name, quantity: 1, unit: 'stk' }),
+        });
+        if (input) input.value = '';
+        await refreshShoppingChecklist();
+        toast(`Tilføjet: ${name}`);
+      } catch (error) {
+        toast(error.message);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
 
     function refreshActiveTab() {
       if (activeTab === 'meals') return refreshMealsTab();
