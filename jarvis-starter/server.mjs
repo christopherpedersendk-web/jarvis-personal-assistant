@@ -1028,6 +1028,60 @@ function selectChatModel({ message = '', round = 0, env = process.env, readOnlyF
   return { selectedModel, fastModel, primaryModel, scaledUp: needsScaleUp };
 }
 
+const PILOT_EXCLUDED_PATTERN = /\b(gem\w*|opret\w*|lav\w*|tilføj\w*|fjern\w*|slet\w*|rediger\w*|opdater\w*|ændr\w*|stop\w*|afslut\w*|annuller\w*|kør\w*|start\w*|genstart\w*|sammenlign\w*|tilbud\w*|kurv\w*|nemlig|bilka\w*|rema\w*|madplan\w*|opskrift\w*|kalender\w*|vejr\w*|strøm\w*|pris\w*|kvittering\w*|garanti\w*|abonnement\w*|mail\w*|nyhed\w*|restaurant\w*|maps|hue|sonos|kode|github|pr\b|briefing\w*)\b/i;
+const SAVED_LIST_DIRECT_PATTERN = /\b(vis|hent|læs|tjek|se|hvad\s+står\s+der\s+på|hvad\s+er\s+(?:der\s+)?på|hvad\s+har\s+jeg\s+på)\b.*\b(indkøbsliste\w*|huskeliste\w*|pakkeliste\w*|ønskeliste\w*|indkøbskladde\w*|liste\w*)\b/i;
+const SAVED_LIST_ANAPHORIC_PATTERN = /\b(hvad\s+står\s+der\s+på\s+(?:den|listen)|hvad\s+er\s+(?:der\s+)?på\s+(?:den|listen)|vis\s+(?:den|listen)|læs\s+(?:den|listen))\b/i;
+const LIST_HISTORY_CUE = /\b(indkøbsliste\w*|huskeliste\w*|pakkeliste\w*|ønskeliste\w*|indkøbskladde\w*|liste\w*)\b/i;
+const TASK_STATUS_DIRECT_PATTERN = /\b(hvor\s+langt|status|hvordan\s+går\s+det|kører\s+den|er\s+den\s+færdig|hvorfor\s+fejlede|hvad\s+gik\s+galt|fejl\w*)\b.*\b(opgave\w*|job\w*|kørsl\w*|opfølgning\w*)\b/i;
+const TASK_LIST_DIRECT_PATTERN = /\b(vis|tjek|læs|se)\b.*\b(opgaver?\b|opfølgning\w*)/i;
+const TASK_STATUS_ANAPHORIC_PATTERN = /\b(hvor\s+langt\s+er\s+(?:du|den)|hvorfor\s+fejlede\s+den|hvordan\s+går\s+det\s+med\s+den)\b/i;
+const TASK_HISTORY_CUE = /\b(opgave\w*|job\w*|rapport\w*|kørsl\w*|opfølgning\w*)\b/i;
+
+const SAVED_LIST_READ_TOOLS = new Set([
+  'list_collections',
+  'get_collection',
+  'search_collection_items',
+  'list_shopping_drafts',
+  'get_shopping_draft',
+]);
+
+const TASK_STATUS_READ_TOOLS = new Set([
+  'list_report_jobs',
+  'list_personal_tasks',
+  'list_follow_up_cases',
+  'get_pulse_status',
+]);
+
+function selectChatTools({ message = '', history = [], allTools = assistantTools, round = 0, widenToAll = false } = {}) {
+  if (round === 3) return { intent: 'final_no_tools', tools: [] };
+  const mappedAll = allTools.map(tool => ({ ...tool, strict: false }));
+  if (widenToAll) return { intent: 'full_fallback', tools: mappedAll };
+  const text = String(message || '').trim();
+  if (!text || text.length > 220 || COMPLEX_PROMPT_PATTERN.test(text) || PILOT_EXCLUDED_PATTERN.test(text)) {
+    return { intent: 'full_default', tools: mappedAll };
+  }
+  const recentHistoryText = (Array.isArray(history) ? history.slice(-4) : [])
+    .map(item => String(item?.content || item?.text || ''))
+    .join('\n');
+
+  const isListIntent = SAVED_LIST_DIRECT_PATTERN.test(text)
+    || (SAVED_LIST_ANAPHORIC_PATTERN.test(text) && LIST_HISTORY_CUE.test(recentHistoryText));
+  const isTaskIntent = TASK_STATUS_DIRECT_PATTERN.test(text)
+    || TASK_LIST_DIRECT_PATTERN.test(text)
+    || (TASK_STATUS_ANAPHORIC_PATTERN.test(text) && TASK_HISTORY_CUE.test(recentHistoryText));
+
+  // If intent spans both pilot domains or is uncertain, always fall back to the full authorized tool set.
+  if (isListIntent && !isTaskIntent) {
+    const subset = mappedAll.filter(tool => SAVED_LIST_READ_TOOLS.has(tool.name));
+    if (subset.length) return { intent: 'pilot_saved_list_read', tools: subset };
+  }
+  if (isTaskIntent && !isListIntent) {
+    const subset = mappedAll.filter(tool => TASK_STATUS_READ_TOOLS.has(tool.name));
+    if (subset.length) return { intent: 'pilot_task_status_read', tools: subset };
+  }
+  return { intent: 'full_default', tools: mappedAll };
+}
+
 async function textReply(message, channel = 'text', progress = {}, scope = channel === 'text' ? 'owner' : channel) {
   const researchLinks = new Set();
   const history = conversationHistory(state.history, scope);
@@ -1041,9 +1095,10 @@ async function textReply(message, channel = 'text', progress = {}, scope = chann
     const routing = typeof selectChatModel === 'function'
       ? selectChatModel({ message, round, env: process.env, readOnlyFollowUp })
       : { selectedModel: process.env.OPENAI_TEXT_MODEL || 'gpt-6.1-sol', fastModel: process.env.OPENAI_FAST_MODEL || 'gpt-4.1-mini', primaryModel: process.env.OPENAI_TEXT_MODEL || 'gpt-6.1-sol', scaledUp: true };
-    const toolsForRound = isFinalTextOnlyRound
-      ? []
-      : assistantTools.map(tool => ({ ...tool, strict: false }));
+    const toolSelection = typeof selectChatTools === 'function'
+      ? selectChatTools({ message, history, allTools: assistantTools, round, widenToAll: anyFailedLookup || anyMutatingCall })
+      : { intent: isFinalTextOnlyRound ? 'final_no_tools' : 'full_default', tools: isFinalTextOnlyRound ? [] : assistantTools.map(tool => ({ ...tool, strict: false })) };
+    const toolsForRound = toolSelection.tools;
     const result = await openaiJson('/responses', { method: 'POST', timeoutMs: 90_000, body: {
       model: routing.selectedModel,
       instructions: [await instructions(message),
@@ -1071,12 +1126,16 @@ async function textReply(message, channel = 'text', progress = {}, scope = chann
     // in the final text-only round must never reach any tool handler.
     if (isFinalTextOnlyRound) break;
     if (calls.length > 12) throw Object.assign(new Error('For mange ændringer i én besked (maks 12). Del opgaven op.'), { code: 'CHAT_TOO_MANY_CALLS' });
+    const offeredToolNames = new Set(toolsForRound.map(tool => tool.name));
     input.push(...result.output);
     for (const call of calls) {
       executedCallsCount += 1;
       if (mutatingTools.has(call.name)) anyMutatingCall = true;
       let output;
       try {
+        if (!offeredToolNames.has(call.name)) {
+          throw Object.assign(new Error('Værktøjet blev ikke tilbudt i dette trin.'), { noActionTaken: true });
+        }
         const args = JSON.parse(call.arguments || '{}');
         validateAssistantTool(call.name, args);
         if (call.name === 'search_web') progress.research = true;

@@ -79,6 +79,48 @@ test('Failed read-only lookup escalates follow-up to primary model and returns h
   const answer = await ctx.processTextMessage('Vis min indkøbsliste');
   assert.match(answer, /Lageret svarede ikke/);
   assert.equal(calls[0].model, 'gpt-4.1-mini');
+  assert.equal(calls[0].tools.length, 5, 'initial simple list lookup uses narrow 5-tool pilot set');
   assert.equal(calls[1].model, 'gpt-6.1-sol', 'failed lookup must escalate follow-up to primary model');
+  assert.equal(calls[1].tools.length, assistantTools.length, 'failed lookup must widen back to full authorized tool set');
 });
+
+test('Phase 3 narrow-tool pilot narrows saved-list & task-status intents and falls back to full set when uncertain or multi-domain', async () => {
+  const report = await runScorecard();
+  const j1FollowUp = report.journeys.find(j => j.id === 'J1_discord_dm_to_web_list').followUpTurn;
+  const j2 = report.journeys.find(j => j.id === 'J2_task_status');
+  const j3 = report.journeys.find(j => j.id === 'J3_stop_task');
+  const j4 = report.journeys.find(j => j.id === 'J4_task_failure_explanation');
+  const j5 = report.journeys.find(j => j.id === 'J5_compare_meal_plan_partial_failure');
+  const c1 = report.checks.find(c => c.id === 'C1_simple_list_read');
+  const c2 = report.checks.find(c => c.id === 'C2_multi_domain_meal_and_list');
+
+  // Narrow pilot intents
+  assert.deepEqual(j1FollowUp.toolCountsPerRound, [5, 5, 5]);
+  assert.deepEqual(c1.toolCountsPerRound, [5, 5, 5]);
+  assert.deepEqual(j2.toolCountsPerRound, [4, 4]);
+  assert.deepEqual(j4.toolCountsPerRound, [4, 4]);
+
+  // Multi-domain, write, and complex intents keep full 84-tool authorized catalog
+  assert.equal(c2.toolCountsPerRound[0], 84);
+  assert.equal(j3.toolCountsPerRound[0], 84);
+  assert.equal(j5.toolCountsPerRound[0], 84);
+
+  // Ambiguous anaphoric follow-up WITHOUT list context in history falls back to full 84-tool set
+  const { readFile } = await import('node:fs/promises');
+  const vm = await import('node:vm');
+  const { assistantTools } = await import('../assistant-tools.mjs');
+  const source = await readFile(new URL('../server.mjs', import.meta.url), 'utf8');
+  const from = source.indexOf('const COMPLEX_PROMPT_PATTERN =');
+  const to = source.indexOf('\nasync function textReply(', from);
+  const { selectChatTools } = vm.runInNewContext(source.slice(from, to) + '\n({ selectChatTools })', { assistantTools });
+
+  const ambiguous = selectChatTools({ message: 'Hvad står der på den?', history: [], allTools: assistantTools, round: 0 });
+  assert.equal(ambiguous.intent, 'full_default');
+  assert.equal(ambiguous.tools.length, 84);
+
+  const spanning = selectChatTools({ message: 'Vis min indkøbsliste og mine opgaver', history: [], allTools: assistantTools, round: 0 });
+  assert.equal(spanning.intent, 'full_default');
+  assert.equal(spanning.tools.length, 84);
+});
+
 
