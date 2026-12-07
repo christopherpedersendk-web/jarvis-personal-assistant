@@ -20,7 +20,7 @@ async function createState(initial = {}) {
 }
 
 test('validates all live Discord/voice assistant tools and rejects unsafe domains', () => {
-  assert.equal(liveTools.length, 29);
+  assert.equal(liveTools.length, 35);
   validateAssistantTool('get_next_departures', { stopQuery: 'Emdrup St.', maxDepartures: 5 });
   validateAssistantTool('get_home_network_health', {});
   validateAssistantTool('control_home_device', { domain: 'media_player', service: 'media_pause', entityId: 'media_player.stue_sonos' });
@@ -29,6 +29,10 @@ test('validates all live Discord/voice assistant tools and rejects unsafe domain
   validateAssistantTool('remove_price_watch', { id: 'watch-1' });
   validateAssistantTool('get_morning_briefing_status', {});
   validateAssistantTool('configure_morning_briefing', { dailyEnabled: false, dailyTime: '07:15' });
+  validateAssistantTool('get_pulse_status', {});
+  validateAssistantTool('register_pulse_item', { title: 'Følg op på tilbud', priority: 'normal' });
+  validateAssistantTool('update_pulse_context', { focus: 'Arbejde', energy: 'normal' });
+  validateAssistantTool('configure_pulse', { enabled: true, web: true, discord: true });
   validateAssistantTool('list_grocery_offers', { store: 'bilkatogo', limit: 10 });
   validateAssistantTool('query_handle_mcp', { tool: 'list_delivery_slots', store: 'nemlig' });
 

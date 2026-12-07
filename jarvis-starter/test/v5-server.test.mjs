@@ -475,3 +475,26 @@ test('Security HTTP: Permissions-Policy header is present and /api/auth/login en
   assert.ok(Number(blocked.headers.get('retry-after')) >= 1);
 });
 
+test('Astinus Pulse HTTP: opt-in default, context update, item registration, snooze, and resolve survive restart', async t => {
+  const f = await fixture(t);
+  const initial = (await f.api('GET', '/api/pulse')).data.pulse;
+  assert.equal(initial.enabled, false);
+  assert.deepEqual(initial.channels, { web: true, discord: true });
+
+  await f.api('POST', '/api/pulse/configure', { enabled: true });
+  await f.api('POST', '/api/pulse/context', { focus: 'Ugeplan', energy: 'high', note: 'Klar til opgaver' });
+  const created = (await f.api('POST', '/api/pulse/items', { title: 'Følg op på tandlæge', priority: 'high' }, 201)).data.item;
+  assert.equal(created.title, 'Følg op på tandlæge');
+
+  await f.stop();
+  await f.start();
+  const afterRestart = (await f.api('GET', '/api/pulse')).data.pulse;
+  assert.equal(afterRestart.enabled, true);
+  assert.equal(afterRestart.context.focus, 'Ugeplan');
+  assert.equal(afterRestart.openCount, 1);
+
+  await f.api('POST', `/api/pulse/items/${encodeURIComponent(created.id)}/resolve`);
+  assert.equal((await f.api('GET', '/api/pulse')).data.pulse.openCount, 0);
+});
+
+

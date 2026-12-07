@@ -68,29 +68,31 @@ export class PulseEngine {
     this.state = state;
     this.save = save;
     this.transact = transact;
-    this.state.pulse = normalizePulseState(this.state.pulse);
   }
 
-  #ensure() {
-    this.state.pulse = normalizePulseState(this.state.pulse);
-    return this.state.pulse;
+  #read() {
+    return normalizePulseState(this.state.pulse);
   }
 
   async #commit(fn) {
     if (typeof this.transact === 'function') {
       return this.transact(['pulse'], async () => {
-        const result = fn(this.#ensure());
+        const next = normalizePulseState(this.state.pulse);
+        const result = fn(next);
+        this.state.pulse = next;
         await this.save();
         return result;
       });
     }
-    const result = fn(this.#ensure());
+    const next = normalizePulseState(this.state.pulse);
+    const result = fn(next);
+    this.state.pulse = next;
     await this.save();
     return result;
   }
 
   #collectUnifiedItems(now = new Date()) {
-    const pulse = this.#ensure();
+    const pulse = this.#read();
     const nowMs = now.getTime();
     const unified = [];
 
@@ -184,7 +186,7 @@ export class PulseEngine {
   }
 
   snapshot(now = new Date()) {
-    const pulse = this.#ensure();
+    const pulse = this.#read();
     const today = isoDateLocal(now);
     const usedToday = pulse.nudgesToday.date === today ? pulse.nudgesToday.count : 0;
     const allItems = this.#collectUnifiedItems(now);
@@ -202,7 +204,7 @@ export class PulseEngine {
   }
 
   async configure({ enabled, channels, quietHours, maxDailyNudges } = {}) {
-    return this.#commit(pulse => {
+    await this.#commit(pulse => {
       if (typeof enabled === 'boolean') pulse.enabled = enabled;
       if (channels && typeof channels === 'object') {
         if (typeof channels.web === 'boolean') pulse.channels.web = channels.web;
@@ -215,8 +217,8 @@ export class PulseEngine {
       if (maxDailyNudges !== undefined) {
         pulse.maxDailyNudges = Math.max(1, Math.min(12, Number(maxDailyNudges) || 3));
       }
-      return this.snapshot();
     });
+    return this.snapshot();
   }
 
   async updateContext({ focus, energy, note } = {}) {
