@@ -447,6 +447,18 @@ summary {
   color: var(--accent);
 }
 
+.header-telemetry {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+@media (max-width: 900px) {
+  .header-telemetry {
+    display: none;
+  }
+}
+
 @media (max-width: 767px) {
   .conversation-header {
     padding: 0 var(--space-3);

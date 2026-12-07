@@ -400,6 +400,9 @@ test('M1 offline snapshot restores notes, media and settings and boots a separat
  await f.stop();
  await writeFile(join(f.dir, 'private-settings.json'), '{}', {mode:0o600});
  await writeFile(join(f.dir, 'synthetic-media.bin'), Buffer.from([1,4,9]), {mode:0o600});
+ const { mkdir } = await import('node:fs/promises');
+ await mkdir(join(f.dir, 'receipt-media'), { recursive: true, mode: 0o700 });
+ await writeFile(join(f.dir, 'receipt-media', 'sample.jpg'), Buffer.from([0xff, 0xd8, 0xff, 0xd9]), { mode: 0o600 });
  const backup = f.dir + '-backup';
  t.after(() => rm(backup, {recursive:true,force:true}));
  await offlineSnapshot(f.dir, backup, {quiescent:true});
@@ -411,6 +414,7 @@ test('M1 offline snapshot restores notes, media and settings and boots a separat
  assert.equal((await f.api('GET','/ready')).data.storage.ready,true);
  assert.equal((await f.api('GET','/api/organizer/' + collection.id)).data.collection.title,'Restore fixture');
  assert.deepEqual(await readFile(join(f.dir,'synthetic-media.bin')),Buffer.from([1,4,9]));
+ assert.deepEqual(await readFile(join(f.dir,'receipt-media','sample.jpg')),Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
 });
 
 test('M2 restart normalizes saved data before revoking interrupted voice sessions', {timeout: 30000}, async t => {

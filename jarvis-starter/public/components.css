@@ -608,6 +608,15 @@ textarea::placeholder {
   overflow-y: auto;
 }
 
+.receipt-lightbox-img {
+  width: 100%;
+  max-height: 68dvh;
+  object-fit: contain;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg);
+}
+
 .toast {
   position: fixed;
   right: var(--space-4);
