@@ -67,7 +67,7 @@ async function fixture(t, { legacy = null, voice = false } = {}) {
   }
   t.after(async () => { await stop(); await rm(dir, { recursive: true, force: true }); });
   await start();
-  return { dir, start, stop, api, asset, async voiceLease() {
+  return { dir, base, start, stop, api, asset, async voiceLease() {
     const response=await fetch(base+'/api/realtime',{method:'POST',headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/sdp'},body:'v=0\r\nsynthetic-offer'});
     assert.equal(response.status,201,await response.text());const id=response.headers.get('x-jarvis-voice-lease');assert.ok(id);return id;
   } };
@@ -451,3 +451,27 @@ test('M2 HTTP voice aliases share exact-once dispatch, owner lease and durable s
  await f.api('POST','/api/voice/close',{leaseId:fresh});
  assert.equal((await f.api('GET','/api/personal-tasks')).data.tasks.length,1);
 });
+
+test('Security HTTP: Permissions-Policy header is present and /api/auth/login enforces 429 rate limit', async t => {
+  const f = await fixture(t);
+  const sessRes = await fetch(`${f.base}/api/auth/session`);
+  assert.match(sessRes.headers.get('permissions-policy') || '', /microphone=\(self\)/);
+  assert.match(sessRes.headers.get('permissions-policy') || '', /camera=\(\)/);
+
+  for (let i = 0; i < 10; i++) {
+    const res = await fetch(`${f.base}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: 'wrong-token' }),
+    });
+    assert.equal(res.status, 401);
+  }
+  const blocked = await fetch(`${f.base}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token: 'wrong-token' }),
+  });
+  assert.equal(blocked.status, 429);
+  assert.ok(Number(blocked.headers.get('retry-after')) >= 1);
+});
+
