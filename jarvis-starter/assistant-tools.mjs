@@ -681,6 +681,27 @@ export const liveTools = [
       additionalProperties: false,
     },
   },
+  {
+    type: 'function',
+    name: 'list_mcp_servers',
+    description: 'Vis registrerede eksterne MCP-servere (fx Home Assistant ha-mcp, Spotify, Notion, GitHub), deres opdagede værktøjer og risikoniveau (read, write_confirm, blocked).',
+    parameters: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    type: 'function',
+    name: 'call_mcp_tool',
+    description: 'Kald et værktøj på en registreret MCP-server efter sikkerhedspolitik: read kører direkte, write_confirm opretter en ejergodkendelse uden at udføre skrivning, og blocked afvises.',
+    parameters: {
+      type: 'object',
+      properties: {
+        serverId: { type: 'string', minLength: 1, maxLength: 100 },
+        toolName: { type: 'string', minLength: 1, maxLength: 100 },
+        argumentsJson: { type: 'string', maxLength: 4000 },
+      },
+      required: ['serverId', 'toolName'],
+      additionalProperties: false,
+    },
+  },
 ];
 
 export const assistantTools = Object.freeze(availableAssistantTools([...knowledgeTools, ...organizerTools, ...homeTools, ...liveTools, ...planningTools, ...secretaryTools]));

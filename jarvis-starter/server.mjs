@@ -3,6 +3,7 @@ import { ConversationArchive } from './conversation-archive.mjs';
 import { SessionWrapUp } from './session-wrapup.mjs';
 import { AutomationRulesService } from './automation-rules.mjs';
 import { DocumentVaultService } from './document-vault.mjs';
+import { McpRegistryService } from './mcp-registry.mjs';
 import {configuredCodexBridge} from './codex-bridge-config.mjs';
 import { createCommerceRoutes } from './routes/commerce.mjs';
 import { createSelfDevelopmentRoutes } from './routes/self-development.mjs';
@@ -525,6 +526,7 @@ const conversationArchive = new ConversationArchive({
 conversationArchive.backfillFromHistory(state.history, { markWrappedUp: true });
 const sessionWrapUp = new SessionWrapUp({ archive: conversationArchive, pulseEngine, claims });
 const documentVault = new DocumentVaultService({ dataDirectory: dirname(dataPath) });
+const mcpRegistry = new McpRegistryService({ state, save, transact: mutateV5, control: providerControl });
 const groceryMcp = new GroceryMcpService({ state, save, transact: mutateV5 });
 const ollamaClient = createOllamaClient({ control: providerControl });
 const topicBriefings = new TopicBriefingService({
@@ -997,6 +999,26 @@ async function handleLiveTool(name, args, { scope = 'owner' } = {}) {
         throw Object.assign(new Error('Husstandsdokumenter kan kun vises i ejerens private kanal.'), { noActionTaken: true });
       }
       return { documents: documentVault.listDocuments({ category: args?.category || null }) };
+    case 'list_mcp_servers':
+      if (scope !== 'owner') {
+        throw Object.assign(new Error('MCP-servere kan kun tilgås i ejerens private kanal.'), { noActionTaken: true });
+      }
+      return mcpRegistry.snapshot();
+    case 'call_mcp_tool': {
+      if (scope !== 'owner') {
+        throw Object.assign(new Error('MCP-værktøjer kan kun kaldes i ejerens private kanal.'), { noActionTaken: true });
+      }
+      let parsedArgs = {};
+      if (typeof args.argumentsJson === 'string' && args.argumentsJson.trim()) {
+        try { parsedArgs = JSON.parse(args.argumentsJson); }
+        catch { throw Object.assign(new Error('argumentsJson skal være gyldig JSON.'), { noActionTaken: true }); }
+      }
+      return await mcpRegistry.callTool({
+        serverId: args.serverId,
+        toolName: args.toolName,
+        arguments: parsedArgs,
+      });
+    }
     default:
       throw new Error('Ukendt live-værktøj.');
   }
@@ -1065,7 +1087,7 @@ const mutatingTools = new Set([
   'build_meal_shopping_list', 'edit_meal_shopping_list', 'create_shopping_draft',
   'edit_shopping_draft', 'propose_shopping_draft',
   'register_pulse_item', 'update_pulse_context', 'snooze_pulse_item', 'resolve_pulse_item', 'configure_pulse',
-  'create_automation_rule', 'toggle_automation_rule', 'delete_automation_rule',
+  'create_automation_rule', 'toggle_automation_rule', 'delete_automation_rule', 'call_mcp_tool',
 ]);
 
 async function invokeToolWithJournal(call, args, handler, channel) {
@@ -1607,6 +1629,7 @@ const apiRouteHandlers = [
     sessionWrapUp,
     automationRules,
     documentVault,
+    mcpRegistry,
   }),
 ];
 
@@ -1821,6 +1844,7 @@ for (const signal of ['SIGTERM', 'SIGINT']) {
       voiceSessions.closeAll(),
       semanticProvider?.close?.(),
       Promise.resolve().then(() => groceryMcp.close()),
+      Promise.resolve().then(() => mcpRegistry.close()),
       Promise.resolve().then(() => conversationArchive.close()),
       Promise.resolve().then(() => documentVault.close()),
       stateStore.tail.catch(() => {}),
