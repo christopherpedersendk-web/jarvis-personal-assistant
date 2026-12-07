@@ -72,12 +72,18 @@ export function authorizedDiscordMessage(event, config) {
   return discordMessageRejection(event, config) === null;
 }
 
-const APPROVAL_CUSTOM_ID = /^jarvis:(approval|grocery):(approve|reject):([0-9a-f-]{36})$/;
+const APPROVAL_CUSTOM_ID = /^jarvis:(approval|grocery|mcp|playbook):(approve|reject):([0-9a-f-]{36})$/;
 
 export function buildApprovalComponents(approval, { disabled = false, prefix = 'approval' } = {}) {
   const id = String(approval?.id || '');
-  const kind = prefix === 'grocery' ? 'grocery' : 'approval';
-  const approveLabel = kind === 'grocery' ? 'Fyld kurv (uden betaling)' : 'Godkend (uden betaling)';
+  const kind = ['grocery', 'mcp', 'playbook'].includes(prefix) ? prefix : 'approval';
+  const approveLabel = kind === 'grocery'
+    ? 'Fyld kurv (uden betaling)'
+    : kind === 'mcp'
+      ? 'Godkend MCP-kald'
+      : kind === 'playbook'
+        ? 'Godkend playbook'
+        : 'Godkend (uden betaling)';
   const linkLabel = kind === 'grocery' ? 'Åbn kurv & betal selv' : 'Åbn link';
   const targetUrl = approval?.url || approval?.cartUrl || '';
   const buttons = [
@@ -846,7 +852,13 @@ export class DiscordGateway {
         approvalId: parsed.approvalId,
       });
       const statusLabel = parsed.decision === 'approve'
-        ? (parsed.kind === 'grocery' ? (action?.status === 'completed' ? '✅ Kurv opdateret (betal selv i butikken)' : 'Kontrollér kurven hos butikken. Opdateringen er ikke fuldt bekræftet.') : '✅ Godkendt (uden automatisk betaling)')
+        ? (parsed.kind === 'grocery'
+          ? (action?.status === 'completed' ? '✅ Kurv opdateret (betal selv i butikken)' : 'Kontrollér kurven hos butikken. Opdateringen er ikke fuldt bekræftet.')
+          : parsed.kind === 'mcp'
+            ? '✅ MCP-handling godkendt og udført'
+            : parsed.kind === 'playbook'
+              ? '✅ Playbook godkendt og aktiveret'
+              : '✅ Godkendt (uden automatisk betaling)')
         : '❌ Afvist';
       const base = parsed.messageContent || `**${action?.title || action?.storeLabel || 'Handling'}**`;
       const updated = `${base}\n\n**Beslutning:** ${statusLabel}`.slice(0, 1950);

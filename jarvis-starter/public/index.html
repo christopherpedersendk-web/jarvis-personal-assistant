@@ -371,6 +371,75 @@
           <div id="mcp-servers-list" class="stack-sm"></div>
         </section>
 
+        <section class="card stack-md">
+          <div class="card-head">
+            <h2>LLM-udbydere &amp; Prompt-cache</h2>
+            <span id="llm-cache-pill" class="pill pill-neutral">Henter …</span>
+          </div>
+          <div id="llm-providers-list" class="stack-sm"></div>
+        </section>
+
+        <section class="card stack-md">
+          <div class="card-head">
+            <h2>Playbook-kladder &amp; Godkendelser</h2>
+            <span id="playbooks-count-pill" class="pill pill-neutral">0</span>
+          </div>
+          <div id="playbooks-list" class="stack-sm"></div>
+        </section>
+
+        <section class="card stack-md">
+          <div class="card-head">
+            <h2>Subagent-opgaver</h2>
+            <span class="pill pill-neutral">Skrivebeskyttet · Maks 6 trin</span>
+          </div>
+          <form id="subagent-form" class="inline-form">
+            <label class="sr-only" for="subagent-title">Opgavetitel</label>
+            <input id="subagent-title" type="text" maxlength="120" placeholder="Titel (fx Sammenlign elaftaler)" required>
+            <label class="sr-only" for="subagent-prompt">Research-opgave</label>
+            <input id="subagent-prompt" type="text" maxlength="1500" placeholder="Hvad skal subagenten undersøge i baggrunden?" required>
+            <button id="subagent-submit" type="submit" class="primary compact-btn">Start subagent</button>
+          </form>
+          <div id="subagents-list" class="stack-sm"></div>
+        </section>
+
+        <section class="card stack-md">
+          <div class="card-head">
+            <h2>Automatiseringer &amp; Indgående Webhooks</h2>
+            <span id="automations-count-pill" class="pill pill-neutral">0 regler</span>
+          </div>
+          <form id="automation-rule-form" class="inline-form">
+            <label class="sr-only" for="automation-rule-name">Regelnavn</label>
+            <input id="automation-rule-name" type="text" maxlength="120" placeholder="Ny DK2-elprisregel (fx Billig vask)" required>
+            <label class="sr-only" for="automation-rule-dk2">Maks kr/kWh</label>
+            <input id="automation-rule-dk2" type="number" step="0.05" min="0.05" max="10" placeholder="Maks kr/kWh (fx 0.80)" required>
+            <button id="automation-rule-submit" type="submit" class="secondary compact-btn">+ Elprisregel</button>
+          </form>
+          <div id="automations-rules-list" class="stack-sm"></div>
+          <form id="webhook-form" class="inline-form">
+            <label class="sr-only" for="webhook-name">Webhook-navn</label>
+            <input id="webhook-name" type="text" maxlength="100" placeholder="Ny webhook (fx iOS Genvej · Hurtig fangst)" required>
+            <button id="webhook-submit" type="submit" class="secondary compact-btn">+ Opret webhook</button>
+          </form>
+          <div id="webhook-secret-notice" class="stack-sm"></div>
+          <div id="automations-webhooks-list" class="stack-sm"></div>
+        </section>
+
+        <section class="card stack-md">
+          <div class="card-head">
+            <h2>Samtalearkiv &amp; Opsamling</h2>
+            <div class="row-actions">
+              <span id="archive-stats-pill" class="pill pill-neutral">0 arkiveret</span>
+              <button id="archive-wrapup-btn" type="button" class="secondary compact-btn">Kør opsamling (0 tokens)</button>
+            </div>
+          </div>
+          <form id="archive-search-form" class="inline-form">
+            <label class="sr-only" for="archive-search-input">Søg i samtalearkivet</label>
+            <input id="archive-search-input" type="search" maxlength="200" placeholder="Søg i tidligere samtaler (FTS5) …" required>
+            <button id="archive-search-submit" type="submit" class="secondary compact-btn">Søg arkiv</button>
+          </form>
+          <div id="archive-results-list" class="stack-sm"></div>
+        </section>
+
         <section class="stack-md">
           <h2 class="section-title">Kontrol &amp; Indstillinger</h2>
           <div class="settings-grid">

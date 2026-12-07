@@ -1,4 +1,20 @@
-# JARVIS v4.9.1 – Familie, redigerbar madplan, opskrifter og bedre hukommelse
+# ASTINUS / JARVIS v7.2.0 – Personlig husstands- og agentassistent
+
+**Nuværende status (`v7.2.0`, 0 runtime-npm-afhængigheder, `jarvisSchemaVersion: 1`):**
+- **Multi-Provider LLM Router (`llm-router.mjs`):** Understøtter OpenAI, Anthropic (med ephemeral prompt-caching), Gemini, OpenRouter og Ollama via præfiks (`anthropic:claude-sonnet-4-6`, `gemini:gemini-2.5-flash`, `openrouter:...`, `ollama:...`) samt `ASTINUS_VISION_MODEL` til kvitterings-OCR.
+- **Domæneopdelt værktøjsruting:** Snævre læsedomæner reducerer standard-promptstørrelsen for 98 værktøjer markant og falder automatisk tilbage til det fulde værktøjskatalog ved skrivende, komplekse eller tværgående spørgsmål.
+- **Samtalearkiv (SQLite FTS5) & Nul-token Opsamling (`conversation-archive.mjs`, `session-wrapup.mjs`):** Søg i tidligere samtaler med streng kanal-isolation og træk uafsluttede punkter til Astinus Pulse og foreslået hukommelse.
+- **Automatiseringer & Indgående Webhooks (`automation-rules.mjs`):** Nul-token tidsplaner (`Europe/Copenhagen`), intervaller, DK2-elprisregler (inkl. `ha_mcp_propose_service`) og SHA-256-autentificerede webhooks (fx iOS Shortcuts).
+- **Husstands-dokumentboks (`document-vault.mjs`):** Lokal PDF/tekst FTS5-søgning med citerede uddrag og sandkasset fildownload.
+- **Generisk MCP-register (`mcp-registry.mjs`):** Politikstyret HTTP/SSE + stdio MCP-klient (`read` / `write_confirm` / `blocked`), inkl. `ha-mcp`-skabelon til Home Assistant med godkendelsesknapper i både Web UI og Discord.
+- **Playbook-kladder & Isolerede Subagenter (`playbook-drafts.mjs`, `subagent-worker.mjs`):** Ejergodkendte personlige arbejdsprocedurer (godkendelse i Web UI eller Discord) samt skrivebeskyttede baggrunds-subagenter (op til 6 trin) med automatisk genopretning ved servergenstart.
+- **Mobil PWA & Discord-talenoter:** Installerbar PWA (`manifest.json`, `sw.js`), nul-token Supermarked-tjekliste i `Mad & Indkøb` og dansk transskription af Discord-talenoter (`audio/ogg`).
+
+Se `.env.example` for valgfri konfiguration af ekstra LLM-udbydere, `ASTINUS_VISION_MODEL`, `OLLAMA_BASE_URL` og `HA_MCP_TOKEN`.
+
+---
+
+## Historik: v4.9.1 – Familie, redigerbar madplan, opskrifter og bedre hukommelse
 
 **Godkendt v4.9-funktionalitet, forberedt til frigivelse som v4.9.1:** Mad & indkøb har nu voksne, børn, alder, portionsfaktor og tema pr. dag. Madplanen starter som et redigerbart forslag. Efter gennemgang oprettes indkøbslisten, der kan redigeres og matches med Nemligs faktiske varer til et redigerbart kurvforslag. Eksisterende pantry og de valgte varer i Nemlig-kurven indgår i mængdeberegningen.
 

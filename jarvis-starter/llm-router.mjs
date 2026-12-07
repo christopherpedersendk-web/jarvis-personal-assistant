@@ -104,14 +104,20 @@ function buildAnthropicPayload({ model, instructions, input, tools, tool_choice,
     }
   }
   const fnTools = tool_choice === 'none' ? [] : normalizeToolsList(tools);
+  const anthropicTools = fnTools.map((t, index) => ({
+    name: t.name,
+    description: t.description,
+    input_schema: t.parameters,
+    ...(index === fnTools.length - 1 ? { cache_control: { type: 'ephemeral' } } : {}),
+  }));
   return {
     model,
     max_tokens: Math.max(64, Math.min(8192, Number(max_output_tokens) || 3500)),
-    ...(instructions ? { system: String(instructions) } : {}),
-    messages: messages.length ? messages : [{ role: 'user', content: 'Hej' }],
-    ...(fnTools.length ? {
-      tools: fnTools.map(t => ({ name: t.name, description: t.description, input_schema: t.parameters })),
+    ...(instructions ? {
+      system: [{ type: 'text', text: String(instructions), cache_control: { type: 'ephemeral' } }],
     } : {}),
+    messages: messages.length ? messages : [{ role: 'user', content: 'Hej' }],
+    ...(anthropicTools.length ? { tools: anthropicTools } : {}),
   };
 }
 
@@ -152,17 +158,22 @@ function normalizeAnthropicResponse(data, model) {
 function buildGeminiPayload({ instructions, input, tools, tool_choice, max_output_tokens }) {
   const normalized = normalizeInputMessages(input);
   const contents = [];
+  const callNamesById = new Map();
   for (const msg of normalized) {
     if (msg.toolCall) {
       let argsObj = {};
       try { argsObj = JSON.parse(msg.toolCall.arguments || '{}'); } catch {}
+      if (msg.toolCall.id && msg.toolCall.name) {
+        callNamesById.set(msg.toolCall.id, msg.toolCall.name);
+      }
       contents.push({ role: 'model', parts: [{ functionCall: { name: msg.toolCall.name, args: argsObj } }] });
     } else if (msg.role === 'tool') {
       let respObj;
       try { respObj = JSON.parse(msg.content); } catch { respObj = { output: msg.content }; }
+      const fnName = callNamesById.get(msg.callId) || msg.callId || 'tool';
       contents.push({
         role: 'user',
-        parts: [{ functionResponse: { name: msg.callId || 'tool', response: respObj } }],
+        parts: [{ functionResponse: { name: fnName, response: respObj } }],
       });
     } else if (Array.isArray(msg.content)) {
       const parts = [];
