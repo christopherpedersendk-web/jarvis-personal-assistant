@@ -68,26 +68,45 @@
     if (!query || !searchResults) return;
     searchResults.replaceChildren(el('p', { className: 'muted small-text', text: 'Søger …' }));
 
-    const [knowRes, orgRes, recRes] = await Promise.allSettled([
+    const [knowRes, orgRes, recRes, docRes, archRes, pbRes] = await Promise.allSettled([
       api('/api/knowledge/search', { method: 'POST', body: JSON.stringify({ query }) }),
       api('/api/organizer/search', { method: 'POST', body: JSON.stringify({ query }) }),
       api(`/api/receipts?q=${encodeURIComponent(query)}`),
+      api(`/api/documents/search?q=${encodeURIComponent(query)}&limit=4`),
+      api(`/api/archive/search?q=${encodeURIComponent(query)}&limit=4`),
+      api('/api/playbooks'),
     ]);
 
     const items = [];
     if (knowRes.status === 'fulfilled') {
-      for (const hit of (knowRes.value.results || knowRes.value.items || []).slice(0, 6)) {
-        items.push({ kind: 'Viden', title: hit.title || hit.text || hit.summary || 'Resultat', detail: hit.snippet || hit.detail || '' });
+      for (const hit of (knowRes.value.results || knowRes.value.items || []).slice(0, 5)) {
+        items.push({ kind: 'Viden', title: hit.title || hit.text || hit.summary || 'Resultat', detail: hit.snippet || hit.detail || '', target: { view: 'agents' } });
       }
     }
     if (orgRes.status === 'fulfilled') {
-      for (const hit of (orgRes.value.results || orgRes.value.items || []).slice(0, 6)) {
-        items.push({ kind: 'Liste', title: hit.title || hit.text || 'Punkt', detail: hit.collectionTitle || '' });
+      for (const hit of (orgRes.value.results || orgRes.value.items || []).slice(0, 5)) {
+        items.push({ kind: 'Liste', title: hit.title || hit.text || 'Punkt', detail: hit.collectionTitle || '', target: { view: 'home' } });
       }
     }
     if (recRes.status === 'fulfilled') {
       for (const r of (recRes.value.receipts || []).slice(0, 4)) {
-        items.push({ kind: 'Kvittering', title: `${r.itemTitle} (${r.merchant || ''})`, detail: `Garanti til ${r.warrantyExpiresAt || 'ukendt'}` });
+        items.push({ kind: 'Kvittering', title: `${r.itemTitle} (${r.merchant || ''})`, detail: `Garanti til ${r.warrantyExpiresAt || 'ukendt'}`, target: { view: 'food', tab: 'receipts' } });
+      }
+    }
+    if (docRes.status === 'fulfilled') {
+      for (const m of (docRes.value.matches || []).slice(0, 4)) {
+        items.push({ kind: 'Dokument', title: m.title || m.filename || 'Husstandsdokument', detail: String(m.snippet || m.text || '').slice(0, 140), target: { view: 'home-network' } });
+      }
+    }
+    if (archRes.status === 'fulfilled') {
+      for (const m of (archRes.value.matches || archRes.value.results || []).slice(0, 4)) {
+        items.push({ kind: 'Samtalearkiv', title: `${m.role === 'user' ? 'Dig' : 'ASTINUS'} · ${String(m.at || '').slice(0, 10)}`, detail: String(m.snippet || m.text || '').slice(0, 140), target: { view: 'agents', hash: '#archive-search-form' } });
+      }
+    }
+    if (pbRes.status === 'fulfilled') {
+      const qLower = query.toLowerCase();
+      for (const pb of (pbRes.value.playbooks || []).filter(p => `${p.title} ${p.description} ${(p.triggers || []).join(' ')}`.toLowerCase().includes(qLower)).slice(0, 4)) {
+        items.push({ kind: 'Playbook', title: `${pb.title || pb.name} (${pb.status === 'approved' ? 'Aktiv' : 'Kladde'})`, detail: pb.description || '', target: { view: 'agents', hash: '#playbooks-list' } });
       }
     }
 
@@ -102,7 +121,19 @@
           el('strong', { text: item.title }),
           item.detail ? el('span', { className: 'muted small-text', text: item.detail }) : null,
         ),
-        el('span', { className: 'pill pill-neutral', text: item.kind }),
+        el('div', { className: 'row-actions' },
+          el('span', { className: 'pill pill-neutral', text: item.kind }),
+          item.target ? el('button', {
+            type: 'button',
+            className: 'ghost compact-btn',
+            text: 'Åbn',
+            onClick: () => {
+              closeSearchModal();
+              if (item.target.hash) window.location.hash = item.target.hash;
+              navigate(item.target.view, item.target.tab ? { tab: item.target.tab } : {});
+            },
+          }) : null,
+        ),
       ));
     }
   });

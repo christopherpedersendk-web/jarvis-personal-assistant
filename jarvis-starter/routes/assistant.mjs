@@ -814,8 +814,9 @@ export function createAssistantRoutes({
     }
 
     if (req.method === 'POST' && path === '/api/voice-memo') {
-      if (!validApiKey || typeof discordAudio?.transcribeAudioBuffer !== 'function') {
-        json(res, 503, { error: 'Talenoter kræver en konfigureret OpenAI API-nøgle til transskription.' });
+      const hasStt = typeof discordAudio?.sttProvider === 'function' ? Boolean(discordAudio.sttProvider()) : validApiKey;
+      if (!hasStt || typeof discordAudio?.transcribeAudioBuffer !== 'function') {
+        json(res, 503, { error: 'Talenoter kræver en konfigureret tale-til-tekst udbyder (OpenAI, Groq, Gemini eller lokal Whisper).' });
         return true;
       }
       try {
@@ -1373,6 +1374,29 @@ export function createAssistantRoutes({
         json(res, 200, { playbook, playbooks: playbookDrafts.list() });
       } catch (error) {
         json(res, error.status || 400, { error: error.message });
+      }
+      return true;
+    }
+
+    const playbookRun = path.match(/^\/api\/playbooks\/([0-9a-f-]{36})\/run$/);
+    if (req.method === 'POST' && playbookRun) {
+      if (!playbookDrafts) {
+        json(res, 503, { error: 'Playbook-modulet er ikke tilgængeligt.' });
+        return true;
+      }
+      if (!isLlmConfigured()) {
+        json(res, 503, { error: 'Ingen AI-udbyder er konfigureret til at køre playbooks.' });
+        return true;
+      }
+      try {
+        const { playbook, prompt } = await playbookDrafts.prepareExecution(playbookRun[1]);
+        const reply = await processTextMessage(prompt, 'playbook', 'owner');
+        if (secretary?.addInbox) {
+          await secretary.addInbox({ title: `Playbook · ${playbook.title}`, kind: 'playbook', text: String(reply || '').slice(0, 1800) }).catch(() => {});
+        }
+        json(res, 200, { ok: true, playbook, reply, playbooks: playbookDrafts.list() });
+      } catch (error) {
+        json(res, error.code === 'ASSISTANT_STOPPED' ? 409 : (error.status || 400), { error: error.message, code: error.code });
       }
       return true;
     }

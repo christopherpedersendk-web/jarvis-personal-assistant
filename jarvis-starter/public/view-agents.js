@@ -1137,6 +1137,26 @@
             el('span', { className: 'muted small-text', text: `${pb.description || ''}${pb.triggers?.length ? ` · Triggers: ${pb.triggers.join(', ')}` : ''}` }),
           ),
           el('div', { className: 'row-actions' },
+            pb.status === 'approved' ? el('button', {
+              type: 'button',
+              className: 'secondary compact-btn',
+              text: 'Kør nu',
+              onClick: async event => {
+                const btn = event.currentTarget;
+                btn.disabled = true;
+                btn.textContent = 'Kører …';
+                try {
+                  const res = await api(`/api/playbooks/${encodeURIComponent(pb.id)}/run`, { method: 'POST', body: '{}' });
+                  renderPlaybooks(res.playbooks);
+                  toast(`Playbook kørt: ${pb.title || pb.name}`);
+                } catch (error) {
+                  toast(error.message);
+                } finally {
+                  btn.disabled = false;
+                  btn.textContent = 'Kør nu';
+                }
+              },
+            }) : null,
             pb.status === 'draft' ? el('button', {
               type: 'button',
               className: 'primary compact-btn',
