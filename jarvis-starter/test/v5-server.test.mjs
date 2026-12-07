@@ -516,5 +516,38 @@ test('Zero-token shopping-list append adds HandleMCP offer directly to organizer
   assert.ok(col.items.some(i => i.text.includes('Økologisk sødmælk')));
 });
 
+test('Conversation archive search and zero-token session wrap-up HTTP endpoints work end-to-end', { timeout: 15_000 }, async t => {
+  const f = await fixture(t);
+  await f.api('POST', '/api/transcript', {
+    role: 'user',
+    text: 'Husk at forny pas før efterårsferien i Aalborg.',
+    eventId: 'evt-archive-1',
+  });
+  const statsBefore = (await f.api('GET', '/api/archive/stats')).data;
+  assert.equal(statsBefore.scope, 'owner');
+  assert.ok(statsBefore.totalTurns >= 1);
+
+  await f.stop();
+  const statePath = join(f.dir, 'state.json');
+  const current = JSON.parse(await readFile(statePath, 'utf8'));
+  current.history = [
+    ...(current.history || []),
+    { role: 'user', text: 'Vi aftalte at bestille sommerhus på Bornholm i uge 29.', channel: 'text', conversationScope: 'owner', at: '2026-04-12T10:00:00.000Z' },
+  ];
+  await writeFile(statePath, JSON.stringify(current, null, 2));
+  await f.start();
+
+  const search = (await f.api('GET', '/api/archive/search?q=Bornholm')).data;
+  assert.equal(search.strategy, 'sqlite-fts5');
+  assert.equal(search.matches.length, 1);
+  assert.match(search.matches[0].text, /Bornholm/);
+
+  await f.api('GET', '/api/archive/search?q=', undefined, 400);
+  const wrapUp = (await f.api('POST', '/api/archive/wrap-up', { limit: 20 })).data;
+  assert.equal(typeof wrapUp.scannedTurns, 'number');
+  assert.equal(typeof wrapUp.pulseItemsCreated, 'number');
+  assert.equal(typeof wrapUp.claimProposalsCreated, 'number');
+});
+
 
 

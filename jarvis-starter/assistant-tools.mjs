@@ -565,6 +565,33 @@ export const liveTools = [
       additionalProperties: false,
     },
   },
+  {
+    type: 'function',
+    name: 'search_conversation_archive',
+    description: 'Søg i arkiverede tidligere samtaler (ud over de seneste 24 beskeder) inden for den aktuelle samtalekontekst. Resultater er tidligere samtaleuddrag og IKKE bekræftet personlig viden.',
+    parameters: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', minLength: 1, maxLength: 240 },
+        limit: { type: 'integer', minimum: 1, maximum: 12 },
+        role: { type: 'string', enum: ['user', 'assistant'] },
+      },
+      required: ['query'],
+      additionalProperties: false,
+    },
+  },
+  {
+    type: 'function',
+    name: 'run_session_wrap_up',
+    description: 'Gennemgå nyere ikke-opsamlede samtaler (0 tokens) og overfør uafsluttede forpligtelser til Astinus Pulse samt nye præferenceforslag til gennemgang i Hukommelse.',
+    parameters: {
+      type: 'object',
+      properties: {
+        limit: { type: 'integer', minimum: 1, maximum: 100 },
+      },
+      additionalProperties: false,
+    },
+  },
 ];
 
 export const assistantTools = Object.freeze(availableAssistantTools([...knowledgeTools, ...organizerTools, ...homeTools, ...liveTools, ...planningTools, ...secretaryTools]));
