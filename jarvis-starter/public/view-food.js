@@ -684,11 +684,11 @@
           lightbox.classList.add('hidden');
           if (lightboxImg) lightboxImg.removeAttribute('src');
         };
-        if (lightbox && !lightbox.dataset.bound) {
+        if (lightbox && lightbox.dataset && !lightbox.dataset.bound) {
           lightbox.dataset.bound = '1';
-          byId('receipt-lightbox-close')?.addEventListener('click', closeLightbox);
-          lightbox.addEventListener('click', event => { if (event.target === lightbox) closeLightbox(); });
-          document.addEventListener('keydown', event => { if (event.key === 'Escape' && !lightbox.classList.contains('hidden')) closeLightbox(); });
+          byId('receipt-lightbox-close')?.addEventListener?.('click', closeLightbox);
+          lightbox.addEventListener?.('click', event => { if (event.target === lightbox) closeLightbox(); });
+          document.addEventListener?.('keydown', event => { if (event.key === 'Escape' && !lightbox.classList.contains('hidden')) closeLightbox(); });
         }
         for (const r of items) {
           const amt = r.amountDkk ? ` · ${r.amountDkk} kr.` : '';
@@ -743,6 +743,100 @@
       receiptQuery = (byId('receipts-search-input')?.value || '').trim();
       refreshReceiptsTab();
     });
+
+    byId('receipt-upload-form')?.addEventListener('submit', async event => {
+      event.preventDefault();
+      const titleInput = byId('receipt-upload-title');
+      const merchantInput = byId('receipt-upload-merchant');
+      const fileInput = byId('receipt-upload-file');
+      const submitBtn = byId('receipt-upload-submit');
+      const file = fileInput?.files?.[0];
+      if (!file) { toast('Vælg et billede (JPEG, PNG eller WebP).'); return; }
+      if (submitBtn) submitBtn.disabled = true;
+      try {
+        const dataBase64 = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || ''));
+          reader.onerror = () => reject(new Error('Kunne ikke læse billedfilen.'));
+          reader.readAsDataURL(file);
+        });
+        await api('/api/receipts/upload', {
+          method: 'POST',
+          body: JSON.stringify({
+            itemTitle: (titleInput?.value || '').trim() || file.name,
+            merchant: (merchantInput?.value || '').trim(),
+            fileName: file.name,
+            contentType: file.type || 'image/jpeg',
+            dataBase64,
+          }),
+        });
+        if (titleInput) titleInput.value = '';
+        if (merchantInput) merchantInput.value = '';
+        if (fileInput) fileInput.value = '';
+        toast('Kvittering og foto er gemt privat.');
+        refreshReceiptsTab();
+      } catch (error) {
+        toast(error.message || 'Upload fejlede.');
+      } finally {
+        if (submitBtn) submitBtn.disabled = false;
+      }
+    });
+
+    let activeOffersStore = 'bilkatogo';
+    async function loadGroceryOffers() {
+      const container = byId('grocery-offers-list');
+      const loadBtn = byId('grocery-offers-load');
+      if (!container || !getToken()) return;
+      if (loadBtn) loadBtn.disabled = true;
+      container.replaceChildren(el('span', { className: 'muted small-text', text: 'Henter ugens tilbud via HandleMCP …' }));
+      try {
+        const res = await api(`/api/grocery/offers?store=${encodeURIComponent(activeOffersStore)}&limit=12`);
+        const offers = res?.offers || res?.items || res?.results || [];
+        if (!offers.length) {
+          container.replaceChildren(el('span', { className: 'muted small-text', text: 'Ingen tilbud fundet for den valgte butik lige nu.' }));
+          return;
+        }
+        const rows = offers.slice(0, 12).map(offer => {
+          const name = offer.name || offer.title || 'Tilbudsvare';
+          const price = offer.priceDkk ?? offer.price ?? null;
+          const priceLabel = Number.isFinite(Number(price)) ? `${Number(price).toFixed(2).replace('.', ',')} kr.` : (offer.priceText || '');
+          return el('div', { className: 'list-row' },
+            el('div', { className: 'stack-sm' },
+              el('strong', { text: name }),
+              el('span', { className: 'muted small-text mono-data', text: [priceLabel, offer.unit || offer.description || ''].filter(Boolean).join(' · ') }),
+            ),
+            el('div', { className: 'row-actions' },
+              el('button', {
+                type: 'button',
+                className: 'secondary compact-btn',
+                text: '+ Indkøbsliste',
+                onClick: () => {
+                  onAskChat(`Tilføj "${name}"${priceLabel ? ` (${priceLabel})` : ''} fra ${activeOffersStore} til min indkøbsliste.`);
+                },
+              }),
+            ),
+          );
+        });
+        container.replaceChildren(...rows);
+      } catch (error) {
+        container.replaceChildren(el('span', { className: 'text-error small-text', text: error.message || 'Kunne ikke hente tilbud.' }));
+      } finally {
+        if (loadBtn) loadBtn.disabled = false;
+      }
+    }
+
+    for (const btn of document.querySelectorAll('[data-offers-store]')) {
+      btn.addEventListener('click', () => {
+        activeOffersStore = btn.dataset.offersStore || 'bilkatogo';
+        for (const other of document.querySelectorAll('[data-offers-store]')) {
+          const isActive = other === btn;
+          other.classList.toggle('active', isActive);
+          other.setAttribute('aria-pressed', String(isActive));
+        }
+        loadGroceryOffers();
+      });
+    }
+    byId('grocery-offers-load')?.addEventListener('click', loadGroceryOffers);
 
     for (const btn of document.querySelectorAll('[data-receipt-filter]')) {
       btn.addEventListener('click', () => {

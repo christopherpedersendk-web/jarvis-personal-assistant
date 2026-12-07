@@ -27,6 +27,14 @@ export function createCommerceRoutes({
       }
       return true;
     }
+    if (req.method === 'POST' && path === '/api/receipts/upload') {
+      try {
+        json(res, 201, { receipt: await receiptVault.addFromUpload(await bodyJson(req, 12_000_000)) });
+      } catch (error) {
+        json(res, 400, { error: error.message });
+      }
+      return true;
+    }
     const receiptMedia = req.method === 'GET' && path.match(/^\/api\/receipts\/([0-9a-f-]{36})\/media\/([0-9a-f-]{36})$/);
     if (receiptMedia) {
       try {

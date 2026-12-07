@@ -159,6 +159,19 @@
             <div id="grocery-compare-results" class="compare-grid"></div>
           </section>
 
+          <section id="grocery-offers-card" class="card stack-md">
+            <div class="card-head">
+              <h2>Ugens tilbud (HandleMCP)</h2>
+              <div class="row-actions">
+                <button type="button" class="secondary compact-btn active" data-offers-store="bilkatogo" aria-pressed="true">BilkaToGo</button>
+                <button type="button" class="secondary compact-btn" data-offers-store="rema1000" aria-pressed="false">REMA 1000</button>
+                <button type="button" class="secondary compact-btn" data-offers-store="nemlig" aria-pressed="false">Nemlig</button>
+                <button id="grocery-offers-load" type="button" class="primary compact-btn">Hent tilbud</button>
+              </div>
+            </div>
+            <div id="grocery-offers-list" class="stack-sm"></div>
+          </section>
+
           <section class="card stack-md">
             <div class="card-head">
               <h2>Afventende indkøbskurve</h2>
@@ -216,6 +229,15 @@
               <label class="sr-only" for="receipts-search-input">Søg i kvitteringer</label>
               <input id="receipts-search-input" type="search" placeholder="Søg på produkt eller butik (fx Elgiganten, Sonos)">
               <button type="submit" class="secondary">Søg</button>
+            </form>
+            <form id="receipt-upload-form" class="inline-form">
+              <label class="sr-only" for="receipt-upload-title">Produkt eller titel</label>
+              <input id="receipt-upload-title" type="text" placeholder="Vare (fx Kaffemaskine)" required>
+              <label class="sr-only" for="receipt-upload-merchant">Butik</label>
+              <input id="receipt-upload-merchant" type="text" placeholder="Butik (fx Elgiganten)">
+              <label class="sr-only" for="receipt-upload-file">Kvitteringsfoto</label>
+              <input id="receipt-upload-file" type="file" accept="image/jpeg,image/png,image/webp" required>
+              <button id="receipt-upload-submit" type="submit" class="primary compact-btn">Upload foto</button>
             </form>
             <div id="receipts-list" class="stack-sm"></div>
           </section>
