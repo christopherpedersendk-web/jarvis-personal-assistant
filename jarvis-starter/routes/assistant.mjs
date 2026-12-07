@@ -73,6 +73,9 @@ export function createAssistantRoutes({
   automationRules = null,
   documentVault = null,
   mcpRegistry = null,
+  llmRouter = null,
+  playbookDrafts = null,
+  subagentWorker = null,
 }) {
   return async function handleAssistantRoutes(req, res, path) {
     if (req.method === 'GET' && path === '/api/assistant/control') {
@@ -1211,6 +1214,109 @@ export function createAssistantRoutes({
         json(res, 200, { ...outcome, mcp: mcpRegistry.snapshot() });
       } catch (error) {
         json(res, error.status || (error.code === 'ASSISTANT_STOPPED' ? 409 : 400), { error: error.message, code: error.code });
+      }
+      return true;
+    }
+
+    if (req.method === 'GET' && path === '/api/llm/providers') {
+      if (!llmRouter) {
+        json(res, 503, { error: 'LLM-routeren er ikke tilgængelig.' });
+        return true;
+      }
+      json(res, 200, llmRouter.status());
+      return true;
+    }
+
+    if (req.method === 'GET' && path === '/api/playbooks') {
+      if (!playbookDrafts) {
+        json(res, 503, { error: 'Playbook-modulet er ikke tilgængeligt.' });
+        return true;
+      }
+      const status = new URL(req.url, 'http://localhost').searchParams.get('status') || null;
+      json(res, 200, { playbooks: playbookDrafts.list({ status }) });
+      return true;
+    }
+
+    if (req.method === 'POST' && path === '/api/playbooks/drafts') {
+      if (!playbookDrafts) {
+        json(res, 503, { error: 'Playbook-modulet er ikke tilgængeligt.' });
+        return true;
+      }
+      try {
+        const input = await bodyJson(req);
+        const playbook = await playbookDrafts.proposeDraft({ ...(input || {}), source: 'web' });
+        json(res, 201, { playbook, playbooks: playbookDrafts.list() });
+      } catch (error) {
+        json(res, 400, { error: error.message });
+      }
+      return true;
+    }
+
+    const playbookApprove = path.match(/^\/api\/playbooks\/([0-9a-f-]{36})\/approve$/);
+    if (req.method === 'POST' && playbookApprove) {
+      if (!playbookDrafts) {
+        json(res, 503, { error: 'Playbook-modulet er ikke tilgængeligt.' });
+        return true;
+      }
+      try {
+        const playbook = await playbookDrafts.approve(playbookApprove[1]);
+        json(res, 200, { playbook, playbooks: playbookDrafts.list() });
+      } catch (error) {
+        json(res, error.status || 400, { error: error.message });
+      }
+      return true;
+    }
+
+    const playbookDelete = path.match(/^\/api\/playbooks\/([0-9a-f-]{36})$/);
+    if (req.method === 'DELETE' && playbookDelete) {
+      if (!playbookDrafts) {
+        json(res, 503, { error: 'Playbook-modulet er ikke tilgængeligt.' });
+        return true;
+      }
+      try {
+        const removed = await playbookDrafts.remove(playbookDelete[1]);
+        json(res, 200, { ...removed, playbooks: playbookDrafts.list() });
+      } catch (error) {
+        json(res, error.status || 404, { error: error.message });
+      }
+      return true;
+    }
+
+    if (req.method === 'GET' && path === '/api/subagents') {
+      if (!subagentWorker) {
+        json(res, 503, { error: 'Subagent-motoren er ikke tilgængelig.' });
+        return true;
+      }
+      json(res, 200, { jobs: subagentWorker.list() });
+      return true;
+    }
+
+    if (req.method === 'POST' && path === '/api/subagents') {
+      if (!subagentWorker) {
+        json(res, 503, { error: 'Subagent-motoren er ikke tilgængelig.' });
+        return true;
+      }
+      try {
+        const input = await bodyJson(req);
+        const job = await subagentWorker.spawn(input || {});
+        json(res, 202, { job, jobs: subagentWorker.list() });
+      } catch (error) {
+        json(res, error.code === 'ASSISTANT_STOPPED' ? 409 : 400, { error: error.message, code: error.code });
+      }
+      return true;
+    }
+
+    const subagentCancel = path.match(/^\/api\/subagents\/([0-9a-f-]{36})\/cancel$/);
+    if (req.method === 'POST' && subagentCancel) {
+      if (!subagentWorker) {
+        json(res, 503, { error: 'Subagent-motoren er ikke tilgængelig.' });
+        return true;
+      }
+      try {
+        const job = await subagentWorker.cancel(subagentCancel[1]);
+        json(res, 200, { job, jobs: subagentWorker.list() });
+      } catch (error) {
+        json(res, error.status || 400, { error: error.message });
       }
       return true;
     }

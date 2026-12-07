@@ -722,5 +722,41 @@ test('PWA manifest, Service Worker, SVG icon, and zero-token supermarket checkli
   assert.equal(toggled.done, true);
 });
 
+test('Multi-provider LLM status, Playbook Drafts approval lifecycle, and Subagent endpoints work end-to-end', { timeout: 15_000 }, async t => {
+  const f = await fixture(t);
+
+  const providers = (await f.api('GET', '/api/llm/providers')).data;
+  assert.equal(typeof providers.providers.openai.configured, 'boolean');
+  assert.equal(typeof providers.providers.anthropic.configured, 'boolean');
+  assert.equal(typeof providers.providers.gemini.configured, 'boolean');
+  assert.equal(typeof providers.providers.openrouter.configured, 'boolean');
+  assert.equal(typeof providers.providers.ollama.configured, 'boolean');
+  assert.ok(providers.roles.fast.provider);
+  assert.ok(providers.roles.primary.provider);
+
+  const created = (await f.api('POST', '/api/playbooks/drafts', {
+    name: 'Ugentlig bilservice-tjek',
+    description: 'Tjek bilens dokumenter og påmindelser én gang om måneden.',
+    triggers: ['bilservice', 'syn'],
+    steps: ['Søg i husstandsdokumenter under kategori bil', 'Opsummér næste synsdato'],
+  }, 201)).data.playbook;
+  assert.equal(created.status, 'draft');
+  assert.equal(created.version, '1.0.0');
+
+  const draftList = (await f.api('GET', '/api/playbooks?status=draft')).data.playbooks;
+  assert.equal(draftList.length, 1);
+  assert.equal(draftList[0].id, created.id);
+
+  const approved = (await f.api('POST', `/api/playbooks/${created.id}/approve`, {})).data.playbook;
+  assert.equal(approved.status, 'approved');
+  assert.ok(approved.approvedAt);
+
+  await f.api('DELETE', `/api/playbooks/${created.id}`);
+  assert.equal((await f.api('GET', '/api/playbooks')).data.playbooks.length, 0);
+
+  const jobs = (await f.api('GET', '/api/subagents')).data.jobs;
+  assert.ok(Array.isArray(jobs));
+});
+
 
 
