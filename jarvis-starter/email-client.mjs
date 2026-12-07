@@ -26,14 +26,227 @@ const MAX_DRAFTS = 40;
 const MAX_BATCHES = 20;
 const MAX_SENT = 40;
 
-function stripHeader(value, max = 200) {
+const ATTACHMENT_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+const ATTACHMENT_DOC_TYPES = new Set(['application/pdf', 'text/plain', 'text/markdown', 'text/csv', 'application/json']);
+const MAX_ATTACHMENTS_PER_EMAIL = 4;
+const MAX_IMAGE_ATTACHMENT_BYTES = 5 * 1024 * 1024;
+const MAX_DOC_ATTACHMENT_BYTES = 8 * 1024 * 1024;
+
+function decodeRfc2047(value) {
   return String(value ?? '')
-    .replace(/[\r\n\u0000-\u001f\u007f]+/g, ' ')
     .replace(/=\?utf-8\?b\?([^?]+)\?=/gi, (_, b64) => {
       try { return Buffer.from(b64, 'base64').toString('utf8'); } catch { return ''; }
     })
+    .replace(/=\?utf-8\?q\?([^?]+)\?=/gi, (_, q) => {
+      const spaced = q.replace(/_/g, ' ');
+      const bytes = [];
+      for (let i = 0; i < spaced.length; i++) {
+        if (spaced[i] === '=' && /^[0-9a-f]{2}/i.test(spaced.slice(i + 1, i + 3))) {
+          bytes.push(parseInt(spaced.slice(i + 1, i + 3), 16));
+          i += 2;
+        } else {
+          bytes.push(spaced.charCodeAt(i) & 0xff);
+        }
+      }
+      return Buffer.from(bytes).toString('utf8');
+    });
+}
+
+function stripHeader(value, max = 200) {
+  return decodeRfc2047(String(value ?? '').replace(/[\r\n\u0000-\u001f\u007f]+/g, ' '))
     .trim()
     .slice(0, max);
+}
+
+function decodeQuotedPrintable(input) {
+  const unfolded = String(input || '').replace(/=\r?\n/g, '');
+  const bytes = [];
+  for (let i = 0; i < unfolded.length; i++) {
+    if (unfolded[i] === '=' && /^[0-9a-f]{2}/i.test(unfolded.slice(i + 1, i + 3))) {
+      bytes.push(parseInt(unfolded.slice(i + 1, i + 3), 16));
+      i += 2;
+    } else {
+      bytes.push(unfolded.charCodeAt(i) & 0xff);
+    }
+  }
+  return Buffer.from(bytes).toString('utf8');
+}
+
+function parseMimeHeaders(headerBlock) {
+  const unfolded = String(headerBlock || '').replace(/\r?\n[ \t]+/g, ' ');
+  const headers = {};
+  for (const line of unfolded.split(/\r?\n/)) {
+    const idx = line.indexOf(':');
+    if (idx <= 0) continue;
+    const key = line.slice(0, idx).trim().toLowerCase();
+    const val = line.slice(idx + 1).trim();
+    if (!headers[key]) headers[key] = val;
+  }
+  return headers;
+}
+
+function extractHeaderParam(headerValue, paramName) {
+  const raw = String(headerValue || '');
+  const starRe = new RegExp(`(?:^|;)\\s*${paramName}\\*\\s*=\\s*(?:utf-8''|UTF-8'')?([^;]+)`, 'i');
+  const starMatch = raw.match(starRe);
+  if (starMatch) {
+    try { return decodeURIComponent(starMatch[1].trim().replace(/^"|"$/g, '')); } catch { return starMatch[1].trim(); }
+  }
+  const quotedRe = new RegExp(`(?:^|;)\\s*${paramName}\\s*=\\s*"([^"]+)"`, 'i');
+  const quotedMatch = raw.match(quotedRe);
+  if (quotedMatch) return decodeRfc2047(quotedMatch[1]).trim();
+  const bareRe = new RegExp(`(?:^|;)\\s*${paramName}\\s*=\\s*([^;\\s]+)`, 'i');
+  const bareMatch = raw.match(bareRe);
+  return bareMatch ? decodeRfc2047(bareMatch[1]).trim() : '';
+}
+
+function sanitizeAttachmentFilename(name, fallbackExt = 'bin') {
+  const base = decodeRfc2047(String(name || '')).replace(/^.*[/\\]/, '').replace(/[^A-Za-z0-9._æøåÆØÅ -]/g, '_').trim().slice(0, 140);
+  if (base && !base.startsWith('.')) return base;
+  return `vedhaeftning.${fallbackExt}`;
+}
+
+function inferAttachmentMime(declaredType, filename) {
+  const clean = String(declaredType || '').split(';')[0].trim().toLowerCase();
+  if (ATTACHMENT_IMAGE_TYPES.has(clean) || ATTACHMENT_DOC_TYPES.has(clean)) return clean;
+  if (clean === 'image/jpg') return 'image/jpeg';
+  const ext = String(filename || '').toLowerCase().split('.').pop();
+  if (ext === 'pdf') return 'application/pdf';
+  if (ext === 'jpg' || ext === 'jpeg') return 'image/jpeg';
+  if (ext === 'png') return 'image/png';
+  if (ext === 'webp') return 'image/webp';
+  if (ext === 'txt') return 'text/plain';
+  if (ext === 'md' || ext === 'markdown') return 'text/markdown';
+  if (ext === 'csv') return 'text/csv';
+  return '';
+}
+
+function attachmentMagicValid(buffer, mime) {
+  if (!Buffer.isBuffer(buffer) || !buffer.length) return false;
+  if (mime === 'application/pdf') return buffer.length >= 5 && buffer.subarray(0, 5).toString('latin1') === '%PDF-';
+  if (mime === 'image/jpeg') return buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
+  if (mime === 'image/png') return buffer.length >= 8 && buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47;
+  if (mime === 'image/webp') return buffer.length >= 12 && buffer.subarray(0, 4).toString('ascii') === 'RIFF' && buffer.subarray(8, 12).toString('ascii') === 'WEBP';
+  return true;
+}
+
+/**
+ * Zero-dependency bounded MIME parser for extracting plain-text body and safe PDF/image/text attachments.
+ */
+export function extractMimeAttachments(rawMime) {
+  const textParts = [];
+  const attachments = [];
+  let visitedParts = 0;
+
+  function walk(rawPart, depth = 0) {
+    if (depth > 4 || visitedParts >= 16 || !rawPart) return;
+    visitedParts += 1;
+    const sepIdx = rawPart.indexOf('\r\n\r\n');
+    const altSepIdx = sepIdx === -1 ? rawPart.indexOf('\n\n') : sepIdx;
+    const sepLen = sepIdx !== -1 ? 4 : 2;
+    if (altSepIdx === -1) return;
+
+    const headers = parseMimeHeaders(rawPart.slice(0, altSepIdx));
+    const bodyRaw = rawPart.slice(altSepIdx + sepLen);
+    const contentType = String(headers['content-type'] || 'text/plain');
+    const mimeBase = contentType.split(';')[0].trim().toLowerCase();
+    const disposition = String(headers['content-disposition'] || '');
+    const encoding = String(headers['content-transfer-encoding'] || '').trim().toLowerCase();
+
+    if (mimeBase.startsWith('multipart/')) {
+      const boundary = extractHeaderParam(contentType, 'boundary');
+      if (!boundary || boundary.length > 120) return;
+      const delimiter = `--${boundary}`;
+      const segments = bodyRaw.split(delimiter).slice(1);
+      for (const seg of segments) {
+        if (seg.startsWith('--')) break;
+        const trimmed = seg.replace(/^\r?\n/, '').replace(/\r?\n$/, '');
+        walk(trimmed, depth + 1);
+      }
+      return;
+    }
+
+    const rawFilename = extractHeaderParam(disposition, 'filename') || extractHeaderParam(contentType, 'name');
+    const isAttachment = /\battachment\b/i.test(disposition)
+      || (Boolean(rawFilename) && (mimeBase === 'application/pdf' || mimeBase.startsWith('image/')));
+
+    if (isAttachment) {
+      if (attachments.length >= MAX_ATTACHMENTS_PER_EMAIL) return;
+      const resolvedMime = inferAttachmentMime(mimeBase, rawFilename);
+      if (!resolvedMime) return;
+      const isImage = ATTACHMENT_IMAGE_TYPES.has(resolvedMime);
+      const maxBytes = isImage ? MAX_IMAGE_ATTACHMENT_BYTES : MAX_DOC_ATTACHMENT_BYTES;
+
+      let bytes;
+      if (encoding === 'base64') {
+        const cleanB64 = bodyRaw.replace(/[^A-Za-z0-9+/=]/g, '');
+        if (!cleanB64 || Math.floor(cleanB64.length * 0.75) > maxBytes) return;
+        bytes = Buffer.from(cleanB64, 'base64');
+      } else if (encoding === 'quoted-printable') {
+        bytes = Buffer.from(decodeQuotedPrintable(bodyRaw), 'utf8');
+      } else {
+        bytes = Buffer.from(bodyRaw, 'utf8');
+      }
+      if (!bytes.length || bytes.length > maxBytes) return;
+      if (!attachmentMagicValid(bytes, resolvedMime)) return;
+
+      const ext = resolvedMime === 'application/pdf' ? 'pdf' : resolvedMime.split('/')[1] || 'bin';
+      attachments.push({
+        filename: sanitizeAttachmentFilename(rawFilename, ext),
+        contentType: resolvedMime,
+        size: bytes.length,
+        dataBase64: bytes.toString('base64'),
+        kind: isImage ? 'image' : 'document',
+      });
+      return;
+    }
+
+    if (mimeBase === 'text/plain' && textParts.length < 3) {
+      let decoded = bodyRaw;
+      if (encoding === 'base64') {
+        try { decoded = Buffer.from(bodyRaw.replace(/\s+/g, ''), 'base64').toString('utf8'); } catch { decoded = ''; }
+      } else if (encoding === 'quoted-printable') {
+        decoded = decodeQuotedPrintable(bodyRaw);
+      }
+      const clean = decoded.trim().slice(0, 12_000);
+      if (clean) textParts.push(clean);
+    }
+  }
+
+  walk(String(rawMime || ''), 0);
+  return {
+    textBody: textParts.join('\n\n').slice(0, 16_000),
+    attachments,
+  };
+}
+
+function detectDocumentCategory(text) {
+  const hay = String(text || '');
+  if (/\b(forsikring|police|skade|tryg|topdanmark|alka|codan|gjensidige|lbs|indbo|rejseforsikring)\b/i.test(hay)) return 'forsikring';
+  if (/\b(lejekontrakt|ejendomsskat|bolig|realkredit|totalkredit|andelsbolig|elregning|fjernvarme|vandværk|husleje)\b/i.test(hay)) return 'bolig';
+  if (/\b(bil|syn|værksted|servicebog|registreringsattest|dæk|brobizz|nummerplade|forsikring.*bil)\b/i.test(hay)) return 'bil';
+  if (/\b(skole|aula|institution|børnehave|vuggestue|sfo|fritidsordning|forældremøde)\b/i.test(hay)) return 'skole';
+  if (/\b(manual|brugsanvisning|vejledning|user\s+guide|installation|specifikation)\b/i.test(hay)) return 'manual';
+  return 'andet';
+}
+
+function copenhagenClock(date = new Date()) {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Europe/Copenhagen',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).formatToParts(date).map(p => [p.type, p.value]),
+  );
+  return {
+    dateKey: `${parts.year}-${parts.month}-${parts.day}`,
+    hour: Number(parts.hour === '24' ? 0 : parts.hour),
+    minute: Number(parts.minute || 0),
+  };
 }
 
 export function extractEmailAddress(raw) {
@@ -67,7 +280,7 @@ export function classifyFolderSuggestion(msg) {
   return null;
 }
 
-function runImapsSession({ host, port = 993, user, password, timeoutMs = 18_000 }, task) {
+function runImapsSession({ host, port = 993, user, password, timeoutMs = 18_000, maxBufferBytes = 3_000_000 }, task) {
   if (!host || !user || !password) {
     throw new Error('IMAP-indstillinger mangler for den valgte mailkonto.');
   }
@@ -101,7 +314,7 @@ function runImapsSession({ host, port = 993, user, password, timeoutMs = 18_000 
     socket.on('error', fail);
     socket.on('data', chunk => {
       buffer += chunk;
-      if (buffer.length > 3_000_000) return fail(new Error('IMAP-svar overskred størrelsesgrænsen.'));
+      if (buffer.length > maxBufferBytes) return fail(new Error('IMAP-svar overskred størrelsesgrænsen.'));
       if (waiter) waiter();
     });
 
@@ -155,17 +368,22 @@ export async function fetchImapsMessages({
   limit = 20,
   query = '',
   uid = null,
+  includeAttachments = false,
   timeoutMs = 18_000,
 }) {
   const safeLimit = Math.max(1, Math.min(30, Math.round(Number(limit) || 20)));
   const cleanMailbox = stripHeader(mailbox, 80) || 'INBOX';
-  return runImapsSession({ host, port, user, password, timeoutMs }, async sendCmd => {
+  const maxBufferBytes = includeAttachments ? 14_000_000 : 3_000_000;
+  return runImapsSession({ host, port, user, password, timeoutMs, maxBufferBytes }, async sendCmd => {
     const examine = await sendCmd(`EXAMINE ${JSON.stringify(cleanMailbox)}`);
     const total = Number(examine.output.match(/\* (\d+) EXISTS/i)?.[1] || 0);
     if (!total) return [];
 
     let raw;
-    if (uid && /^\d{1,12}$/.test(String(uid))) {
+    if (includeAttachments) {
+      const start = Math.max(1, total - Math.min(safeLimit, 10) + 1);
+      raw = (await sendCmd(`FETCH ${start}:${total} (UID BODY.PEEK[]<0.8388608>)`)).output;
+    } else if (uid && /^\d{1,12}$/.test(String(uid))) {
       raw = (await sendCmd(`UID FETCH ${uid} (UID BODY.PEEK[HEADER.FIELDS (FROM TO SUBJECT DATE MESSAGE-ID)] BODY.PEEK[TEXT]<0.16384>)`)).output;
     } else {
       const start = Math.max(1, total - safeLimit + 1);
@@ -181,9 +399,20 @@ export async function fetchImapsMessages({
       const subject = stripHeader(chunk.match(/^Subject:\s*(.+)$/im)?.[1] || '', 220);
       const date = stripHeader(chunk.match(/^Date:\s*(.+)$/im)?.[1] || '', 80);
       const messageId = stripHeader(chunk.match(/^Message-ID:\s*(.+)$/im)?.[1] || '', 200);
-      const bodyIdx = chunk.indexOf('\r\n\r\n');
-      const body = bodyIdx !== -1 ? chunk.slice(bodyIdx + 4, bodyIdx + 16384).replace(/\r\n\)\r\n[\s\S]*$/, '').trim() : '';
-      messages.push({ id: `imap:${msgUid || randomUUID()}`, uid: msgUid, from, to, subject, date, messageId, body });
+
+      let body = '';
+      let attachments = [];
+      if (includeAttachments) {
+        const litStart = chunk.indexOf('}\r\n');
+        const mimeSlice = litStart !== -1 ? chunk.slice(litStart + 3).replace(/\r\n\)\r\n[\s\S]*$/, '') : chunk;
+        const parsed = extractMimeAttachments(mimeSlice);
+        body = parsed.textBody;
+        attachments = parsed.attachments;
+      } else {
+        const bodyIdx = chunk.indexOf('\r\n\r\n');
+        body = bodyIdx !== -1 ? chunk.slice(bodyIdx + 4, bodyIdx + 16384).replace(/\r\n\)\r\n[\s\S]*$/, '').trim() : '';
+      }
+      messages.push({ id: `imap:${msgUid || randomUUID()}`, uid: msgUid, from, to, subject, date, messageId, body, attachments });
     }
     const q = String(query || '').trim().toLowerCase();
     const filtered = q
@@ -367,10 +596,14 @@ function normalizeEmailAssistantState(raw) {
     recentSent: Array.isArray(s.recentSent) ? s.recentSent.slice(-MAX_SENT) : [],
     processedAssistantUids: Array.isArray(s.processedAssistantUids) ? s.processedAssistantUids.slice(-200) : [],
     lastIntakeAt: s.lastIntakeAt || null,
+    lastDailySortDate: typeof s.lastDailySortDate === 'string' ? s.lastDailySortDate : null,
   };
 }
 
 export class EmailAssistantService {
+  #tickRunning = false;
+  #lastPollMs = 0;
+
   constructor({
     state,
     save = async () => {},
@@ -462,6 +695,22 @@ export class EmailAssistantService {
     return parseAddressList(this.env.ASTINUS_MAIL_AUTO_RECIPIENTS || '');
   }
 
+  pollMinutes() {
+    const raw = String(this.env.ASTINUS_MAIL_POLL_MINUTES ?? '').trim().toLowerCase();
+    if (raw === '0' || raw === 'off' || raw === 'false' || raw === 'no') return 0;
+    if (!raw) return 10;
+    const n = Number(raw);
+    if (!Number.isFinite(n) || n <= 0) return 0;
+    return Math.max(2, Math.min(1440, Math.round(n)));
+  }
+
+  dailySortHour() {
+    const raw = String(this.env.JARVIS_EMAIL_DAILY_SORT_HOUR ?? '').trim();
+    if (!raw || !/^\d{1,2}$/.test(raw)) return null;
+    const h = Number(raw);
+    return h >= 0 && h <= 23 ? h : null;
+  }
+
   status() {
     const p = this.#accountConfig('personal');
     const a = this.#accountConfig('assistant');
@@ -483,6 +732,11 @@ export class EmailAssistantService {
           trustedSendersCount: this.trustedSenders().size,
           autoRecipientsCount: this.autoRecipients().size,
         },
+      },
+      automation: {
+        pollMinutes: this.pollMinutes(),
+        dailySortHour: this.dailySortHour(),
+        lastDailySortDate: data.lastDailySortDate,
       },
       drafts: data.drafts.map(decorate).reverse(),
       sortBatches: data.sortBatches.map(decorate).reverse(),
@@ -796,8 +1050,9 @@ export class EmailAssistantService {
 
   /**
    * Zero-token sweep of ASTINUS's dedicated inbox.
-   * Accepts forwards ONLY from ASTINUS_MAIL_TRUSTED_SENDERS and routes them into
-   * Receipt Vault, Document Vault, or Quick Capture.
+   * Accepts forwards ONLY from ASTINUS_MAIL_TRUSTED_SENDERS and routes text &
+   * MIME attachments (PDF/TXT/MD/CSV/JPEG/PNG/WebP) into Receipt Vault,
+   * Document Vault, or Quick Capture.
    */
   async ingestAssistantInbox({ limit = 15 } = {}) {
     if (this.control?.isStopped?.()) throw Object.assign(new Error('ASTINUS er stoppet.'), { code: 'ASSISTANT_STOPPED' });
@@ -816,13 +1071,19 @@ export class EmailAssistantService {
       user: cfg.imapUser,
       password: cfg.imapPassword,
       limit,
+      includeAttachments: true,
     });
     const processedSet = new Set(this.#read().processedAssistantUids);
     const newlyProcessed = [];
     let receiptsAdded = 0;
     let documentsAdded = 0;
+    let attachmentsSaved = 0;
     let quickCaptured = 0;
     let ignoredUntrusted = 0;
+
+    const addDocumentFn = typeof this.documentVault?.addDocument === 'function'
+      ? input => this.documentVault.addDocument(input)
+      : (typeof this.documentVault?.addTextDocument === 'function' ? input => this.documentVault.addTextDocument(input) : null);
 
     for (const msg of messages) {
       const uid = String(msg.uid || '');
@@ -832,30 +1093,84 @@ export class EmailAssistantService {
         ignoredUntrusted += 1;
         continue;
       }
+
       const classified = classifyEmailMessage(msg, { now: this.now() });
-      if (classified?.kind === 'receipt' && this.receiptVault?.add) {
-        await this.receiptVault.add({
-          merchant: classified.merchant,
-          itemTitle: classified.itemTitle,
-          amountDkk: classified.amountDkk,
-          purchaseDate: classified.purchaseDate,
-          sourceChannel: 'assistant-email',
-          notes: `Videresendt fra ${sender}`,
-        }).catch(() => {});
-        receiptsAdded += 1;
-      } else if (String(msg.body || '').trim().length >= 300 && this.documentVault?.addTextDocument) {
-        await this.documentVault.addTextDocument({
-          title: msg.subject || 'Videresendt dokument',
-          category: /forsikring|police/i.test(`${msg.subject}\n${msg.body}`) ? 'forsikring' : 'andet',
-          filename: `email-${uid}.txt`,
-          text: `${msg.subject}\n\n${msg.body}`,
-        }).catch(() => {});
-        documentsAdded += 1;
-      } else if (this.quickCapture?.capture) {
+      const rawAttachments = Array.isArray(msg.attachments) ? msg.attachments.slice(0, MAX_ATTACHMENTS_PER_EMAIL) : [];
+      let handledAttachment = false;
+      let receiptSavedForMsg = false;
+
+      for (const att of rawAttachments) {
+        if (!att || !att.dataBase64 || !att.contentType) continue;
+        if (att.kind === 'image' || ATTACHMENT_IMAGE_TYPES.has(att.contentType)) {
+          if (typeof this.receiptVault?.addFromUpload === 'function') {
+            try {
+              await this.receiptVault.addFromUpload({
+                merchant: classified?.merchant || stripHeader(msg.subject || 'Kvittering via e-mail', 80),
+                itemTitle: classified?.itemTitle || stripHeader(msg.subject || att.filename || 'Vedhæftet kvittering', 140),
+                amountDkk: classified?.amountDkk ?? null,
+                purchaseDate: classified?.purchaseDate || '',
+                notes: `Videresendt fra ${sender} (${att.filename})`,
+                fileName: att.filename || 'kvittering.jpg',
+                contentType: att.contentType,
+                dataBase64: att.dataBase64,
+              });
+              receiptsAdded += 1;
+              attachmentsSaved += 1;
+              handledAttachment = true;
+              receiptSavedForMsg = true;
+            } catch { /* skip malformed/secret-bearing attachment without halting sweep */ }
+          }
+        } else if (ATTACHMENT_DOC_TYPES.has(att.contentType) && addDocumentFn) {
+          try {
+            const category = detectDocumentCategory(`${att.filename}\n${msg.subject}\n${String(msg.body || '').slice(0, 600)}`);
+            const baseTitle = String(att.filename || '').replace(/\.[^.]+$/, '').trim();
+            await addDocumentFn({
+              title: stripHeader(msg.subject || baseTitle || 'Videresendt dokument', 140),
+              category,
+              filename: att.filename || `email-${uid}.pdf`,
+              contentType: att.contentType,
+              dataBase64: att.dataBase64,
+              notes: `Videresendt fra ${sender}`,
+            });
+            documentsAdded += 1;
+            attachmentsSaved += 1;
+            handledAttachment = true;
+          } catch { /* skip rejected attachment */ }
+        }
+      }
+
+      if (classified?.kind === 'receipt' && !receiptSavedForMsg && this.receiptVault?.add) {
+        try {
+          await this.receiptVault.add({
+            merchant: classified.merchant,
+            itemTitle: classified.itemTitle,
+            amountDkk: classified.amountDkk,
+            purchaseDate: classified.purchaseDate,
+            sourceChannel: 'assistant-email',
+            notes: `Videresendt fra ${sender}`,
+          });
+          receiptsAdded += 1;
+          receiptSavedForMsg = true;
+        } catch { /* ignore invalid receipt metadata */ }
+      } else if (!handledAttachment && !receiptSavedForMsg && String(msg.body || '').trim().length >= 300 && addDocumentFn) {
+        try {
+          await addDocumentFn({
+            title: stripHeader(msg.subject || 'Videresendt dokument', 140),
+            category: detectDocumentCategory(`${msg.subject}\n${msg.body}`),
+            filename: `email-${uid}.txt`,
+            contentType: 'text/plain',
+            text: `${msg.subject}\n\n${msg.body}`,
+            notes: `Videresendt fra ${sender}`,
+          });
+          documentsAdded += 1;
+        } catch { /* ignore rejected text doc */ }
+      } else if (!handledAttachment && !receiptSavedForMsg && this.quickCapture?.capture) {
         const text = [msg.subject, String(msg.body || '').slice(0, 600)].filter(Boolean).join('\n');
         if (text.trim().length >= 3) {
-          await this.quickCapture.capture(text, { sourceChannel: 'assistant-email' }).catch(() => {});
-          quickCaptured += 1;
+          try {
+            await this.quickCapture.capture(text, { sourceChannel: 'assistant-email' });
+            quickCaptured += 1;
+          } catch { /* ignore capture error */ }
         }
       }
       newlyProcessed.push(uid);
@@ -882,9 +1197,63 @@ export class EmailAssistantService {
       processed: newlyProcessed.length,
       receiptsAdded,
       documentsAdded,
+      attachmentsSaved,
       quickCaptured,
       ignoredUntrusted,
       lastIntakeAt: ts,
     };
+  }
+
+  /**
+   * Zero-token periodic scheduler tick:
+   *  1. Polls ASTINUS's dedicated inbox every ASTINUS_MAIL_POLL_MINUTES (default 10) when configured.
+   *  2. Optionally proposes a daily personal batch-sort at JARVIS_EMAIL_DAILY_SORT_HOUR (Europe/Copenhagen)
+   *     when JARVIS_IMAP_ALLOW_SORT=yes — strictly requiring 1-tap owner approval before any IMAP move.
+   */
+  async tick({ onIngested = null, onBatchProposed = null } = {}) {
+    if (this.#tickRunning || this.control?.isStopped?.()) return { skipped: true };
+    this.#tickRunning = true;
+    const summary = { ingested: null, dailySortBatch: null };
+    try {
+      const nowDate = this.now();
+      const nowMs = nowDate.getTime();
+
+      const pollMins = this.pollMinutes();
+      const aCfg = this.#accountConfig('assistant');
+      if (pollMins > 0 && aCfg.imapHost && aCfg.imapUser && aCfg.imapPassword && this.trustedSenders().size > 0) {
+        if (!this.#lastPollMs || (nowMs - this.#lastPollMs) >= pollMins * 60_000) {
+          this.#lastPollMs = nowMs;
+          const res = await this.ingestAssistantInbox({ limit: 10 }).catch(() => null);
+          summary.ingested = res;
+          if (res && res.processed > 0 && typeof onIngested === 'function') {
+            await onIngested(res).catch(() => {});
+          }
+        }
+      }
+
+      const sortHour = this.dailySortHour();
+      const pCfg = this.#accountConfig('personal');
+      if (sortHour !== null && pCfg.sortAllowed && pCfg.imapHost && pCfg.imapUser && pCfg.imapPassword) {
+        const cph = copenhagenClock(nowDate);
+        const data = this.#read();
+        const hasPendingPersonal = data.sortBatches.some(b => b.account === 'personal' && b.status === 'pending' && Date.parse(b.expiresAt || 0) > nowMs);
+        if (cph.hour === sortHour && data.lastDailySortDate !== cph.dateKey && !hasPendingPersonal) {
+          const proposal = await this.proposeBatchSort({ account: 'personal', limit: 20 }).catch(() => null);
+          await this.#commit(next => {
+            next.lastDailySortDate = cph.dateKey;
+          });
+          if (proposal?.batch && proposal.batch.moves?.length > 0) {
+            summary.dailySortBatch = proposal.batch;
+            if (typeof onBatchProposed === 'function') {
+              await onBatchProposed(proposal.batch).catch(() => {});
+            }
+          }
+        }
+      }
+
+      return summary;
+    } finally {
+      this.#tickRunning = false;
+    }
   }
 }
