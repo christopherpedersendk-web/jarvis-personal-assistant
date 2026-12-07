@@ -688,5 +688,39 @@ test('Generic MCP Registry HTTP preset, discovery, write_confirm at-most-once ap
   assert.equal((await f.api('GET', '/api/mcp')).data.servers.length, 0);
 });
 
+test('PWA manifest, Service Worker, SVG icon, and zero-token supermarket checklist toggling work end-to-end', { timeout: 15_000 }, async t => {
+  const f = await fixture(t);
+
+  const manifestRes = await fetch(`${f.base}/manifest.json`);
+  assert.equal(manifestRes.status, 200);
+  assert.match(manifestRes.headers.get('content-type') || '', /application\/manifest\+json/);
+  const manifest = await manifestRes.json();
+  assert.equal(manifest.short_name, 'ASTINUS');
+  assert.equal(manifest.display, 'standalone');
+
+  const swRes = await fetch(`${f.base}/sw.js`);
+  assert.equal(swRes.status, 200);
+  assert.match(swRes.headers.get('content-type') || '', /text\/javascript/);
+  assert.equal(swRes.headers.get('service-worker-allowed'), '/');
+
+  const iconRes = await fetch(`${f.base}/icon.svg`);
+  assert.equal(iconRes.status, 200);
+  assert.match(iconRes.headers.get('content-type') || '', /image\/svg\+xml/);
+
+  // Zero-token supermarket checklist append & checkbox toggle
+  const appended = (await f.api('POST', '/api/meals/shopping-list/append', {
+    name: 'Rugbrød',
+    quantity: 1,
+    unit: 'stk',
+  })).data;
+  const col = (await f.api('GET', `/api/organizer/${appended.collectionId}`)).data.collection;
+  const item = col.items.find(i => i.text.includes('Rugbrød'));
+  assert.ok(item);
+  assert.equal(Boolean(item.done), false);
+
+  const toggled = (await f.api('PATCH', `/api/organizer/${col.id}/items/${item.id}`, { done: true })).data.item;
+  assert.equal(toggled.done, true);
+});
+
 
 

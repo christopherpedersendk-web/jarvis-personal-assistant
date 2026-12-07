@@ -1,0 +1,79 @@
+// ASTINUS Service Worker (v7.0.0)
+// Caches ONLY static shell assets. Never caches /api/* responses or private user data.
+const CACHE_NAME = 'astinus-shell-v7-0-0';
+const SHELL_ASSETS = [
+  '/',
+  '/styles.css',
+  '/layout.css',
+  '/components.css',
+  '/api.js',
+  '/gui-navigation.js',
+  '/chat-draft.js',
+  '/view-command.js',
+  '/view-food.js',
+  '/view-home.js',
+  '/view-agents.js',
+  '/app.js',
+  '/manifest.json',
+  '/icon.svg',
+];
+
+self.addEventListener('install', event => {
+  event.waitUntil(
+    caches.open(CACHE_NAME).then(cache => cache.addAll(SHELL_ASSETS)).catch(() => {}),
+  );
+  self.skipWaiting();
+});
+
+self.addEventListener('activate', event => {
+  event.waitUntil(
+    caches.keys().then(keys => Promise.all(
+      keys.filter(key => key !== CACHE_NAME).map(key => caches.delete(key)),
+    )),
+  );
+  self.clients.claim();
+});
+
+self.addEventListener('fetch', event => {
+  const req = event.request;
+  if (req.method !== 'GET') return;
+  const url = new URL(req.url);
+  // Never intercept or cache private API endpoints or cross-origin requests.
+  if (url.origin !== self.location.origin || url.pathname.startsWith('/api/')) return;
+  event.respondWith(
+    fetch(req)
+      .then(response => {
+        if (response && response.status === 200 && response.type === 'basic') {
+          const clone = response.clone();
+          caches.open(CACHE_NAME).then(cache => cache.put(req, clone)).catch(() => {});
+        }
+        return response;
+      })
+      .catch(() => caches.match(req)),
+  );
+});
+
+self.addEventListener('push', event => {
+  let payload = { title: 'ASTINUS', body: 'Ny opdatering fra ASTINUS.' };
+  try {
+    const data = event.data?.json();
+    if (data && typeof data === 'object') payload = { ...payload, ...data };
+  } catch {
+    const text = event.data?.text();
+    if (text) payload.body = text;
+  }
+  event.waitUntil(
+    self.registration.showNotification(String(payload.title || 'ASTINUS'), {
+      body: String(payload.body || ''),
+      icon: '/icon.svg',
+      badge: '/icon.svg',
+      data: { url: typeof payload.url === 'string' && payload.url.startsWith('/') ? payload.url : '/?view=home' },
+    }),
+  );
+});
+
+self.addEventListener('notificationclick', event => {
+  event.notification.close();
+  const target = event.notification?.data?.url || '/?view=home';
+  event.waitUntil(self.clients.openWindow(target));
+});

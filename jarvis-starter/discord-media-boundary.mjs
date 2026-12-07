@@ -63,3 +63,80 @@ export async function downloadDiscordMedia(attachment,{signal,fetchResource=fetc
  if(resource.contentType!==target.contentType||resource.buffer.length!==target.size||!mediaMagic(resource.buffer,target.contentType))fail('Filens indhold matcher ikke den oplyste type eller størrelse.');
  return {buffer:resource.buffer,contentType:target.contentType,kind:target.kind};
 }
+
+const VOICE_MEMO_TYPES = Object.freeze({
+ 'audio/ogg': 'ogg',
+ 'audio/mpeg': 'mp3',
+ 'audio/mp4': 'm4a',
+ 'audio/x-m4a': 'm4a',
+ 'audio/wav': 'wav',
+ 'audio/x-wav': 'wav',
+ 'audio/webm': 'webm',
+});
+const VOICE_MEMO_EXT = Object.freeze({
+ ogg: 'audio/ogg',
+ opus: 'audio/ogg',
+ mp3: 'audio/mpeg',
+ m4a: 'audio/mp4',
+ wav: 'audio/wav',
+ webm: 'audio/webm',
+});
+const MAX_VOICE_MEMO_BYTES = 10 * 1024 * 1024;
+
+export function voiceMemoMagic(buffer, contentType) {
+ if (!Buffer.isBuffer(buffer) || buffer.length < 12) return false;
+ const type = String(contentType || '').split(';')[0].trim().toLowerCase();
+ if (type === 'audio/ogg') return buffer.toString('ascii', 0, 4) === 'OggS';
+ if (type === 'audio/wav' || type === 'audio/x-wav') return buffer.toString('ascii', 0, 4) === 'RIFF' && buffer.toString('ascii', 8, 12) === 'WAVE';
+ if (type === 'audio/webm') return buffer.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3]));
+ if (type === 'audio/mp4' || type === 'audio/x-m4a') return buffer.toString('ascii', 4, 8) === 'ftyp';
+ if (type === 'audio/mpeg') return buffer.toString('ascii', 0, 3) === 'ID3' || (buffer[0] === 0xff && (buffer[1] & 0xe0) === 0xe0);
+ return false;
+}
+
+export function discordVoiceMemoMetadata(attachments, channelId, { now = Date.now() } = {}) {
+ if (!Array.isArray(attachments) || !attachments.length || !snowflake(channelId)) {
+  return { voiceMemos: [] };
+ }
+ const voiceMemos = [];
+ for (const a of attachments.slice(0, 2)) {
+  const rawType = String(a?.content_type || a?.contentType || '').split(';')[0].trim().toLowerCase();
+  const ext = String(a?.filename || '').split('.').at(-1)?.toLowerCase() || '';
+  const type = VOICE_MEMO_TYPES[rawType] ? rawType : (VOICE_MEMO_EXT[ext] || '');
+  if (!type) continue;
+  const id = String(a?.id || '');
+  const size = Number(a?.size);
+  if (!snowflake(id) || !Number.isSafeInteger(size) || size < 12 || size > MAX_VOICE_MEMO_BYTES) continue;
+  const url = mediaCdnUrl(a?.url, { channelId, id, now });
+  if (!url) continue;
+  voiceMemos.push({
+   id,
+   channelId,
+   contentType: type,
+   ext: VOICE_MEMO_TYPES[type] || 'ogg',
+   filename: String(a?.filename || `voice-memo.${VOICE_MEMO_TYPES[type] || 'ogg'}`).slice(0, 120),
+   size,
+   durationSecs: Number.isFinite(Number(a?.duration_secs)) ? Number(a.duration_secs) : null,
+   url: url.href,
+  });
+ }
+ return { voiceMemos };
+}
+
+export async function downloadDiscordVoiceMemo(memo, { signal, fetchResource = fetchRecipeResource, now = Date.now() } = {}) {
+ if (!memo || !memo.url || !snowflake(memo.channelId) || !snowflake(memo.id)) fail('Ugyldig talenote-vedhæftning.');
+ const allowedUrl = mediaCdnUrl(memo.url, { channelId: memo.channelId, id: memo.id, now });
+ if (!allowedUrl) fail('Talenotens Discord-link er ugyldigt eller udløbet.');
+ const resource = await fetchResource(allowedUrl.href, {
+  kind: 'media',
+  signal,
+  timeoutMs: 15_000,
+  maxBytes: Math.min(MAX_VOICE_MEMO_BYTES, Number(memo.size) || MAX_VOICE_MEMO_BYTES),
+  allowUrl: url => Boolean(mediaCdnUrl(url.href, { channelId: memo.channelId, id: memo.id, now })),
+ });
+ const actualType = String(resource.contentType || memo.contentType || '').split(';')[0].trim().toLowerCase();
+ if (!VOICE_MEMO_TYPES[actualType] || !voiceMemoMagic(resource.buffer, actualType)) {
+  fail('Lydfilens format kunne ikke verificeres som en gyldig talenote.');
+ }
+ return { buffer: resource.buffer, contentType: actualType, filename: memo.filename || `voice-memo.${VOICE_MEMO_TYPES[actualType]}` };
+}
