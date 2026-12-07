@@ -243,7 +243,7 @@ function normalizeGeminiResponse(data, model) {
   };
 }
 
-function buildChatCompletionsPayload({ model, instructions, input, tools, tool_choice, max_output_tokens }) {
+function buildChatCompletionsPayload({ model, instructions, input, tools, tool_choice, max_output_tokens, provider = 'openrouter' }) {
   const normalized = normalizeInputMessages(input);
   const messages = [];
   if (instructions) messages.push({ role: 'system', content: String(instructions) });
@@ -256,6 +256,31 @@ function buildChatCompletionsPayload({ model, instructions, input, tools, tool_c
       });
     } else if (msg.role === 'tool') {
       messages.push({ role: 'tool', tool_call_id: msg.callId, content: msg.content });
+    } else if (Array.isArray(msg.content) && msg.content.some(p => p?.type === 'input_image' && typeof p.image_url === 'string')) {
+      if (provider === 'ollama') {
+        const images = [];
+        for (const part of msg.content) {
+          if (part?.type === 'input_image' && typeof part.image_url === 'string') {
+            const match = /^data:[^;]+;base64,(.+)$/.exec(part.image_url);
+            if (match) images.push(match[1]);
+          }
+        }
+        messages.push({
+          role: msg.role,
+          content: extractTextFromParts(msg.content),
+          ...(images.length ? { images } : {}),
+        });
+      } else {
+        const parts = [];
+        for (const part of msg.content) {
+          if (part?.type === 'input_text' || part?.type === 'text') {
+            parts.push({ type: 'text', text: String(part.text || '') });
+          } else if (part?.type === 'input_image' && typeof part.image_url === 'string') {
+            parts.push({ type: 'image_url', image_url: { url: part.image_url } });
+          }
+        }
+        messages.push({ role: msg.role, content: parts.length ? parts : extractTextFromParts(msg.content) });
+      }
     } else {
       messages.push({ role: msg.role, content: extractTextFromParts(msg.content) });
     }
@@ -433,7 +458,7 @@ export class LlmRouter {
 
     if (provider === 'ollama') {
       const baseUrl = String(this.env.OLLAMA_BASE_URL || 'http://127.0.0.1:11434').replace(/\/+$/, '');
-      const payload = { ...buildChatCompletionsPayload(redactedBody), stream: false };
+      const payload = { ...buildChatCompletionsPayload({ ...redactedBody, provider: 'ollama' }), stream: false };
       const response = await this.fetchImpl(`${baseUrl}/api/chat`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
