@@ -1,6 +1,7 @@
 import { conversationHistory } from './conversation-context.mjs';
 import { ConversationArchive } from './conversation-archive.mjs';
 import { SessionWrapUp } from './session-wrapup.mjs';
+import { AutomationRulesService } from './automation-rules.mjs';
 import {configuredCodexBridge} from './codex-bridge-config.mjs';
 import { createCommerceRoutes } from './routes/commerce.mjs';
 import { createSelfDevelopmentRoutes } from './routes/self-development.mjs';
@@ -564,6 +565,20 @@ const proactive = new ProactivePlanner({
     buildReport: buildHomeNetworkHealth,
   }),
 });
+const automationRules = new AutomationRulesService({
+  state,
+  save,
+  transact: mutateV5,
+  control: providerControl,
+  energyWeatherClient,
+  groceryMcp,
+  pulseEngine,
+  secretary,
+  quickCapture,
+  organizer,
+  sessionWrapUp,
+  notifyDiscord: (title, detail) => notifyDiscord(title, detail),
+});
 
 function addMessage(role, text, channel = 'text', untrustedResearch = false) {
   return mutateV5(['history'], async () => {
@@ -929,6 +944,47 @@ async function handleLiveTool(name, args, { scope = 'owner' } = {}) {
         throw Object.assign(new Error('Opsamling fra samtalearkivet kan kun køres i ejerens private kanal.'), { noActionTaken: true });
       }
       return await sessionWrapUp.run({ scope: 'owner', limit: args?.limit || 40 });
+    case 'list_automation_rules':
+      return automationRules.snapshot();
+    case 'create_automation_rule': {
+      if (scope !== 'owner') {
+        throw Object.assign(new Error('Automatiseringsregler kan kun oprettes i ejerens private kanal.'), { noActionTaken: true });
+      }
+      const trigger = args.triggerType === 'schedule'
+        ? { type: 'schedule', time: args.time, days: args.days }
+        : args.triggerType === 'interval'
+          ? { type: 'interval', everyMinutes: args.everyMinutes }
+          : { type: 'dk2_price_below', maxDkkPerKwh: args.maxDkkPerKwh };
+      const action = {
+        type: args.actionType,
+        ...(args.title ? { title: args.title } : {}),
+        ...(args.message ? { message: args.message } : {}),
+        ...(args.notes ? { notes: args.notes } : {}),
+        ...(args.priority ? { priority: args.priority } : {}),
+        ...(args.store ? { store: args.store } : {}),
+        ...(args.query ? { query: args.query } : {}),
+        ...(args.limit ? { limit: args.limit } : {}),
+        ...(args.channels ? { channels: args.channels } : {}),
+      };
+      const rule = await automationRules.createRule({
+        name: args.name,
+        enabled: args.enabled,
+        cooldownMinutes: args.cooldownMinutes,
+        trigger,
+        action,
+      });
+      return { rule, automations: automationRules.snapshot() };
+    }
+    case 'toggle_automation_rule':
+      if (scope !== 'owner') {
+        throw Object.assign(new Error('Automatiseringsregler kan kun ændres i ejerens private kanal.'), { noActionTaken: true });
+      }
+      return { rule: await automationRules.toggleRule(args.id, args.enabled), automations: automationRules.snapshot() };
+    case 'delete_automation_rule':
+      if (scope !== 'owner') {
+        throw Object.assign(new Error('Automatiseringsregler kan kun slettes i ejerens private kanal.'), { noActionTaken: true });
+      }
+      return { ...(await automationRules.deleteRule(args.id)), automations: automationRules.snapshot() };
     default:
       throw new Error('Ukendt live-værktøj.');
   }
@@ -997,6 +1053,7 @@ const mutatingTools = new Set([
   'build_meal_shopping_list', 'edit_meal_shopping_list', 'create_shopping_draft',
   'edit_shopping_draft', 'propose_shopping_draft',
   'register_pulse_item', 'update_pulse_context', 'snooze_pulse_item', 'resolve_pulse_item', 'configure_pulse',
+  'create_automation_rule', 'toggle_automation_rule', 'delete_automation_rule',
 ]);
 
 async function invokeToolWithJournal(call, args, handler, channel) {
@@ -1536,6 +1593,7 @@ const apiRouteHandlers = [
     instructions,
     conversationArchive,
     sessionWrapUp,
+    automationRules,
   }),
 ];
 
@@ -1575,6 +1633,31 @@ async function route(req, res) {
     } catch { /* Fixed callback response: provider codes and tokens never reach logs or UI. */ }
     res.writeHead(303, headers({ Location: `/?sonos=${outcome}`, 'Set-Cookie': clearSonosCookie }));
     return res.end();
+  }
+
+  // Per-hook secret-authenticated inbound webhooks (e.g. iOS Shortcuts / external triggers).
+  // Verified in constant time against stored SHA-256 hashes; never bypasses approval gates.
+  const inboundWebhook = path.match(/^\/api\/webhooks\/([0-9a-f-]{36})$/);
+  if (req.method === 'POST' && inboundWebhook) {
+    const hookLimit = checkRateLimit('webhook', clientIpKey(req), 30, 60 * 1000);
+    if (!hookLimit.allowed) {
+      return json(res, 429, { error: 'For mange webhook-kald. Prøv igen senere.' }, { 'Retry-After': String(hookLimit.retryAfterSec) });
+    }
+    hookLimit.record();
+    const authHeader = String(req.headers.authorization || '');
+    const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    const providedSecret = bearer || String(req.headers['x-astinus-webhook-secret'] || '').trim();
+    try {
+      const payload = await bodyJson(req, 16_000, true);
+      const outcome = await automationRules.triggerWebhook({
+        hookId: inboundWebhook[1],
+        providedSecret,
+        payload,
+      });
+      return json(res, 200, outcome);
+    } catch (error) {
+      return json(res, error.status || 400, { error: error.message, ...(error.code ? { code: error.code } : {}) });
+    }
   }
 
   // Browser HttpOnly session endpoints: the master token is verified once and
@@ -1751,6 +1834,10 @@ const wrapUpTimer = setInterval(() => {
   sessionWrapUp.run({ scope: 'owner', limit: 40 }).catch(error => logError('Samtaleopsamling:', error));
 }, 60 * 60_000);
 wrapUpTimer.unref?.();
+const automationTimer = setInterval(() => {
+  automationRules.tick().catch(error => logError('Automatisering:', error));
+}, 60_000);
+automationTimer.unref?.();
 
 async function runPulseCheckIn() {
   const snap = pulseEngine.snapshot();

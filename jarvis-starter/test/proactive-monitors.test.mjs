@@ -20,7 +20,7 @@ async function createState(initial = {}) {
 }
 
 test('validates all live Discord/voice assistant tools and rejects unsafe domains', () => {
-  assert.equal(liveTools.length, 37);
+  assert.equal(liveTools.length, 41);
   validateAssistantTool('get_next_departures', { stopQuery: 'Emdrup St.', maxDepartures: 5 });
   validateAssistantTool('get_home_network_health', {});
   validateAssistantTool('control_home_device', { domain: 'media_player', service: 'media_pause', entityId: 'media_player.stue_sonos' });
@@ -37,6 +37,10 @@ test('validates all live Discord/voice assistant tools and rejects unsafe domain
   validateAssistantTool('query_handle_mcp', { tool: 'list_delivery_slots', store: 'nemlig' });
   validateAssistantTool('search_conversation_archive', { query: 'sommerferie', limit: 6 });
   validateAssistantTool('run_session_wrap_up', { limit: 25 });
+  validateAssistantTool('list_automation_rules', {});
+  validateAssistantTool('create_automation_rule', { name: 'Billig strøm', triggerType: 'dk2_price_below', maxDkkPerKwh: 0.5, actionType: 'notify', message: 'Strømmen er billig nu' });
+  validateAssistantTool('toggle_automation_rule', { id: 'rule-1', enabled: false });
+  validateAssistantTool('delete_automation_rule', { id: 'rule-1' });
 
   // Must never allow unlocking doors or disarming alarms
   assert.throws(() => validateAssistantTool('control_home_device', {
