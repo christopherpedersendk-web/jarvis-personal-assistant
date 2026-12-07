@@ -48,6 +48,11 @@
         </span>
       </div>
       <div class="header-actions-group">
+        <div id="header-telemetry" class="header-telemetry" aria-label="Hurtig telemetri">
+          <span id="telemetry-net" class="pill pill-neutral mono-data hidden"></span>
+          <span id="telemetry-dk2" class="pill pill-neutral mono-data hidden"></span>
+          <span id="telemetry-pulse" class="pill pill-neutral mono-data hidden"></span>
+        </div>
         <a href="?view=agents" data-view="agents" class="header-nav-link">Indstillinger</a>
       </div>
     </header>
@@ -426,6 +431,19 @@
         <button type="submit" class="primary">Søg</button>
       </form>
       <div id="search-results" class="stack-sm search-results"></div>
+    </div>
+  </div>
+
+  <div id="receipt-lightbox" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="receipt-lightbox-title">
+    <div class="modal-card stack-md">
+      <div class="card-head">
+        <h2 id="receipt-lightbox-title">Kvittering</h2>
+        <div class="row-actions">
+          <a id="receipt-lightbox-open" href="#" target="_blank" rel="noopener noreferrer" class="secondary compact-btn">Åbn original ↗</a>
+          <button id="receipt-lightbox-close" type="button" class="ghost compact-btn" aria-label="Luk kvittering">Luk</button>
+        </div>
+      </div>
+      <img id="receipt-lightbox-img" class="receipt-lightbox-img" alt="Gemt kvitteringsbillede">
     </div>
   </div>
 

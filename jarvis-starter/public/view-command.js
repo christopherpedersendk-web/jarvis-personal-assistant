@@ -410,9 +410,34 @@
     // 4-Card Live Glance Strip
     let latestPulseState = null;
 
+    async function refreshTelemetry() {
+      if (!byId('header-telemetry') || !getToken()) return;
+      const [netRes, energyRes] = await Promise.allSettled([
+        api('/api/home-network-health'),
+        api('/api/energy-weather'),
+      ]);
+      const netPill = byId('telemetry-net');
+      if (netPill && netRes.status === 'fulfilled') {
+        const status = netRes.value?.overall || 'unknown';
+        if (status !== 'unknown') {
+          netPill.className = `pill ${status === 'green' ? 'pill-green' : status === 'red' ? 'pill-red' : 'pill-yellow'} mono-data`;
+          netPill.textContent = status === 'green' ? 'Net · OK' : status === 'red' ? 'Net · Fejl' : 'Net · Advarsel';
+        }
+      }
+      const dk2Pill = byId('telemetry-dk2');
+      if (dk2Pill && energyRes.status === 'fulfilled') {
+        const spot = energyRes.value?.energy?.currentPriceDkk ?? energyRes.value?.spotPriceDkk;
+        if (Number.isFinite(Number(spot))) {
+          dk2Pill.className = 'pill pill-neutral mono-data';
+          dk2Pill.textContent = `DK2 ${Number(spot).toFixed(2).replace('.', ',')} kr`;
+        }
+      }
+    }
+
     async function refreshPulse() {
       const panel = byId('pulse-panel');
       if (!panel || !getToken()) return;
+      void refreshTelemetry();
       try {
         const res = await api('/api/pulse');
         renderPulse(res?.pulse || null);
@@ -429,6 +454,12 @@
       const ctxRow = byId('pulse-context-row');
       const list = byId('pulse-items-list');
       if (!pulse || !list) return;
+
+      const headerPulse = byId('telemetry-pulse');
+      if (headerPulse) {
+        headerPulse.className = `pill ${pulse.enabled ? 'pill-green' : 'pill-neutral'} mono-data`;
+        headerPulse.textContent = `Pulse · ${pulse.openCount}`;
+      }
 
       if (statusPill) {
         statusPill.className = `pill ${pulse.enabled ? 'pill-green' : 'pill-neutral'} mono-data`;
@@ -826,6 +857,10 @@
       byId('approvals-list')?.replaceChildren();
       byId('pulse-items-list')?.replaceChildren();
       byId('pulse-context-row')?.replaceChildren();
+      for (const id of ['telemetry-net', 'telemetry-dk2', 'telemetry-pulse']) {
+        const node = byId(id);
+        if (node) { node.textContent = ''; node.classList.add('hidden'); }
+      }
       latestPulseState = null;
     }
 

@@ -675,15 +675,41 @@
           list.append(el('p', { className: 'muted small-text', text: 'Ingen kvitteringer fundet. Send !kvittering med foto i Discord for 2-års reklamationsret.' }));
           return;
         }
+        const lightbox = byId('receipt-lightbox');
+        const lightboxImg = byId('receipt-lightbox-img');
+        const lightboxTitle = byId('receipt-lightbox-title');
+        const lightboxOpen = byId('receipt-lightbox-open');
+        const closeLightbox = () => {
+          if (!lightbox) return;
+          lightbox.classList.add('hidden');
+          if (lightboxImg) lightboxImg.removeAttribute('src');
+        };
+        if (lightbox && !lightbox.dataset.bound) {
+          lightbox.dataset.bound = '1';
+          byId('receipt-lightbox-close')?.addEventListener('click', closeLightbox);
+          lightbox.addEventListener('click', event => { if (event.target === lightbox) closeLightbox(); });
+          document.addEventListener('keydown', event => { if (event.key === 'Escape' && !lightbox.classList.contains('hidden')) closeLightbox(); });
+        }
         for (const r of items) {
           const amt = r.amountDkk ? ` · ${r.amountDkk} kr.` : '';
-          const mediaLinks = (Array.isArray(r.media) ? r.media : []).map((m, idx) => el('a', {
-            href: `/api/receipts/${encodeURIComponent(r.id)}/media/${encodeURIComponent(m.id)}`,
-            target: '_blank',
-            rel: 'noopener noreferrer',
-            className: 'secondary compact-btn',
-            text: r.media.length > 1 ? `Billede ${idx + 1} ↗` : 'Vis kvittering ↗',
-          }));
+          const mediaLinks = (Array.isArray(r.media) ? r.media : []).map((m, idx) => {
+            const mediaUrl = `/api/receipts/${encodeURIComponent(r.id)}/media/${encodeURIComponent(m.id)}`;
+            return el('button', {
+              type: 'button',
+              className: 'secondary compact-btn',
+              text: r.media.length > 1 ? `Billede ${idx + 1}` : 'Vis kvittering',
+              onClick: () => {
+                if (lightbox && lightboxImg) {
+                  if (lightboxTitle) lightboxTitle.textContent = `${r.itemTitle || 'Kvittering'} (${r.merchant || 'Gemt foto'})`;
+                  if (lightboxOpen) lightboxOpen.href = mediaUrl;
+                  lightboxImg.src = mediaUrl;
+                  lightbox.classList.remove('hidden');
+                } else {
+                  window.open(mediaUrl, '_blank', 'noopener,noreferrer');
+                }
+              },
+            });
+          });
           list.append(el('div', { className: 'list-row' },
             el('div', { className: 'stack-sm' },
               el('strong', { text: `${r.itemTitle} (${r.merchant || 'Ukendt butik'})` }),

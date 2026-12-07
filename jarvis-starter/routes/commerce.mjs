@@ -31,8 +31,11 @@ export function createCommerceRoutes({
     if (receiptMedia) {
       try {
         const media = await receiptVault.media(receiptMedia[1], receiptMedia[2]);
+        const safeName = String(media.fileName || 'receipt').replace(/[^a-zA-Z0-9._-]/g, '_');
         res.writeHead(200, {
           'Content-Type': media.contentType,
+          'Content-Disposition': `inline; filename="${safeName}"`,
+          'Content-Security-Policy': "default-src 'none'; sandbox",
           'Cache-Control': 'private, no-store',
           'X-Content-Type-Options': 'nosniff',
         });
