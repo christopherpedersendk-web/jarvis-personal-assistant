@@ -417,6 +417,87 @@ export const liveTools = [
   },
   {
     type: 'function',
+    name: 'get_pulse_status',
+    description: 'Vis Astinus Pulse-status: aktive åbne punkter (opgaver, opfølgninger, udløbende garantier og egne Pulse-punkter), aktuel kontekst (fokus/energi) og om Pulse er slået til på Web/Discord.',
+    parameters: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    type: 'function',
+    name: 'register_pulse_item',
+    description: 'Registrér et nyt åbent punkt i Astinus Pulse, så Astinus løbende følger op på det i både Web og Discord.',
+    parameters: {
+      type: 'object',
+      properties: {
+        title: { type: 'string' },
+        kind: { type: 'string' },
+        notes: { type: 'string' },
+        priority: { type: 'string', enum: ['low', 'normal', 'high'] },
+      },
+      required: ['title'],
+      additionalProperties: false,
+    },
+  },
+  {
+    type: 'function',
+    name: 'update_pulse_context',
+    description: 'Opdatér brugerens aktuelle kontekst i Astinus Pulse (hvad brugeren laver, energiniveau og en kort note), så opfølgninger tilpasses.',
+    parameters: {
+      type: 'object',
+      properties: {
+        focus: { type: 'string' },
+        energy: { type: 'string', enum: ['low', 'normal', 'high'] },
+        note: { type: 'string' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    type: 'function',
+    name: 'snooze_pulse_item',
+    description: 'Udsæt et Astinus Pulse-punkt i et antal timer (standard 24 timer).',
+    parameters: {
+      type: 'object',
+      properties: {
+        id: { type: 'string' },
+        hours: { type: 'number' },
+      },
+      required: ['id'],
+      additionalProperties: false,
+    },
+  },
+  {
+    type: 'function',
+    name: 'resolve_pulse_item',
+    description: 'Markér et Astinus Pulse-punkt som færdigt eller drop det.',
+    parameters: {
+      type: 'object',
+      properties: {
+        id: { type: 'string' },
+        drop: { type: 'boolean' },
+      },
+      required: ['id'],
+      additionalProperties: false,
+    },
+  },
+  {
+    type: 'function',
+    name: 'configure_pulse',
+    description: 'Slå Astinus Pulse til eller fra, vælg Web/Discord-levering, stilletid og maks. daglige påmindelser.',
+    parameters: {
+      type: 'object',
+      properties: {
+        enabled: { type: 'boolean' },
+        web: { type: 'boolean' },
+        discord: { type: 'boolean' },
+        quietStart: { type: 'string', pattern: '^(?:[01]\\d|2[0-3]):[0-5]\\d$' },
+        quietEnd: { type: 'string', pattern: '^(?:[01]\\d|2[0-3]):[0-5]\\d$' },
+        maxDailyNudges: { type: 'number' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    type: 'function',
     name: 'add_subscription',
     description: 'Registrér et abonnement eller en fast udgift for månedligt overblik og påmindelse 14 dage før fornyelse.',
     parameters: {
