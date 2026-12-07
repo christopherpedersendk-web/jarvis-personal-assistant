@@ -706,6 +706,55 @@ export const liveTools = [
       additionalProperties: false,
     },
   },
+  {
+    type: 'function',
+    name: 'propose_playbook_draft',
+    description: 'Foreslå en genbrugelig arbejdsprocedure (playbook-kladde) ud fra et vellykket workflow. Kladden bliver ALDRIG aktiv før ejeren godkender den.',
+    parameters: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', minLength: 2, maxLength: 100 },
+        description: { type: 'string', minLength: 4, maxLength: 240 },
+        triggers: { type: 'array', items: { type: 'string', minLength: 2, maxLength: 60 }, minItems: 1, maxItems: 12 },
+        steps: { type: 'array', items: { type: 'string', minLength: 3, maxLength: 400 }, minItems: 1, maxItems: 15 },
+      },
+      required: ['name', 'description', 'triggers', 'steps'],
+      additionalProperties: false,
+    },
+  },
+  {
+    type: 'function',
+    name: 'list_playbooks',
+    description: 'Vis personlige playbook-kladder og ejergodkendte arbejdsprocedurer.',
+    parameters: {
+      type: 'object',
+      properties: {
+        status: { type: 'string', enum: ['draft', 'approved', 'superseded'] },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    type: 'function',
+    name: 'delegate_subagent_research',
+    description: 'Start en isoleret, skrivebeskyttet baggrunds-subagent (op til 6 trin) til tung research, produktsammenligning eller dokumentgennemgang uden at fylde hovedchatten. Leverer svar i Indbakke og Discord.',
+    parameters: {
+      type: 'object',
+      properties: {
+        title: { type: 'string', minLength: 2, maxLength: 120 },
+        prompt: { type: 'string', minLength: 6, maxLength: 1500 },
+        notify: { type: 'boolean' },
+      },
+      required: ['title', 'prompt'],
+      additionalProperties: false,
+    },
+  },
+  {
+    type: 'function',
+    name: 'list_subagent_jobs',
+    description: 'Vis status og resultater for isolerede baggrunds-subagentopgaver.',
+    parameters: { type: 'object', properties: {}, additionalProperties: false },
+  },
 ];
 
 export const assistantTools = Object.freeze(availableAssistantTools([...knowledgeTools, ...organizerTools, ...homeTools, ...liveTools, ...planningTools, ...secretaryTools]));

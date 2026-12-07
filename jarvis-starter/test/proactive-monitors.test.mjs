@@ -20,7 +20,7 @@ async function createState(initial = {}) {
 }
 
 test('validates all live Discord/voice assistant tools and rejects unsafe domains', () => {
-  assert.equal(liveTools.length, 45);
+  assert.equal(liveTools.length, 49);
   validateAssistantTool('get_next_departures', { stopQuery: 'Emdrup St.', maxDepartures: 5 });
   validateAssistantTool('get_home_network_health', {});
   validateAssistantTool('control_home_device', { domain: 'media_player', service: 'media_pause', entityId: 'media_player.stue_sonos' });
@@ -45,6 +45,10 @@ test('validates all live Discord/voice assistant tools and rejects unsafe domain
   validateAssistantTool('list_household_documents', { category: 'manual' });
   validateAssistantTool('list_mcp_servers', {});
   validateAssistantTool('call_mcp_tool', { serverId: 'srv-1', toolName: 'get_states', argumentsJson: '{"domain":"light"}' });
+  validateAssistantTool('propose_playbook_draft', { name: 'Fredagstjek', description: 'Ugentlig fredagsrutine', triggers: ['fredag', 'weekend'], steps: ['Tjek indkøbsliste', 'Tjek kalender'] });
+  validateAssistantTool('list_playbooks', { status: 'draft' });
+  validateAssistantTool('delegate_subagent_research', { title: 'Sammenlign elaftaler', prompt: 'Sammenlign aktuelle variable elaftaler i DK2 med kilder.', notify: true });
+  validateAssistantTool('list_subagent_jobs', {});
 
   // Must never allow unlocking doors or disarming alarms
   assert.throws(() => validateAssistantTool('control_home_device', {
