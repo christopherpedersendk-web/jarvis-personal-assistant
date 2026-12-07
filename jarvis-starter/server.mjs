@@ -58,6 +58,7 @@ import { fileURLToPath } from 'node:url';
 import { timingSafeEqual, createHash, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { TaskEngine } from './task-engine.mjs';
+import { PulseEngine } from './pulse-engine.mjs';
 import { notificationConfig, notificationsEnabled, sendPushover, taskNotification } from './notifications.mjs';
 import { CodeAgent, EDITABLE_FILES } from './code-agent.mjs';
 import { ProjectAgent, installNpmPackages } from './project-agent.mjs';
@@ -512,6 +513,7 @@ const priceWatchService = new PriceWatchService({
 });
 const giftShopper = new GiftShopperService({ organizer, priceWatchService, secretary });
 const receiptVault = new ReceiptVaultService({ state, save, transact: mutateV5, dataDirectory: dirname(dataPath) });
+const pulseEngine = new PulseEngine({ state, save, transact: mutateV5 });
 const groceryMcp = new GroceryMcpService({ state, save, transact: mutateV5 });
 const ollamaClient = createOllamaClient({ control: providerControl });
 const topicBriefings = new TopicBriefingService({
@@ -860,6 +862,25 @@ async function handleLiveTool(name, args) {
       const settings = await mutateV5(['settings'], () => proactive.configure({ ...proactive.settings(), ...(args || {}) }));
       return { settings, topics: topicBriefings.list() };
     }
+    case 'get_pulse_status':
+      return { pulse: pulseEngine.snapshot() };
+    case 'register_pulse_item':
+      return { item: await pulseEngine.registerItem({ ...args, source: args?.source || 'chat' }), pulse: pulseEngine.snapshot() };
+    case 'update_pulse_context':
+      return { context: await pulseEngine.updateContext(args || {}), pulse: pulseEngine.snapshot() };
+    case 'snooze_pulse_item':
+      return { item: await pulseEngine.snoozeItem(args.id, args.hours), pulse: pulseEngine.snapshot() };
+    case 'resolve_pulse_item':
+      return { item: await pulseEngine.resolveItem(args.id, { drop: Boolean(args.drop) }), pulse: pulseEngine.snapshot() };
+    case 'configure_pulse':
+      return {
+        pulse: await pulseEngine.configure({
+          enabled: args.enabled,
+          channels: (args.web !== undefined || args.discord !== undefined) ? { web: args.web, discord: args.discord } : undefined,
+          quietHours: (args.quietStart || args.quietEnd) ? { start: args.quietStart, end: args.quietEnd } : undefined,
+          maxDailyNudges: args.maxDailyNudges,
+        }),
+      };
     case 'add_subscription':
       return { subscription: await subscriptionTracker.add(args) };
     case 'list_subscriptions':
@@ -1433,6 +1454,39 @@ async function route(req, res) {
       chatLimit.record();
     }
     if (deferredHomeRoute(path)) return json(res, 409, { code: 'CAPABILITY_DEFERRED', error: 'Smart Home afventer den lokale netværksagent. Ingen enhed er kontaktet.' });
+    if (req.method === 'GET' && path === '/api/pulse') {
+      return json(res, 200, { pulse: pulseEngine.snapshot() });
+    }
+    if (req.method === 'POST' && path === '/api/pulse/configure') {
+      try {
+        const input = await bodyJson(req);
+        return json(res, 200, { pulse: await pulseEngine.configure(input || {}) });
+      } catch (error) { return json(res, 400, { error: error.message }); }
+    }
+    if (req.method === 'POST' && path === '/api/pulse/context') {
+      try {
+        const input = await bodyJson(req);
+        return json(res, 200, { context: await pulseEngine.updateContext(input || {}), pulse: pulseEngine.snapshot() });
+      } catch (error) { return json(res, 400, { error: error.message }); }
+    }
+    if (req.method === 'POST' && path === '/api/pulse/items') {
+      try {
+        const input = await bodyJson(req);
+        return json(res, 201, { item: await pulseEngine.registerItem({ ...(input || {}), source: 'web' }), pulse: pulseEngine.snapshot() });
+      } catch (error) { return json(res, 400, { error: error.message }); }
+    }
+    const pulseAction = path.match(/^\/api\/pulse\/items\/([^/]+)\/(resolve|snooze|drop)$/);
+    if (req.method === 'POST' && pulseAction) {
+      try {
+        const itemId = decodeURIComponent(pulseAction[1]);
+        const action = pulseAction[2];
+        const input = action === 'snooze' ? await bodyJson(req).catch(() => ({})) : {};
+        const item = action === 'snooze'
+          ? await pulseEngine.snoozeItem(itemId, input?.hours)
+          : await pulseEngine.resolveItem(itemId, { drop: action === 'drop' });
+        return json(res, 200, { item, pulse: pulseEngine.snapshot() });
+      } catch (error) { return json(res, 400, { error: error.message }); }
+    }
     for (const handle of apiRouteHandlers) {
       if (await handle(req, res, path)) return;
     }
