@@ -21,4 +21,64 @@ test('Token-efficiency scorecard passes all 6 Danish journeys and 3 acceptance c
   assert.equal(report.summary.checksPassed, 3);
   assert.equal(report.summary.medianSimpleInputTokens, 'unknown');
   assert.equal(report.summary.medianSimpleCostUsd, 'unknown');
+
+  // Phase 2: final text-only round sends 0 tool definitions (2 bytes "[]")
+  const c3 = report.checks.find(c => c.id === 'C3_final_round_no_tools');
+  assert.equal(c3.round3ToolCount, 0);
+  assert.equal(c3.round3ToolBytes, 2);
+
+  // Phase 2: "Vis min indkøbsliste" stays on fast model across read-only follow-up rounds
+  const c1 = report.checks.find(c => c.id === 'C1_simple_list_read');
+  assert.ok(c1.models.every(m => m === 'gpt-4.1-mini'), `expected all fast model rounds, got ${c1.models.join(', ')}`);
+
+  // Phase 2: mutating follow-ups (J3 stop task, J6 grocery proposal) escalate after write
+  const j3 = report.journeys.find(j => j.id === 'J3_stop_task');
+  assert.equal(j3.models.at(-1), 'gpt-6.1-sol');
+  const j5 = report.journeys.find(j => j.id === 'J5_compare_meal_plan_partial_failure');
+  assert.ok(j5.models.every(m => m === 'gpt-6.1-sol'));
 });
+
+test('Failed read-only lookup escalates follow-up to primary model and returns honest failure', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const vm = await import('node:vm');
+  const { BoundedJobQueue } = await import('../bounded-queue.mjs');
+  const { conversationHistory } = await import('../conversation-context.mjs');
+  const { invokeControlledTool } = await import('../controlled-tool.mjs');
+  const { assistantTools, homeTools, liveTools, voiceExtraTools, validateAssistantTool } = await import('../assistant-tools.mjs');
+  const { secretaryTools, secretaryWrites } = await import('../secretary-tools.mjs');
+  const { planningTools } = await import('../planning-tools.mjs');
+
+  const source = await readFile(new URL('../server.mjs', import.meta.url), 'utf8');
+  const from = source.indexOf('const mutatingTools = new Set(');
+  const to = source.indexOf('\nconst discordAudio=', from);
+  const calls = [];
+  const state = { history: [] };
+  const control = new ProviderControl({ state, transact: async (_k, fn) => fn(), save: async () => {} });
+  const env = { OPENAI_TEXT_MODEL: 'gpt-6.1-sol', OPENAI_FAST_MODEL: 'gpt-4.1-mini' };
+
+  const ctx = vm.runInNewContext(source.slice(from, to) + '\n({ processTextMessage })', {
+    JSON, Buffer, Array, Set, Map, Object, String, Number, Boolean, RegExp, Date, Error, Math,
+    assistantTools, voiceExtraTools, validateAssistantTool, secretaryTools, secretaryWrites, homeTools, liveTools, planningTools,
+    providerControl: control, invokeControlledTool, conversationHistory, save: async () => {}, mutateV5: async (_k, fn) => fn(),
+    state, process: { env }, validApiKey: true, organizerTools: [], knowledgeTools: [],
+    instructions: async () => 'Synthetic', outputText: v => v.text || '',
+    openaiJson: async (_p, opts) => {
+      calls.push(structuredClone(opts.body));
+      if (calls.length === 1) return { output: [{ type: 'function_call', call_id: 'fail-1', name: 'list_collections', arguments: '{}' }] };
+      const toolOut = JSON.parse(opts.body.input.findLast(x => x.type === 'function_call_output').output);
+      assert.equal(toolOut.ok, false);
+      return { output: [], text: `Kunne ikke hente listen: ${toolOut.error}` };
+    },
+    handleOrganizerTool: async () => { throw new Error('Lageret svarede ikke'); },
+    handlePlanningTool: async () => ({}), handleHomeTool: async () => ({}), handleSecretaryTool: async () => ({}), handleLiveTool: async () => ({}),
+    actionJournal: { invoke: async (c, a, d, ch) => d(c.name, a, { channel: ch }) },
+    chatWorkQueue: new BoundedJobQueue(),
+    DiscordGateway: class { constructor() {} }, discordDevelopmentReply: async () => null, discordChannelReply: async () => null, discordChannels: {}, isRecipeCaptureRequest: () => false,
+  });
+
+  const answer = await ctx.processTextMessage('Vis min indkøbsliste');
+  assert.match(answer, /Lageret svarede ikke/);
+  assert.equal(calls[0].model, 'gpt-4.1-mini');
+  assert.equal(calls[1].model, 'gpt-6.1-sol', 'failed lookup must escalate follow-up to primary model');
+});
+
