@@ -144,12 +144,16 @@ export class QuickCaptureService {
         const saved = await this.organizer.addItem(col.id, { text: item.text, notes: `Fanget fra ${sourceChannel}` });
         created.push({ kind: 'shopping', label: item.text, id: saved.id, collectionId: col.id });
       } else if (this.personalTasks?.create) {
+        const taskChannel = ['manual', 'text', 'discord', 'voice', 'legacy'].includes(sourceChannel)
+          ? sourceChannel
+          : (/voice|siri/i.test(String(sourceChannel || '')) ? 'voice' : 'text');
         const saved = await this.personalTasks.create({
           title: item.title,
           purpose: `Hurtig fangst fra ${sourceChannel}`,
-          estimatedMinutes: 30,
+          durationMinutes: 30,
+          source: { kind: 'user', channel: taskChannel },
           ...(item.dueDate ? { deadline: `${item.dueDate}T17:00:00Z` } : {}),
-        }, { channel: sourceChannel });
+        });
         created.push({ kind: 'task', label: item.title, id: saved.id, dueDate: item.dueDate });
       } else if (this.organizer) {
         const col = await this.#ensureCollection('list', 'Opgaver');

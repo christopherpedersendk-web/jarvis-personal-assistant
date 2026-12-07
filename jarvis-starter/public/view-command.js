@@ -140,10 +140,14 @@
       for (const item of history) {
         const content = el('span');
         appendSafeLinks(content, item.text);
+        const channelLabel = item.channel === 'voice' ? 'TALE'
+          : item.channel === 'discord' ? 'DISCORD'
+            : item.channel === 'siri' ? 'SIRI'
+              : 'WEB';
         const bubble = el('div', { className: `bubble ${item.role === 'user' ? 'user' : 'assistant'}` },
           el('span', {
             className: 'meta',
-            text: `${item.role === 'user' ? 'DIG' : 'ASTINUS'} · ${item.channel === 'voice' ? 'TALE' : item.channel === 'discord' ? 'DISCORD' : 'WEB'}`,
+            text: `${item.role === 'user' ? 'DIG' : 'ASTINUS'} · ${channelLabel}`,
           }),
           content);
         list.append(bubble);
@@ -154,6 +158,47 @@
       }
     }
 
+    let speakRepliesEnabled = false;
+    try { speakRepliesEnabled = localStorage.getItem('astinus_speak_replies') === '1'; } catch { /* ignore */ }
+    let initialHistorySeen = false;
+    let lastSpokenKey = '';
+
+    function syncSpeakToggleUi() {
+      const btn = byId('voice-speak-toggle');
+      if (!btn) return;
+      btn.setAttribute('aria-pressed', speakRepliesEnabled ? 'true' : 'false');
+      btn.textContent = speakRepliesEnabled ? 'Læs op: til' : 'Læs op: fra';
+    }
+
+    function speakAssistantText(rawText) {
+      if (!speakRepliesEnabled || typeof window === 'undefined' || !('speechSynthesis' in window) || typeof SpeechSynthesisUtterance !== 'function') return;
+      const clean = String(rawText || '')
+        .replace(/```[\s\S]*?```/g, ' ')
+        .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+        .replace(/[*_`#>~]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 500);
+      if (!clean) return;
+      try {
+        window.speechSynthesis.cancel();
+        const utter = new SpeechSynthesisUtterance(clean);
+        utter.lang = 'da-DK';
+        window.speechSynthesis.speak(utter);
+      } catch { /* browser speech synthesis unavailable */ }
+    }
+
+    syncSpeakToggleUi();
+    byId('voice-speak-toggle')?.addEventListener('click', () => {
+      speakRepliesEnabled = !speakRepliesEnabled;
+      try { localStorage.setItem('astinus_speak_replies', speakRepliesEnabled ? '1' : '0'); } catch { /* ignore */ }
+      if (!speakRepliesEnabled && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        try { window.speechSynthesis.cancel(); } catch { /* ignore */ }
+      }
+      syncSpeakToggleUi();
+      toast(speakRepliesEnabled ? 'Oplæsning af svar slået til (dansk).' : 'Oplæsning af svar slået fra.');
+    });
+
     function acceptHistoryPage(page, { older = false } = {}) {
       if (!older && page.revision && page.revision === historySnapshot.revision) return;
       historySnapshot = {
@@ -161,6 +206,17 @@
         items: older ? [...(page.items || []), ...historySnapshot.items] : [...(page.items || [])],
       };
       renderHistory(historySnapshot.items);
+      if (!older) {
+        const last = historySnapshot.items[historySnapshot.items.length - 1];
+        const key = last ? `${last.at || ''}:${String(last.text || '').slice(0, 60)}` : '';
+        if (initialHistorySeen && last && last.role === 'assistant' && key && key !== lastSpokenKey) {
+          lastSpokenKey = key;
+          speakAssistantText(last.text);
+        } else if (key) {
+          lastSpokenKey = key;
+        }
+        initialHistorySeen = true;
+      }
     }
 
     function renderAiReadiness(aiReady) {

@@ -280,6 +280,9 @@ export function createDailyBriefingExtras({
   topicBriefings = null,
   subscriptionTracker = null,
   emailTriage = null,
+  emailAssistant = null,
+  googleCalendar = null,
+  pulseEngine = null,
   buildReport = buildHomeNetworkHealth,
 }) {
   return async function buildExtras(kind) {
@@ -446,6 +449,61 @@ export function createDailyBriefingExtras({
           title: `Regninger fra indbakke (${triage.bills.length})`,
           detail,
           source: { kind: 'email-bills', count: triage.bills.length },
+        });
+      }
+    }
+
+    if (emailAssistant?.status) {
+      const es = emailAssistant.status();
+      const pendingBatches = (es.sortBatches || []).filter(b => b.status === 'pending' && !b.expired);
+      const pendingDrafts = (es.drafts || []).filter(d => d.status === 'pending' && !d.expired);
+      if (pendingBatches.length || pendingDrafts.length) {
+        const parts = [];
+        if (pendingBatches.length) {
+          const totalMoves = pendingBatches.reduce((sum, b) => sum + (b.moves?.length || 0), 0);
+          parts.push(`${pendingBatches.length} batch-sortering(er) (${totalMoves} mails)`);
+        }
+        if (pendingDrafts.length) {
+          parts.push(`${pendingDrafts.length} mailudkast afventer godkendelse`);
+        }
+        extras.push({
+          priority: 'high',
+          title: 'E-mail-godkendelser afventer',
+          detail: parts.join(' · '),
+          source: { kind: 'email-assistant', batches: pendingBatches.length, drafts: pendingDrafts.length },
+        });
+      }
+    }
+
+    if (googleCalendar?.listProposals) {
+      const pendingCal = (googleCalendar.listProposals() || []).filter(p => p.status === 'pending' && !p.expired);
+      if (pendingCal.length) {
+        const detail = pendingCal
+          .slice(0, 3)
+          .map(p => `${p.summary} (${String(p.start || '').slice(0, 16).replace('T', ' ')})`)
+          .join(' · ');
+        extras.push({
+          priority: 'high',
+          title: `Kalenderforslag afventer (${pendingCal.length})`,
+          detail,
+          source: { kind: 'calendar-proposals', count: pendingCal.length },
+        });
+      }
+    }
+
+    if (pulseEngine?.snapshot) {
+      const snap = pulseEngine.snapshot();
+      const openLoops = (snap.items || []).filter(item => item.status === 'active');
+      if (openLoops.length) {
+        const detail = openLoops
+          .slice(0, 3)
+          .map(item => `${item.title}${item.priority === 'high' ? ' (høj)' : ''}`)
+          .join(' · ');
+        extras.push({
+          priority: openLoops.some(item => item.priority === 'high') ? 'high' : 'normal',
+          title: `ASTINUS Pulse · Åbne tråde (${openLoops.length})`,
+          detail,
+          source: { kind: 'pulse', count: openLoops.length },
         });
       }
     }

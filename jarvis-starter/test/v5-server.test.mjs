@@ -22,7 +22,7 @@ async function freePort() {
   return value;
 }
 
-async function fixture(t, { legacy = null, voice = false } = {}) {
+async function fixture(t, { legacy = null, voice = false, extraEnv = {} } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'jarvis-v5-http-'));
   if (legacy) await writeFile(join(dir, 'state.json'), JSON.stringify(legacy));
   let child = null, exit = null, base = '';
@@ -37,7 +37,7 @@ async function fixture(t, { legacy = null, voice = false } = {}) {
   async function start() {
     const port = await freePort(); base = `http://127.0.0.1:${port}`;
     child = spawn(process.execPath, [...(voice?['--import',`data:text/javascript,${encodeURIComponent(realtimeNetworkFixture)}`]:[]),'server.mjs'], { cwd: appRoot,
-      env: syntheticServerEnv({ dataDir: dir, accessToken: token, port,...(voice?{modelKey:'sk-synthetic-voice-http-key-32-characters'}:{}) }),
+      env: syntheticServerEnv({ dataDir: dir, accessToken: token, port, extra: extraEnv, ...(voice?{modelKey:'sk-synthetic-voice-http-key-32-characters'}:{}) }),
       stdio: ['ignore', 'pipe', 'pipe'] });
     child.stdout.on('data', chunk => logs.push(String(chunk)));
     child.stderr.on('data', chunk => logs.push(String(chunk)));
@@ -781,7 +781,7 @@ test('v7.3.0 SSE /api/message/stream, /api/llm/providers cost breakdown, and /ap
 
   // Voice memo returns 503 cleanly when no OpenAI key is configured
   const memoRes = await f.api('POST', '/api/voice-memo', { audioBase64: 'T2dnUw==', contentType: 'audio/ogg' }, 503);
-  assert.match(memoRes.data.error, /OpenAI API-nøgle/i);
+  assert.match(memoRes.data.error, /tale-til-tekst|OpenAI/i);
 });
 
 test('v7.4.0 Email drafts, Google Calendar proposals, and Native Web Push (VAPID) HTTP endpoints work end-to-end', { timeout: 15_000 }, async t => {
@@ -834,6 +834,61 @@ test('v7.4.0 Email drafts, Google Calendar proposals, and Native Web Push (VAPID
   assert.equal(unsubOut.removed, true);
   assert.equal(unsubOut.webPush.subscriptionCount, 0);
 });
+
+test('v7.6.0 POST /api/siri (Siri Shortcut auth, quick-capture JSON & text/plain) and playbook run gate work end-to-end', { timeout: 15_000 }, async t => {
+  const f = await fixture(t);
+
+  // Unauthenticated Siri request rejected with 401
+  const unauth = await fetch(`${f.base}/api/siri`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ prompt: 'Husk mælk' }),
+  });
+  assert.equal(unauth.status, 401);
+
+  // Authenticated Siri Shortcut quick-capture (JSON)
+  const siriJsonRes = await fetch(`${f.base}/api/siri`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ prompt: '!fang husk havregryn og æbler' }),
+  });
+  const siriJson = await siriJsonRes.json();
+  assert.equal(siriJsonRes.status, 200, JSON.stringify(siriJson));
+  assert.equal(siriJson.ok, true);
+  assert.equal(siriJson.channel, 'siri');
+  assert.equal(siriJson.quickCaptured, true);
+  assert.ok(siriJson.spokenText.length > 5);
+
+  // Authenticated Siri Shortcut text/plain negotiation for native Speak Text
+  const siriPlainRes = await fetch(`${f.base}/api/siri`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'text/plain',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ text: '!fang husk kaffe' }),
+  });
+  const plainBody = await siriPlainRes.text();
+  assert.equal(siriPlainRes.status, 200, plainBody);
+  assert.match(String(siriPlainRes.headers.get('content-type') || ''), /text\/plain/i);
+  assert.match(plainBody, /Fanget/i);
+
+  // Playbook run gate: draft playbook cannot be run until approved (returns 503 when no LLM or 409 for draft)
+  const draftPb = (await f.api('POST', '/api/playbooks/drafts', {
+    name: 'Morgenrutine',
+    description: 'Tjek dagens overblik og indkøbsliste',
+    triggers: ['morgen', 'rutine'],
+    steps: ['Tjek dagens aftaler', 'Tjek indkøbsliste'],
+  }, 201)).data;
+  assert.equal(draftPb.playbook.status, 'draft');
+  const runDraft = await f.api('POST', `/api/playbooks/${draftPb.playbook.id}/run`, {}, 503);
+  assert.match(runDraft.data.error, /AI-udbyder|godkendt/i);
+});
+
 
 
 

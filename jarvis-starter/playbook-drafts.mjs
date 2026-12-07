@@ -154,6 +154,32 @@ export class PlaybookDraftsService {
     });
   }
 
+  get(id) {
+    const found = this.#read().find(p => p.id === id);
+    return found ? structuredClone(found) : null;
+  }
+
+  async prepareExecution(id) {
+    const ts = this.now().toISOString();
+    return this.#commit(list => {
+      const target = list.find(p => p.id === id);
+      if (!target) throw Object.assign(new Error('Playbook blev ikke fundet.'), { status: 404 });
+      if (target.status !== 'approved') {
+        throw Object.assign(new Error('Kun godkendte playbooks kan køres. Godkend kladden først.'), { status: 409 });
+      }
+      target.runCount = (Number(target.runCount) || 0) + 1;
+      target.lastRunAt = ts;
+      target.updatedAt = ts;
+      const prompt = [
+        `Udfør min ejergodkendte personlige playbook "${target.title}" (v${target.version}).`,
+        'Brug kun dine eksisterende autoriserede værktøjer, og kræv som altid min godkendelse for enhver skrivning/afsendelse/køb.',
+        '',
+        target.body,
+      ].join('\n').slice(0, 4800);
+      return { playbook: structuredClone(target), prompt };
+    });
+  }
+
   async remove(id) {
     return this.#commit(list => {
       const idx = list.findIndex(p => p.id === id);

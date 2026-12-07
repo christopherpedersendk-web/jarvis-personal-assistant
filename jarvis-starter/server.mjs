@@ -371,6 +371,7 @@ function json(res, status, payload, extraHeaders = {}) {
 
 function knownSecrets() {
   return [accessToken, apiKey, process.env.ANTHROPIC_API_KEY, process.env.GEMINI_API_KEY, process.env.OPENROUTER_API_KEY,
+    process.env.GROQ_API_KEY, process.env.LOCAL_STT_API_KEY, process.env.ASTINUS_SIRI_TOKEN,
     discordConfig.token, homeConfig.sonosToken, homeConfig.sonosRefreshToken, process.env.SONOS_CLIENT_SECRET, hueConfig.applicationKey,
     googleConfig.refreshToken, pushConfig.token, pushConfig.user, vapidConfig?.privateKey, process.env.VAPID_PRIVATE_KEY,
     process.env.JARVIS_DEV_GITHUB_TOKEN, process.env.OPENCLAW_BROWSER_CONTROL_TOKEN,
@@ -579,7 +580,11 @@ const topicBriefings = new TopicBriefingService({
 });
 const subscriptionTracker = new SubscriptionTrackerService({ state, save, transact: mutateV5 });
 const emailTriage = new EmailTriageService({ state, save, transact: mutateV5, receiptVault, control: providerControl });
-const quickCapture = new QuickCaptureService({ organizer, personalTasks, subscriptionTracker });
+const quickCapture = new QuickCaptureService({
+  organizer,
+  personalTasks: { create: input => mutateV5(['personalTasks'], () => personalTasks.create(input)) },
+  subscriptionTracker,
+});
 const emailAssistant = new EmailAssistantService({
   state,
   save,
@@ -613,7 +618,20 @@ const proactive = new ProactivePlanner({
   organizer,
   save,
   transact: mutateV5,
-  notify: (title, detail) => notifyDiscord(title, detail, true),
+  notify: async (title, detail) => {
+    const res = await notifyDiscord(title, detail, { report: true, url: '/?view=home' });
+    const digestTo = String(process.env.ASTINUS_MAIL_MORNING_DIGEST_TO || '').trim();
+    if (digestTo && emailAssistant?.proposeSend) {
+      await emailAssistant.proposeSend({
+        account: 'assistant',
+        to: digestTo,
+        subject: title,
+        body: String(detail || '').slice(0, 12_000),
+        allowAutoHousehold: true,
+      }).catch(() => {});
+    }
+    return res;
+  },
   extraSections: createDailyBriefingExtras({
     lanAgentClient,
     rejseplanenClient,
@@ -623,6 +641,9 @@ const proactive = new ProactivePlanner({
     topicBriefings,
     subscriptionTracker,
     emailTriage,
+    emailAssistant,
+    googleCalendar,
+    pulseEngine,
     buildReport: buildHomeNetworkHealth,
   }),
 });
@@ -639,6 +660,8 @@ const automationRules = new AutomationRulesService({
   organizer,
   sessionWrapUp,
   mcpRegistry,
+  playbookDrafts,
+  runPlaybookPrompt: async prompt => processTextMessage(prompt, 'automation', 'owner'),
   notifyDiscord: (title, detail) => notifyDiscord(title, detail),
   notifyDiscordApproval: (approval, opts) => discord.notifyOwnerApproval(approval, opts),
 });
@@ -1768,7 +1791,7 @@ const discord = new DiscordGateway({
     return `Fanget **${captured.count}** punkt(er):\n${captured.summary}`;
   }
   if (!metadata.guildId && Array.isArray(metadata.voiceMemos) && metadata.voiceMemos.length) {
-    if (!validApiKey) return 'Talenote modtaget, men OpenAI API-nøglen mangler til transskription.';
+    if (!discordAudio.sttProvider()) return 'Talenote modtaget, men ingen tale-til-tekst udbyder er konfigureret (OpenAI, Groq, Gemini eller LOCAL_STT_URL).';
     const memo = await downloadDiscordVoiceMemo(metadata.voiceMemos[0]);
     const transcript = await discordAudio.transcribeAudioBuffer(memo.buffer, {
       contentType: memo.contentType,
@@ -1787,7 +1810,7 @@ const discord = new DiscordGateway({
   const conversationScope = metadata.guildId ? 'guild:' + metadata.channelId : 'owner';
   return processTextMessage(message, 'discord', conversationScope);
 } });
-const discordAudio=createDiscordAudio({apiKey,control:providerControl,env:process.env});
+const discordAudio=createDiscordAudio({apiKey:validApiKey?apiKey:'',control:providerControl,env:process.env});
 discordMedia=new DiscordMedia({state,transact:mutateV5,save,control:providerControl,config:()=>discordConfig,
  enabled:process.env.JARVIS_DISCORD_MEDIA==='yes',videoEnabled:process.env.JARVIS_DISCORD_VIDEO==='yes',
  normalize:createIsolatedMedia(),request:openaiJson,transcribeWav:discordAudio.transcribeWav,model:process.env.OPENAI_MEDIA_MODEL||process.env.OPENAI_TEXT_MODEL||'gpt-6.1-sol'});
@@ -2086,6 +2109,66 @@ async function route(req, res) {
       return json(res, 200, outcome);
     } catch (error) {
       return json(res, error.status || 400, { error: error.message, ...(error.code ? { code: error.code } : {}) });
+    }
+  }
+
+  // Hands-free Siri / iOS Shortcut endpoint (iPhone, Apple Watch, CarPlay).
+  // Authenticates via dedicated ASTINUS_SIRI_TOKEN (constant-time SHA-256) or standard owner auth.
+  if (req.method === 'POST' && path === '/api/siri') {
+    const siriLimit = checkRateLimit('siri', clientIpKey(req), 30, 60 * 1000);
+    if (!siriLimit.allowed) {
+      return json(res, 429, { error: 'For mange Siri-kald. Prøv igen om et øjeblik.' }, { 'Retry-After': String(siriLimit.retryAfterSec) });
+    }
+    siriLimit.record();
+    const authHeader = String(req.headers.authorization || '');
+    const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    const presented = bearer || String(req.headers['x-astinus-siri-token'] || '').trim();
+    const configuredSiri = String(process.env.ASTINUS_SIRI_TOKEN || '').trim();
+    const validDedicated = configuredSiri.length >= 16 && presented.length > 0 && timingSafeEqual(
+      createHash('sha256').update(configuredSiri).digest(),
+      createHash('sha256').update(presented).digest(),
+    );
+    if (!validDedicated && !authenticated(req)) {
+      return json(res, 401, { error: 'Uautoriseret Siri-anmodning.' });
+    }
+    try {
+      const payload = await bodyJson(req, 4_000, true);
+      const rawPrompt = String(payload?.prompt ?? payload?.text ?? payload?.query ?? '').trim().slice(0, 1000);
+      if (!rawPrompt) {
+        return json(res, 400, { error: 'Angiv en besked i prompt/text.' });
+      }
+      const toSpoken = text => String(text || '')
+        .replace(/```[\s\S]*?```/g, ' ')
+        .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+        .replace(/[*_`#>~]+/g, ' ')
+        .replace(/^\s*[-•]\s+/gm, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 480);
+
+      let reply = '';
+      let quickCaptured = false;
+      if (typeof isQuickCaptureRequest === 'function' && isQuickCaptureRequest(rawPrompt) && quickCapture) {
+        const captured = await quickCapture.capture(rawPrompt, { sourceChannel: 'siri' });
+        reply = `Fanget ${captured.count} punkt(er): ${captured.summary}`;
+        quickCaptured = true;
+        await addMessage('user', `🎙️ ${rawPrompt}`, 'siri');
+        await addMessage('assistant', reply, 'siri');
+      } else {
+        if (!isLlmConfigured()) {
+          return json(res, 503, { error: 'Ingen AI-udbyder er konfigureret til Siri-svar.' });
+        }
+        reply = await processTextMessage(rawPrompt, 'siri', 'owner');
+      }
+      const spokenText = toSpoken(reply) || 'Det er noteret.';
+      if (String(req.headers.accept || '').toLowerCase().includes('text/plain')) {
+        res.writeHead(200, headers({ 'Content-Type': 'text/plain; charset=utf-8' }));
+        return res.end(redactSecrets(spokenText, knownSecrets()));
+      }
+      return json(res, 200, { ok: true, spokenText, reply, quickCaptured, channel: 'siri' });
+    } catch (error) {
+      logError('Siri-kald:', error);
+      return json(res, error.code === 'ASSISTANT_STOPPED' ? 409 : (error.status || 400), { error: error.message, code: error.code });
     }
   }
 

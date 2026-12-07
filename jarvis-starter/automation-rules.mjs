@@ -11,6 +11,7 @@ const VALID_ACTION_TYPES = new Set([
   'energy_weather_digest',
   'session_wrap_up',
   'ha_mcp_propose_service',
+  'run_playbook',
 ]);
 const BLOCKED_HA_DOMAINS = new Set(['lock', 'alarm_control_panel']);
 const SAFE_HA_IDENT = /^[a-z0-9_]{2,60}$/;
@@ -169,6 +170,17 @@ function validateAction(action) {
       channels: normalizeChannels(action.channels),
     };
   }
+  if (action.type === 'run_playbook') {
+    const playbookId = cleanText(action.playbookId || '', 80);
+    if (!/^[0-9a-f-]{36}$/i.test(playbookId)) {
+      throw new Error('run_playbook kræver et gyldigt playbookId (UUID).');
+    }
+    return {
+      type: 'run_playbook',
+      playbookId,
+      channels: normalizeChannels(action.channels),
+    };
+  }
   return { type: 'session_wrap_up' };
 }
 
@@ -208,6 +220,8 @@ export class AutomationRulesService {
     organizer = null,
     sessionWrapUp = null,
     mcpRegistry = null,
+    playbookDrafts = null,
+    runPlaybookPrompt = null,
     notifyDiscord = null,
     notifyDiscordApproval = null,
     now = () => new Date(),
@@ -224,6 +238,8 @@ export class AutomationRulesService {
     this.organizer = organizer;
     this.sessionWrapUp = sessionWrapUp;
     this.mcpRegistry = mcpRegistry;
+    this.playbookDrafts = playbookDrafts;
+    this.runPlaybookPrompt = runPlaybookPrompt;
     this.notifyDiscord = notifyDiscord;
     this.notifyDiscordApproval = notifyDiscordApproval;
     this.now = now;
@@ -418,6 +434,16 @@ export class AutomationRulesService {
       const delivered = await this.#deliver(deliveryChannels, `ASTINUS · ${rule.name}`, body);
       if (interactiveSent) delivered.push('discord');
       return { action: 'ha_mcp_propose_service', status: proposal.status, approvalId: proposal.approval?.id || null, delivered };
+    }
+    if (action.type === 'run_playbook') {
+      if (!this.playbookDrafts?.prepareExecution || typeof this.runPlaybookPrompt !== 'function') {
+        throw new Error('Playbook-kørsel er ikke tilgængelig.');
+      }
+      const { playbook, prompt } = await this.playbookDrafts.prepareExecution(action.playbookId);
+      const reply = await this.runPlaybookPrompt(prompt, { playbook, rule });
+      const body = String(reply || 'Playbook udført.').slice(0, 1800);
+      const delivered = await this.#deliver(action.channels, `Playbook · ${playbook.title}`, body);
+      return { action: 'run_playbook', playbookId: playbook.id, title: playbook.title, delivered, reply: body };
     }
     throw new Error('Ukendt automatiseringshandling.');
   }
