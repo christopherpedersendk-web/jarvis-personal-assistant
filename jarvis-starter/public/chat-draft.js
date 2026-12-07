@@ -31,6 +31,7 @@
     getContext = () => null,
     setContext = () => {},
     canSend = () => true,
+    streamMessage = null,
   }) {
     const field = document.getElementById('message');
     const form = document.getElementById('message-form');
@@ -162,11 +163,17 @@
       message('Beskeden behandles …');
       let acknowledged = false;
       try {
-        await api('/api/message', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ message: outgoing }),
-        });
+        if (typeof streamMessage === 'function') {
+          await streamMessage(outgoing, stepLabel => {
+            if (current() && stepLabel) message(stepLabel);
+          });
+        } else {
+          await api('/api/message', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ message: outgoing }),
+          });
+        }
         if (!current()) return;
         acknowledged = true;
         busy = false;

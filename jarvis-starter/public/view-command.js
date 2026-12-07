@@ -399,7 +399,93 @@
     }
 
     byId('voice-toggle')?.addEventListener('click', () => (peer || startingVoice ? stopVoice() : startVoice()));
-    window.addEventListener('pagehide', stopVoice);
+
+    let memoRecorder = null;
+    let memoStream = null;
+    let memoChunks = [];
+
+    function stopMemoStream() {
+      memoStream?.getTracks().forEach(track => track.stop());
+      memoStream = null;
+      memoRecorder = null;
+      memoChunks = [];
+      const btn = byId('voice-memo-btn');
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = 'Talenote';
+      }
+    }
+
+    byId('voice-memo-btn')?.addEventListener('click', async () => {
+      const btn = byId('voice-memo-btn');
+      const statusEl = byId('voice-status');
+      if (!globalThis.MediaRecorder || !navigator.mediaDevices?.getUserMedia) {
+        toast('Din browser understøtter ikke lydoptagelse til talenoter.');
+        return;
+      }
+      if (memoRecorder && memoRecorder.state === 'recording') {
+        if (btn) {
+          btn.disabled = true;
+          btn.textContent = 'Transskriberer …';
+        }
+        memoRecorder.stop();
+        return;
+      }
+      try {
+        memoStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const mimeType = globalThis.MediaRecorder.isTypeSupported?.('audio/webm;codecs=opus')
+          ? 'audio/webm;codecs=opus'
+          : (globalThis.MediaRecorder.isTypeSupported?.('audio/ogg;codecs=opus') ? 'audio/ogg;codecs=opus' : '');
+        memoChunks = [];
+        memoRecorder = mimeType ? new globalThis.MediaRecorder(memoStream, { mimeType }) : new globalThis.MediaRecorder(memoStream);
+        memoRecorder.ondataavailable = event => {
+          if (event.data && event.data.size > 0) memoChunks.push(event.data);
+        };
+        memoRecorder.onstop = async () => {
+          const chunks = memoChunks;
+          const recordedType = (memoRecorder?.mimeType || 'audio/webm').split(';')[0];
+          memoStream?.getTracks().forEach(track => track.stop());
+          memoStream = null;
+          memoRecorder = null;
+          memoChunks = [];
+          try {
+            const blob = new Blob(chunks, { type: recordedType });
+            const audioBase64 = await new Promise((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onload = () => resolve(String(reader.result || ''));
+              reader.onerror = () => reject(new Error('Kunne ikke læse lydoptagelsen.'));
+              reader.readAsDataURL(blob);
+            });
+            if (statusEl) statusEl.textContent = 'Transskriberer talenote …';
+            const res = await api('/api/voice-memo', {
+              method: 'POST',
+              body: JSON.stringify({ audioBase64, contentType: recordedType }),
+            });
+            toast(res.quickCaptured ? `Talenote fanget: “${res.transcript}”` : `Talenote sendt: “${res.transcript}”`);
+            await onRefreshAll();
+          } catch (error) {
+            toast(error.message);
+          } finally {
+            if (statusEl) statusEl.textContent = '';
+            if (btn) {
+              btn.disabled = false;
+              btn.textContent = 'Talenote';
+            }
+          }
+        };
+        memoRecorder.start();
+        if (btn) btn.textContent = 'Stop talenote';
+        if (statusEl) statusEl.textContent = 'Optager talenote …';
+      } catch (error) {
+        stopMemoStream();
+        toast(error.message || 'Kunne ikke starte mikrofonen.');
+      }
+    });
+
+    window.addEventListener('pagehide', () => {
+      stopVoice();
+      stopMemoStream();
+    });
 
     async function loadTransitGlance() {
       const status = await api('/api/transit/status');

@@ -74,6 +74,11 @@ export function createAssistantRoutes({
   documentVault = null,
   mcpRegistry = null,
   llmRouter = null,
+  isLlmConfigured = () => validApiKey,
+  summarizeProviderCosts = null,
+  discordAudio = null,
+  quickCapture = null,
+  isQuickCaptureRequest = () => false,
   playbookDrafts = null,
   subagentWorker = null,
 }) {
@@ -488,6 +493,7 @@ export function createAssistantRoutes({
 
     if (req.method === 'GET' && path === '/api/state') {
       const query = new URL(req.url, 'http://localhost').searchParams;
+      const aiConfigured = Boolean(isLlmConfigured());
       if (query.get('scope') === 'bootstrap') {
         json(
           res,
@@ -495,7 +501,7 @@ export function createAssistantRoutes({
           uiBootstrap(state, {
             tasks: taskEngine.list(),
             projects: projectAgent.list(),
-            configured: validApiKey,
+            configured: aiConfigured,
             pushEnabled: notificationsEnabled(getPushConfig()),
             voiceModel: process.env.OPENAI_VOICE_MODEL || 'gpt-realtime-2.1',
           })
@@ -515,7 +521,7 @@ export function createAssistantRoutes({
         projects: projectAgent.list(),
         usage: taskEngine.currentUsage(),
         pushEnabled: notificationsEnabled(getPushConfig()),
-        configured: validApiKey,
+        configured: aiConfigured,
         voiceModel: process.env.OPENAI_VOICE_MODEL || 'gpt-realtime-2.1',
       });
       return true;
@@ -753,6 +759,104 @@ export function createAssistantRoutes({
           failure.code === 'CHAT_NOT_CONFIGURED' ? 503 : failure.outcome === 'no_actions' ? 502 : 500,
           { error: failure.message, code: failure.code, outcome: failure.outcome, requestId: failure.requestId }
         );
+      }
+      return true;
+    }
+
+    if (req.method === 'POST' && path === '/api/message/stream') {
+      const input = await bodyJson(req);
+      const message = typeof input.message === 'string' ? input.message.trim() : '';
+      if (!message || message.length > 5000) {
+        json(res, 400, { error: 'Skriv mellem 1 og 5.000 tegn.' });
+        return true;
+      }
+      res.writeHead(200, headers({
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache, no-store',
+        Connection: 'keep-alive',
+      }));
+      const sendEvent = (name, payload) => {
+        if (res.writableEnded) return;
+        const safePayload = redactSecrets(payload, knownSecrets());
+        res.write(`event: ${name}\ndata: ${JSON.stringify(safePayload)}\n\n`);
+      };
+      try {
+        const masterAnswer = await handleMasterMessage(message, {
+          ownerId: 'web-owner',
+          channelId: 'private-web',
+          guildId: '',
+        });
+        const answer = masterAnswer === null
+          ? await processTextMessage(message, 'text', 'owner', {
+            onProgress: event => sendEvent('progress', event),
+          })
+          : masterAnswer;
+        sendEvent('done', { answer });
+      } catch (error) {
+        logError('Samtalefejl (stream):', error);
+        const failure = error.chatFailure || {
+          code: 'CHAT_FAILED',
+          message: 'Samtalen kunne ikke færdiggøres.',
+          outcome: 'unknown',
+        };
+        sendEvent('error', {
+          error: failure.message,
+          code: failure.code,
+          outcome: failure.outcome,
+          requestId: failure.requestId || null,
+        });
+      } finally {
+        if (!res.writableEnded) res.end();
+      }
+      return true;
+    }
+
+    if (req.method === 'POST' && path === '/api/voice-memo') {
+      if (!validApiKey || typeof discordAudio?.transcribeAudioBuffer !== 'function') {
+        json(res, 503, { error: 'Talenoter kræver en konfigureret OpenAI API-nøgle til transskription.' });
+        return true;
+      }
+      try {
+        const input = await bodyJson(req, 8_500_000);
+        const rawBase64 = typeof input?.audioBase64 === 'string' ? input.audioBase64.replace(/^data:[^;]+;base64,/, '').trim() : '';
+        const contentType = String(input?.contentType || 'audio/webm').split(';')[0].trim().toLowerCase();
+        const allowedMimes = new Set(['audio/webm', 'audio/ogg', 'audio/mp4', 'audio/mpeg', 'audio/wav', 'audio/x-m4a']);
+        if (!allowedMimes.has(contentType)) {
+          json(res, 400, { error: 'Ikke-understøttet lydformat til talenote.' });
+          return true;
+        }
+        if (!rawBase64 || rawBase64.length > 8_200_000) {
+          json(res, 400, { error: 'Lydfilen mangler eller er for stor (maks 6 MB).' });
+          return true;
+        }
+        const buffer = Buffer.from(rawBase64, 'base64');
+        if (!buffer.length || buffer.length > 6 * 1024 * 1024) {
+          json(res, 400, { error: 'Lydfilen er tom eller overstiger 6 MB.' });
+          return true;
+        }
+        const ext = contentType === 'audio/ogg' ? 'ogg' : contentType === 'audio/mp4' || contentType === 'audio/x-m4a' ? 'm4a' : contentType === 'audio/wav' ? 'wav' : contentType === 'audio/mpeg' ? 'mp3' : 'webm';
+        const transcript = await providerControl.run(() => discordAudio.transcribeAudioBuffer(buffer, {
+          contentType,
+          filename: `pwa-memo.${ext}`,
+        }));
+        if (!transcript) {
+          json(res, 400, { error: 'Kunne ikke høre tale i talenoten. Prøv igen lidt tættere på mikrofonen.' });
+          return true;
+        }
+        if (typeof isQuickCaptureRequest === 'function' && isQuickCaptureRequest(transcript) && quickCapture) {
+          const captured = await quickCapture.capture(transcript, { sourceChannel: 'web-voice-memo' });
+          const answer = `🎙️ *“${transcript}”*\n\nFanget **${captured.count}** punkt(er):\n${captured.summary}`;
+          await addMessage('user', `🎙️ ${transcript}`, 'web-voice-memo');
+          await addMessage('assistant', answer, 'web-voice-memo');
+          json(res, 200, { transcript, quickCaptured: true, captured, answer });
+          return true;
+        }
+        const reply = await processTextMessage(transcript, 'web-voice-memo', 'owner');
+        json(res, 200, { transcript, quickCaptured: false, answer: reply });
+      } catch (error) {
+        logError('PWA talenote:', error);
+        const status = error.code === 'ASSISTANT_STOPPED' ? 409 : (error.status || 400);
+        json(res, status, { error: error.message, code: error.code });
       }
       return true;
     }
@@ -1223,7 +1327,11 @@ export function createAssistantRoutes({
         json(res, 503, { error: 'LLM-routeren er ikke tilgængelig.' });
         return true;
       }
-      json(res, 200, llmRouter.status());
+      const entries = providerControl?.settings?.()?.entries || [];
+      json(res, 200, {
+        ...llmRouter.status(),
+        costs: typeof summarizeProviderCosts === 'function' ? summarizeProviderCosts(entries) : null,
+      });
       return true;
     }
 

@@ -5,6 +5,7 @@ import { AutomationRulesService } from './automation-rules.mjs';
 import { DocumentVaultService } from './document-vault.mjs';
 import { McpRegistryService } from './mcp-registry.mjs';
 import { LlmRouter, parseProviderModel } from './llm-router.mjs';
+import { summarizeProviderCosts } from './cost-analytics.mjs';
 import { PlaybookDraftsService } from './playbook-drafts.mjs';
 import { SubagentWorkerService } from './subagent-worker.mjs';
 import {configuredCodexBridge} from './codex-bridge-config.mjs';
@@ -445,10 +446,23 @@ const knowledge = new PersonalKnowledge({ state, semanticScorer: semanticIndex?.
 const claims = new PersonalClaims({ state, save });
 const followUps = new FollowUpCases({ state, save });
 const personalTasks = new PersonalTasks({ state, save });
+const llmRouter = new LlmRouter({
+  env: process.env,
+  knownSecrets,
+  openaiRequest: (path, options) => rawOpenaiFetch(path, options),
+});
+
+function isLlmConfigured(modelSpec = '') {
+  if (validApiKey) return true;
+  if (modelSpec) return llmRouter.isModelConfigured(modelSpec);
+  return llmRouter.isModelConfigured((process.env.OPENAI_FAST_MODEL || 'gpt-4.1-mini').trim())
+    || llmRouter.isModelConfigured((process.env.OPENAI_TEXT_MODEL || 'gpt-6.1-sol').trim());
+}
+
 const recipeImageNormalizer=createIsolatedMedia({enabled:process.env.JARVIS_RECIPE_IMAGES==='yes'});
 const recipes = new RecipeMemory({ state, save, transact: mutateV5, dataDirectory: dirname(dataPath),
   onChanged: id => meals.invalidateRecipe(id),
-  extractor: validApiKey ? input => extractRecipeDraft(input, {
+  extractor: isLlmConfigured(process.env.OPENAI_TEXT_MODEL || 'gpt-6.1-sol') ? input => extractRecipeDraft(input, {
     model: process.env.OPENAI_TEXT_MODEL || 'gpt-6.1-sol',
     normalize:recipeImageNormalizer,
     request: (body, signal) => openaiJson('/responses', { method: 'POST', body, signal, timeoutMs: 25_000 }),
@@ -637,12 +651,6 @@ function outputText(result) {
     .filter(item => item.type === 'output_text').map(item => item.text || '').join('\n').trim();
 }
 
-const llmRouter = new LlmRouter({
-  env: process.env,
-  knownSecrets,
-  openaiRequest: (path, options) => rawOpenaiFetch(path, options),
-});
-
 async function openaiJson(path, options = {}) {
   return providerControl.request(path, options, rawOpenaiJson);
 }
@@ -672,7 +680,8 @@ async function rawOpenaiJson(path, options = {}) {
 }
 
 async function backgroundResearch(task, saveResponseId) {
-  if (!validApiKey) throw Object.assign(new Error('API-nøglen mangler. Angiv en gyldig nøgle, og genoptag opgaven manuelt.'), { permanent: true });
+  const taskModel = (typeof process !== 'undefined' && process.env ? (process.env.OPENAI_TASK_MODEL || process.env.OPENAI_TEXT_MODEL) : '') || 'gpt-6.1-sol';
+  if (!validApiKey && !(typeof isLlmConfigured === 'function' && isLlmConfigured(taskModel))) throw Object.assign(new Error('API-nøglen mangler. Angiv en gyldig nøgle, og genoptag opgaven manuelt.'), { permanent: true });
   let responseId = task.responseId;
   let reportSources = responseId ? (task.responseSources || []) : [];
   let result;
@@ -757,11 +766,12 @@ const taskEngine = new TaskEngine({
 });
 
 async function proposeCode({ file, request, original, includeMemory = true }) {
-  if (!validApiKey) throw new Error('API-nøglen mangler.');
+  const codeModel = process.env.OPENAI_CODE_MODEL || process.env.OPENAI_TEXT_MODEL || 'gpt-6.1-sol';
+  if (!validApiKey && !(typeof isLlmConfigured === 'function' && isLlmConfigured(codeModel))) throw new Error('API-nøglen mangler.');
   const result = await openaiJson('/responses', {
     method: 'POST',
     body: {
-      model: process.env.OPENAI_CODE_MODEL || process.env.OPENAI_TEXT_MODEL || 'gpt-6.1-sol',
+      model: codeModel,
       instructions: 'Du er en erfaren kodeudvikler. Rediger KUN den ene specificerede fil. Returnér hele den nye fil, ikke en diff. Bevar eksisterende funktioner. Du må ikke indsætte hemmeligheder, telemetri, eksterne scripts eller netværkskald. Ingen destruktive handlinger. Forklar ændringen kort på dansk.',
       input: `Fil: ${file}\nÆndringsønske: ${request}\n\nFælles hukommelse:\n${includeMemory?secretary.memoryContext():'Ingen persondata eller hukommelse medsendt.'}\n\nNuværende fil:\n${original}`,
       text: { format: { type: 'json_schema', name: 'jarvis_code_proposal', strict: true, schema: {
@@ -785,7 +795,8 @@ const codeAgent = new CodeAgent({
 });
 
 async function generateProjectFiles({ project, request }) {
-  if (!validApiKey) throw new Error('API-nøglen mangler.');
+  const codeModel = process.env.OPENAI_CODE_MODEL || process.env.OPENAI_TEXT_MODEL || 'gpt-6.1-sol';
+  if (!validApiKey && !(typeof isLlmConfigured === 'function' && isLlmConfigured(codeModel))) throw new Error('API-nøglen mangler.');
   const existing = project.files.map(x => ({ path: x.path, content: x.content.slice(0, 16000) }));
   let total = 0;
   const context = existing.filter(x => (total += x.content.length) <= 45_000);
@@ -793,7 +804,7 @@ async function generateProjectFiles({ project, request }) {
     method: 'POST',
     timeoutMs: 120_000,
     body: {
-      model: process.env.OPENAI_CODE_MODEL || process.env.OPENAI_TEXT_MODEL || 'gpt-6.1-sol',
+      model: codeModel,
       instructions: [
         'Du er ASTINUS, en erfaren kodeagent, der bygger små, vedligeholdelige projekter i en dedikeret mappe.',
         'Returnér kun filer der skal oprettes/ændres. Maks. 12 filer pr. iteration, maks. 45.000 tegn pr. fil.',
@@ -1358,7 +1369,35 @@ function selectChatTools({ message = '', history = [], allTools = assistantTools
   return { intent: 'full_default', tools: mappedAll };
 }
 
-async function textReply(message, channel = 'text', progress = {}, scope = channel === 'text' ? 'owner' : channel) {
+const TOOL_PROGRESS_LABELS = {
+  search_web: 'Søger på nettet …',
+  search_personal_knowledge: 'Søger i din personlige viden …',
+  search_conversation_archive: 'Søger i samtalearkivet …',
+  search_household_documents: 'Søger i husstandsdokumenter …',
+  list_household_documents: 'Henter dokumentoversigt …',
+  search_receipts: 'Søger i kvitteringsboksen …',
+  list_grocery_offers: 'Henter ugens dagligvaretilbud …',
+  compare_grocery_basket: 'Sammenligner indkøbskurv på tværs af butikker …',
+  compare_meal_plan_groceries: 'Sammenligner madplan hos Nemlig, BilkaToGo og REMA …',
+  query_handle_mcp: 'Slår dagligvarer op via HandleMCP …',
+  get_energy_and_weather: 'Henter DK2-elpriser og vejr …',
+  get_next_departures: 'Tjekker næste afgange hos Rejseplanen …',
+  get_home_network_health: 'Tjekker hjemmenetværk og sensorer …',
+  list_google_calendar_events: 'Læser Google Kalender …',
+  list_collections: 'Læser dine lister …',
+  get_collection: 'Henter listepunkter …',
+  list_mcp_servers: 'Tjekker tilsluttede MCP-servere …',
+  call_mcp_tool: 'Kalder eksternt MCP-værktøj …',
+  delegate_subagent_research: 'Starter skrivebeskyttet baggrunds-subagent …',
+  propose_playbook_draft: 'Gemmer playbook-kladde til godkendelse …',
+};
+
+async function textReply(message, channel = 'text', progress = {}, scope = channel === 'text' ? 'owner' : channel, onProgress = null) {
+  const emit = event => {
+    if (typeof onProgress === 'function') {
+      try { onProgress(event); } catch { /* Streaming observer errors never abort chat execution. */ }
+    }
+  };
   const researchLinks = new Set();
   const history = conversationHistory(state.history, scope);
   const promptForModel = String(message || '').replace(EXPLICIT_ESCALATION_PREFIX, '').trim() || String(message || '');
@@ -1376,6 +1415,13 @@ async function textReply(message, channel = 'text', progress = {}, scope = chann
       ? selectChatTools({ message, history, allTools: assistantTools, round, widenToAll: anyFailedLookup || anyMutatingCall || routing.explicitEscalation })
       : { intent: isFinalTextOnlyRound ? 'final_no_tools' : 'full_default', tools: isFinalTextOnlyRound ? [] : assistantTools.map(tool => ({ ...tool, strict: false })) };
     const toolsForRound = toolSelection.tools;
+    emit({
+      type: 'status',
+      phase: isFinalTextOnlyRound ? 'finalizing' : 'model',
+      round,
+      model: routing.selectedModel,
+      label: isFinalTextOnlyRound ? 'Færdiggør svar …' : `Tænker (${routing.selectedModel}) …`,
+    });
     const hasActiveHaMcp = typeof mcpRegistry !== 'undefined' && mcpRegistry
       && (mcpRegistry.snapshot().servers || []).some(s => s.preset === 'ha-mcp' && s.enabled);
     const smartHomeRule = hasActiveHaMcp
@@ -1418,6 +1464,12 @@ async function textReply(message, channel = 'text', progress = {}, scope = chann
     for (const call of calls) {
       executedCallsCount += 1;
       if (mutatingTools.has(call.name)) anyMutatingCall = true;
+      emit({
+        type: 'tool',
+        round,
+        name: call.name,
+        label: TOOL_PROGRESS_LABELS[call.name] || `Kører ${call.name} …`,
+      });
       let output;
       try {
         if (!offeredToolNames.has(call.name)) {
@@ -1443,7 +1495,7 @@ async function textReply(message, channel = 'text', progress = {}, scope = chann
   throw Object.assign(new Error('For mange trin til at færdiggøre listeændringen.'), { code: 'CHAT_STEP_LIMIT' });
 }
 
-function processTextMessage(message, channel = 'text', conversationScope = channel === 'text' ? 'owner' : channel) {
+function processTextMessage(message, channel = 'text', conversationScope = channel === 'text' ? 'owner' : channel, { onProgress = null } = {}) {
   // Explicit owner input only, before any model call. Public page text/results
   // never enter general assistant history, tools or personal memory.
   if (/^!web(?:\s|$)/iu.test(message)) return browserResearch.command(message).catch(error => {
@@ -1456,12 +1508,11 @@ function processTextMessage(message, channel = 'text', conversationScope = chann
     const fastModel = (process.env.OPENAI_FAST_MODEL || 'gpt-4.1-mini').trim();
     const primaryModel = (process.env.OPENAI_TEXT_MODEL || 'gpt-6.1-sol').trim();
     const anyChatModelConfigured = validApiKey
-      || llmRouter.isModelConfigured(fastModel)
-      || llmRouter.isModelConfigured(primaryModel);
+      || (typeof llmRouter !== 'undefined' && llmRouter && (llmRouter.isModelConfigured(fastModel) || llmRouter.isModelConfigured(primaryModel)));
     if (!anyChatModelConfigured) throw Object.assign(new Error('Ingen LLM-udbyder er konfigureret på serveren.'), { code: 'CHAT_NOT_CONFIGURED' });
     return chatWorkQueue.enqueue(`Assistent · ${channel}`, () => providerControl.run(async () => {
       try {
-        const answer = await textReply(message, channel, progress, conversationScope);
+        const answer = await textReply(message, channel, progress, conversationScope, onProgress);
         progress.effectsPossible = true; // A failed history save may already be published.
         await mutateV5(['history'], async () => {
           const at = new Date().toISOString();
@@ -1817,6 +1868,11 @@ const apiRouteHandlers = [
     documentVault,
     mcpRegistry,
     llmRouter,
+    isLlmConfigured,
+    summarizeProviderCosts,
+    discordAudio,
+    quickCapture,
+    isQuickCaptureRequest,
     playbookDrafts,
     subagentWorker,
   }),

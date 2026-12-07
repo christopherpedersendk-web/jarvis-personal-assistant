@@ -1071,14 +1071,18 @@
     function renderLlmProviders(llmData, controlRes) {
       const host = byId('llm-providers-list');
       const cachePill = byId('llm-cache-pill');
+      const costs = llmData?.costs || null;
       const recent = Array.isArray(controlRes?.recent) ? controlRes.recent : [];
       const measuredInput = recent.reduce((sum, e) => sum + (Number.isFinite(e?.inputTokens) ? e.inputTokens : 0), 0);
       const measuredCached = recent.reduce((sum, e) => sum + (Number.isFinite(e?.cachedInputTokens) ? e.cachedInputTokens : 0), 0);
-      const cachePct = measuredInput > 0 ? Math.round((measuredCached / measuredInput) * 100) : null;
+      const cachePct = costs?.last30Days?.cacheHitPct ?? (measuredInput > 0 ? Math.round((measuredCached / measuredInput) * 100) : null);
       if (cachePill) {
-        cachePill.textContent = cachePct !== null
-          ? `Cache-hit: ${cachePct}% · ${controlRes?.calls || 0}/${controlRes?.limits?.callsPerDay || '—'} kald`
-          : `${controlRes?.calls || 0}/${controlRes?.limits?.callsPerDay || '—'} kald i dag`;
+        const dkkToday = costs ? `${Number(costs.today?.costDkk || 0).toFixed(2).replace('.', ',')} kr i dag` : '';
+        cachePill.textContent = [
+          cachePct !== null ? `Cache-hit: ${cachePct}%` : '',
+          dkkToday,
+          `${controlRes?.calls || 0}/${controlRes?.limits?.callsPerDay || '—'} kald`,
+        ].filter(Boolean).join(' · ');
         cachePill.className = `pill pill-${cachePct !== null && cachePct >= 40 ? 'green' : 'neutral'}`;
       }
       if (!host) return;
@@ -1094,9 +1098,15 @@
         roles.escalation ? `Eskalering (!stor): ${roles.escalation.provider}:${roles.escalation.model}` : '',
         roles.vision ? `Vision/OCR: ${roles.vision.provider}:${roles.vision.model}` : '',
       ].filter(Boolean).join(' · ');
+      const costSummary = costs
+        ? `Est. forbrug (vejl.): ${costs.today.costDkk.toFixed(2).replace('.', ',')} kr ($${costs.today.costUsd.toFixed(4)}) i dag · ${costs.last30Days.costDkk.toFixed(2).replace('.', ',')} kr seneste 30 dage · Cache-besparelse: ${costs.last30Days.savedDkk.toFixed(2).replace('.', ',')} kr`
+        : '';
+      const topModels = (costs?.byModel || []).slice(0, 4).map(m => `${m.model}: ${m.calls} kald · ${m.costDkk.toFixed(2).replace('.', ',')} kr`).join(' · ');
       host.append(
         providerRow,
         el('span', { className: 'muted small-text', text: roleLines || 'Standard OpenAI-ruting aktiv.' }),
+        costSummary ? el('span', { className: 'muted small-text', text: costSummary }) : null,
+        topModels ? el('span', { className: 'muted small-text', text: `Modeller (30d): ${topModels}` }) : null,
       );
     }
 

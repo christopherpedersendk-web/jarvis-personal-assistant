@@ -134,6 +134,68 @@
     onStopVoice: () => commandView.stopVoice(),
   });
 
+  async function streamMessage(outgoing, onStep) {
+    const response = await fetch('/api/message/stream', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+      body: JSON.stringify({ message: outgoing }),
+      cache: 'no-store',
+    });
+    if (!response.ok) {
+      let body = {};
+      try { body = await response.json(); } catch { /* ignore */ }
+      throw Object.assign(new Error(body.error || `HTTP ${response.status}`), {
+        status: response.status,
+        code: body.code,
+        outcome: body.outcome,
+      });
+    }
+    const contentType = String(response.headers.get('content-type') || '');
+    if (!contentType.includes('text/event-stream') || !response.body?.getReader) {
+      return response.json();
+    }
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let finished = null;
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let boundary = buffer.indexOf('\n\n');
+      while (boundary !== -1) {
+        const frame = buffer.slice(0, boundary);
+        buffer = buffer.slice(boundary + 2);
+        let eventName = 'message';
+        let dataStr = '';
+        for (const line of frame.split('\n')) {
+          if (line.startsWith('event:')) eventName = line.slice(6).trim();
+          else if (line.startsWith('data:')) dataStr += line.slice(5).trim();
+        }
+        if (dataStr) {
+          let payload = {};
+          try { payload = JSON.parse(dataStr); } catch { /* ignore malformed frame */ }
+          if (eventName === 'progress' && payload.label) {
+            onStep?.(payload.label);
+          } else if (eventName === 'done') {
+            finished = payload;
+          } else if (eventName === 'error') {
+            throw Object.assign(new Error(payload.error || 'Samtalen kunne ikke færdiggøres.'), {
+              code: payload.code,
+              outcome: payload.outcome || 'unknown',
+            });
+          }
+        }
+        boundary = buffer.indexOf('\n\n');
+      }
+    }
+    if (!finished) {
+      throw Object.assign(new Error('Forbindelsen blev afbrudt før svaret blev bekræftet.'), { outcome: 'unknown' });
+    }
+    return finished;
+  }
+
   // Attach durable chat drafts
   const chatController = globalThis.JarvisChat.attach({
     document,
@@ -143,6 +205,7 @@
     getContext: () => chatContext,
     setContext: next => { chatContext = next; },
     canSend: () => aiReady,
+    streamMessage,
   });
 
   function applyRoute(route, { fromHistory = false, replace = false } = {}) {

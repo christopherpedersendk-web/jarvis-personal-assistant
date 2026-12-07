@@ -758,5 +758,31 @@ test('Multi-provider LLM status, Playbook Drafts approval lifecycle, and Subagen
   assert.ok(Array.isArray(jobs));
 });
 
+test('v7.3.0 SSE /api/message/stream, /api/llm/providers cost breakdown, and /api/voice-memo guards work end-to-end', { timeout: 15_000 }, async t => {
+  const f = await fixture(t);
+
+  const providers = (await f.api('GET', '/api/llm/providers')).data;
+  assert.ok(providers.costs);
+  assert.equal(typeof providers.costs.today.costDkk, 'number');
+  assert.equal(typeof providers.costs.last30Days.costUsd, 'number');
+  assert.ok(Array.isArray(providers.costs.byModel));
+
+  // SSE stream returns text/event-stream and emits done for !stamdata master command without needing OpenAI key
+  const sseRes = await fetch(`${f.base}/api/message/stream`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ message: '!stamdata' }),
+  });
+  assert.equal(sseRes.status, 200);
+  assert.match(sseRes.headers.get('content-type') || '', /text\/event-stream/);
+  const sseBody = await sseRes.text();
+  assert.match(sseBody, /event: done/);
+  assert.match(sseBody, /stamdata/i);
+
+  // Voice memo returns 503 cleanly when no OpenAI key is configured
+  const memoRes = await f.api('POST', '/api/voice-memo', { audioBase64: 'T2dnUw==', contentType: 'audio/ogg' }, 503);
+  assert.match(memoRes.data.error, /OpenAI API-nøgle/i);
+});
+
 
 
