@@ -307,19 +307,48 @@ function authenticated(req) {
   return validMasterToken(presented);
 }
 
-function headers(extra = {}) {
+const rateLimitBuckets = new Map();
+
+function clientIpKey(req) {
+  const fwd = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+  return fwd || req.socket?.remoteAddress || 'local';
+}
+
+function checkRateLimit(bucketName, key, limit, windowMs) {
+  const now = Date.now();
+  const composite = `${bucketName}:${key}`;
+  if (rateLimitBuckets.size > 512) {
+    for (const [k, entries] of rateLimitBuckets) {
+      const fresh = entries.filter(ts => now - ts < windowMs);
+      if (fresh.length) rateLimitBuckets.set(k, fresh);
+      else rateLimitBuckets.delete(k);
+    }
+  }
+  const entries = (rateLimitBuckets.get(composite) || []).filter(ts => now - ts < windowMs);
+  if (entries.length >= limit) {
+    rateLimitBuckets.set(composite, entries);
+    const retryAfterSec = Math.max(1, Math.ceil((windowMs - (now - entries[0])) / 1000));
+    return { allowed: false, retryAfterSec };
+  }
+  return { allowed: true, record: () => { entries.push(now); rateLimitBuckets.set(composite, entries); }, clear: () => rateLimitBuckets.delete(composite) };
+}
+
+function headers(extra = {}, req = null) {
+  const hsts = req && isSecureRequest(req) ? { 'Strict-Transport-Security': 'max-age=31536000; includeSubDomains' } : {};
   return {
     'Cache-Control': 'no-store',
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'no-referrer',
     'X-Frame-Options': 'DENY',
+    'Permissions-Policy': 'camera=(), geolocation=(), payment=(), usb=(), microphone=(self)',
     'Content-Security-Policy': "default-src 'self'; connect-src 'self' https://api.openai.com; img-src 'self' data:; style-src 'self'; font-src 'self'; script-src 'self'; media-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+    ...hsts,
     ...extra,
   };
 }
 
-function json(res, status, payload) {
-  res.writeHead(status, headers({ 'Content-Type': 'application/json; charset=utf-8' }));
+function json(res, status, payload, extraHeaders = {}) {
+  res.writeHead(status, headers({ 'Content-Type': 'application/json; charset=utf-8', ...extraHeaders }));
   res.end(JSON.stringify(redactSecrets(payload, knownSecrets())));
 }
 
@@ -1357,9 +1386,17 @@ async function route(req, res) {
   // Browser HttpOnly session endpoints: the master token is verified once and
   // exchanged for an opaque HttpOnly; SameSite=Strict session cookie.
   if (req.method === 'POST' && path === '/api/auth/login') {
+    const loginLimit = checkRateLimit('login', clientIpKey(req), 10, 15 * 60 * 1000);
+    if (!loginLimit.allowed) {
+      return json(res, 429, { error: 'For mange loginforsøg. Prøv igen senere.' }, { 'Retry-After': String(loginLimit.retryAfterSec) });
+    }
     try {
       const input = await bodyJson(req);
-      if (!validMasterToken(input?.token)) return json(res, 401, { error: 'Forkert adgangskode.' });
+      if (!validMasterToken(input?.token)) {
+        loginLimit.record();
+        return json(res, 401, { error: 'Forkert adgangskode.' });
+      }
+      loginLimit.clear();
       const sid = randomUUID() + randomUUID().replaceAll('-', '');
       const sessionEpoch = randomUUID();
       if (browserSessions.size > 64) {
@@ -1388,6 +1425,13 @@ async function route(req, res) {
 
   if (path.startsWith('/api/')) {
     if (!authenticated(req)) return json(res, 401, { error: 'Forkert adgangskode.' });
+    if (req.method === 'POST' && path === '/api/chat') {
+      const chatLimit = checkRateLimit('chat', clientIpKey(req), 30, 60 * 1000);
+      if (!chatLimit.allowed) {
+        return json(res, 429, { error: 'For mange chatanmodninger. Vent et øjeblik og prøv igen.' }, { 'Retry-After': String(chatLimit.retryAfterSec) });
+      }
+      chatLimit.record();
+    }
     if (deferredHomeRoute(path)) return json(res, 409, { code: 'CAPABILITY_DEFERRED', error: 'Smart Home afventer den lokale netværksagent. Ingen enhed er kontaktet.' });
     for (const handle of apiRouteHandlers) {
       if (await handle(req, res, path)) return;
