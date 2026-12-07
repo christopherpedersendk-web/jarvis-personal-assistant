@@ -259,6 +259,50 @@ export class ReceiptVaultService {
     return stored;
   }
 
+  async addFromUpload({ itemTitle, merchant = '', amountDkk = null, purchaseDate = '', notes = '', fileName = 'kvittering', contentType = '', dataBase64 = '' } = {}) {
+    if (!this.mediaDirectory) throw new Error('Lokal billedlagring er ikke aktiveret.');
+    const mime = String(contentType || '').split(';')[0].trim().toLowerCase();
+    const ext = IMAGE_EXTENSIONS[mime];
+    if (!ext) throw new Error('Kun JPEG, PNG og WebP billeder er tilladt.');
+    const rawB64 = String(dataBase64 || '').replace(/^data:[^;]+;base64,/, '').trim();
+    if (!rawB64) throw new Error('Manglende billeddata.');
+    const bytes = Buffer.from(rawB64, 'base64');
+    if (!bytes.length || bytes.length > MAX_RECIPE_IMAGE_BYTES) {
+      throw new Error('Billedet er tomt eller overskrider maksstørrelsen.');
+    }
+    if (!imageMatchesType(bytes, mime)) {
+      throw new Error('Filens indhold matcher ikke den angivne billedtype.');
+    }
+    await mkdir(this.mediaDirectory, { recursive: true, mode: 0o700 });
+    const dirStat = await lstat(this.mediaDirectory);
+    if (!dirStat.isDirectory() || dirStat.isSymbolicLink()) {
+      throw new Error('Ugyldig lokal kvitteringsmappe.');
+    }
+    const id = randomUUID();
+    const storedName = `${id}.${ext}`;
+    const target = join(this.mediaDirectory, storedName);
+    await writeFile(target, bytes, { mode: 0o600 });
+    try {
+      return await this.#add({
+        itemTitle: itemTitle || merchant || 'Kvittering',
+        merchant: String(merchant || '').trim() || 'Ukendt butik',
+        amountDkk,
+        purchaseDate: purchaseDate || null,
+        notes,
+        sourceChannel: 'web',
+      }, [{
+        id,
+        fileName: storedName,
+        filename: String(fileName || storedName).slice(0, 120),
+        contentType: mime,
+        size: bytes.length,
+      }]);
+    } catch (error) {
+      await unlink(target).catch(() => {});
+      throw error;
+    }
+  }
+
   async media(receiptId, mediaId) {
     if (!this.mediaDirectory || !UUID.test(String(receiptId || '')) || !UUID.test(String(mediaId || ''))) {
       throw new Error('Kvitteringsbilledet blev ikke fundet.');

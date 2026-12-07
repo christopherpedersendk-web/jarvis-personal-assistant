@@ -127,3 +127,30 @@ test('Receipt dates reject impossible days and clamp warranty end to the target 
   const leap = await vault.add({...item, purchaseDate: '2024-02-29', warrantyMonths: 12});
   assert.equal(leap.warrantyExpiresAt, '2025-02-28');
 });
+
+test('Receipt web upload persists validated JPEG privately and rejects SVG or forged magic bytes', async t => {
+  const { mkdtemp, rm } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dataDirectory = await mkdtemp(join(tmpdir(), 'jarvis-receipt-upload-'));
+  t.after(() => rm(dataDirectory, { recursive: true, force: true }));
+  const vault = new ReceiptVaultService({ ...(await createState()), dataDirectory });
+
+  const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg>').toString('base64');
+  await assert.rejects(vault.addFromUpload({ itemTitle: 'XSS', contentType: 'image/svg+xml', dataBase64: svg }), /Kun JPEG, PNG og WebP/);
+  await assert.rejects(vault.addFromUpload({ itemTitle: 'Forged', contentType: 'image/jpeg', dataBase64: svg }), /matcher ikke/);
+
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0xff, 0xd9]);
+  const saved = await vault.addFromUpload({
+    itemTitle: 'Espressomaskine',
+    merchant: 'Elgiganten',
+    fileName: 'kvittering.jpg',
+    contentType: 'image/jpeg',
+    dataBase64: `data:image/jpeg;base64,${jpeg.toString('base64')}`,
+  });
+  assert.equal(saved.media.length, 1);
+  const loaded = await vault.media(saved.id, saved.media[0].id);
+  assert.deepEqual(loaded.bytes, jpeg);
+  assert.equal(loaded.contentType, 'image/jpeg');
+});
+
