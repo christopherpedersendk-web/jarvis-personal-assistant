@@ -235,6 +235,15 @@
       byId('approvals-panel')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
     }
 
+    const hashId = /^#[a-z0-9-]+$/i.test(window.location.hash || '') ? window.location.hash.slice(1) : '';
+    if (hashId) {
+      const targetEl = byId(hashId);
+      if (targetEl) {
+        if (hashId === 'approvals-panel') targetEl.open = true;
+        setTimeout(() => targetEl.scrollIntoView?.({ behavior: 'smooth', block: 'start' }), 120);
+      }
+    }
+
     if (isWorkspaceVisible() && getToken()) {
       refreshActiveView();
     }

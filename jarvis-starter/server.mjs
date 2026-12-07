@@ -524,12 +524,18 @@ protectLocalMutations(smartHome, { event: ['homeEvents'] });
 const hue = new HueBridge();
 boundIntegration(hue, ['resources', 'control', 'scene', 'pair']);
 boundIntegration(smartHome, ['sonos', 'sonosGroups']);
-async function notifyDiscord(title, detail, report = false) {
+function notifyApprovalPush(title, detail, url = '/?view=home&attention=1#approvals-panel') {
   if (typeof webPush !== 'undefined' && webPush && typeof webPush.sendAll === 'function') {
-    webPush.sendAll({ title: String(title || 'ASTINUS'), body: String(detail || '').slice(0, 300), url: '/?view=home' }).catch(() => {});
+    const safeUrl = typeof url === 'string' && url.startsWith('/') ? url : '/?view=home&attention=1#approvals-panel';
+    webPush.sendAll({ title: String(title || 'ASTINUS'), body: String(detail || '').slice(0, 300), url: safeUrl }).catch(() => {});
   }
+}
+
+async function notifyDiscord(title, detail, reportOrOptions = false) {
+  const opts = typeof reportOrOptions === 'object' && reportOrOptions !== null ? reportOrOptions : { report: Boolean(reportOrOptions) };
+  notifyApprovalPush(title, detail, opts.url || '/?view=home');
   if (state.settings.discordAlertsEnabled !== true) return false;
-  return report ? discord.notifyReport(`**${title}**\n${String(detail || '')}`) : discord.notifyOwner(`${title}\n${String(detail || '').slice(0, 1700)}`);
+  return opts.report ? discord.notifyReport(`**${title}**\n${String(detail || '')}`) : discord.notifyOwner(`${title}\n${String(detail || '').slice(0, 1700)}`);
 }
 
 const reminders = new ProactiveReminders({ state, organizer, save, transact: mutateV5, notify: async item => {
@@ -1088,12 +1094,13 @@ async function handleLiveTool(name, args, { scope = 'owner' } = {}) {
         toolName: args.toolName,
         arguments: parsedArgs,
       });
-      if (outcome?.status === 'pending_approval' && outcome.approval?.id && typeof discord?.notifyOwnerApproval === 'function') {
-        discord.notifyOwnerApproval({
-          id: outcome.approval.id,
-          title: `MCP · ${outcome.approval.serverName || args.serverId} · ${outcome.approval.toolName}`,
-          description: `Argumenter: ${JSON.stringify(outcome.approval.arguments || {}).slice(0, 600)}`,
-        }, { prefix: 'mcp' }).catch(() => {});
+      if (outcome?.status === 'pending_approval' && outcome.approval?.id) {
+        const title = `MCP · ${outcome.approval.serverName || args.serverId} · ${outcome.approval.toolName}`;
+        const desc = `Argumenter: ${JSON.stringify(outcome.approval.arguments || {}).slice(0, 600)}`;
+        if (typeof discord?.notifyOwnerApproval === 'function') {
+          discord.notifyOwnerApproval({ id: outcome.approval.id, title, description: desc }, { prefix: 'mcp' }).catch(() => {});
+        }
+        notifyApprovalPush(title, desc, '/?view=agents#mcp-approvals-list');
       }
       return outcome;
     }
@@ -1108,13 +1115,12 @@ async function handleLiveTool(name, args, { scope = 'owner' } = {}) {
         steps: args.steps,
         source: 'assistant',
       });
+      const pbTitle = `Playbook-kladde · ${playbook.title} (v${playbook.version})`;
+      const pbDesc = `${playbook.description}\nTriggers: ${(playbook.triggers || []).join(', ')}`;
       if (typeof discord?.notifyOwnerApproval === 'function') {
-        discord.notifyOwnerApproval({
-          id: playbook.id,
-          title: `Playbook-kladde · ${playbook.title} (v${playbook.version})`,
-          description: `${playbook.description}\nTriggers: ${(playbook.triggers || []).join(', ')}`,
-        }, { prefix: 'playbook' }).catch(() => {});
+        discord.notifyOwnerApproval({ id: playbook.id, title: pbTitle, description: pbDesc }, { prefix: 'playbook' }).catch(() => {});
       }
+      notifyApprovalPush(pbTitle, pbDesc, '/?view=agents#playbooks-list');
       return { playbook, note: 'Kladden er gemt som inaktiv (draft) og bliver først aktiv, når ejeren godkender den.' };
     }
     case 'list_playbooks':
@@ -1163,13 +1169,14 @@ async function handleLiveTool(name, args, { scope = 'owner' } = {}) {
         account: args?.account || 'personal',
         limit: args?.limit || 20,
       });
-      if (outcome.batch?.id && typeof discord?.notifyOwnerApproval === 'function') {
+      if (outcome.batch?.id) {
+        const title = `Batch-sortering (${outcome.batch.moves.length} mails · ${outcome.batch.account})`;
         const preview = outcome.batch.moves.slice(0, 6).map(m => `• ${m.folder}: ${m.subject || m.from}`).join('\n');
-        discord.notifyOwnerApproval({
-          id: outcome.batch.id,
-          title: `Batch-sortering (${outcome.batch.moves.length} mails · ${outcome.batch.account})`,
-          description: `${preview}${outcome.batch.moves.length > 6 ? `\n… +${outcome.batch.moves.length - 6} flere` : ''}`,
-        }, { prefix: 'email_sort' }).catch(() => {});
+        const desc = `${preview}${outcome.batch.moves.length > 6 ? `\n… +${outcome.batch.moves.length - 6} flere` : ''}`;
+        if (typeof discord?.notifyOwnerApproval === 'function') {
+          discord.notifyOwnerApproval({ id: outcome.batch.id, title, description: desc }, { prefix: 'email_sort' }).catch(() => {});
+        }
+        notifyApprovalPush(title, desc, '/?view=agents#email-sort-batches-list');
       }
       return outcome;
     }
@@ -1185,12 +1192,13 @@ async function handleLiveTool(name, args, { scope = 'owner' } = {}) {
         inReplyTo: args?.inReplyTo || '',
         allowAutoHousehold: false,
       });
-      if (outcome.draft?.id && typeof discord?.notifyOwnerApproval === 'function') {
-        discord.notifyOwnerApproval({
-          id: outcome.draft.id,
-          title: `Send mail (${outcome.draft.account}) → ${outcome.draft.to}`,
-          description: `Emne: ${outcome.draft.subject}\n\n${String(outcome.draft.body || '').slice(0, 800)}`,
-        }, { prefix: 'email_send' }).catch(() => {});
+      if (outcome.draft?.id) {
+        const title = `Send mail (${outcome.draft.account}) → ${outcome.draft.to}`;
+        const desc = `Emne: ${outcome.draft.subject}\n\n${String(outcome.draft.body || '').slice(0, 800)}`;
+        if (typeof discord?.notifyOwnerApproval === 'function') {
+          discord.notifyOwnerApproval({ id: outcome.draft.id, title, description: desc }, { prefix: 'email_send' }).catch(() => {});
+        }
+        notifyApprovalPush(title, desc, '/?view=agents#email-drafts-list');
       }
       return outcome;
     }
@@ -1205,12 +1213,13 @@ async function handleLiveTool(name, args, { scope = 'owner' } = {}) {
         location: args?.location || '',
         description: args?.description || '',
       });
-      if (outcome.proposal?.id && typeof discord?.notifyOwnerApproval === 'function') {
-        discord.notifyOwnerApproval({
-          id: outcome.proposal.id,
-          title: `Kalenderaftale · ${outcome.proposal.summary}`,
-          description: `Tid: ${outcome.proposal.start} → ${outcome.proposal.end}${outcome.proposal.location ? `\nSted: ${outcome.proposal.location}` : ''}`,
-        }, { prefix: 'calendar' }).catch(() => {});
+      if (outcome.proposal?.id) {
+        const title = `Kalenderaftale · ${outcome.proposal.summary}`;
+        const desc = `Tid: ${outcome.proposal.start} → ${outcome.proposal.end}${outcome.proposal.location ? `\nSted: ${outcome.proposal.location}` : ''}`;
+        if (typeof discord?.notifyOwnerApproval === 'function') {
+          discord.notifyOwnerApproval({ id: outcome.proposal.id, title, description: desc }, { prefix: 'calendar' }).catch(() => {});
+        }
+        notifyApprovalPush(title, desc, '/?view=agents#calendar-proposals-list');
       }
       return outcome;
     }
@@ -1364,7 +1373,7 @@ function selectChatModel({ message = '', round = 0, env = process.env, readOnlyF
   return { selectedModel, fastModel, primaryModel, escalationModel, scaledUp: needsScaleUp, explicitEscalation };
 }
 
-const PILOT_EXCLUDED_PATTERN = /\b(gem\w*|opret\w*|lav\w*|tilføj\w*|fjern\w*|slet\w*|rediger\w*|opdater\w*|ændr\w*|stop\w*|afslut\w*|annuller\w*|kør\w*|start\w*|genstart\w*|sammenlign\w*|kurv\w*|madplan\w*|opskrift\w*|nyhed\w*|restaurant\w*|maps|hue|sonos|kode|github|pr\b)\b/i;
+const PILOT_EXCLUDED_PATTERN = /\b(gem\w*|opret\w*|lav\w*|tilføj\w*|fjern\w*|slet\w*|rediger\w*|opdater\w*|ændr\w*|stop\w*|afslut\w*|annuller\w*|kør\w*|start\w*|genstart\w*|send\w*|sorter\w*|ryd\w*|besvar\w*|svar\w*|skriv\w*|book\w*|planlæg\w*|sammenlign\w*|kurv\w*|madplan\w*|opskrift\w*|nyhed\w*|restaurant\w*|maps|hue|sonos|kode|github|pr\b)\b/i;
 const SAVED_LIST_DIRECT_PATTERN = /\b(vis|hent|læs|tjek|se|hvad\s+står\s+der\s+på|hvad\s+er\s+(?:der\s+)?på|hvad\s+har\s+jeg\s+på)\b.*\b(indkøbsliste\w*|huskeliste\w*|pakkeliste\w*|ønskeliste\w*|indkøbskladde\w*|liste\w*)\b/i;
 const SAVED_LIST_ANAPHORIC_PATTERN = /\b(hvad\s+står\s+der\s+på\s+(?:den|listen)|hvad\s+er\s+(?:der\s+)?på\s+(?:den|listen)|vis\s+(?:den|listen)|læs\s+(?:den|listen))\b/i;
 const LIST_HISTORY_CUE = /\b(indkøbsliste\w*|huskeliste\w*|pakkeliste\w*|ønskeliste\w*|indkøbskladde\w*|liste\w*)\b/i;
@@ -1377,7 +1386,8 @@ const ENERGY_WEATHER_PATTERN = /\b(?:\w*(?:elpris|strømpris|vejr|temperatur)\w*
 const DOCUMENTS_RECEIPTS_PATTERN = /\b\w*(?:forsikring|police|manual|dokument|kvittering|garanti|abonnement)\w*\b/i;
 const GROCERY_OFFERS_PATTERN = /\b(?:\w*tilbud\w*|nemlig|bilka\w*|rema\w*|prisovervågning\w*)\b/i;
 const AUTOMATIONS_MCP_PATTERN = /\b(?:\w*automatisering\w*|webhook\w*|mcp\b|playbook\w*|subagent\w*)\b/i;
-const CALENDAR_BRIEFING_PATTERN = /\b(?:\w*kalender\w*|aftale\w*|\w*briefing\w*|pakke\w*|mail\w*|e-mail\w*)\b/i;
+const CALENDAR_BRIEFING_PATTERN = /\b(?:\w*kalender\w*|aftale\w*|\w*briefing\w*|pakke\w*)\b/i;
+const EMAIL_READ_PATTERN = /\b(?:\w*mail\w*|e-mail\w*|indbakke\w*|postkasse\w*|nyhedsbrev\w*|afsender\w*)\b/i;
 
 const SAVED_LIST_READ_TOOLS = new Set([
   'list_collections',
@@ -1433,6 +1443,12 @@ const CALENDAR_BRIEFING_READ_TOOLS = new Set([
   'get_email_triage',
 ]);
 
+const EMAIL_READ_TOOLS = new Set([
+  'search_emails',
+  'read_email',
+  'get_email_triage',
+]);
+
 function selectChatTools({ message = '', history = [], allTools = assistantTools, round = 0, widenToAll = false } = {}) {
   if (round === 3) return { intent: 'final_no_tools', tools: [] };
   const mappedAll = allTools.map(tool => ({ ...tool, strict: false }));
@@ -1456,6 +1472,7 @@ function selectChatTools({ message = '', history = [], allTools = assistantTools
   const isGroceryOffersIntent = GROCERY_OFFERS_PATTERN.test(text);
   const isAutomationsMcpIntent = AUTOMATIONS_MCP_PATTERN.test(text);
   const isCalendarBriefingIntent = CALENDAR_BRIEFING_PATTERN.test(text);
+  const isEmailReadIntent = EMAIL_READ_PATTERN.test(text);
 
   const matchedDomains = [
     isArchiveRecallIntent ? ['pilot_archive_recall_read', ARCHIVE_RECALL_READ_TOOLS] : null,
@@ -1466,6 +1483,7 @@ function selectChatTools({ message = '', history = [], allTools = assistantTools
     isGroceryOffersIntent ? ['pilot_grocery_offers_read', GROCERY_OFFERS_READ_TOOLS] : null,
     isAutomationsMcpIntent ? ['pilot_automations_mcp_read', AUTOMATIONS_MCP_READ_TOOLS] : null,
     isCalendarBriefingIntent ? ['pilot_calendar_briefing_read', CALENDAR_BRIEFING_READ_TOOLS] : null,
+    isEmailReadIntent ? ['pilot_email_read', EMAIL_READ_TOOLS] : null,
   ].filter(Boolean);
 
   // If intent spans multiple pilot domains or is uncertain, always fall back to the full authorized tool set.
@@ -1498,6 +1516,11 @@ const TOOL_PROGRESS_LABELS = {
   call_mcp_tool: 'Kalder eksternt MCP-værktøj …',
   delegate_subagent_research: 'Starter skrivebeskyttet baggrunds-subagent …',
   propose_playbook_draft: 'Gemmer playbook-kladde til godkendelse …',
+  search_emails: 'Søger i e-mails …',
+  read_email: 'Læser e-mail …',
+  propose_email_sort: 'Forbereder batch-sortering af e-mails …',
+  propose_email_send: 'Opretter e-mailkladde til godkendelse …',
+  propose_calendar_event: 'Opretter kalenderforslag til godkendelse …',
 };
 
 async function textReply(message, channel = 'text', progress = {}, scope = channel === 'text' ? 'owner' : channel, onProgress = null) {
@@ -2253,6 +2276,33 @@ const automationTimer = setInterval(() => {
   automationRules.tick().catch(error => logError('Automatisering:', error));
 }, 60_000);
 automationTimer.unref?.();
+
+const emailAssistantTimer = setInterval(() => {
+  emailAssistant.tick({
+    onIngested: async res => {
+      const parts = [
+        res.receiptsAdded ? `${res.receiptsAdded} kvittering(er)` : null,
+        res.documentsAdded ? `${res.documentsAdded} dokument(er)` : null,
+        res.quickCaptured ? `${res.quickCaptured} note(r)` : null,
+        res.attachmentsSaved ? `${res.attachmentsSaved} vedhæftning(er)` : null,
+      ].filter(Boolean);
+      const detail = parts.length ? `Behandlede ${res.processed} mail(s): ${parts.join(', ')}.` : `Behandlede ${res.processed} videresendt(e) mail(s).`;
+      await secretary.addInbox({ title: 'ASTINUS-mail indlæst', kind: 'email-intake', text: detail });
+      await notifyDiscord('ASTINUS-mail indlæst', detail, { url: '/?view=agents#email-accounts-status' });
+    },
+    onBatchProposed: async batch => {
+      const title = `Daglig batch-sortering (${batch.moves.length} mails)`;
+      const preview = batch.moves.slice(0, 6).map(m => `• ${m.folder}: ${m.subject || m.from}`).join('\n');
+      const desc = `${preview}${batch.moves.length > 6 ? `\n… +${batch.moves.length - 6} flere` : ''}`;
+      await secretary.addInbox({ title, kind: 'email-sort', text: desc });
+      if (typeof discord?.notifyOwnerApproval === 'function') {
+        await discord.notifyOwnerApproval({ id: batch.id, title, description: desc }, { prefix: 'email_sort' }).catch(() => {});
+      }
+      notifyApprovalPush(title, desc, '/?view=agents#email-sort-batches-list');
+    },
+  }).catch(error => logError('E-mailassistent:', error));
+}, 60_000);
+emailAssistantTimer.unref?.();
 
 async function runPulseCheckIn() {
   const snap = pulseEngine.snapshot();

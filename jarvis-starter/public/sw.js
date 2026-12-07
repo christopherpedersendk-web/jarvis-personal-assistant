@@ -1,6 +1,6 @@
-// ASTINUS Service Worker (v7.4.0)
+// ASTINUS Service Worker (v7.5.0)
 // Caches ONLY static shell assets. Never caches /api/* responses or private user data.
-const CACHE_NAME = 'astinus-shell-v7-4-0';
+const CACHE_NAME = 'astinus-shell-v7-5-0';
 const SHELL_ASSETS = [
   '/',
   '/styles.css',
@@ -74,6 +74,19 @@ self.addEventListener('push', event => {
 
 self.addEventListener('notificationclick', event => {
   event.notification.close();
-  const target = event.notification?.data?.url || '/?view=home';
-  event.waitUntil(self.clients.openWindow(target));
+  const raw = event.notification?.data?.url;
+  const target = typeof raw === 'string' && raw.startsWith('/') ? raw : '/?view=home';
+  const absoluteTarget = new URL(target, self.location.origin).href;
+  event.waitUntil((async () => {
+    const list = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    for (const client of list) {
+      if (client.url && new URL(client.url).origin === self.location.origin) {
+        if (typeof client.navigate === 'function') {
+          await client.navigate(absoluteTarget).catch(() => {});
+        }
+        return client.focus();
+      }
+    }
+    return self.clients.openWindow(absoluteTarget);
+  })());
 });
