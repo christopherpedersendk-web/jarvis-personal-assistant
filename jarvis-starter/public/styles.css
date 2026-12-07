@@ -95,6 +95,8 @@ html {
   font-family: var(--font-sans);
   font-size: 16px;
   line-height: 1.5;
+  scroll-padding-top: calc(var(--header-h) + var(--space-4));
+  scroll-padding-bottom: calc(var(--mobile-nav-h) + var(--space-4));
   -webkit-text-size-adjust: 100%;
 }
 
@@ -103,7 +105,7 @@ body {
   min-height: 100dvh;
   background: var(--bg);
   color: var(--text);
-  overflow-x: hidden;
+  overflow-x: clip;
 }
 
 h1, h2, h3, h4, p, ul, ol {

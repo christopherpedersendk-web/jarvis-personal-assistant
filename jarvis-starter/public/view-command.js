@@ -408,7 +408,104 @@
     }
 
     // 4-Card Live Glance Strip
+    let latestPulseState = null;
+
+    async function refreshPulse() {
+      const panel = byId('pulse-panel');
+      if (!panel || !getToken()) return;
+      try {
+        const res = await api('/api/pulse');
+        renderPulse(res?.pulse || null);
+      } catch {
+        const list = byId('pulse-items-list');
+        if (list) list.replaceChildren(el('span', { className: 'muted small-text', text: 'Pulse kunne ikke hentes.' }));
+      }
+    }
+
+    function renderPulse(pulse) {
+      latestPulseState = pulse;
+      const statusPill = byId('pulse-status-pill');
+      const toggleBtn = byId('pulse-toggle-btn');
+      const ctxRow = byId('pulse-context-row');
+      const list = byId('pulse-items-list');
+      if (!pulse || !list) return;
+
+      if (statusPill) {
+        statusPill.className = `pill ${pulse.enabled ? 'pill-green' : 'pill-neutral'} mono-data`;
+        statusPill.textContent = pulse.enabled ? `Aktiv · ${pulse.openCount} åbne` : `Pause · ${pulse.openCount} åbne`;
+      }
+      if (toggleBtn) {
+        toggleBtn.textContent = pulse.enabled ? 'Sæt på pause' : 'Aktivér';
+      }
+      if (ctxRow) {
+        const energyLabels = { low: 'Lav energi', normal: 'Normal energi', high: 'Høj energi' };
+        const ctxBits = [];
+        if (pulse.context?.focus) ctxBits.push(el('span', { className: 'pill pill-yellow', text: `Fokus: ${pulse.context.focus}` }));
+        ctxBits.push(el('span', { className: 'pill pill-neutral', text: energyLabels[pulse.context?.energy] || 'Normal energi' }));
+        if (pulse.context?.note) ctxBits.push(el('span', { className: 'muted small-text', text: pulse.context.note }));
+        ctxBits.push(el('button', {
+          type: 'button',
+          className: 'ghost compact-btn',
+          text: 'Opdatér kontekst',
+          onClick: () => prefillPrompt('Opdatér min Pulse-kontekst: jeg fokuserer på '),
+        }));
+        ctxRow.replaceChildren(...ctxBits);
+      }
+
+      if (!pulse.items?.length) {
+        list.replaceChildren(el('span', {
+          className: 'muted small-text',
+          text: 'Ingen åbne opfølgningspunkter lige nu. Skriv i chat eller Discord for at registrere et punkt.',
+        }));
+        return;
+      }
+
+      const cards = pulse.items.slice(0, 6).map(item => {
+        const action = async (verb, body) => {
+          try {
+            const res = await api(`/api/pulse/items/${encodeURIComponent(item.id)}/${verb}`, {
+              method: 'POST',
+              body: body ? JSON.stringify(body) : undefined,
+            });
+            renderPulse(res?.pulse || null);
+          } catch (error) {
+            toast(error.message || 'Kunne ikke opdatere Pulse-punkt.');
+          }
+        };
+        return el('article', { className: 'approval-item' },
+          el('div', { className: 'row-actions' },
+            pill(item.priority === 'high' ? 'yellow' : 'neutral', item.kind || 'pulse'),
+            el('strong', { text: item.title }),
+          ),
+          item.notes ? el('span', { className: 'muted small-text', text: item.notes }) : null,
+          el('div', { className: 'row-actions' },
+            el('button', { type: 'button', className: 'primary compact-btn', text: 'Færdig', onClick: () => action('resolve') }),
+            el('button', { type: 'button', className: 'secondary compact-btn', text: 'Udsæt 24t', onClick: () => action('snooze', { hours: 24 }) }),
+            el('button', { type: 'button', className: 'ghost compact-btn', text: 'Følg op', onClick: () => prefillPrompt(`Lad os følge op på: ${item.title}`) }),
+            el('button', { type: 'button', className: 'ghost compact-btn', text: 'Drop', onClick: () => action('drop') }),
+          ),
+        );
+      });
+      list.replaceChildren(...cards);
+    }
+
+    byId('pulse-toggle-btn')?.addEventListener('click', async () => {
+      if (!getToken()) return;
+      try {
+        const nextEnabled = !(latestPulseState?.enabled === true);
+        const res = await api('/api/pulse/configure', {
+          method: 'POST',
+          body: JSON.stringify({ enabled: nextEnabled, channels: { web: true, discord: true } }),
+        });
+        renderPulse(res?.pulse || null);
+        toast(nextEnabled ? 'Astinus Pulse er aktiveret for Web og Discord.' : 'Astinus Pulse er sat på pause.');
+      } catch (error) {
+        toast(error.message || 'Kunne ikke ændre Pulse-status.');
+      }
+    });
+
     async function refreshGlance() {
+      void refreshPulse();
       const grid = byId('glance-grid');
       if (!grid || !getToken()) return;
 
@@ -727,6 +824,9 @@
       if (status) status.textContent = '';
       byId('glance-grid')?.replaceChildren();
       byId('approvals-list')?.replaceChildren();
+      byId('pulse-items-list')?.replaceChildren();
+      byId('pulse-context-row')?.replaceChildren();
+      latestPulseState = null;
     }
 
     function prefillPrompt(text) {
@@ -741,6 +841,7 @@
       acceptHistoryPage,
       renderAiReadiness,
       refreshGlance,
+      refreshPulse,
       refreshApprovals,
       stopVoice,
       clearState,

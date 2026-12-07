@@ -185,13 +185,13 @@
     }
   }
 
-  for (const link of document.querySelectorAll('[data-view]')) {
-    link.addEventListener('click', event => {
-      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-      event.preventDefault();
-      navigate(link.dataset.view);
-    });
-  }
+  document.addEventListener('click', event => {
+    const link = event.target?.closest?.('[data-view]');
+    if (!link) return;
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    navigate(link.dataset.view);
+  });
 
   window.addEventListener('popstate', () => {
     const route = globalThis.JarvisNavigation.fromURL(window.location.href);
@@ -203,6 +203,7 @@
     if (!getToken() || !isWorkspaceVisible()) return;
     if (currentRoute.view === 'home') {
       commandView.refreshApprovals();
+      commandView.refreshPulse?.();
     } else if (currentRoute.view === 'food') {
       foodView.setTab(currentRoute.tab || 'meals', { silent: true });
     } else if (currentRoute.view === 'home-network') {
