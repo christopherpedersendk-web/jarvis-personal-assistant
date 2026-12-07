@@ -100,3 +100,33 @@ test('PulseEngine aligns with real ReceiptVault, FollowUpCases, PersonalTasks, f
   assert.ok(daySnap.items.some(i => i.title.includes('Pris nået: Sonos Era 100')));
 });
 
+test('Discord Pulse interactive buttons build Færdig/Udsæt/Drop and enforce owner-only interaction parsing', async () => {
+  const { buildPulseComponents, parsePulseInteraction } = await import('../discord-gateway.mjs');
+  const rows = buildPulseComponents({ id: 'task:1234-abc' });
+  assert.equal(rows.length, 1);
+  assert.deepEqual(rows[0].components.map(c => c.custom_id), [
+    'jarvis:pulse:resolve:task:1234-abc',
+    'jarvis:pulse:snooze:task:1234-abc',
+    'jarvis:pulse:drop:task:1234-abc',
+  ]);
+
+  const config = { userId: '111111111111111111', guildId: '222222222222222222' };
+  const validEvent = {
+    type: 3,
+    id: '333333333333333333',
+    token: 'tok-xyz',
+    user: { id: '111111111111111111' },
+    data: { custom_id: 'jarvis:pulse:snooze:task:1234-abc' },
+    message: { content: 'Pulse check-in' },
+  };
+  const parsed = parsePulseInteraction(validEvent, config);
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.decision, 'snooze');
+  assert.equal(parsed.itemId, 'task:1234-abc');
+
+  const wrongUser = parsePulseInteraction({ ...validEvent, user: { id: '999999999999999999' } }, config);
+  assert.equal(wrongUser.ok, false);
+  assert.equal(wrongUser.reason, 'user');
+});
+
+

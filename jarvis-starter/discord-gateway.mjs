@@ -128,6 +128,42 @@ export function parseApprovalInteraction(event, config) {
   };
 }
 
+const PULSE_CUSTOM_ID = /^jarvis:pulse:(resolve|snooze|drop):([A-Za-z0-9:_-]{1,72})$/;
+
+export function buildPulseComponents(item, { disabled = false } = {}) {
+  const id = String(item?.id || '').slice(0, 72);
+  if (!id) return [];
+  return [{
+    type: 1,
+    components: [
+      { type: 2, style: 3, label: 'Færdig', custom_id: `jarvis:pulse:resolve:${id}`, disabled },
+      { type: 2, style: 1, label: 'Udsæt 24t', custom_id: `jarvis:pulse:snooze:${id}`, disabled },
+      { type: 2, style: 2, label: 'Drop', custom_id: `jarvis:pulse:drop:${id}`, disabled },
+    ],
+  }];
+}
+
+export function parsePulseInteraction(event, config) {
+  if (!event || event.type !== 3) return { ok: false, reason: 'type' };
+  const actorId = String(event.user?.id || event.member?.user?.id || '');
+  if (!config?.userId || actorId !== config.userId) return { ok: false, reason: 'user' };
+  if (event.guild_id && (!config.guildId || event.guild_id !== config.guildId)) return { ok: false, reason: 'guild' };
+  if (!SNOWFLAKE.test(String(event.id || '')) || typeof event.token !== 'string' || !event.token) {
+    return { ok: false, reason: 'invalid' };
+  }
+  const match = String(event.data?.custom_id || '').match(PULSE_CUSTOM_ID);
+  if (!match) return { ok: false, reason: 'custom_id' };
+  return {
+    ok: true,
+    kind: 'pulse',
+    interactionId: String(event.id),
+    interactionToken: event.token,
+    decision: match[1],
+    itemId: match[2],
+    messageContent: String(event.message?.content || ''),
+  };
+}
+
 // Only these metadata are passed to the recipe intake. In particular, never pass
 // an entire Discord event, member profile, embed or bot token to extraction.
 export function discordMessageMetadata(event) {
@@ -736,9 +772,34 @@ export class DiscordGateway {
     return sendRes.ok;
   }
 
+  async sendPulseCheckIn(item, content) {
+    const token = this.config.token;
+    const generation = this.generation;
+    if (!this.config.enabled || !token || !SNOWFLAKE.test(this.config.userId || '') || !item?.id) return false;
+    const dmRes = await this.fetcher('https://discord.com/api/v10/users/@me/channels', {
+      method: 'POST',
+      headers: { Authorization: `Bot ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ recipient_id: this.config.userId }),
+      signal: AbortSignal.timeout(20_000),
+    });
+    if (!dmRes.ok) throw discordError('DISCORD_DM_FAILED', `Discord DM kunne ikke åbnes (${Number(dmRes.status) || 0}).`);
+    const channel = await dmRes.json();
+    if (!SNOWFLAKE.test(String(channel.id || ''))) throw new Error('Discord returnerede ugyldig DM-kanal.');
+    if (generation !== this.generation || this.config.token !== token) return false;
+    const sendRes = await this.fetcher(`https://discord.com/api/v10/channels/${channel.id}/messages`, {
+      method: 'POST',
+      headers: { Authorization: `Bot ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: String(content || '').slice(0, 1950), components: buildPulseComponents(item) }),
+      signal: AbortSignal.timeout(20_000),
+    });
+    return sendRes.ok;
+  }
+
   async handleInteraction(event, generation) {
     if (generation !== this.generation) return false;
-    const parsed = parseApprovalInteraction(event, this.config);
+    const approvalParsed = parseApprovalInteraction(event, this.config);
+    const pulseParsed = approvalParsed.ok ? { ok: false } : parsePulseInteraction(event, this.config);
+    const parsed = approvalParsed.ok ? approvalParsed : pulseParsed;
     const respond = async (type, data) => {
       if (!SNOWFLAKE.test(String(event?.id || '')) || typeof event?.token !== 'string' || !event.token) return false;
       const res = await this.fetcher(`https://discord.com/api/v10/interactions/${event.id}/${event.token}/callback`, {
@@ -750,16 +811,32 @@ export class DiscordGateway {
       return res.ok;
     };
     if (!parsed.ok) {
-      if (parsed.reason === 'user' || parsed.reason === 'guild') {
+      const reason = approvalParsed.reason === 'custom_id' ? pulseParsed.reason : approvalParsed.reason;
+      if (reason === 'user' || reason === 'guild') {
         await respond(4, { content: 'Ikke autoriseret.', flags: 64 });
       }
       return false;
     }
     if (typeof this.onInteraction !== 'function') {
-      await respond(4, { content: 'Godkendelsesknapper er ikke aktive på serveren.', flags: 64 });
+      await respond(4, { content: 'Interaktive knapper er ikke aktive på serveren.', flags: 64 });
       return false;
     }
     try {
+      if (parsed.kind === 'pulse') {
+        await this.onInteraction({
+          kind: 'pulse',
+          decision: parsed.decision,
+          approvalId: parsed.itemId,
+        });
+        const pulseLabels = { resolve: '✅ Markeret som færdig', snooze: '⏱️ Udsat 24 timer', drop: '🗑️ Droppet fra Pulse' };
+        const base = parsed.messageContent || '**ASTINUS Pulse**';
+        const updated = `${base}\n\n**Status:** ${pulseLabels[parsed.decision] || 'Opdateret'}`.slice(0, 1950);
+        await respond(7, {
+          content: updated,
+          components: buildPulseComponents({ id: parsed.itemId }, { disabled: true }),
+        });
+        return true;
+      }
       const action = await this.onInteraction({
         kind: parsed.kind || 'approval',
         decision: parsed.decision,

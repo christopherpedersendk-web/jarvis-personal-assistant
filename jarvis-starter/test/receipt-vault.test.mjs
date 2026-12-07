@@ -152,5 +152,23 @@ test('Receipt web upload persists validated JPEG privately and rejects SVG or fo
   const loaded = await vault.media(saved.id, saved.media[0].id);
   assert.deepEqual(loaded.bytes, jpeg);
   assert.equal(loaded.contentType, 'image/jpeg');
+
+  // Optional AI OCR auto-fills merchant, title, amount, date, and warranty when inputs are blank
+  const ocrSaved = await vault.addFromUpload({
+    contentType: 'image/jpeg',
+    dataBase64: jpeg.toString('base64'),
+    ocrExtractor: async () => ({
+      merchant: 'HiFi Klubben',
+      itemTitle: 'Sonos Sub Mini',
+      amountDkk: 3299,
+      purchaseDate: '2026-11-20',
+      warrantyMonths: 36,
+    }),
+  });
+  assert.equal(ocrSaved.merchant, 'HiFi Klubben');
+  assert.equal(ocrSaved.itemTitle, 'Sonos Sub Mini');
+  assert.equal(ocrSaved.amountDkk, 3299);
+  assert.equal(ocrSaved.warrantyMonths, 36);
 });
+
 

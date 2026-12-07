@@ -748,6 +748,8 @@
       event.preventDefault();
       const titleInput = byId('receipt-upload-title');
       const merchantInput = byId('receipt-upload-merchant');
+      const amountInput = byId('receipt-upload-amount');
+      const ocrInput = byId('receipt-upload-ocr');
       const fileInput = byId('receipt-upload-file');
       const submitBtn = byId('receipt-upload-submit');
       const file = fileInput?.files?.[0];
@@ -760,11 +762,14 @@
           reader.onerror = () => reject(new Error('Kunne ikke læse billedfilen.'));
           reader.readAsDataURL(file);
         });
+        const amountRaw = (amountInput?.value || '').trim();
         await api('/api/receipts/upload', {
           method: 'POST',
           body: JSON.stringify({
-            itemTitle: (titleInput?.value || '').trim() || file.name,
+            itemTitle: (titleInput?.value || '').trim(),
             merchant: (merchantInput?.value || '').trim(),
+            amountDkk: amountRaw ? Number(amountRaw) : null,
+            useAiOcr: Boolean(ocrInput?.checked),
             fileName: file.name,
             contentType: file.type || 'image/jpeg',
             dataBase64,
@@ -772,6 +777,7 @@
         });
         if (titleInput) titleInput.value = '';
         if (merchantInput) merchantInput.value = '';
+        if (amountInput) amountInput.value = '';
         if (fileInput) fileInput.value = '';
         toast('Kvittering og foto er gemt privat.');
         refreshReceiptsTab();
@@ -800,21 +806,39 @@
           const name = offer.name || offer.title || 'Tilbudsvare';
           const price = offer.priceDkk ?? offer.price ?? null;
           const priceLabel = Number.isFinite(Number(price)) ? `${Number(price).toFixed(2).replace('.', ',')} kr.` : (offer.priceText || '');
+          const addBtn = el('button', {
+            type: 'button',
+            className: 'secondary compact-btn',
+            text: '+ Indkøbsliste',
+            onClick: async () => {
+              addBtn.disabled = true;
+              try {
+                const resAdd = await api('/api/meals/shopping-list/append', {
+                  method: 'POST',
+                  body: JSON.stringify({
+                    name,
+                    quantity: 1,
+                    unit: 'stk',
+                    note: [activeOffersStore, priceLabel].filter(Boolean).join(' · '),
+                  }),
+                });
+                toast(resAdd?.target === 'meal_plan'
+                  ? `Tilføjet "${name}" til madplanens indkøbsliste.`
+                  : `Tilføjet "${name}" til din indkøbsliste.`);
+                refreshMealsTab();
+              } catch (error) {
+                toast(error.message || 'Kunne ikke tilføje varen.');
+              } finally {
+                addBtn.disabled = false;
+              }
+            },
+          });
           return el('div', { className: 'list-row' },
             el('div', { className: 'stack-sm' },
               el('strong', { text: name }),
               el('span', { className: 'muted small-text mono-data', text: [priceLabel, offer.unit || offer.description || ''].filter(Boolean).join(' · ') }),
             ),
-            el('div', { className: 'row-actions' },
-              el('button', {
-                type: 'button',
-                className: 'secondary compact-btn',
-                text: '+ Indkøbsliste',
-                onClick: () => {
-                  onAskChat(`Tilføj "${name}"${priceLabel ? ` (${priceLabel})` : ''} fra ${activeOffersStore} til min indkøbsliste.`);
-                },
-              }),
-            ),
+            el('div', { className: 'row-actions' }, addBtn),
           );
         });
         container.replaceChildren(...rows);
