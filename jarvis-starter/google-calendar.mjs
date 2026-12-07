@@ -1,7 +1,8 @@
-import { randomBytes, createHash, timingSafeEqual } from 'node:crypto';
+import { randomBytes, randomUUID, createHash, timingSafeEqual } from 'node:crypto';
 import { busyMealDates } from './calendar-planning.mjs';
 
-const SCOPE = 'https://www.googleapis.com/auth/calendar.readonly';
+const READONLY_SCOPE = 'https://www.googleapis.com/auth/calendar.readonly';
+const WRITE_SCOPE = 'https://www.googleapis.com/auth/calendar.events';
 const AUTH_HOST = 'https://accounts.google.com/o/oauth2/v2/auth';
 const TOKEN_HOST = 'https://oauth2.googleapis.com/token';
 const EVENTS_ROOT = 'https://www.googleapis.com/calendar/v3/calendars/';
@@ -21,20 +22,28 @@ export class GoogleCalendarReadOnly {
   constructor({ clientId = process.env.GOOGLE_OAUTH_CLIENT_ID || '', clientSecret = process.env.GOOGLE_OAUTH_CLIENT_SECRET || '',
     redirectUri = process.env.GOOGLE_OAUTH_REDIRECT_URI || '', refreshToken = '', saveRefreshToken = async () => {},
     calendarId = 'primary', saveCalendarId = async () => {},
+    allowWrite = process.env.GOOGLE_CALENDAR_WRITE === 'yes',
+    state = null, save = async () => {}, transact = null,
     fetcher = fetch, now = () => Date.now(), cacheTtlMs = 5 * 60_000 } = {}) {
     this.clientId = clientId; this.clientSecret = clientSecret; this.redirectUri = redirectUri;
     this.refreshToken = refreshToken; this.saveRefreshToken = saveRefreshToken; this.fetcher = fetcher; this.now = now;
     this.calendarId = checkedCalendarId(calendarId); this.saveCalendarId = saveCalendarId;
+    this.allowWrite = Boolean(allowWrite);
+    this.state = state; this.save = save; this.transact = transact;
     this.lastReadAt = null; this.lastReadError = ''; this.coverage = null; this.loginExpired = false;
     this.pending = null; this.accessToken = ''; this.accessUntil = 0;
     if (!Number.isSafeInteger(cacheTtlMs) || cacheTtlMs < 1000 || cacheTtlMs > 60 * 60_000) throw new Error('Kalendercachens levetid er ugyldig.');
     this.cacheTtlMs = cacheTtlMs; this.eventCache = null; this.cacheConfiguration = this.configurationFingerprint();
   }
 
+  requestedScope() {
+    return this.allowWrite ? WRITE_SCOPE : READONLY_SCOPE;
+  }
+
   configurationFingerprint() {
     // This digest stays inside the integration object. Credentials and their
     // fingerprint are never returned to the UI, stored in events or logged.
-    return createHash('sha256').update(JSON.stringify([this.clientId, this.clientSecret, this.redirectUri, this.refreshToken, this.calendarId])).digest('hex');
+    return createHash('sha256').update(JSON.stringify([this.clientId, this.clientSecret, this.redirectUri, this.refreshToken, this.calendarId, this.allowWrite])).digest('hex');
   }
 
   checkCacheConfiguration() {
@@ -54,10 +63,12 @@ export class GoogleCalendarReadOnly {
     } catch { return false; }
   }
 
-  status() { this.checkCacheConfiguration(); return { configured: this.configured(), connected: Boolean(this.refreshToken), scope: 'calendar.readonly', canEdit: false,
+  status() { this.checkCacheConfiguration(); return { configured: this.configured(), connected: Boolean(this.refreshToken),
+    scope: this.allowWrite ? 'calendar.events' : 'calendar.readonly', canEdit: this.allowWrite,
     calendarId: this.calendarId, connectionState: !this.configured() ? 'not_configured' : !this.refreshToken ? 'not_connected'
       : this.loginExpired ? 'expired_login' : this.lastReadError ? 'unavailable' : this.lastReadAt ? 'connected' : 'not_verified',
-    lastReadAt: this.lastReadAt, lastReadError: this.lastReadError, coverage: this.coverage }; }
+    lastReadAt: this.lastReadAt, lastReadError: this.lastReadError, coverage: this.coverage,
+    pendingProposals: this.listProposals().filter(p => p.status === 'pending' && !p.expired).length }; }
 
   cached({ start, end, startDate, days = 7 } = {}) {
     const status = this.status(), snapshot = this.eventCache;
@@ -73,7 +84,7 @@ export class GoogleCalendarReadOnly {
       && Date.parse(requestedRange.end) <= Date.parse(snapshot.coverage.end)));
     const cacheState = status.connectionState === 'expired_login' ? 'expired_login' : status.lastReadError ? 'unavailable'
       : !snapshot ? 'unknown' : Date.parse(snapshot.expiresAt) <= this.now() ? 'stale' : !rangeCovered ? 'outside_coverage' : 'ready';
-    const result = { calendarId: this.calendarId, scope: 'calendar.readonly', canEdit: false, connectionState: status.connectionState,
+    const result = { calendarId: this.calendarId, scope: status.scope, canEdit: status.canEdit, connectionState: status.connectionState,
       cacheState, ready: cacheState === 'ready', requestedRange, rangeCovered,
       fetchedAt: snapshot?.fetchedAt || null, expiresAt: snapshot?.expiresAt || null,
       coverage: snapshot ? { ...snapshot.coverage } : null, lastReadError: status.lastReadError,
@@ -118,7 +129,7 @@ export class GoogleCalendarReadOnly {
     const url = new URL(AUTH_HOST);
     for (const [key, value] of Object.entries({ client_id: this.clientId, redirect_uri: this.redirectUri,
       response_type: 'code', access_type: 'offline', prompt: 'consent', include_granted_scopes: 'false',
-      scope: SCOPE, state, code_challenge: challenge, code_challenge_method: 'S256' })) url.searchParams.set(key, value);
+      scope: this.requestedScope(), state, code_challenge: challenge, code_challenge_method: 'S256' })) url.searchParams.set(key, value);
     return url.toString();
   }
 
@@ -130,7 +141,8 @@ export class GoogleCalendarReadOnly {
     const tokens = await this.tokenRequest({ grant_type: 'authorization_code', code, redirect_uri: this.redirectUri, code_verifier: pending.verifier });
     if (!tokens.refresh_token || typeof tokens.refresh_token !== 'string') throw new Error('Google returnerede intet refresh-token. Prøv igen med samtykke.');
     // Do not accept a broader scope than the one JARVIS explicitly requested.
-    if (tokens.scope && tokens.scope.split(' ').some(scope => scope !== SCOPE)) throw new Error('Google returnerede uventede rettigheder.');
+    const allowedScopes = new Set(this.allowWrite ? [READONLY_SCOPE, WRITE_SCOPE] : [READONLY_SCOPE]);
+    if (tokens.scope && tokens.scope.split(' ').some(scope => !allowedScopes.has(scope))) throw new Error('Google returnerede uventede rettigheder.');
     await this.saveRefreshToken(tokens.refresh_token);
     this.refreshToken = tokens.refresh_token;
     this.checkCacheConfiguration();
@@ -225,6 +237,142 @@ export class GoogleCalendarReadOnly {
     this.eventCache = { calendarId, fetchedAt: this.lastReadAt,
       expiresAt: new Date(this.now() + this.cacheTtlMs).toISOString(), coverage: { ...this.coverage }, events: normalized };
     return normalized.map(event => ({ ...event }));
+  }
+
+  #readProposals() {
+    if (!this.state) return [];
+    return Array.isArray(this.state.calendarProposals) ? this.state.calendarProposals.slice(-30) : [];
+  }
+
+  async #commitProposals(fn) {
+    if (!this.state) throw new Error('Kalenderforslag kræver tilstandslager.');
+    if (typeof this.transact === 'function') {
+      return this.transact(['calendarProposals'], async () => {
+        const next = this.#readProposals();
+        const result = fn(next);
+        this.state.calendarProposals = next;
+        await this.save();
+        return result;
+      });
+    }
+    const next = this.#readProposals();
+    const result = fn(next);
+    this.state.calendarProposals = next;
+    await this.save();
+    return result;
+  }
+
+  listProposals() {
+    const nowMs = this.now();
+    return this.#readProposals()
+      .map(p => ({ ...p, expired: p.status === 'pending' && Date.parse(p.expiresAt || 0) <= nowMs }))
+      .reverse();
+  }
+
+  async proposeEvent({ summary, start, end, location = '', description = '' } = {}) {
+    const cleanSummary = String(summary || '').replace(/[\r\n\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 160);
+    if (cleanSummary.length < 2) throw new Error('Kalenderbegivenhed kræver en titel (mindst 2 tegn).');
+    if (typeof start !== 'string' || typeof end !== 'string'
+      || !/T.*(?:Z|[+-]\d\d:\d\d)$/.test(start) || !/T.*(?:Z|[+-]\d\d:\d\d)$/.test(end)
+      || !Number.isFinite(Date.parse(start)) || !Number.isFinite(Date.parse(end))
+      || Date.parse(start) >= Date.parse(end)) {
+      throw new Error('Start og slut skal være gyldige ISO-tidspunkter med tidszone, hvor slut er efter start.');
+    }
+    const ts = new Date(this.now()).toISOString();
+    const expiresAt = new Date(this.now() + 30 * 60_000).toISOString();
+    const proposal = await this.#commitProposals(list => {
+      const record = {
+        id: randomUUID(),
+        calendarId: this.calendarId,
+        summary: cleanSummary,
+        start: new Date(start).toISOString(),
+        end: new Date(end).toISOString(),
+        location: String(location || '').replace(/[\r\n\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 180),
+        description: String(description || '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]+/g, ' ').trim().slice(0, 1000),
+        status: 'pending',
+        createdAt: ts,
+        expiresAt,
+        decidedAt: null,
+        eventId: null,
+        error: null,
+      };
+      list.push(record);
+      if (list.length > 30) list.splice(0, list.length - 30);
+      return structuredClone(record);
+    });
+    return { status: 'pending_approval', proposal, writeScopeEnabled: this.allowWrite };
+  }
+
+  async approveProposal(id) {
+    const ts = new Date(this.now()).toISOString();
+    const target = await this.#commitProposals(list => {
+      const item = list.find(p => p.id === id);
+      if (!item) throw Object.assign(new Error('Kalenderforslaget blev ikke fundet.'), { status: 404 });
+      if (item.status !== 'pending') throw Object.assign(new Error('Kalenderforslaget er allerede behandlet.'), { status: 409 });
+      if (Date.parse(item.expiresAt) <= this.now()) {
+        item.status = 'expired';
+        item.decidedAt = ts;
+        throw Object.assign(new Error('Kalenderforslaget er udløbet.'), { status: 409 });
+      }
+      if (!this.allowWrite) {
+        throw Object.assign(new Error('Google Kalender er i skrivebeskyttet tilstand. Sæt GOOGLE_CALENDAR_WRITE=yes i .env og forbind igen for at oprette aftaler.'), { status: 409 });
+      }
+      item.status = 'executing';
+      item.decidedAt = ts;
+      return structuredClone(item);
+    });
+
+    try {
+      const accessToken = await this.token();
+      const response = await this.fetcher(`${EVENTS_ROOT}${encodeURIComponent(target.calendarId)}/events`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          summary: target.summary,
+          ...(target.location ? { location: target.location } : {}),
+          ...(target.description ? { description: target.description } : {}),
+          start: { dateTime: target.start, timeZone: 'Europe/Copenhagen' },
+          end: { dateTime: target.end, timeZone: 'Europe/Copenhagen' },
+        }),
+        signal: AbortSignal.timeout(20_000),
+      });
+      const created = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(`Google Kalender afviste oprettelse (HTTP ${response.status}).`);
+      const done = await this.#commitProposals(list => {
+        const item = list.find(p => p.id === id);
+        if (item) {
+          item.status = 'created';
+          item.eventId = String(created.id || '').slice(0, 120) || null;
+        }
+        return structuredClone(item);
+      });
+      this.eventCache = null;
+      return { ok: true, proposal: done };
+    } catch (error) {
+      await this.#commitProposals(list => {
+        const item = list.find(p => p.id === id);
+        if (item) {
+          item.status = 'failed';
+          item.error = String(error.message || 'Oprettelse fejlede').slice(0, 300);
+        }
+      });
+      throw error;
+    }
+  }
+
+  async rejectProposal(id) {
+    const ts = new Date(this.now()).toISOString();
+    return this.#commitProposals(list => {
+      const item = list.find(p => p.id === id);
+      if (!item) throw Object.assign(new Error('Kalenderforslaget blev ikke fundet.'), { status: 404 });
+      if (item.status !== 'pending') throw Object.assign(new Error('Kalenderforslaget er allerede behandlet.'), { status: 409 });
+      item.status = 'rejected';
+      item.decidedAt = ts;
+      return structuredClone(item);
+    });
   }
 
   async disconnect() {

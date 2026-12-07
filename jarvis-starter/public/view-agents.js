@@ -1339,21 +1339,345 @@
       }
     }
 
+    function renderEmailAssistant(data) {
+      const statusHost = byId('email-accounts-status');
+      const batchesHost = byId('email-sort-batches-list');
+      const draftsHost = byId('email-drafts-list');
+      const p = data?.accounts?.personal || {};
+      const a = data?.accounts?.assistant || {};
+      if (statusHost) {
+        statusHost.replaceChildren(
+          pill(p.imapConfigured ? 'green' : 'neutral', `Personlig IMAP: ${p.imapConfigured ? 'Klar' : 'Ikke opsat'}`),
+          pill(p.smtpConfigured ? 'green' : 'neutral', `Personlig SMTP: ${p.smtpConfigured ? 'Klar' : 'Ikke opsat'}`),
+          pill(p.sortAllowed ? 'green' : 'neutral', p.sortAllowed ? 'Sortering: Tilladt' : 'Sortering: Kun visning'),
+          pill(a.imapConfigured ? 'green' : 'neutral', `ASTINUS mail: ${a.from || (a.imapConfigured ? 'Klar' : 'Ikke opsat')}`),
+        );
+      }
+      if (batchesHost) {
+        batchesHost.replaceChildren();
+        const pendingBatches = (data?.sortBatches || []).filter(b => b.status === 'pending' && !b.expired);
+        for (const batch of pendingBatches) {
+          const preview = (batch.moves || []).slice(0, 4).map(m => `${m.folder}: ${m.subject || m.from}`).join(' · ');
+          batchesHost.append(el('div', { className: 'list-row' },
+            el('div', { className: 'stack-sm' },
+              el('strong', { text: `Batch-sortering (${(batch.moves || []).length} mails · ${batch.account})` }),
+              el('span', { className: 'muted small-text', text: preview }),
+            ),
+            el('div', { className: 'row-actions' },
+              el('button', {
+                type: 'button',
+                className: 'primary compact-btn',
+                text: 'Godkend sortering',
+                onClick: async () => {
+                  try {
+                    const res = await api(`/api/email/sort/${encodeURIComponent(batch.id)}/approve`, { method: 'POST', body: '{}' });
+                    renderEmailAssistant(res.email);
+                    toast(`Batch-sortering udført (${res.batch?.movedCount || 0} mails flyttet).`);
+                  } catch (error) { toast(error.message); }
+                },
+              }),
+              el('button', {
+                type: 'button',
+                className: 'ghost compact-btn',
+                text: 'Afvis',
+                onClick: async () => {
+                  try {
+                    const res = await api(`/api/email/sort/${encodeURIComponent(batch.id)}/reject`, { method: 'POST', body: '{}' });
+                    renderEmailAssistant(res.email);
+                    toast('Batch-sortering afvist.');
+                  } catch (error) { toast(error.message); }
+                },
+              }),
+            ),
+          ));
+        }
+      }
+      if (draftsHost) {
+        draftsHost.replaceChildren();
+        const drafts = (data?.drafts || []).slice(0, 8);
+        if (!drafts.length) {
+          draftsHost.append(el('span', { className: 'muted small-text', text: 'Ingen e-mailudkast endnu.' }));
+          return;
+        }
+        for (const draft of drafts) {
+          const pending = draft.status === 'pending' && !draft.expired;
+          draftsHost.append(el('div', { className: 'list-row' },
+            el('div', { className: 'stack-sm' },
+              el('div', { className: 'row-actions' },
+                el('strong', { text: `${draft.subject} → ${draft.to}` }),
+                pill(draft.status === 'sent' ? 'green' : pending ? 'yellow' : 'neutral', draft.status),
+              ),
+              el('span', { className: 'muted small-text', text: `Konto: ${draft.account} · ${String(draft.body || '').slice(0, 140)}` }),
+            ),
+            el('div', { className: 'row-actions' },
+              pending ? el('button', {
+                type: 'button',
+                className: 'primary compact-btn',
+                text: 'Godkend & Send',
+                onClick: async () => {
+                  try {
+                    const res = await api(`/api/email/drafts/${encodeURIComponent(draft.id)}/approve`, { method: 'POST', body: '{}' });
+                    renderEmailAssistant(res.email);
+                    toast(`E-mail sendt til ${draft.to}.`);
+                  } catch (error) { toast(error.message); }
+                },
+              }) : null,
+              pending ? el('button', {
+                type: 'button',
+                className: 'ghost compact-btn',
+                text: 'Afvis',
+                onClick: async () => {
+                  try {
+                    const res = await api(`/api/email/drafts/${encodeURIComponent(draft.id)}/reject`, { method: 'POST', body: '{}' });
+                    renderEmailAssistant(res.email);
+                    toast('E-mailudkast afvist.');
+                  } catch (error) { toast(error.message); }
+                },
+              }) : null,
+            ),
+          ));
+        }
+      }
+    }
+
+    function renderCalendarProposals(data) {
+      const countPill = byId('calendar-proposals-pill');
+      const host = byId('calendar-proposals-list');
+      const items = Array.isArray(data?.proposals) ? data.proposals : [];
+      const pending = items.filter(p => p.status === 'pending' && !p.expired);
+      if (countPill) {
+        countPill.textContent = `${pending.length} kalenderforslag`;
+        countPill.className = `pill pill-${pending.length ? 'yellow' : 'neutral'}`;
+      }
+      if (!host) return;
+      host.replaceChildren();
+      if (!items.length) {
+        host.append(el('span', { className: 'muted small-text', text: data?.canEdit ? 'Ingen kalenderforslag afventer.' : 'Google Kalender er skrivebeskyttet (sæt GOOGLE_CALENDAR_WRITE=yes for forslag).' }));
+        return;
+      }
+      for (const prop of items.slice(0, 8)) {
+        const isPending = prop.status === 'pending' && !prop.expired;
+        host.append(el('div', { className: 'list-row' },
+          el('div', { className: 'stack-sm' },
+            el('div', { className: 'row-actions' },
+              el('strong', { text: prop.summary }),
+              pill(prop.status === 'created' ? 'green' : isPending ? 'yellow' : 'neutral', prop.status),
+            ),
+            el('span', { className: 'muted small-text', text: `${fmtTime(prop.start)} → ${fmtTime(prop.end)}${prop.location ? ` · ${prop.location}` : ''}` }),
+          ),
+          el('div', { className: 'row-actions' },
+            isPending ? el('button', {
+              type: 'button',
+              className: 'primary compact-btn',
+              text: 'Godkend & Opret',
+              onClick: async () => {
+                try {
+                  const res = await api(`/api/calendar/proposals/${encodeURIComponent(prop.id)}/approve`, { method: 'POST', body: '{}' });
+                  renderCalendarProposals(res);
+                  toast(`Kalenderaftale oprettet: ${prop.summary}`);
+                } catch (error) { toast(error.message); }
+              },
+            }) : null,
+            isPending ? el('button', {
+              type: 'button',
+              className: 'ghost compact-btn',
+              text: 'Afvis',
+              onClick: async () => {
+                try {
+                  const res = await api(`/api/calendar/proposals/${encodeURIComponent(prop.id)}/reject`, { method: 'POST', body: '{}' });
+                  renderCalendarProposals(res);
+                  toast('Kalenderforslag afvist.');
+                } catch (error) { toast(error.message); }
+              },
+            }) : null,
+          ),
+        ));
+      }
+    }
+
+    function renderWebPush(data) {
+      const countPill = byId('web-push-pill');
+      const host = byId('web-push-devices-list');
+      const count = Number(data?.subscriptionCount || 0);
+      if (countPill) {
+        countPill.textContent = `${count} push-enhed(er)`;
+        countPill.className = `pill pill-${count ? 'green' : 'neutral'}`;
+      }
+      if (!host) return;
+      host.replaceChildren();
+      for (const sub of data?.subscriptions || []) {
+        host.append(el('div', { className: 'list-row' },
+          el('span', { className: 'muted small-text', text: `${sub.label} · ${sub.endpointOrigin}` }),
+          el('button', {
+            type: 'button',
+            className: 'ghost compact-btn',
+            text: 'Fjern',
+            onClick: async () => {
+              try {
+                const res = await api('/api/web-push/subscribe', { method: 'DELETE', body: JSON.stringify({ id: sub.id }) });
+                renderWebPush(res.webPush);
+                toast('Web Push-enhed fjernet.');
+              } catch (error) { toast(error.message); }
+            },
+          }),
+        ));
+      }
+    }
+
+    function urlBase64ToUint8Array(base64String) {
+      const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+      const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+      const raw = atob(base64);
+      return Uint8Array.from([...raw].map(c => c.charCodeAt(0)));
+    }
+
     async function refreshTier2AndArchivePanels(controlRes) {
       if (!getToken()) return;
-      const [llmData, playbooksData, subagentsData, automationsData, archiveStats] = await Promise.all([
+      const [llmData, playbooksData, subagentsData, automationsData, archiveStats, emailData, calData, pushData] = await Promise.all([
         api('/api/llm/providers').catch(() => null),
         api('/api/playbooks').catch(() => null),
         api('/api/subagents').catch(() => null),
         api('/api/automations').catch(() => null),
         api('/api/archive/stats').catch(() => null),
+        api('/api/email/status').catch(() => null),
+        api('/api/calendar/proposals').catch(() => null),
+        api('/api/web-push/status').catch(() => null),
       ]);
       renderLlmProviders(llmData, controlRes);
       renderPlaybooks(playbooksData?.playbooks);
       renderSubagents(subagentsData?.jobs);
       renderAutomations(automationsData);
       renderArchiveStats(archiveStats);
+      renderEmailAssistant(emailData);
+      renderCalendarProposals(calData);
+      renderWebPush(pushData);
     }
+
+    byId('playbook-create-form')?.addEventListener('submit', async event => {
+      event.preventDefault();
+      const nameInput = byId('playbook-name');
+      const triggersInput = byId('playbook-triggers');
+      const stepInput = byId('playbook-step');
+      const btn = byId('playbook-submit');
+      if (btn) btn.disabled = true;
+      try {
+        const name = nameInput?.value?.trim() || '';
+        const triggers = (triggersInput?.value || '').split(',').map(s => s.trim()).filter(Boolean);
+        const step = stepInput?.value?.trim() || '';
+        const res = await api('/api/playbooks/drafts', {
+          method: 'POST',
+          body: JSON.stringify({ name, description: step.slice(0, 200), triggers, steps: [step] }),
+        });
+        if (nameInput) nameInput.value = '';
+        if (triggersInput) triggersInput.value = '';
+        if (stepInput) stepInput.value = '';
+        renderPlaybooks(res.playbooks);
+        toast(`Playbook-kladde oprettet: ${res.playbook?.title}`);
+      } catch (error) { toast(error.message); } finally { if (btn) btn.disabled = false; }
+    });
+
+    byId('automation-schedule-form')?.addEventListener('submit', async event => {
+      event.preventDefault();
+      const nameInput = byId('automation-sched-name');
+      const timeInput = byId('automation-sched-time');
+      const btn = byId('automation-sched-submit');
+      if (btn) btn.disabled = true;
+      try {
+        const name = nameInput?.value?.trim() || '';
+        const time = timeInput?.value?.trim() || '07:30';
+        const res = await api('/api/automations/rules', {
+          method: 'POST',
+          body: JSON.stringify({
+            name,
+            trigger: { type: 'schedule', time, days: ['daily'] },
+            action: { type: 'notify', title: name, message: `Planlagt påmindelse kl. ${time}: ${name}` },
+          }),
+        });
+        if (nameInput) nameInput.value = '';
+        renderAutomations(res.automations);
+        toast(`Daglig tidsplan oprettet: ${res.rule?.name}`);
+      } catch (error) { toast(error.message); } finally { if (btn) btn.disabled = false; }
+    });
+
+    byId('email-sort-propose-btn')?.addEventListener('click', async () => {
+      const btn = byId('email-sort-propose-btn');
+      if (btn) btn.disabled = true;
+      try {
+        const res = await api('/api/email/sort/propose', { method: 'POST', body: JSON.stringify({ account: 'personal', limit: 20 }) });
+        renderEmailAssistant(res.email);
+        toast(res.batch ? `Batch-sorteringsforslag klar (${res.batch.moves.length} mails).` : (res.message || 'Ingen mails at sortere.'));
+      } catch (error) { toast(error.message); } finally { if (btn) btn.disabled = false; }
+    });
+
+    byId('email-assistant-ingest-btn')?.addEventListener('click', async () => {
+      const btn = byId('email-assistant-ingest-btn');
+      if (btn) btn.disabled = true;
+      try {
+        const res = await api('/api/email/assistant/ingest', { method: 'POST', body: JSON.stringify({ limit: 15 }) });
+        renderEmailAssistant(res.email);
+        toast(`ASTINUS-mail behandlet: ${res.processed || 0} nye (${res.receiptsAdded || 0} kvitteringer · ${res.documentsAdded || 0} dokumenter · ${res.quickCaptured || 0} fanget).`);
+      } catch (error) { toast(error.message); } finally { if (btn) btn.disabled = false; }
+    });
+
+    byId('email-draft-form')?.addEventListener('submit', async event => {
+      event.preventDefault();
+      const toInput = byId('email-draft-to');
+      const subInput = byId('email-draft-subject');
+      const bodyInput = byId('email-draft-body');
+      const btn = byId('email-draft-submit');
+      if (btn) btn.disabled = true;
+      try {
+        const res = await api('/api/email/drafts', {
+          method: 'POST',
+          body: JSON.stringify({
+            account: 'personal',
+            to: toInput?.value?.trim() || '',
+            subject: subInput?.value?.trim() || '',
+            body: bodyInput?.value?.trim() || '',
+          }),
+        });
+        if (toInput) toInput.value = '';
+        if (subInput) subInput.value = '';
+        if (bodyInput) bodyInput.value = '';
+        renderEmailAssistant(res.email);
+        toast('E-mailudkast oprettet — klik Godkend & Send for at afsende.');
+      } catch (error) { toast(error.message); } finally { if (btn) btn.disabled = false; }
+    });
+
+    byId('web-push-enable-btn')?.addEventListener('click', async () => {
+      if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
+        toast('Din browser understøtter ikke Web Push.');
+        return;
+      }
+      try {
+        const perm = await Notification.requestPermission();
+        if (perm !== 'granted') {
+          toast('Notifikationstilladelse blev ikke givet.');
+          return;
+        }
+        const status = await api('/api/web-push/status?ensure=yes');
+        const reg = await navigator.serviceWorker.ready;
+        const sub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(status.publicKey),
+        });
+        const jsonSub = sub.toJSON();
+        const res = await api('/api/web-push/subscribe', {
+          method: 'POST',
+          body: JSON.stringify({ endpoint: jsonSub.endpoint, keys: jsonSub.keys, label: navigator.platform || 'Mobil PWA' }),
+        });
+        renderWebPush(res.webPush);
+        toast('Mobil Web Push (VAPID) aktiveret på denne enhed.');
+      } catch (error) { toast(error.message); }
+    });
+
+    byId('web-push-test-btn')?.addEventListener('click', async () => {
+      try {
+        const res = await api('/api/web-push/test', { method: 'POST', body: '{}' });
+        renderWebPush(res.webPush);
+        toast(`Web Push test sendt (${res.sent || 0} leveret, ${res.failed || 0} fejlet).`);
+      } catch (error) { toast(error.message); }
+    });
 
     byId('subagent-form')?.addEventListener('submit', async event => {
       event.preventDefault();

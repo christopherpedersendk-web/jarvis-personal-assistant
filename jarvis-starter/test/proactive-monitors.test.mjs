@@ -20,7 +20,7 @@ async function createState(initial = {}) {
 }
 
 test('validates all live Discord/voice assistant tools and rejects unsafe domains', () => {
-  assert.equal(liveTools.length, 49);
+  assert.equal(liveTools.length, 54);
   validateAssistantTool('get_next_departures', { stopQuery: 'Emdrup St.', maxDepartures: 5 });
   validateAssistantTool('get_home_network_health', {});
   validateAssistantTool('control_home_device', { domain: 'media_player', service: 'media_pause', entityId: 'media_player.stue_sonos' });
@@ -49,6 +49,11 @@ test('validates all live Discord/voice assistant tools and rejects unsafe domain
   validateAssistantTool('list_playbooks', { status: 'draft' });
   validateAssistantTool('delegate_subagent_research', { title: 'Sammenlign elaftaler', prompt: 'Sammenlign aktuelle variable elaftaler i DK2 med kilder.', notify: true });
   validateAssistantTool('list_subagent_jobs', {});
+  validateAssistantTool('search_emails', { account: 'personal', query: 'faktura', limit: 10 });
+  validateAssistantTool('read_email', { account: 'personal', uid: '42' });
+  validateAssistantTool('propose_email_sort', { account: 'personal', limit: 15 });
+  validateAssistantTool('propose_email_send', { account: 'personal', to: 'test@example.dk', subject: 'Hej', body: 'Vi kommer kl. 18.' });
+  validateAssistantTool('propose_calendar_event', { summary: 'Tandlæge', start: '2026-12-10T10:00:00+01:00', end: '2026-12-10T11:00:00+01:00' });
 
   // Must never allow unlocking doors or disarming alarms
   assert.throws(() => validateAssistantTool('control_home_device', {

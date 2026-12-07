@@ -385,6 +385,15 @@
             <h2>Playbook-kladder &amp; Godkendelser</h2>
             <span id="playbooks-count-pill" class="pill pill-neutral">0</span>
           </div>
+          <form id="playbook-create-form" class="inline-form">
+            <label class="sr-only" for="playbook-name">Playbook-navn</label>
+            <input id="playbook-name" type="text" maxlength="100" placeholder="Ny playbook (fx Fredagsrutine)" required>
+            <label class="sr-only" for="playbook-triggers">Nøgleord (komma-separeret)</label>
+            <input id="playbook-triggers" type="text" maxlength="140" placeholder="Triggers (fx fredag, weekend)" required>
+            <label class="sr-only" for="playbook-step">Første trin</label>
+            <input id="playbook-step" type="text" maxlength="300" placeholder="Trin (fx Tjek indkøbsliste og kalender)" required>
+            <button id="playbook-submit" type="submit" class="secondary compact-btn">+ Kladde</button>
+          </form>
           <div id="playbooks-list" class="stack-sm"></div>
         </section>
 
@@ -405,6 +414,44 @@
 
         <section class="card stack-md">
           <div class="card-head">
+            <h2>E-mail Assistent (Indbakke, Batch-sortering &amp; Udkast)</h2>
+            <div class="row-actions">
+              <button id="email-sort-propose-btn" type="button" class="secondary compact-btn">Foreslå batch-sortering</button>
+              <button id="email-assistant-ingest-btn" type="button" class="ghost compact-btn">Synk ASTINUS-mail</button>
+            </div>
+          </div>
+          <div id="email-accounts-status" class="row-actions"></div>
+          <form id="email-draft-form" class="inline-form">
+            <label class="sr-only" for="email-draft-to">Modtager-e-mail</label>
+            <input id="email-draft-to" type="email" maxlength="200" placeholder="Til (fx modtager@eksempel.dk)" required>
+            <label class="sr-only" for="email-draft-subject">Emne</label>
+            <input id="email-draft-subject" type="text" maxlength="200" placeholder="Emne" required>
+            <label class="sr-only" for="email-draft-body">Besked</label>
+            <input id="email-draft-body" type="text" maxlength="2000" placeholder="Kort e-mailtekst (kræver din godkendelse før afsendelse)" required>
+            <button id="email-draft-submit" type="submit" class="primary compact-btn">Opret udkast</button>
+          </form>
+          <div id="email-sort-batches-list" class="stack-sm"></div>
+          <div id="email-drafts-list" class="stack-sm"></div>
+        </section>
+
+        <section class="card stack-md">
+          <div class="card-head">
+            <h2>Google Kalender-forslag &amp; Mobil Web Push</h2>
+            <div class="row-actions">
+              <span id="calendar-proposals-pill" class="pill pill-neutral">0 kalenderforslag</span>
+              <span id="web-push-pill" class="pill pill-neutral">0 push-enheder</span>
+            </div>
+          </div>
+          <div class="row-actions">
+            <button id="web-push-enable-btn" type="button" class="primary compact-btn">Aktivér mobil-notifikationer (VAPID)</button>
+            <button id="web-push-test-btn" type="button" class="secondary compact-btn">Test Web Push</button>
+          </div>
+          <div id="web-push-devices-list" class="stack-sm"></div>
+          <div id="calendar-proposals-list" class="stack-sm"></div>
+        </section>
+
+        <section class="card stack-md">
+          <div class="card-head">
             <h2>Automatiseringer &amp; Indgående Webhooks</h2>
             <span id="automations-count-pill" class="pill pill-neutral">0 regler</span>
           </div>
@@ -414,6 +461,13 @@
             <label class="sr-only" for="automation-rule-dk2">Maks kr/kWh</label>
             <input id="automation-rule-dk2" type="number" step="0.05" min="0.05" max="10" placeholder="Maks kr/kWh (fx 0.80)" required>
             <button id="automation-rule-submit" type="submit" class="secondary compact-btn">+ Elprisregel</button>
+          </form>
+          <form id="automation-schedule-form" class="inline-form">
+            <label class="sr-only" for="automation-sched-name">Tidsplanregel</label>
+            <input id="automation-sched-name" type="text" maxlength="120" placeholder="Daglig påmindelse (fx Aftentjek)" required>
+            <label class="sr-only" for="automation-sched-time">Klokkeslæt</label>
+            <input id="automation-sched-time" type="time" value="07:30" required>
+            <button id="automation-sched-submit" type="submit" class="secondary compact-btn">+ Daglig tidsplan</button>
           </form>
           <div id="automations-rules-list" class="stack-sm"></div>
           <form id="webhook-form" class="inline-form">

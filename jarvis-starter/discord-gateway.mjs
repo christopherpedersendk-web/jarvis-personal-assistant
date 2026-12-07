@@ -72,18 +72,24 @@ export function authorizedDiscordMessage(event, config) {
   return discordMessageRejection(event, config) === null;
 }
 
-const APPROVAL_CUSTOM_ID = /^jarvis:(approval|grocery|mcp|playbook):(approve|reject):([0-9a-f-]{36})$/;
+const APPROVAL_CUSTOM_ID = /^jarvis:(approval|grocery|mcp|playbook|email_send|email_sort|calendar):(approve|reject):([0-9a-f-]{36})$/;
 
 export function buildApprovalComponents(approval, { disabled = false, prefix = 'approval' } = {}) {
   const id = String(approval?.id || '');
-  const kind = ['grocery', 'mcp', 'playbook'].includes(prefix) ? prefix : 'approval';
+  const kind = ['grocery', 'mcp', 'playbook', 'email_send', 'email_sort', 'calendar'].includes(prefix) ? prefix : 'approval';
   const approveLabel = kind === 'grocery'
     ? 'Fyld kurv (uden betaling)'
     : kind === 'mcp'
       ? 'Godkend MCP-kald'
       : kind === 'playbook'
         ? 'Godkend playbook'
-        : 'Godkend (uden betaling)';
+        : kind === 'email_send'
+          ? 'Godkend & Send mail'
+          : kind === 'email_sort'
+            ? 'Godkend batch-sortering'
+            : kind === 'calendar'
+              ? 'Godkend kalenderaftale'
+              : 'Godkend (uden betaling)';
   const linkLabel = kind === 'grocery' ? 'Åbn kurv & betal selv' : 'Åbn link';
   const targetUrl = approval?.url || approval?.cartUrl || '';
   const buttons = [
@@ -858,7 +864,13 @@ export class DiscordGateway {
             ? '✅ MCP-handling godkendt og udført'
             : parsed.kind === 'playbook'
               ? '✅ Playbook godkendt og aktiveret'
-              : '✅ Godkendt (uden automatisk betaling)')
+              : parsed.kind === 'email_send'
+                ? '✅ E-mail godkendt og sendt'
+                : parsed.kind === 'email_sort'
+                  ? '✅ Batch-sortering godkendt og udført'
+                  : parsed.kind === 'calendar'
+                    ? '✅ Kalenderaftale godkendt og oprettet'
+                    : '✅ Godkendt (uden automatisk betaling)')
         : '❌ Afvist';
       const base = parsed.messageContent || `**${action?.title || action?.storeLabel || 'Handling'}**`;
       const updated = `${base}\n\n**Beslutning:** ${statusLabel}`.slice(0, 1950);
