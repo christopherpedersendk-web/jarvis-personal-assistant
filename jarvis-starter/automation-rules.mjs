@@ -209,6 +209,7 @@ export class AutomationRulesService {
     sessionWrapUp = null,
     mcpRegistry = null,
     notifyDiscord = null,
+    notifyDiscordApproval = null,
     now = () => new Date(),
   } = {}) {
     this.state = state;
@@ -224,6 +225,7 @@ export class AutomationRulesService {
     this.sessionWrapUp = sessionWrapUp;
     this.mcpRegistry = mcpRegistry;
     this.notifyDiscord = notifyDiscord;
+    this.notifyDiscordApproval = notifyDiscordApproval;
     this.now = now;
   }
 
@@ -402,9 +404,19 @@ export class AutomationRulesService {
       const body = [
         `Home Assistant-forslag klar til godkendelse: ${action.domain}.${action.service} på ${action.entityId}.`,
         contextNote,
-        proposal.approval?.id ? `Godkend i ASTINUS → Agenter & Indstillinger (ID ${proposal.approval.id}).` : '',
+        proposal.approval?.id ? `Godkend i Discord nedenfor eller i ASTINUS → Agenter & Indstillinger (ID ${proposal.approval.id}).` : '',
       ].filter(Boolean).join('\n');
-      const delivered = await this.#deliver(action.channels, `ASTINUS · ${rule.name}`, body);
+      let interactiveSent = false;
+      if (proposal.approval?.id && action.channels.includes('discord') && typeof this.notifyDiscordApproval === 'function') {
+        interactiveSent = Boolean(await this.notifyDiscordApproval({
+          id: proposal.approval.id,
+          title: `${rule.name} · ${action.domain}.${action.service}`,
+          description: body,
+        }, { prefix: 'mcp' }).catch(() => false));
+      }
+      const deliveryChannels = interactiveSent ? action.channels.filter(c => c !== 'discord') : action.channels;
+      const delivered = await this.#deliver(deliveryChannels, `ASTINUS · ${rule.name}`, body);
+      if (interactiveSent) delivered.push('discord');
       return { action: 'ha_mcp_propose_service', status: proposal.status, approvalId: proposal.approval?.id || null, delivered };
     }
     throw new Error('Ukendt automatiseringshandling.');

@@ -715,6 +715,7 @@
       renderAssistantControl(controlRes);
       renderUpdatesUI(updatesRes);
       refreshMcpRegistry().catch(() => {});
+      refreshTier2AndArchivePanels(controlRes).catch(() => {});
       settingsDrafts.refresh().catch(() => {});
 
       const grid = byId('agents-overview-grid');
@@ -1065,6 +1066,396 @@
         renderMcpRegistry(res.mcp);
         toast('Home Assistant (ha-mcp) tilføjet med sikker politik (låse/alarmer blokeret).');
       } catch (error) { toast(error.message); }
+    });
+
+    function renderLlmProviders(llmData, controlRes) {
+      const host = byId('llm-providers-list');
+      const cachePill = byId('llm-cache-pill');
+      const recent = Array.isArray(controlRes?.recent) ? controlRes.recent : [];
+      const measuredInput = recent.reduce((sum, e) => sum + (Number.isFinite(e?.inputTokens) ? e.inputTokens : 0), 0);
+      const measuredCached = recent.reduce((sum, e) => sum + (Number.isFinite(e?.cachedInputTokens) ? e.cachedInputTokens : 0), 0);
+      const cachePct = measuredInput > 0 ? Math.round((measuredCached / measuredInput) * 100) : null;
+      if (cachePill) {
+        cachePill.textContent = cachePct !== null
+          ? `Cache-hit: ${cachePct}% · ${controlRes?.calls || 0}/${controlRes?.limits?.callsPerDay || '—'} kald`
+          : `${controlRes?.calls || 0}/${controlRes?.limits?.callsPerDay || '—'} kald i dag`;
+        cachePill.className = `pill pill-${cachePct !== null && cachePct >= 40 ? 'green' : 'neutral'}`;
+      }
+      if (!host) return;
+      host.replaceChildren();
+      const providers = llmData?.providers || {};
+      const roles = llmData?.roles || {};
+      const providerRow = el('div', { className: 'row-actions' },
+        ...Object.entries(providers).map(([name, info]) => pill(info?.configured ? 'green' : 'neutral', `${name}: ${info?.configured ? 'Klar' : 'Ikke opsat'}`)),
+      );
+      const roleLines = [
+        roles.fast ? `Hurtig: ${roles.fast.provider}:${roles.fast.model}` : '',
+        roles.primary ? `Primær: ${roles.primary.provider}:${roles.primary.model}` : '',
+        roles.escalation ? `Eskalering (!stor): ${roles.escalation.provider}:${roles.escalation.model}` : '',
+        roles.vision ? `Vision/OCR: ${roles.vision.provider}:${roles.vision.model}` : '',
+      ].filter(Boolean).join(' · ');
+      host.append(
+        providerRow,
+        el('span', { className: 'muted small-text', text: roleLines || 'Standard OpenAI-ruting aktiv.' }),
+      );
+    }
+
+    function renderPlaybooks(list) {
+      const host = byId('playbooks-list');
+      const badge = byId('playbooks-count-pill');
+      const items = Array.isArray(list) ? list : [];
+      const draftCount = items.filter(p => p.status === 'draft').length;
+      if (badge) {
+        badge.textContent = draftCount ? `${draftCount} afventer · ${items.length} i alt` : `${items.length} i alt`;
+        badge.className = `pill pill-${draftCount ? 'yellow' : 'neutral'}`;
+      }
+      if (!host) return;
+      host.replaceChildren();
+      if (!items.length) {
+        host.append(el('span', { className: 'muted small-text', text: 'Ingen personlige playbooks endnu. Bed ASTINUS om at foreslå en arbejdsprocedure i chatten.' }));
+        return;
+      }
+      for (const pb of items) {
+        const statusLevel = pb.status === 'approved' ? 'green' : pb.status === 'draft' ? 'yellow' : 'neutral';
+        const statusText = pb.status === 'approved' ? 'Godkendt' : pb.status === 'draft' ? 'Kladde (inaktiv)' : 'Erstattet';
+        host.append(el('div', { className: 'list-row' },
+          el('div', { className: 'stack-sm' },
+            el('div', { className: 'row-actions' },
+              el('strong', { text: `${pb.title || pb.name} · v${pb.version || '1.0.0'}` }),
+              pill(statusLevel, statusText),
+            ),
+            el('span', { className: 'muted small-text', text: `${pb.description || ''}${pb.triggers?.length ? ` · Triggers: ${pb.triggers.join(', ')}` : ''}` }),
+          ),
+          el('div', { className: 'row-actions' },
+            pb.status === 'draft' ? el('button', {
+              type: 'button',
+              className: 'primary compact-btn',
+              text: 'Godkend',
+              onClick: async () => {
+                try {
+                  const res = await api(`/api/playbooks/${encodeURIComponent(pb.id)}/approve`, { method: 'POST', body: '{}' });
+                  renderPlaybooks(res.playbooks);
+                  toast(`Playbook godkendt og aktiveret: ${pb.title || pb.name}`);
+                } catch (error) { toast(error.message); }
+              },
+            }) : null,
+            el('button', {
+              type: 'button',
+              className: 'ghost compact-btn',
+              text: 'Slet',
+              onClick: async () => {
+                try {
+                  const res = await api(`/api/playbooks/${encodeURIComponent(pb.id)}`, { method: 'DELETE' });
+                  renderPlaybooks(res.playbooks);
+                  toast(`Playbook slettet: ${pb.title || pb.name}`);
+                } catch (error) { toast(error.message); }
+              },
+            }),
+          ),
+        ));
+      }
+    }
+
+    function renderSubagents(jobs) {
+      const host = byId('subagents-list');
+      if (!host) return;
+      host.replaceChildren();
+      const items = Array.isArray(jobs) ? jobs : [];
+      if (!items.length) {
+        host.append(el('span', { className: 'muted small-text', text: 'Ingen subagent-opgaver kørt endnu.' }));
+        return;
+      }
+      for (const job of items.slice(0, 12)) {
+        const level = job.status === 'completed' ? 'green' : (job.status === 'failed' ? 'red' : (job.status === 'running' || job.status === 'queued' ? 'yellow' : 'neutral'));
+        const active = job.status === 'queued' || job.status === 'running';
+        const preview = job.result ? String(job.result).slice(0, 220) : (job.error ? `Fejl: ${job.error}` : job.prompt || '');
+        host.append(el('div', { className: 'list-row' },
+          el('div', { className: 'stack-sm' },
+            el('div', { className: 'row-actions' },
+              el('strong', { text: job.title || 'Research-opgave' }),
+              pill(level, job.status),
+              job.roundsUsed ? pill('neutral', `${job.roundsUsed} trin`) : null,
+            ),
+            el('span', { className: 'muted small-text', text: preview }),
+          ),
+          el('div', { className: 'row-actions' },
+            active ? el('button', {
+              type: 'button',
+              className: 'ghost compact-btn',
+              text: 'Annullér',
+              onClick: async () => {
+                try {
+                  const res = await api(`/api/subagents/${encodeURIComponent(job.id)}/cancel`, { method: 'POST', body: '{}' });
+                  renderSubagents(res.jobs);
+                  toast(`Subagent annulleret: ${job.title}`);
+                } catch (error) { toast(error.message); }
+              },
+            }) : null,
+          ),
+        ));
+      }
+    }
+
+    function renderAutomations(data) {
+      const countPill = byId('automations-count-pill');
+      const rulesHost = byId('automations-rules-list');
+      const hooksHost = byId('automations-webhooks-list');
+      const rules = Array.isArray(data?.rules) ? data.rules : [];
+      const webhooks = Array.isArray(data?.webhooks) ? data.webhooks : [];
+      if (countPill) {
+        countPill.textContent = `${rules.length} regler · ${webhooks.length} webhooks`;
+      }
+      if (rulesHost) {
+        rulesHost.replaceChildren();
+        if (!rules.length) {
+          rulesHost.append(el('span', { className: 'muted small-text', text: 'Ingen automatiseringsregler oprettet endnu.' }));
+        } else {
+          for (const rule of rules) {
+            const trig = rule.trigger?.type === 'dk2_price_below'
+              ? `DK2 ≤ ${rule.trigger.maxDkkPerKwh} kr/kWh`
+              : rule.trigger?.type === 'schedule'
+                ? `Kl. ${rule.trigger.time}`
+                : `Hver ${rule.trigger?.everyMinutes || '—'} min`;
+            rulesHost.append(el('div', { className: 'list-row' },
+              el('div', { className: 'stack-sm' },
+                el('div', { className: 'row-actions' },
+                  el('strong', { text: rule.name }),
+                  pill(rule.enabled ? 'green' : 'neutral', rule.enabled ? 'Aktiv' : 'Pauset'),
+                  pill('neutral', trig),
+                ),
+                el('span', { className: 'muted small-text', text: `Handling: ${rule.action?.type || 'notify'}${rule.lastFiredAt ? ` · Sidst kørt: ${fmtTime(rule.lastFiredAt)}` : ''}` }),
+              ),
+              el('div', { className: 'row-actions' },
+                el('button', {
+                  type: 'button',
+                  className: 'secondary compact-btn',
+                  text: 'Kør nu',
+                  onClick: async () => {
+                    try {
+                      const res = await api(`/api/automations/rules/${encodeURIComponent(rule.id)}/run`, { method: 'POST', body: '{}' });
+                      renderAutomations(res.automations);
+                      toast(`Regel kørt: ${rule.name}`);
+                    } catch (error) { toast(error.message); }
+                  },
+                }),
+                el('button', {
+                  type: 'button',
+                  className: 'ghost compact-btn',
+                  text: rule.enabled ? 'Pause' : 'Aktivér',
+                  onClick: async () => {
+                    try {
+                      const res = await api(`/api/automations/rules/${encodeURIComponent(rule.id)}/toggle`, {
+                        method: 'POST',
+                        body: JSON.stringify({ enabled: !rule.enabled }),
+                      });
+                      renderAutomations(res.automations);
+                    } catch (error) { toast(error.message); }
+                  },
+                }),
+                el('button', {
+                  type: 'button',
+                  className: 'ghost compact-btn',
+                  text: 'Slet',
+                  onClick: async () => {
+                    try {
+                      const res = await api(`/api/automations/rules/${encodeURIComponent(rule.id)}`, { method: 'DELETE' });
+                      renderAutomations(res.automations);
+                      toast(`Regel slettet: ${rule.name}`);
+                    } catch (error) { toast(error.message); }
+                  },
+                }),
+              ),
+            ));
+          }
+        }
+      }
+      if (hooksHost) {
+        hooksHost.replaceChildren();
+        for (const hook of webhooks) {
+          hooksHost.append(el('div', { className: 'list-row' },
+            el('div', { className: 'stack-sm' },
+              el('div', { className: 'row-actions' },
+                el('strong', { text: hook.name }),
+                pill(hook.enabled ? 'green' : 'neutral', hook.enabled ? 'Aktiv' : 'Pauset'),
+                pill('neutral', `${hook.triggerCount || 0} kald`),
+              ),
+              el('span', { className: 'muted small-text', text: `POST /api/webhooks/${hook.id} · Handling: ${hook.action}` }),
+            ),
+            el('div', { className: 'row-actions' },
+              el('button', {
+                type: 'button',
+                className: 'ghost compact-btn',
+                text: 'Slet',
+                onClick: async () => {
+                  try {
+                    const res = await api(`/api/automations/webhooks/${encodeURIComponent(hook.id)}`, { method: 'DELETE' });
+                    renderAutomations(res.automations);
+                    toast(`Webhook slettet: ${hook.name}`);
+                  } catch (error) { toast(error.message); }
+                },
+              }),
+            ),
+          ));
+        }
+      }
+    }
+
+    function renderArchiveStats(stats) {
+      const statsPill = byId('archive-stats-pill');
+      if (!statsPill) return;
+      const total = Number(stats?.total ?? stats?.count ?? 0);
+      statsPill.textContent = `${total} arkiverede beskeder`;
+    }
+
+    function renderArchiveResults(data) {
+      const host = byId('archive-results-list');
+      if (!host) return;
+      host.replaceChildren();
+      const hits = Array.isArray(data?.matches) ? data.matches : (Array.isArray(data?.results) ? data.results : []);
+      if (!hits.length) {
+        host.append(el('span', { className: 'muted small-text', text: 'Ingen tidligere samtaleuddrag matchede søgningen.' }));
+        return;
+      }
+      for (const hit of hits) {
+        host.append(el('div', { className: 'list-row' },
+          el('div', { className: 'stack-sm' },
+            el('div', { className: 'row-actions' },
+              pill('neutral', hit.role === 'user' ? 'Dig' : 'ASTINUS'),
+              el('span', { className: 'muted small-text', text: hit.at ? fmtTime(hit.at) : '' }),
+            ),
+            el('span', { className: 'small-text', text: String(hit.excerpt || hit.text || '').slice(0, 280) }),
+          ),
+        ));
+      }
+    }
+
+    async function refreshTier2AndArchivePanels(controlRes) {
+      if (!getToken()) return;
+      const [llmData, playbooksData, subagentsData, automationsData, archiveStats] = await Promise.all([
+        api('/api/llm/providers').catch(() => null),
+        api('/api/playbooks').catch(() => null),
+        api('/api/subagents').catch(() => null),
+        api('/api/automations').catch(() => null),
+        api('/api/archive/stats').catch(() => null),
+      ]);
+      renderLlmProviders(llmData, controlRes);
+      renderPlaybooks(playbooksData?.playbooks);
+      renderSubagents(subagentsData?.jobs);
+      renderAutomations(automationsData);
+      renderArchiveStats(archiveStats);
+    }
+
+    byId('subagent-form')?.addEventListener('submit', async event => {
+      event.preventDefault();
+      const titleInput = byId('subagent-title');
+      const promptInput = byId('subagent-prompt');
+      const btn = byId('subagent-submit');
+      if (btn) btn.disabled = true;
+      try {
+        const res = await api('/api/subagents', {
+          method: 'POST',
+          body: JSON.stringify({
+            title: titleInput?.value?.trim() || '',
+            prompt: promptInput?.value?.trim() || '',
+            notify: true,
+          }),
+        });
+        if (titleInput) titleInput.value = '';
+        if (promptInput) promptInput.value = '';
+        renderSubagents(res.jobs);
+        toast(`Subagent startet: ${res.job?.title}`);
+      } catch (error) {
+        toast(error.message);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
+
+    byId('automation-rule-form')?.addEventListener('submit', async event => {
+      event.preventDefault();
+      const nameInput = byId('automation-rule-name');
+      const dk2Input = byId('automation-rule-dk2');
+      const btn = byId('automation-rule-submit');
+      if (btn) btn.disabled = true;
+      try {
+        const maxDkk = Number(dk2Input?.value);
+        const name = nameInput?.value?.trim() || '';
+        const res = await api('/api/automations/rules', {
+          method: 'POST',
+          body: JSON.stringify({
+            name,
+            trigger: { type: 'dk2_price_below', maxDkkPerKwh: maxDkk },
+            action: { type: 'notify', title: name, message: `DK2-elprisen er nu under ${maxDkk} kr/kWh.` },
+          }),
+        });
+        if (nameInput) nameInput.value = '';
+        if (dk2Input) dk2Input.value = '';
+        renderAutomations(res.automations);
+        toast(`Automatiseringsregel oprettet: ${res.rule?.name}`);
+      } catch (error) {
+        toast(error.message);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
+
+    byId('webhook-form')?.addEventListener('submit', async event => {
+      event.preventDefault();
+      const nameInput = byId('webhook-name');
+      const notice = byId('webhook-secret-notice');
+      const btn = byId('webhook-submit');
+      if (btn) btn.disabled = true;
+      try {
+        const res = await api('/api/automations/webhooks', {
+          method: 'POST',
+          body: JSON.stringify({ name: nameInput?.value?.trim() || '', action: 'quick_capture' }),
+        });
+        if (nameInput) nameInput.value = '';
+        renderAutomations(res.automations);
+        if (notice && res.secret && res.webhook?.id) {
+          notice.replaceChildren(el('div', { className: 'list-row' },
+            el('div', { className: 'stack-sm' },
+              el('strong', { text: 'Engangshemmelighed (vises kun nu · iOS Genvej)' }),
+              el('span', { className: 'muted small-text', text: `POST ${globalThis.location?.origin || ''}/api/webhooks/${res.webhook.id} · Bearer ${res.secret}` }),
+            ),
+          ));
+        }
+        toast(`Webhook oprettet: ${res.webhook?.name}`);
+      } catch (error) {
+        toast(error.message);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
+
+    byId('archive-wrapup-btn')?.addEventListener('click', async () => {
+      const btn = byId('archive-wrapup-btn');
+      if (btn) btn.disabled = true;
+      try {
+        const res = await api('/api/archive/wrap-up', { method: 'POST', body: JSON.stringify({ limit: 40 }) });
+        toast(`Opsamling kørt: ${res.pulseAdded || 0} Pulse-punkter · ${res.claimsProposed || 0} hukommelsesforslag.`);
+      } catch (error) {
+        toast(error.message);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
+
+    byId('archive-search-form')?.addEventListener('submit', async event => {
+      event.preventDefault();
+      const input = byId('archive-search-input');
+      const btn = byId('archive-search-submit');
+      const query = input?.value?.trim() || '';
+      if (!query) return;
+      if (btn) btn.disabled = true;
+      try {
+        const res = await api(`/api/archive/search?q=${encodeURIComponent(query)}&limit=8`);
+        renderArchiveResults(res);
+      } catch (error) {
+        toast(error.message);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
     });
 
     byId('agents-refresh')?.addEventListener('click', () => {

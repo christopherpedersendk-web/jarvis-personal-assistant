@@ -162,20 +162,31 @@ test('LlmRouter routes Anthropic, Gemini, OpenRouter, and Ollama calls and norma
   assert.equal(anth.output[0].content[0].text, 'Tjekker priser.');
   assert.equal(anth.output[1].type, 'function_call');
   assert.equal(anth.output[1].name, 'list_grocery_offers');
-  // Secrets must be redacted before leaving the VM
-  assert.ok(!calls[0].body.system.includes('super-secret-token-xyz'));
+  // Secrets must be redacted before leaving the VM and Anthropic prompt caching enabled
+  assert.ok(Array.isArray(calls[0].body.system));
+  assert.deepEqual(calls[0].body.system[0].cache_control, { type: 'ephemeral' });
+  assert.ok(!calls[0].body.system[0].text.includes('super-secret-token-xyz'));
+  assert.deepEqual(calls[0].body.tools.at(-1).cache_control, { type: 'ephemeral' });
 
   const gem = await router.responses({
     body: {
       model: 'gemini:gemini-2.5-flash',
       instructions: 'System',
-      input: [{ role: 'user', content: 'Vejr?' }],
+      input: [
+        { role: 'user', content: 'Vejr?' },
+        { type: 'function_call', call_id: 'gem_call_999', name: 'get_energy_and_weather', arguments: '{}' },
+        { type: 'function_call_output', call_id: 'gem_call_999', output: JSON.stringify({ ok: true, dkkPerKwh: 0.75 }) },
+      ],
       tools: sampleTools,
     },
   });
   assert.equal(gem.provider, 'gemini');
   assert.equal(gem.usage.input_tokens_details.cached_tokens, 120);
   assert.equal(gem.output.find(i => i.type === 'function_call').name, 'get_energy_and_weather');
+  // Gemini requires functionResponse.name to match the actual function name, not the synthetic call_id
+  const gemFnResp = calls[1].body.contents.find(c => c.parts?.[0]?.functionResponse)?.parts[0].functionResponse;
+  assert.equal(gemFnResp.name, 'get_energy_and_weather');
+  assert.deepEqual(gemFnResp.response, { ok: true, dkkPerKwh: 0.75 });
 
   const or = await router.responses({
     body: {

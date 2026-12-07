@@ -104,6 +104,23 @@ export class SubagentWorkerService {
     return found ? structuredClone(found) : null;
   }
 
+  async recover() {
+    const ts = this.now().toISOString();
+    let recovered = 0;
+    await this.#commit(jobs => {
+      for (const job of jobs) {
+        if (job.status === 'queued' || job.status === 'running') {
+          job.status = 'failed';
+          job.error = 'Afbrudt ved servergenstart før afslutning.';
+          job.completedAt = ts;
+          job.updatedAt = ts;
+          recovered += 1;
+        }
+      }
+    });
+    return { recovered };
+  }
+
   async cancel(id) {
     const controller = this.activeControllers.get(id);
     if (controller) controller.abort(new Error('Annulleret af ejeren.'));
