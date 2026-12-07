@@ -100,15 +100,17 @@ test('Phase 3 narrow-tool pilot narrows saved-list & task-status intents and fal
   assert.deepEqual(j2.toolCountsPerRound, [4, 4]);
   assert.deepEqual(j4.toolCountsPerRound, [4, 4]);
 
-  // Multi-domain, write, and complex intents keep full 84-tool authorized catalog
-  assert.equal(c2.toolCountsPerRound[0], 84);
-  assert.equal(j3.toolCountsPerRound[0], 84);
-  assert.equal(j5.toolCountsPerRound[0], 84);
-
-  // Ambiguous anaphoric follow-up WITHOUT list context in history falls back to full 84-tool set
   const { readFile } = await import('node:fs/promises');
   const vm = await import('node:vm');
   const { assistantTools } = await import('../assistant-tools.mjs');
+  const fullToolCount = assistantTools.length;
+
+  // Multi-domain, write, and complex intents keep full authorized catalog
+  assert.equal(c2.toolCountsPerRound[0], fullToolCount);
+  assert.equal(j3.toolCountsPerRound[0], fullToolCount);
+  assert.equal(j5.toolCountsPerRound[0], fullToolCount);
+
+  // Ambiguous anaphoric follow-up WITHOUT list context in history falls back to full tool set
   const source = await readFile(new URL('../server.mjs', import.meta.url), 'utf8');
   const from = source.indexOf('const COMPLEX_PROMPT_PATTERN =');
   const to = source.indexOf('\nasync function textReply(', from);
@@ -116,11 +118,11 @@ test('Phase 3 narrow-tool pilot narrows saved-list & task-status intents and fal
 
   const ambiguous = selectChatTools({ message: 'Hvad står der på den?', history: [], allTools: assistantTools, round: 0 });
   assert.equal(ambiguous.intent, 'full_default');
-  assert.equal(ambiguous.tools.length, 84);
+  assert.equal(ambiguous.tools.length, fullToolCount);
 
   const spanning = selectChatTools({ message: 'Vis min indkøbsliste og mine opgaver', history: [], allTools: assistantTools, round: 0 });
   assert.equal(spanning.intent, 'full_default');
-  assert.equal(spanning.tools.length, 84);
+  assert.equal(spanning.tools.length, fullToolCount);
 });
 
 test('Explicit chat escalation (!stor / brug stor model) scales to larger model from round 0 and widens to full tool set', async () => {
@@ -143,7 +145,7 @@ test('Explicit chat escalation (!stor / brug stor model) scales to larger model 
 
   const toolsEscalated = selectChatTools({ message: '!stor Vis min indkøbsliste', history: [], allTools: assistantTools, round: 0 });
   assert.equal(toolsEscalated.intent, 'full_default');
-  assert.equal(toolsEscalated.tools.length, 84);
+  assert.equal(toolsEscalated.tools.length, assistantTools.length);
 });
 
 test('ProviderControl.isStopped() reflects emergency stop state so background monitors halt cleanly', async () => {

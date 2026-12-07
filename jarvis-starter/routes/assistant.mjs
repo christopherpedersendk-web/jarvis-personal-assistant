@@ -68,6 +68,8 @@ export function createAssistantRoutes({
   recentEventIds,
   addMessage,
   instructions,
+  conversationArchive = null,
+  sessionWrapUp = null,
 }) {
   return async function handleAssistantRoutes(req, res, path) {
     if (req.method === 'GET' && path === '/api/assistant/control') {
@@ -845,6 +847,48 @@ export function createAssistantRoutes({
       }
       res.writeHead(201, headers({ 'Content-Type': 'application/sdp', 'X-Jarvis-Voice-Lease': leaseId }));
       res.end(answer);
+      return true;
+    }
+
+    if (req.method === 'GET' && path === '/api/archive/stats') {
+      if (!conversationArchive) {
+        json(res, 503, { error: 'Samtalearkivet er ikke tilgængeligt.' });
+        return true;
+      }
+      json(res, 200, conversationArchive.stats({ scope: 'owner' }));
+      return true;
+    }
+
+    if (req.method === 'GET' && path === '/api/archive/search') {
+      if (!conversationArchive) {
+        json(res, 503, { error: 'Samtalearkivet er ikke tilgængeligt.' });
+        return true;
+      }
+      try {
+        const params = new URL(req.url, 'http://localhost').searchParams;
+        const q = params.get('q') || '';
+        const limit = Number(params.get('limit') || 8);
+        const roleParam = params.get('role');
+        const role = roleParam === 'user' || roleParam === 'assistant' ? roleParam : null;
+        json(res, 200, conversationArchive.search(q, { scope: 'owner', limit, role }));
+      } catch (error) {
+        json(res, 400, { error: error.message });
+      }
+      return true;
+    }
+
+    if (req.method === 'POST' && path === '/api/archive/wrap-up') {
+      if (!sessionWrapUp) {
+        json(res, 503, { error: 'Opsamlingsmotoren er ikke tilgængelig.' });
+        return true;
+      }
+      try {
+        const input = await bodyJson(req).catch(() => ({}));
+        const limit = Math.max(1, Math.min(100, Number(input?.limit) || 40));
+        json(res, 200, await sessionWrapUp.run({ scope: 'owner', limit }));
+      } catch (error) {
+        json(res, 400, { error: error.message });
+      }
       return true;
     }
 
