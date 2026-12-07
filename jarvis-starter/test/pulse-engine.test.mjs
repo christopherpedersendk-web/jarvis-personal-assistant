@@ -59,3 +59,44 @@ test('PulseEngine respects context energy, snooze, resolve, quiet hours, and dai
   await engine.resolveItem(highItem.id);
   assert.equal(engine.snapshot(dayTime).openCount, 0);
 });
+
+test('PulseEngine aligns with real ReceiptVault, FollowUpCases, PersonalTasks, failed jobs, price watches, and Europe/Copenhagen quiet hours', async () => {
+  // 2026-12-07T21:15:00Z is 22:15 in Europe/Copenhagen (CET = UTC+1) -> inside 22:00-07:30 quiet hours
+  const cetNightUtc = new Date('2026-12-07T21:15:00Z');
+  const cetDayUtc = new Date('2026-12-07T11:00:00Z');
+  const { engine } = makeEngine({
+    personalTasks: [
+      { id: 't-open', title: 'Betal regning', status: 'pending', deadline: '2026-12-08T12:00:00Z', purpose: 'Undgå rykker' },
+      { id: 't-done', title: 'Allerede klaret', status: 'completed' },
+    ],
+    followUpCases: [
+      { id: 'c-open', awaiting: 'Svar fra VVS', status: 'open', nextCheckAt: '2026-12-08T09:00:00Z', stopCondition: 'Tid bekræftet' },
+      { id: 'c-done', awaiting: 'Lukket sag', status: 'completed' },
+    ],
+    receipts: [
+      { id: 'r-real', itemTitle: 'Espressomaskine', merchant: 'Elgiganten', warrantyExpiresAt: '2026-12-18' },
+    ],
+    tasks: [
+      { id: 'job-1', title: 'Morgenrapport', status: 'failed', lastError: 'HTTP 429' },
+    ],
+    priceWatches: [
+      { id: 'pw-1', title: 'Sonos Era 100', store: 'HiFi', targetPriceDkk: 1800, lastPriceDkk: 1699 },
+    ],
+  });
+
+  await engine.configure({ enabled: true });
+  const nightSnap = engine.snapshot(cetNightUtc);
+  assert.equal(nightSnap.inQuietHours, true, '21:15Z must be quiet hours in Europe/Copenhagen (22:15 CET)');
+  assert.equal(nightSnap.openCount, 5);
+  assert.deepEqual(await engine.dueCheckIn(cetNightUtc), []);
+
+  const daySnap = engine.snapshot(cetDayUtc);
+  assert.equal(daySnap.inQuietHours, false);
+  const kinds = new Set(daySnap.items.map(i => i.kind));
+  assert.deepEqual(kinds, new Set(['task', 'follow-up', 'warranty', 'monitor', 'price-watch']));
+  assert.ok(daySnap.items.some(i => i.title.includes('Espressomaskine')));
+  assert.ok(daySnap.items.some(i => i.title.includes('Svar fra VVS')));
+  assert.ok(daySnap.items.some(i => i.title.includes('Fejlet opgave: Morgenrapport')));
+  assert.ok(daySnap.items.some(i => i.title.includes('Pris nået: Sonos Era 100')));
+});
+

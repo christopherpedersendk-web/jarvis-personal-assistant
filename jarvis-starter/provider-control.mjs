@@ -28,6 +28,7 @@ export class ProviderControl {
     };
   }
   settings() { return this.state.providerControl || { stopped: false, generation: 0, entries: [] }; }
+  isStopped() { return Boolean(this.settings().stopped); }
   scope() { return { requestId: randomUUID(), generation: this.settings().generation }; }
   run(fn, scope = this.scope()) { return this.context.run(scope, fn); }
   current() { return this.context.getStore() || this.scope(); }

@@ -123,4 +123,38 @@ test('Phase 3 narrow-tool pilot narrows saved-list & task-status intents and fal
   assert.equal(spanning.tools.length, 84);
 });
 
+test('Explicit chat escalation (!stor / brug stor model) scales to larger model from round 0 and widens to full tool set', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const vm = await import('node:vm');
+  const { assistantTools } = await import('../assistant-tools.mjs');
+  const source = await readFile(new URL('../server.mjs', import.meta.url), 'utf8');
+  const from = source.indexOf('const COMPLEX_PROMPT_PATTERN =');
+  const to = source.indexOf('\nasync function textReply(', from);
+  const { selectChatModel, selectChatTools } = vm.runInNewContext(source.slice(from, to) + '\n({ selectChatModel, selectChatTools })', { assistantTools });
+
+  const env = { OPENAI_FAST_MODEL: 'gpt-4.1-mini', OPENAI_TEXT_MODEL: 'gpt-6.1-sol', OPENAI_ESCALATION_MODEL: 'gpt-6.1-pro' };
+  const byPrefix = selectChatModel({ message: '!stor Vis min indkøbsliste', round: 0, env });
+  assert.equal(byPrefix.explicitEscalation, true);
+  assert.equal(byPrefix.selectedModel, 'gpt-6.1-pro');
+
+  const byPhrase = selectChatModel({ message: 'Brug den store model til at tjekke opgaven', round: 0, env: { OPENAI_FAST_MODEL: 'gpt-4.1-mini', OPENAI_TEXT_MODEL: 'gpt-6.1-sol' } });
+  assert.equal(byPhrase.explicitEscalation, true);
+  assert.equal(byPhrase.selectedModel, 'gpt-6.1-sol');
+
+  const toolsEscalated = selectChatTools({ message: '!stor Vis min indkøbsliste', history: [], allTools: assistantTools, round: 0 });
+  assert.equal(toolsEscalated.intent, 'full_default');
+  assert.equal(toolsEscalated.tools.length, 84);
+});
+
+test('ProviderControl.isStopped() reflects emergency stop state so background monitors halt cleanly', async () => {
+  const state = {};
+  const control = new ProviderControl({ state, transact: async (_k, fn) => fn(), save: async () => {} });
+  assert.equal(control.isStopped(), false);
+  await control.stop(true);
+  assert.equal(control.isStopped(), true);
+  await control.stop(false);
+  assert.equal(control.isStopped(), false);
+});
+
+
 
