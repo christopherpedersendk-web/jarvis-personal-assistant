@@ -333,6 +333,24 @@
           <div id="openclaw-skills-list" class="stack-sm"></div>
         </section>
 
+        <section class="card stack-md">
+          <div class="card-head">
+            <h2>MCP-servere &amp; Værktøjspolitik</h2>
+            <button id="mcp-preset-ha" type="button" class="secondary compact-btn">+ Home Assistant (ha-mcp)</button>
+          </div>
+          <form id="mcp-server-form" class="inline-form">
+            <label class="sr-only" for="mcp-server-name">Servernavn</label>
+            <input id="mcp-server-name" type="text" placeholder="Navn (fx Home Assistant eller Spotify)" required>
+            <label class="sr-only" for="mcp-server-url">MCP HTTP URL</label>
+            <input id="mcp-server-url" type="url" placeholder="https://... eller http://127.0.0.1:8123/mcp" required>
+            <label class="sr-only" for="mcp-server-env">Auth env-variabel</label>
+            <input id="mcp-server-env" type="text" placeholder="Auth env-navn (valgfri, fx HA_MCP_TOKEN)">
+            <button id="mcp-server-submit" type="submit" class="primary compact-btn">Tilføj MCP</button>
+          </form>
+          <div id="mcp-approvals-list" class="stack-sm"></div>
+          <div id="mcp-servers-list" class="stack-sm"></div>
+        </section>
+
         <section class="stack-md">
           <h2 class="section-title">Kontrol &amp; Indstillinger</h2>
           <div class="settings-grid">

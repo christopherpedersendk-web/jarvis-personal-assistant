@@ -714,6 +714,7 @@
 
       renderAssistantControl(controlRes);
       renderUpdatesUI(updatesRes);
+      refreshMcpRegistry().catch(() => {});
       settingsDrafts.refresh().catch(() => {});
 
       const grid = byId('agents-overview-grid');
@@ -907,6 +908,163 @@
       } finally {
         if (btn) btn.disabled = false;
       }
+    });
+
+    function renderMcpRegistry(data) {
+      const serversHost = byId('mcp-servers-list');
+      const approvalsHost = byId('mcp-approvals-list');
+      if (approvalsHost) {
+        approvalsHost.replaceChildren();
+        const pending = (data?.approvals || []).filter(a => a.status === 'pending' && !a.expired);
+        for (const approval of pending) {
+          approvalsHost.append(el('div', { className: 'list-row' },
+            el('div', { className: 'stack-sm' },
+              el('strong', { text: `Afventer godkendelse: ${approval.serverName} · ${approval.toolName}` }),
+              el('span', { className: 'muted small-text', text: JSON.stringify(approval.arguments || {}).slice(0, 180) }),
+            ),
+            el('div', { className: 'row-actions' },
+              el('button', {
+                type: 'button',
+                className: 'primary compact-btn',
+                text: 'Godkend én gang',
+                onClick: async () => {
+                  try {
+                    const res = await api(`/api/mcp/approvals/${encodeURIComponent(approval.id)}/approve`, { method: 'POST', body: '{}' });
+                    renderMcpRegistry(res.mcp);
+                    toast(`MCP-kald godkendt og udført: ${approval.toolName}`);
+                  } catch (error) { toast(error.message); }
+                },
+              }),
+              el('button', {
+                type: 'button',
+                className: 'ghost compact-btn',
+                text: 'Afvis',
+                onClick: async () => {
+                  try {
+                    const res = await api(`/api/mcp/approvals/${encodeURIComponent(approval.id)}/reject`, { method: 'POST', body: '{}' });
+                    renderMcpRegistry(res.mcp);
+                    toast(`MCP-kald afvist: ${approval.toolName}`);
+                  } catch (error) { toast(error.message); }
+                },
+              }),
+            ),
+          ));
+        }
+      }
+      if (!serversHost) return;
+      serversHost.replaceChildren();
+      const servers = data?.servers || [];
+      if (!servers.length) {
+        serversHost.append(el('p', { className: 'muted small-text', text: 'Ingen eksterne MCP-servere tilføjet endnu.' }));
+        return;
+      }
+      for (const srv of servers) {
+        const readCount = (srv.discoveredTools || []).filter(t => t.risk === 'read').length;
+        const confirmCount = (srv.discoveredTools || []).filter(t => t.risk === 'write_confirm').length;
+        const blockedCount = (srv.discoveredTools || []).filter(t => t.risk === 'blocked').length;
+        const detail = [
+          srv.transport === 'http' ? srv.url : `${srv.command} ${(srv.args || []).join(' ')}`.trim(),
+          srv.discoveredTools?.length ? `${srv.discoveredTools.length} værktøjer (${readCount} læs · ${confirmCount} godkend · ${blockedCount} blokeret)` : 'Ikke scannet endnu',
+          srv.lastError ? `Fejl: ${srv.lastError}` : '',
+        ].filter(Boolean).join(' · ');
+
+        serversHost.append(el('div', { className: 'list-row' },
+          el('div', { className: 'stack-sm' },
+            el('div', { className: 'row-actions' },
+              el('strong', { text: srv.name }),
+              pill(srv.enabled ? 'green' : 'neutral', srv.enabled ? 'Aktiv' : 'Pauset'),
+              srv.authEnvVar ? pill(srv.authConfigured ? 'green' : 'yellow', srv.authConfigured ? `${srv.authEnvVar} OK` : `${srv.authEnvVar} mangler`) : null,
+            ),
+            el('span', { className: 'muted small-text', text: detail }),
+          ),
+          el('div', { className: 'row-actions' },
+            el('button', {
+              type: 'button',
+              className: 'secondary compact-btn',
+              text: 'Scan værktøjer',
+              onClick: async () => {
+                try {
+                  const res = await api(`/api/mcp/servers/${encodeURIComponent(srv.id)}/discover`, { method: 'POST', body: '{}' });
+                  renderMcpRegistry(res.mcp);
+                  toast(`Fandt ${res.server?.discoveredTools?.length || 0} værktøjer på ${srv.name}.`);
+                } catch (error) { toast(error.message); }
+              },
+            }),
+            el('button', {
+              type: 'button',
+              className: 'ghost compact-btn',
+              text: srv.enabled ? 'Pause' : 'Aktivér',
+              onClick: async () => {
+                try {
+                  const res = await api(`/api/mcp/servers/${encodeURIComponent(srv.id)}/toggle`, {
+                    method: 'POST',
+                    body: JSON.stringify({ enabled: !srv.enabled }),
+                  });
+                  renderMcpRegistry(res.mcp);
+                } catch (error) { toast(error.message); }
+              },
+            }),
+            el('button', {
+              type: 'button',
+              className: 'ghost compact-btn',
+              text: 'Slet',
+              onClick: async () => {
+                try {
+                  const res = await api(`/api/mcp/servers/${encodeURIComponent(srv.id)}`, { method: 'DELETE' });
+                  renderMcpRegistry(res.mcp);
+                  toast(`MCP-server fjernet: ${srv.name}`);
+                } catch (error) { toast(error.message); }
+              },
+            }),
+          ),
+        ));
+      }
+    }
+
+    async function refreshMcpRegistry() {
+      if (!getToken()) return;
+      const data = await api('/api/mcp');
+      renderMcpRegistry(data);
+    }
+
+    byId('mcp-server-form')?.addEventListener('submit', async event => {
+      event.preventDefault();
+      const nameInput = byId('mcp-server-name');
+      const urlInput = byId('mcp-server-url');
+      const envInput = byId('mcp-server-env');
+      const btn = byId('mcp-server-submit');
+      if (btn) btn.disabled = true;
+      try {
+        const res = await api('/api/mcp/servers', {
+          method: 'POST',
+          body: JSON.stringify({
+            name: nameInput?.value?.trim() || '',
+            transport: 'http',
+            url: urlInput?.value?.trim() || '',
+            authEnvVar: envInput?.value?.trim() || '',
+          }),
+        });
+        if (nameInput) nameInput.value = '';
+        if (urlInput) urlInput.value = '';
+        if (envInput) envInput.value = '';
+        renderMcpRegistry(res.mcp);
+        toast(`MCP-server tilføjet: ${res.server?.name}`);
+      } catch (error) {
+        toast(error.message);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
+
+    byId('mcp-preset-ha')?.addEventListener('click', async () => {
+      try {
+        const res = await api('/api/mcp/servers', {
+          method: 'POST',
+          body: JSON.stringify({ preset: 'ha-mcp' }),
+        });
+        renderMcpRegistry(res.mcp);
+        toast('Home Assistant (ha-mcp) tilføjet med sikker politik (låse/alarmer blokeret).');
+      } catch (error) { toast(error.message); }
     });
 
     byId('agents-refresh')?.addEventListener('click', () => {

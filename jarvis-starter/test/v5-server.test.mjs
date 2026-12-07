@@ -632,5 +632,61 @@ test('Household Document Vault HTTP upload, FTS5 search, sandboxed CSP file down
   assert.equal((await f.api('GET', '/api/documents')).data.documents.length, 0);
 });
 
+test('Generic MCP Registry HTTP preset, discovery, write_confirm at-most-once approval, and removal work end-to-end', { timeout: 15_000 }, async t => {
+  const { default: httpMod } = await import('node:http');
+  let remoteWriteCalls = 0;
+  const mockMcp = httpMod.createServer((req, res) => {
+    let raw = '';
+    req.on('data', c => { raw += c; });
+    req.on('end', () => {
+      const msg = JSON.parse(raw || '{}');
+      let result = {};
+      if (msg.method === 'initialize') result = { protocolVersion: '2024-11-05' };
+      else if (msg.method === 'tools/list') {
+        result = {
+          tools: [
+            { name: 'get_states', description: 'Read HA states' },
+            { name: 'ha_call_service', description: 'Call HA service' },
+          ],
+        };
+      } else if (msg.method === 'tools/call') {
+        if (msg.params?.name === 'ha_call_service') remoteWriteCalls += 1;
+        result = { ok: true, tool: msg.params?.name };
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result }));
+    });
+  });
+  await new Promise(resolve => mockMcp.listen(0, '127.0.0.1', resolve));
+  t.after(() => mockMcp.close());
+  const mockUrl = `http://127.0.0.1:${mockMcp.address().port}/mcp`;
+
+  const f = await fixture(t);
+  const srv = (await f.api('POST', '/api/mcp/servers', { preset: 'ha-mcp', url: mockUrl }, 201)).data.server;
+  assert.equal(srv.preset, 'ha-mcp');
+
+  const disc = (await f.api('POST', `/api/mcp/servers/${srv.id}/discover`, {})).data.server;
+  assert.equal(disc.discoveredTools.length, 2);
+
+  // Read executes immediately
+  const readOut = (await f.api('POST', `/api/mcp/servers/${srv.id}/call`, { toolName: 'get_states', arguments: {} })).data;
+  assert.equal(readOut.executed, true);
+
+  // Write queues pending approval without executing remotely
+  const writeOut = (await f.api('POST', `/api/mcp/servers/${srv.id}/call`, { toolName: 'ha_call_service', arguments: { domain: 'light' } })).data;
+  assert.equal(writeOut.status, 'pending_approval');
+  assert.equal(remoteWriteCalls, 0);
+
+  // Approve executes once; second approve returns 409
+  const approved = (await f.api('POST', `/api/mcp/approvals/${writeOut.approval.id}/approve`, {})).data;
+  assert.equal(approved.ok, true);
+  assert.equal(remoteWriteCalls, 1);
+  await f.api('POST', `/api/mcp/approvals/${writeOut.approval.id}/approve`, {}, 409);
+  assert.equal(remoteWriteCalls, 1);
+
+  await f.api('DELETE', `/api/mcp/servers/${srv.id}`);
+  assert.equal((await f.api('GET', '/api/mcp')).data.servers.length, 0);
+});
+
 
 

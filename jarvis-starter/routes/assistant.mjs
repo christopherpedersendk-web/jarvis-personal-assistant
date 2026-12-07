@@ -72,6 +72,7 @@ export function createAssistantRoutes({
   sessionWrapUp = null,
   automationRules = null,
   documentVault = null,
+  mcpRegistry = null,
 }) {
   return async function handleAssistantRoutes(req, res, path) {
     if (req.method === 'GET' && path === '/api/assistant/control') {
@@ -1086,6 +1087,130 @@ export function createAssistantRoutes({
         json(res, 200, { ...removed, documents: documentVault.listDocuments() });
       } catch (error) {
         json(res, error.status || 404, { error: error.message });
+      }
+      return true;
+    }
+
+    if (req.method === 'GET' && path === '/api/mcp') {
+      if (!mcpRegistry) {
+        json(res, 503, { error: 'MCP-registret er ikke tilgængeligt.' });
+        return true;
+      }
+      json(res, 200, mcpRegistry.snapshot());
+      return true;
+    }
+
+    if (req.method === 'POST' && path === '/api/mcp/servers') {
+      if (!mcpRegistry) {
+        json(res, 503, { error: 'MCP-registret er ikke tilgængeligt.' });
+        return true;
+      }
+      try {
+        const input = await bodyJson(req);
+        const server = await mcpRegistry.addServer(input || {});
+        json(res, 201, { server, mcp: mcpRegistry.snapshot() });
+      } catch (error) {
+        json(res, 400, { error: error.message });
+      }
+      return true;
+    }
+
+    const mcpServerToggle = path.match(/^\/api\/mcp\/servers\/([0-9a-f-]{36})\/toggle$/);
+    if (req.method === 'POST' && mcpServerToggle) {
+      if (!mcpRegistry) {
+        json(res, 503, { error: 'MCP-registret er ikke tilgængeligt.' });
+        return true;
+      }
+      try {
+        const input = await bodyJson(req);
+        const server = await mcpRegistry.toggleServer(mcpServerToggle[1], input?.enabled);
+        json(res, 200, { server, mcp: mcpRegistry.snapshot() });
+      } catch (error) {
+        json(res, 400, { error: error.message });
+      }
+      return true;
+    }
+
+    const mcpServerDiscover = path.match(/^\/api\/mcp\/servers\/([0-9a-f-]{36})\/discover$/);
+    if (req.method === 'POST' && mcpServerDiscover) {
+      if (!mcpRegistry) {
+        json(res, 503, { error: 'MCP-registret er ikke tilgængeligt.' });
+        return true;
+      }
+      try {
+        const server = await mcpRegistry.discoverServer(mcpServerDiscover[1]);
+        json(res, 200, { server, mcp: mcpRegistry.snapshot() });
+      } catch (error) {
+        json(res, error.code === 'ASSISTANT_STOPPED' ? 409 : 400, { error: error.message, code: error.code });
+      }
+      return true;
+    }
+
+    const mcpServerPolicy = path.match(/^\/api\/mcp\/servers\/([0-9a-f-]{36})\/policy$/);
+    if (req.method === 'POST' && mcpServerPolicy) {
+      if (!mcpRegistry) {
+        json(res, 503, { error: 'MCP-registret er ikke tilgængeligt.' });
+        return true;
+      }
+      try {
+        const input = await bodyJson(req);
+        const server = await mcpRegistry.updateToolPolicy(mcpServerPolicy[1], input?.toolName, input?.risk);
+        json(res, 200, { server, mcp: mcpRegistry.snapshot() });
+      } catch (error) {
+        json(res, 400, { error: error.message });
+      }
+      return true;
+    }
+
+    const mcpServerCall = path.match(/^\/api\/mcp\/servers\/([0-9a-f-]{36})\/call$/);
+    if (req.method === 'POST' && mcpServerCall) {
+      if (!mcpRegistry) {
+        json(res, 503, { error: 'MCP-registret er ikke tilgængeligt.' });
+        return true;
+      }
+      try {
+        const input = await bodyJson(req);
+        const result = await mcpRegistry.callTool({
+          serverId: mcpServerCall[1],
+          toolName: input?.toolName,
+          arguments: input?.arguments || {},
+        });
+        json(res, 200, { ...result, mcp: mcpRegistry.snapshot() });
+      } catch (error) {
+        const status = error.code === 'MCP_TOOL_BLOCKED' || error.code === 'ASSISTANT_STOPPED' ? 409 : 400;
+        json(res, status, { error: error.message, code: error.code });
+      }
+      return true;
+    }
+
+    const mcpServerDelete = path.match(/^\/api\/mcp\/servers\/([0-9a-f-]{36})$/);
+    if (req.method === 'DELETE' && mcpServerDelete) {
+      if (!mcpRegistry) {
+        json(res, 503, { error: 'MCP-registret er ikke tilgængeligt.' });
+        return true;
+      }
+      try {
+        const removed = await mcpRegistry.removeServer(mcpServerDelete[1]);
+        json(res, 200, { ...removed, mcp: mcpRegistry.snapshot() });
+      } catch (error) {
+        json(res, 404, { error: error.message });
+      }
+      return true;
+    }
+
+    const mcpApprovalAction = path.match(/^\/api\/mcp\/approvals\/([0-9a-f-]{36})\/(approve|reject)$/);
+    if (req.method === 'POST' && mcpApprovalAction) {
+      if (!mcpRegistry) {
+        json(res, 503, { error: 'MCP-registret er ikke tilgængeligt.' });
+        return true;
+      }
+      try {
+        const outcome = mcpApprovalAction[2] === 'approve'
+          ? await mcpRegistry.approveToolCall(mcpApprovalAction[1])
+          : await mcpRegistry.rejectToolCall(mcpApprovalAction[1]);
+        json(res, 200, { ...outcome, mcp: mcpRegistry.snapshot() });
+      } catch (error) {
+        json(res, error.status || (error.code === 'ASSISTANT_STOPPED' ? 409 : 400), { error: error.message, code: error.code });
       }
       return true;
     }
