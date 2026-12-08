@@ -1762,6 +1762,174 @@ test('v8.6.0 Full Local Privacy Mode HTTP: privateLocal fails closed without Oll
   assert.equal(JSON.stringify(hist).includes('010203-4567'), false, 'raw CPR must never be stored in plaintext history');
 });
 
+test('v8.7.0 Hosted ChatGPT MCP Connector HTTP: OAuth 2.1 discovery, DCR, owner consent, PKCE S256 exchange, MCP call, and revocation', { timeout: 20_000 }, async t => {
+  const { computePkceS256 } = await import('../mcp-oauth.mjs');
+  const f = await fixture(t);
+
+  // 1. Unauthenticated MCP call advertises OAuth 2.1 protected resource metadata via WWW-Authenticate
+  const unauthMcp = await fetch(`${f.base}/api/agent-hub/mcp`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+  });
+  assert.equal(unauthMcp.status, 401);
+  const wwwAuth = unauthMcp.headers.get('www-authenticate') || '';
+  assert.match(wwwAuth, /Bearer resource_metadata="http:\/\/127\.0\.0\.1:\d+\/\.well-known\/oauth-protected-resource"/);
+
+  // 2. OAuth 2.1 Discovery endpoints (RFC 9728 + RFC 8414)
+  const prmRes = await fetch(`${f.base}/.well-known/oauth-protected-resource`);
+  assert.equal(prmRes.status, 200);
+  const prm = await prmRes.json();
+  assert.equal(prm.resource, `${f.base}/api/agent-hub/mcp`);
+  assert.deepEqual(prm.authorization_servers, [f.base]);
+
+  const asmRes = await fetch(`${f.base}/.well-known/oauth-authorization-server`);
+  assert.equal(asmRes.status, 200);
+  const asm = await asmRes.json();
+  assert.equal(asm.authorization_endpoint, `${f.base}/oauth/authorize`);
+  assert.equal(asm.token_endpoint, `${f.base}/oauth/token`);
+  assert.equal(asm.registration_endpoint, `${f.base}/oauth/register`);
+
+  // 3. Dynamic Client Registration rejects plain http external redirect URI and accepts HTTPS ChatGPT URI
+  const badReg = await fetch(`${f.base}/oauth/register`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ client_name: 'Bad', redirect_uris: ['http://evil.example/cb'] }),
+  });
+  assert.equal(badReg.status, 400);
+
+  const redirectUri = 'https://chatgpt.com/connector_platform_oauth_redirect';
+  const regRes = await fetch(`${f.base}/oauth/register`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ client_name: 'ChatGPT Web', redirect_uris: [redirectUri] }),
+  });
+  assert.equal(regRes.status, 201);
+  const client = await regRes.json();
+  assert.ok(client.client_id.startsWith('astc_'));
+
+  // 4. GET /oauth/authorize renders owner consent screen with CSRF token and strict CSP
+  const verifier = 'pkce-test-verifier-1234567890-abcdefghijklmnopqrstuvwxyz';
+  const challenge = computePkceS256(verifier);
+  const authUrl = new URL(`${f.base}/oauth/authorize`);
+  authUrl.searchParams.set('client_id', client.client_id);
+  authUrl.searchParams.set('redirect_uri', redirectUri);
+  authUrl.searchParams.set('response_type', 'code');
+  authUrl.searchParams.set('code_challenge_method', 'S256');
+  authUrl.searchParams.set('code_challenge', challenge);
+  authUrl.searchParams.set('state', 'chatgpt-state-42');
+  authUrl.searchParams.set('scope', 'read:context memory:read');
+
+  const consentRes = await fetch(authUrl);
+  assert.equal(consentRes.status, 200);
+  assert.equal(consentRes.headers.get('x-frame-options'), 'DENY');
+  const consentHtml = await consentRes.text();
+  const csrfMatch = consentHtml.match(/name="csrf_token"\s+value="([a-f0-9]+)"/);
+  assert.ok(csrfMatch, 'consent HTML must include csrf_token');
+
+  // 5. POST /oauth/authorize with wrong owner password fails with 401 and rotates CSRF token
+  const wrongApprove = await fetch(`${f.base}/oauth/authorize`, {
+    method: 'POST',
+    redirect: 'manual',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      csrf_token: csrfMatch[1],
+      decision: 'approve',
+      owner_token: 'wrong-password',
+      scope: 'read:context',
+    }),
+  });
+  assert.equal(wrongApprove.status, 401);
+  const retryHtml = await wrongApprove.text();
+  const csrfRetry = retryHtml.match(/name="csrf_token"\s+value="([a-f0-9]+)"/);
+  assert.ok(csrfRetry && csrfRetry[1] !== csrfMatch[1]);
+
+  // 6. POST /oauth/authorize with valid owner password issues single-use auth code via 302 redirect
+  const okApprove = await fetch(`${f.base}/oauth/authorize`, {
+    method: 'POST',
+    redirect: 'manual',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      csrf_token: csrfRetry[1],
+      decision: 'approve',
+      owner_token: token,
+      scope: 'read:context',
+    }),
+  });
+  assert.equal(okApprove.status, 302);
+  const loc = new URL(okApprove.headers.get('location'));
+  assert.equal(`${loc.origin}${loc.pathname}`, redirectUri);
+  assert.equal(loc.searchParams.get('state'), 'chatgpt-state-42');
+  const authCode = loc.searchParams.get('code');
+  assert.ok(authCode && authCode.startsWith('astcode_'));
+
+  // 7. POST /oauth/token exchanges PKCE-verified code for encrypted revocable asta_... Bearer token
+  const tokenRes = await fetch(`${f.base}/oauth/token`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      grant_type: 'authorization_code',
+      code: authCode,
+      client_id: client.client_id,
+      redirect_uri: redirectUri,
+      code_verifier: verifier,
+    }),
+  });
+  assert.equal(tokenRes.status, 200);
+  assert.match(tokenRes.headers.get('cache-control') || '', /no-store/);
+  const tokenBody = await tokenRes.json();
+  assert.ok(tokenBody.access_token.startsWith('asta_'));
+  assert.equal(tokenBody.token_type, 'Bearer');
+  assert.equal(tokenBody.scope, 'read:context');
+
+  // Replaying the same authorization code fails
+  const replayRes = await fetch(`${f.base}/oauth/token`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      grant_type: 'authorization_code',
+      code: authCode,
+      client_id: client.client_id,
+      redirect_uri: redirectUri,
+      code_verifier: verifier,
+    }),
+  });
+  assert.equal(replayRes.status, 400);
+
+  // 8. Issued OAuth token authenticates against POST /api/agent-hub/mcp
+  const mcpRes = await fetch(`${f.base}/api/agent-hub/mcp`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${tokenBody.access_token}`,
+    },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' }),
+  });
+  assert.equal(mcpRes.status, 200);
+  const mcpData = await mcpRes.json();
+  assert.ok(Array.isArray(mcpData.result?.tools) && mcpData.result.tools.length > 0);
+
+  // 9. Owner sees the OAuth peer in Agent Hub, can fetch the setup guide, and revoking the peer immediately blocks the token
+  const guide = (await f.api('GET', '/api/agent-hub/oauth/guide')).data;
+  assert.match(guide.guide, /tailscale funnel 8787/i);
+  const hubState = (await f.api('GET', '/api/agent-hub')).data.hub;
+  assert.equal(hubState.oauth.enabled, true);
+  assert.equal(hubState.oauth.registeredClientsCount, 1);
+  const oauthPeer = hubState.peers.find(p => p.name.includes('ChatGPT Web (OAuth)'));
+  assert.ok(oauthPeer && oauthPeer.kind === 'chatgpt');
+
+  await f.api('DELETE', `/api/agent-hub/peers/${encodeURIComponent(oauthPeer.id)}`, null, 200);
+  const revokedMcp = await fetch(`${f.base}/api/agent-hub/mcp`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${tokenBody.access_token}`,
+    },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/list' }),
+  });
+  assert.equal(revokedMcp.status, 401);
+});
+
 
 
 

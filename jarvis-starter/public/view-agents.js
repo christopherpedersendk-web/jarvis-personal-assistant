@@ -2719,7 +2719,10 @@
       }
       const mcpLine = byId('agent-hub-mcp-line');
       if (mcpLine) {
-        mcpLine.textContent = `Inbound MCP-endpoint: ${hub.mcpEndpoint || '/api/agent-hub/mcp'} (Bearer asta_...)`;
+        const oauthInfo = hub.oauth?.enabled
+          ? ` · OAuth 2.1 + PKCE aktiv (${hub.oauth.registeredClientsCount || 0} klienter · klar til ChatGPT Custom Connectors over HTTPS)`
+          : '';
+        mcpLine.textContent = `Inbound MCP-endpoint: ${hub.mcpEndpoint || '/api/agent-hub/mcp'} (Bearer asta_...)${oauthInfo}`;
       }
       const flowPill = byId('agent-hub-flow-pill');
       if (flowPill) {
@@ -3126,6 +3129,13 @@
     byId('agent-hub-preset-chatgpt')?.addEventListener('click', () => addAgentPreset('chatgpt'));
     byId('agent-hub-preset-gemini')?.addEventListener('click', () => addAgentPreset('gemini'));
     byId('agent-hub-preset-flow')?.addEventListener('click', () => addAgentPreset('flow'));
+    byId('agent-hub-oauth-guide-btn')?.addEventListener('click', async () => {
+      try {
+        const res = await api('/api/agent-hub/oauth/guide');
+        showAgentHubSetup('ChatGPT Custom Connector · OAuth 2.1 + PKCE Guide', res.guide || '');
+        toast('ChatGPT OAuth 2.1-guide hentet.');
+      } catch (error) { toast(error.message); }
+    });
 
     byId('agent-hub-setup-copy-btn')?.addEventListener('click', async () => {
       const text = byId('agent-hub-setup-pre')?.textContent || '';
