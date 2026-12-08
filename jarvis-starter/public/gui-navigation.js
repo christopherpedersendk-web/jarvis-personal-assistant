@@ -73,10 +73,12 @@
       ? options.sourceId
       : null;
 
-    // Legacy ?view=plan&section=meals maps cleanly to food/meals
+    // Legacy ?view=plan&section=meals -> food/meals; ?view=settings&section=system -> agents/settings
     const legacySectionMap = rawView === 'plan' && options.section === 'meals'
       ? { view: 'food', tab: 'meals' }
-      : {};
+      : (rawView === 'settings' || rawView === 'system' || rawView === 'agents') && options.section === 'system'
+        ? { view: 'agents', tab: 'settings' }
+        : {};
 
     const target = options.preserveDestination ? null : sourceRoute(sourceId);
     const explicit = Object.fromEntries(Object.entries(options).filter(([, value]) => value !== undefined));

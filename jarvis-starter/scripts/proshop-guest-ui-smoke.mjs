@@ -61,6 +61,7 @@ try {
 
         // Ensure logout clears workspace cleanly
         await page.locator('a[data-view="agents"]:visible').first().click();
+        await page.locator('button[data-agents-tab="security"]').click();
         await Promise.all([
           page.waitForResponse(r => r.url().includes('/api/auth/logout')),
           page.locator('#logout-settings').click(),
