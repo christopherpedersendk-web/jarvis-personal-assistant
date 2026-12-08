@@ -34,6 +34,7 @@
         </label>
         <button id="login-submit" type="submit" class="primary full-width">Log ind</button>
       </form>
+      <button id="login-passkey-btn" type="button" class="secondary full-width" hidden>Log ind med Passkey (Face ID / Touch ID)</button>
     </div>
   </section>
 
@@ -660,6 +661,41 @@
             <button id="security-backup-now-btn" type="button" class="primary compact-btn">Tag backup nu</button>
             <button id="security-revoke-sessions-btn" type="button" class="secondary compact-btn">Log alle enheder ud</button>
             <button id="security-audit-refresh-btn" type="button" class="ghost compact-btn">Opdatér</button>
+          </div>
+          <div class="stack-sm">
+            <h3>Passkeys (Face ID / Touch ID / Hardware-nøgle)</h3>
+            <form id="passkey-register-form" class="stack-sm">
+              <div class="fields-grid">
+                <label class="sr-only" for="passkey-label-input">Passkey-navn</label>
+                <input id="passkey-label-input" type="text" maxlength="48" placeholder="Enhedsnavn (fx iPhone Face ID eller MacBook)">
+              </div>
+              <div class="row-actions">
+                <button id="passkey-register-btn" type="submit" class="secondary compact-btn">+ Registrér Passkey på denne enhed</button>
+              </div>
+            </form>
+            <div id="security-passkeys-list" class="stack-sm"></div>
+          </div>
+          <div class="stack-sm">
+            <h3>Offsite Krypteret Backup (WebDAV / NAS)</h3>
+            <form id="offsite-backup-form" class="stack-sm">
+              <div class="fields-grid">
+                <label class="sr-only" for="offsite-url-input">WebDAV eller offsite URL</label>
+                <input id="offsite-url-input" type="url" maxlength="260" placeholder="WebDAV URL (fx https://nas.local/backups)">
+                <label class="sr-only" for="offsite-user-input">Offsite brugernavn</label>
+                <input id="offsite-user-input" type="text" maxlength="120" autocomplete="off" placeholder="Brugernavn (valgfri)">
+                <label class="sr-only" for="offsite-pass-input">Offsite kodeord</label>
+                <input id="offsite-pass-input" type="password" maxlength="300" autocomplete="off" placeholder="Kodeord / App-password (udfyld ved ændring)">
+                <label class="sr-only" for="offsite-token-input">Offsite Bearer-token</label>
+                <input id="offsite-token-input" type="password" maxlength="500" autocomplete="off" placeholder="Bearer-token (valgfri · erstatter Basic)">
+              </div>
+              <div class="row-actions">
+                <label class="checkbox-row"><input id="offsite-enabled" type="checkbox"> Aktivér offsite sync</label>
+                <label class="checkbox-row"><input id="offsite-auto-nightly" type="checkbox" checked> Auto-synk natlig backup</label>
+                <button id="offsite-save-btn" type="submit" class="primary compact-btn">Gem offsite</button>
+                <button id="offsite-test-btn" type="button" class="secondary compact-btn">Test forbindelse</button>
+              </div>
+            </form>
+            <span id="offsite-status-line" class="muted small-text"></span>
           </div>
           <div class="stack-sm">
             <h3>Krypterede backups (AES-256-GCM)</h3>

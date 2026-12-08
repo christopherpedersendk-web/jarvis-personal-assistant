@@ -1,11 +1,15 @@
-// Modular Security Audit, Session Revocation & Encrypted Backup Routes (v8.0.0).
+// Modular Security Audit, Session Revocation, Passkeys (WebAuthn), and Encrypted + Offsite Backup Routes (v8.1.0).
 
 export function createSecurityRoutes({
   json,
   bodyJson,
   headers,
+  configVault = null,
   securityAudit = null,
   encryptedBackup = null,
+  offsiteBackup = null,
+  webAuthnPasskeys = null,
+  resolveWebAuthnRp = null,
   getSecurityPosture = null,
   listActiveSessions = null,
   revokeAllSessions = null,
@@ -26,6 +30,8 @@ export function createSecurityRoutes({
           events: securityAudit ? securityAudit.recent(limit) : [],
           sessions,
           backups,
+          passkeys: configVault ? configVault.listPasskeys() : [],
+          offsiteBackup: configVault ? configVault.offsiteBackupPublic() : null,
         });
       } catch (error) {
         json(res, error.status || 500, { error: error.message });
@@ -44,13 +50,133 @@ export function createSecurityRoutes({
       return true;
     }
 
+    // Passwordless Passkeys (WebAuthn / Face ID / Touch ID) — Owner management
+    if (req.method === 'GET' && path === '/api/security/passkeys') {
+      if (!configVault) {
+        json(res, 503, { error: 'Krypteret konfigurationsboks er ikke tilgængelig.' });
+        return true;
+      }
+      json(res, 200, { ok: true, passkeys: configVault.listPasskeys() });
+      return true;
+    }
+
+    if (req.method === 'POST' && path === '/api/security/passkeys/register/options') {
+      if (!configVault || !webAuthnPasskeys || typeof resolveWebAuthnRp !== 'function') {
+        json(res, 503, { error: 'Passkey-modulet er ikke tilgængeligt.' });
+        return true;
+      }
+      try {
+        const { rpId, origin } = resolveWebAuthnRp(req, process.env.JARVIS_TRUST_PROXY === 'yes');
+        const options = webAuthnPasskeys.beginRegistration({
+          rpId,
+          origin,
+          existingPasskeys: configVault.storedPasskeysInternal(),
+        });
+        json(res, 200, { ok: true, options });
+      } catch (error) {
+        json(res, error.status || 400, { error: error.message });
+      }
+      return true;
+    }
+
+    if (req.method === 'POST' && path === '/api/security/passkeys/register/verify') {
+      if (!configVault || !webAuthnPasskeys) {
+        json(res, 503, { error: 'Passkey-modulet er ikke tilgængeligt.' });
+        return true;
+      }
+      try {
+        const input = await bodyJson(req, 32_000);
+        const verified = webAuthnPasskeys.verifyRegistration({
+          challenge: input?.challenge,
+          response: input?.response,
+          label: input?.label || 'Min enhed',
+        });
+        const saved = await configVault.addPasskey(verified);
+        securityAudit?.record?.('passkey_registered', { label: saved?.label, alg: saved?.alg });
+        json(res, 201, { ok: true, passkey: saved, passkeys: configVault.listPasskeys() });
+      } catch (error) {
+        json(res, error.status || 400, { error: error.message });
+      }
+      return true;
+    }
+
+    const passkeyDelete = path.match(/^\/api\/security\/passkeys\/([^/]+)$/);
+    if (req.method === 'DELETE' && passkeyDelete) {
+      if (!configVault) {
+        json(res, 503, { error: 'Krypteret konfigurationsboks er ikke tilgængelig.' });
+        return true;
+      }
+      try {
+        const removed = await configVault.deletePasskey(decodeURIComponent(passkeyDelete[1]));
+        securityAudit?.record?.('passkey_deleted', { id: removed.id }, { severity: 'warn' });
+        json(res, 200, { ok: true, ...removed, passkeys: configVault.listPasskeys() });
+      } catch (error) {
+        json(res, error.status || 404, { error: error.message });
+      }
+      return true;
+    }
+
+    // Offsite Encrypted Backup Sync (WebDAV / Synology / Nextcloud / HTTP PUT)
+    if (req.method === 'POST' && path === '/api/security/backups/offsite/config') {
+      if (!configVault) {
+        json(res, 503, { error: 'Krypteret konfigurationsboks er ikke tilgængelig.' });
+        return true;
+      }
+      try {
+        const input = await bodyJson(req, 8_000);
+        const offsiteBackupCfg = await configVault.updateOffsiteBackup(input || {});
+        securityAudit?.record?.('backup_offsite_configured', { enabled: offsiteBackupCfg.enabled, provider: offsiteBackupCfg.provider });
+        json(res, 200, { ok: true, offsiteBackup: offsiteBackupCfg });
+      } catch (error) {
+        json(res, error.status || 400, { error: error.message });
+      }
+      return true;
+    }
+
+    if (req.method === 'POST' && path === '/api/security/backups/offsite/test') {
+      if (!offsiteBackup) {
+        json(res, 503, { error: 'Offsite backup-klient er ikke tilgængelig.' });
+        return true;
+      }
+      try {
+        const result = await offsiteBackup.testConnection();
+        json(res, 200, result);
+      } catch (error) {
+        json(res, error.status || 502, { error: error.message });
+      }
+      return true;
+    }
+
+    const backupSync = path.match(/^\/api\/security\/backups\/([^/]+)\/sync$/);
+    if (req.method === 'POST' && backupSync) {
+      if (!encryptedBackup || !offsiteBackup) {
+        json(res, 503, { error: 'Backup- eller offsite-tjeneste er ikke tilgængelig.' });
+        return true;
+      }
+      try {
+        const { filename, content } = await encryptedBackup.readBackupRaw(decodeURIComponent(backupSync[1]));
+        const synced = await offsiteBackup.uploadBackup({ filename, content });
+        json(res, 200, {
+          ...synced,
+          offsiteBackup: configVault ? configVault.offsiteBackupPublic() : null,
+        });
+      } catch (error) {
+        json(res, error.status || 502, { error: error.message });
+      }
+      return true;
+    }
+
     if (req.method === 'GET' && path === '/api/security/backups') {
       if (!encryptedBackup) {
         json(res, 503, { error: 'Krypteret backup-tjeneste er ikke tilgængelig.' });
         return true;
       }
       try {
-        json(res, 200, { ok: true, backups: await encryptedBackup.listBackups() });
+        json(res, 200, {
+          ok: true,
+          backups: await encryptedBackup.listBackups(),
+          offsiteBackup: configVault ? configVault.offsiteBackupPublic() : null,
+        });
       } catch (error) {
         json(res, error.status || 500, { error: error.message });
       }

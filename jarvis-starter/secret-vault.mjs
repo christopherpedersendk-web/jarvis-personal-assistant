@@ -16,6 +16,7 @@ import {
   normalizeKioskLayout,
   normalizeKioskScopes,
 } from './kiosk-controller.mjs';
+import { normalizeOffsiteBackupConfig } from './offsite-backup.mjs';
 
 const ENVELOPE_AAD = Buffer.from('astinus-encrypted-config-v1', 'utf8');
 const SCRYPT_PARAMS = { N: 16384, r: 8, p: 1 };
@@ -24,6 +25,7 @@ const SAFE_SORT_FOLDER_RE = /^[A-Za-z0-9ÆØÅæøå /_-]{2,40}$/;
 const VALID_STT_PROVIDERS = new Set(['auto', 'openai', 'groq', 'gemini', 'local']);
 const MAX_CUSTOM_SORT_RULES = 25;
 const MAX_KIOSK_DEVICES = 12;
+const MAX_PASSKEYS = 10;
 
 function cleanStr(value, max = 240) {
   return String(value ?? '').replace(/[\r\n\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, max);
@@ -213,7 +215,29 @@ export function emptyVaultConfig() {
       layout: defaultKioskLayout('balanced'),
       devices: [],
     },
+    passkeys: [],
+    backupOffsite: normalizeOffsiteBackupConfig({}),
     updatedAt: null,
+  };
+}
+
+function normalizePasskey(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const id = cleanStr(raw.id, 64);
+  const credentialId = cleanStr(raw.credentialId, 256);
+  const label = cleanStr(raw.label, 48);
+  const publicKeyPem = typeof raw.publicKeyPem === 'string' && raw.publicKeyPem.includes('BEGIN PUBLIC KEY') ? raw.publicKeyPem : '';
+  if (!id || !credentialId || !publicKeyPem) return null;
+  return {
+    id,
+    credentialId,
+    label: label || 'Min enhed',
+    publicKeyPem,
+    alg: Number(raw.alg) === -257 ? -257 : -7,
+    signCount: Math.max(0, Math.round(Number(raw.signCount) || 0)),
+    transports: Array.isArray(raw.transports) ? raw.transports.map(t => cleanStr(t, 24)).filter(Boolean).slice(0, 6) : [],
+    createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : new Date().toISOString(),
+    lastUsedAt: typeof raw.lastUsedAt === 'string' ? raw.lastUsedAt : null,
   };
 }
 
@@ -261,6 +285,19 @@ function normalizeVaultConfig(raw) {
       if (clean) devices.push(clean);
     }
   }
+
+  const passkeys = [];
+  if (Array.isArray(raw.passkeys)) {
+    for (const p of raw.passkeys.slice(0, MAX_PASSKEYS)) {
+      const clean = normalizePasskey(p);
+      if (clean) passkeys.push(clean);
+    }
+  }
+
+  let backupOffsite = normalizeOffsiteBackupConfig({});
+  try {
+    backupOffsite = normalizeOffsiteBackupConfig(raw.backupOffsite);
+  } catch { /* fallback to empty offsite config if corrupted */ }
 
   return {
     llm: {
@@ -339,6 +376,8 @@ function normalizeVaultConfig(raw) {
       layout: normalizeKioskLayout(kiosk.layout),
       devices,
     },
+    passkeys,
+    backupOffsite,
     updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : null,
   };
 }
@@ -704,6 +743,116 @@ export class EncryptedConfigVault {
     };
   }
 
+  listPasskeys() {
+    return (this.config.passkeys || []).map(p => ({
+      id: p.id,
+      label: p.label,
+      alg: p.alg === -257 ? 'RS256' : 'ES256',
+      signCount: p.signCount,
+      transports: [...(p.transports || [])],
+      createdAt: p.createdAt,
+      lastUsedAt: p.lastUsedAt,
+    }));
+  }
+
+  storedPasskeysInternal() {
+    return structuredClone(this.config.passkeys || []);
+  }
+
+  async addPasskey(record) {
+    const clean = normalizePasskey(record);
+    if (!clean) throw Object.assign(new Error('Ugyldig Passkey-registrering.'), { status: 400 });
+    const next = structuredClone(this.config);
+    if ((next.passkeys || []).length >= MAX_PASSKEYS) {
+      throw Object.assign(new Error(`Maksimalt ${MAX_PASSKEYS} Passkeys kan registreres.`), { status: 400 });
+    }
+    if ((next.passkeys || []).some(p => p.credentialId === clean.credentialId)) {
+      throw Object.assign(new Error('Denne Passkey er allerede registreret.'), { status: 409 });
+    }
+    next.passkeys.push(clean);
+    next.updatedAt = this.now().toISOString();
+    await this.#persist(normalizeVaultConfig(next));
+    return this.listPasskeys().find(p => p.id === clean.id);
+  }
+
+  async recordPasskeyUse(passkeyId, { signCount, usedAt } = {}) {
+    const next = structuredClone(this.config);
+    const target = (next.passkeys || []).find(p => p.id === passkeyId);
+    if (!target) return null;
+    if (Number.isFinite(Number(signCount))) target.signCount = Math.max(target.signCount || 0, Math.round(Number(signCount)));
+    target.lastUsedAt = typeof usedAt === 'string' ? usedAt : this.now().toISOString();
+    next.updatedAt = this.now().toISOString();
+    await this.#persist(normalizeVaultConfig(next));
+    return target;
+  }
+
+  async deletePasskey(passkeyId) {
+    const next = structuredClone(this.config);
+    const before = (next.passkeys || []).length;
+    next.passkeys = (next.passkeys || []).filter(p => p.id !== passkeyId);
+    if (next.passkeys.length === before) {
+      throw Object.assign(new Error('Passkey blev ikke fundet.'), { status: 404 });
+    }
+    next.updatedAt = this.now().toISOString();
+    await this.#persist(normalizeVaultConfig(next));
+    return { deleted: true, id: passkeyId };
+  }
+
+  offsiteBackupConfigInternal() {
+    return structuredClone(this.config.backupOffsite || normalizeOffsiteBackupConfig({}));
+  }
+
+  offsiteBackupPublic() {
+    const o = this.config.backupOffsite || normalizeOffsiteBackupConfig({});
+    return {
+      enabled: Boolean(o.enabled),
+      provider: o.provider || 'webdav',
+      baseUrl: o.baseUrl || '',
+      username: o.username || '',
+      hasPassword: Boolean(o.password),
+      hasBearerToken: Boolean(o.bearerToken),
+      autoSyncNightly: o.autoSyncNightly !== false,
+      lastSyncAt: o.lastSyncAt || null,
+      lastSyncedFile: o.lastSyncedFile || null,
+      lastError: o.lastError || null,
+    };
+  }
+
+  async updateOffsiteBackup(patch = {}) {
+    const next = structuredClone(this.config);
+    const cur = next.backupOffsite || normalizeOffsiteBackupConfig({});
+    const merged = {
+      ...cur,
+      ...(Object.hasOwn(patch, 'enabled') ? { enabled: Boolean(patch.enabled) } : {}),
+      ...(Object.hasOwn(patch, 'provider') ? { provider: patch.provider } : {}),
+      ...(Object.hasOwn(patch, 'baseUrl') ? { baseUrl: patch.baseUrl } : {}),
+      ...(Object.hasOwn(patch, 'username') ? { username: patch.username } : {}),
+      ...(Object.hasOwn(patch, 'autoSyncNightly') ? { autoSyncNightly: Boolean(patch.autoSyncNightly) } : {}),
+      ...(typeof patch.password === 'string' && patch.password.trim() ? { password: patch.password } : {}),
+      ...(typeof patch.bearerToken === 'string' && patch.bearerToken.trim() ? { bearerToken: patch.bearerToken } : {}),
+    };
+    if (patch.clearPassword) merged.password = '';
+    if (patch.clearBearerToken) merged.bearerToken = '';
+    next.backupOffsite = normalizeOffsiteBackupConfig(merged);
+    next.updatedAt = this.now().toISOString();
+    await this.#persist(normalizeVaultConfig(next));
+    return this.offsiteBackupPublic();
+  }
+
+  async recordOffsiteSyncStatus(status = {}) {
+    const next = structuredClone(this.config);
+    const cur = next.backupOffsite || normalizeOffsiteBackupConfig({});
+    next.backupOffsite = normalizeOffsiteBackupConfig({
+      ...cur,
+      ...(Object.hasOwn(status, 'lastSyncAt') ? { lastSyncAt: status.lastSyncAt } : {}),
+      ...(Object.hasOwn(status, 'lastSyncedFile') ? { lastSyncedFile: status.lastSyncedFile } : {}),
+      ...(Object.hasOwn(status, 'lastError') ? { lastError: status.lastError } : {}),
+    });
+    next.updatedAt = this.now().toISOString();
+    await this.#persist(normalizeVaultConfig(next));
+    return this.offsiteBackupPublic();
+  }
+
   secretValues() {
     const c = this.config;
     const kioskTokens = (c.kiosk?.devices || []).map(d => d.token).filter(Boolean);
@@ -723,6 +872,8 @@ export class EncryptedConfigVault {
       c.limits.rejseplanenApiKey,
       c.limits.lanReadToken,
       c.limits.lanWriteToken,
+      c.backupOffsite?.password,
+      c.backupOffsite?.bearerToken,
       ...kioskTokens,
     ].filter(Boolean);
   }

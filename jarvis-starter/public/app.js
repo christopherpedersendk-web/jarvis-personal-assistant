@@ -9,9 +9,52 @@
   let aiReady = false;
   let chatContext = null;
 
+  function b64uToUint8Array(b64u) {
+    const str = String(b64u || '').replace(/-/g, '+').replace(/_/g, '/');
+    const pad = '='.repeat((4 - (str.length % 4)) % 4);
+    const bin = atob(str + pad);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i += 1) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+
+  function bufToB64u(buf) {
+    const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+    let bin = '';
+    for (let i = 0; i < bytes.length; i += 1) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+  }
+
+  async function checkPasskeyLoginAvailability() {
+    const btn = byId('login-passkey-btn');
+    if (!btn) return;
+    if (typeof window === 'undefined' || !('PublicKeyCredential' in window) || !navigator.credentials?.get) {
+      btn.hidden = true;
+      return;
+    }
+    try {
+      const resp = await fetch('/api/auth/passkey/login/options', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+        cache: 'no-store',
+      });
+      if (!resp.ok) {
+        btn.hidden = true;
+        return;
+      }
+      const data = await resp.json();
+      btn.hidden = data?.available !== true;
+    } catch {
+      btn.hidden = true;
+    }
+  }
+
   function showLogin() {
     byId('login')?.classList.remove('hidden');
     byId('workspace')?.classList.add('hidden');
+    checkPasskeyLoginAvailability();
   }
 
   function showWorkspace() {
@@ -366,6 +409,77 @@
       setToken('');
       toast(error.message);
     } finally {
+      loginInProgress = false;
+    }
+  });
+
+  byId('login-passkey-btn')?.addEventListener('click', async () => {
+    const btn = byId('login-passkey-btn');
+    if (typeof window === 'undefined' || !('PublicKeyCredential' in window) || !navigator.credentials?.get) {
+      toast('Din browser understøtter ikke Passkeys.');
+      return;
+    }
+    loginInProgress = true;
+    if (btn) btn.disabled = true;
+    try {
+      const optResp = await fetch('/api/auth/passkey/login/options', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+        cache: 'no-store',
+      });
+      if (!optResp.ok) {
+        let detail = `HTTP ${optResp.status}`;
+        try { detail = (await optResp.json()).error || detail; } catch { /* ignore */ }
+        throw new Error(detail);
+      }
+      const opts = await optResp.json();
+      if (!opts?.available || !opts?.challenge) {
+        if (btn) btn.hidden = true;
+        throw new Error('Ingen Passkey er registreret endnu.');
+      }
+      const publicKey = {
+        challenge: b64uToUint8Array(opts.challenge),
+        rpId: opts.rpId,
+        timeout: opts.timeout || 120_000,
+        userVerification: opts.userVerification || 'preferred',
+        allowCredentials: (opts.allowCredentials || []).map(c => ({
+          ...c,
+          id: b64uToUint8Array(c.id),
+        })),
+      };
+      const cred = await navigator.credentials.get({ publicKey });
+      if (!cred) throw new Error('Passkey-login blev annulleret.');
+      const verifyResp = await fetch('/api/auth/passkey/login/verify', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          challenge: opts.challenge,
+          credentialId: cred.id || bufToB64u(cred.rawId),
+          response: {
+            clientDataJSON: bufToB64u(cred.response.clientDataJSON),
+            authenticatorData: bufToB64u(cred.response.authenticatorData),
+            signature: bufToB64u(cred.response.signature),
+          },
+        }),
+        cache: 'no-store',
+      });
+      if (!verifyResp.ok) {
+        let detail = `HTTP ${verifyResp.status}`;
+        try { detail = (await verifyResp.json()).error || detail; } catch { /* ignore */ }
+        throw new Error(detail);
+      }
+      const payload = await verifyResp.json();
+      setToken(`cookie-session:${payload.sessionEpoch}`);
+      toast(`Logget ind med Passkey (${payload.passkeyLabel || 'enhed'}).`);
+      await refreshBootstrap();
+    } catch (error) {
+      setToken('');
+      toast(error.message || 'Passkey-login fejlede.');
+    } finally {
+      if (btn) btn.disabled = false;
       loginInProgress = false;
     }
   });
