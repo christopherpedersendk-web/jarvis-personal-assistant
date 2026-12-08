@@ -10,7 +10,9 @@ import { PlaybookDraftsService } from './playbook-drafts.mjs';
 import { SubagentWorkerService } from './subagent-worker.mjs';
 import { buildKioskSnapshot, renderEspHomeYaml } from './kiosk-controller.mjs';
 import { EncryptedBackupService } from './encrypted-backup.mjs';
+import { OffsiteBackupSyncService } from './offsite-backup.mjs';
 import { SecurityAuditLog, runSecurityPostureAudit } from './security-audit.mjs';
+import { WebAuthnPasskeyService, resolveWebAuthnRp } from './webauthn-passkeys.mjs';
 import { createHttpSecurity } from './http-security.mjs';
 import {configuredCodexBridge} from './codex-bridge-config.mjs';
 import { createCommerceRoutes } from './routes/commerce.mjs';
@@ -206,6 +208,12 @@ const encryptedBackup = new EncryptedBackupService({
     : 3,
   onAudit: (event, detail) => securityAudit.record(event, detail, { severity: event === 'backup_failed' ? 'warn' : 'info' }),
 });
+const offsiteBackup = new OffsiteBackupSyncService({
+  getConfig: () => configVault.offsiteBackupConfigInternal(),
+  recordSyncStatus: status => configVault.recordOffsiteSyncStatus(status),
+  onAudit: (event, detail) => securityAudit.record(event, detail, { severity: event === 'backup_offsite_failed' ? 'warn' : 'info' }),
+});
+const webAuthnPasskeys = new WebAuthnPasskeyService();
 let googleCalendarRef = null;
 function applyVaultEnv() {
   const overrides = configVault.toEnvOverrides();
@@ -1988,8 +1996,12 @@ const apiRouteHandlers = [
     json,
     bodyJson,
     headers,
+    configVault,
     securityAudit,
     encryptedBackup,
+    offsiteBackup,
+    webAuthnPasskeys,
+    resolveWebAuthnRp,
     getSecurityPosture: () => runSecurityPostureAudit({
       host,
       accessToken,
@@ -2254,6 +2266,54 @@ async function route(req, res) {
       return json(res, 400, { error: error.message });
     }
   }
+  if (req.method === 'POST' && path === '/api/auth/passkey/login/options') {
+    const ip = clientIpKey(req);
+    const pkLimit = checkRateLimit('passkey-login', ip, 20, 15 * 60 * 1000);
+    if (!pkLimit.allowed) {
+      return json(res, 429, { error: 'For mange Passkey-forsøg. Prøv igen senere.' }, { 'Retry-After': String(pkLimit.retryAfterSec) });
+    }
+    const { rpId, origin } = resolveWebAuthnRp(req, process.env.JARVIS_TRUST_PROXY === 'yes');
+    const options = webAuthnPasskeys.beginAuthentication({
+      rpId,
+      origin,
+      storedPasskeys: configVault.storedPasskeysInternal(),
+    });
+    return json(res, 200, options);
+  }
+  if (req.method === 'POST' && path === '/api/auth/passkey/login/verify') {
+    const ip = clientIpKey(req);
+    const pkLimit = checkRateLimit('passkey-login', ip, 15, 15 * 60 * 1000);
+    if (!pkLimit.allowed) {
+      securityAudit.record('passkey_rate_limited', { retryAfterSec: pkLimit.retryAfterSec }, { severity: 'high', ip });
+      return json(res, 429, { error: 'For mange Passkey-loginforsøg. Prøv igen senere.' }, { 'Retry-After': String(pkLimit.retryAfterSec) });
+    }
+    try {
+      const input = await bodyJson(req, 16_000);
+      const result = webAuthnPasskeys.verifyAuthentication({
+        challenge: input?.challenge,
+        credentialId: input?.credentialId || input?.id,
+        response: input?.response,
+        storedPasskeys: configVault.storedPasskeysInternal(),
+      });
+      pkLimit.clear();
+      await configVault.recordPasskeyUse(result.passkeyId, { signCount: result.newSignCount, usedAt: result.usedAt });
+      const { sid, sessionEpoch, activeCount } = createBrowserSession({
+        ip,
+        ua: String(req.headers['user-agent'] || '').slice(0, 80),
+      });
+      securityAudit.record('passkey_login_success', { label: result.label, activeSessions: activeCount }, { severity: 'info', ip });
+      res.setHeader('Set-Cookie', sessionCookieHeader(req, sid));
+      return json(res, 200, { ok: true, sessionEpoch, passkeyLabel: result.label });
+    } catch (error) {
+      pkLimit.record();
+      securityAudit.record(
+        error.code === 'PASSKEY_CLONE_SUSPECTED' ? 'passkey_clone_warning' : 'passkey_login_failed',
+        { reason: error.message },
+        { severity: error.code === 'PASSKEY_CLONE_SUSPECTED' ? 'high' : 'warn', ip },
+      );
+      return json(res, error.status || 401, { error: error.message, ...(error.code ? { code: error.code } : {}) });
+    }
+  }
   if (req.method === 'POST' && path === '/api/auth/logout') {
     if (!sameOriginMutationAllowed(req)) {
       securityAudit.record('csrf_origin_blocked', { path }, { severity: 'high', ip: clientIpKey(req) });
@@ -2462,7 +2522,13 @@ emailAssistantTimer.unref?.();
 
 const encryptedBackupTimer = setInterval(() => {
   if (providerControl.isStopped()) return;
-  encryptedBackup.tick().catch(error => logError('Krypteret backup:', error));
+  encryptedBackup.tick().then(async created => {
+    if (!created?.filename) return;
+    const cfg = configVault.offsiteBackupConfigInternal();
+    if (!cfg?.enabled || !cfg?.autoSyncNightly || !cfg?.baseUrl) return;
+    const raw = await encryptedBackup.readBackupRaw(created.filename);
+    await offsiteBackup.uploadBackup(raw);
+  }).catch(error => logError('Krypteret backup:', error));
 }, 30 * 60_000);
 encryptedBackupTimer.unref?.();
 

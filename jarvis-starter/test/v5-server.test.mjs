@@ -1240,6 +1240,189 @@ test('v8.0.0 Dedicated LAN-Only Kiosk listener exposes ONLY /api/kiosk/* + /heal
   assert.match(espYaml.yaml, /tca9554:/);
 });
 
+test('v8.1.0 Passkeys (WebAuthn ES256 passwordless login + clone block) and Offsite Encrypted Backup Sync (WebDAV PUT) HTTP integration', { timeout: 20_000 }, async t => {
+  const { createHash, generateKeyPairSync, randomBytes, sign: cryptoSign } = await import('node:crypto');
+  const http = await import('node:http');
+  const f = await fixture(t);
+
+  // Minimal canonical CBOR encoder for test WebAuthn attestation
+  const cborHdr = (major, val) => {
+    const m = major << 5;
+    if (val < 24) return Buffer.from([m | val]);
+    if (val < 256) return Buffer.from([m | 24, val]);
+    const b = Buffer.alloc(3);
+    b[0] = m | 25;
+    b.writeUInt16BE(val, 1);
+    return b;
+  };
+  const encodeCbor = val => {
+    if (typeof val === 'number') return val >= 0 ? cborHdr(0, val) : cborHdr(1, -1 - val);
+    if (Buffer.isBuffer(val)) return Buffer.concat([cborHdr(2, val.length), val]);
+    if (typeof val === 'string') {
+      const b = Buffer.from(val, 'utf8');
+      return Buffer.concat([cborHdr(3, b.length), b]);
+    }
+    const parts = [cborHdr(5, val.size)];
+    for (const [k, v] of val.entries()) parts.push(encodeCbor(k), encodeCbor(v));
+    return Buffer.concat(parts);
+  };
+
+  // 1. Before registration, passkey login reports available: false
+  const noPkRes = await fetch(`${f.base}/api/auth/passkey/login/options`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+  assert.equal(noPkRes.status, 200);
+  assert.equal((await noPkRes.json()).available, false);
+
+  // 2. Owner registers a real ES256 P-256 Passkey
+  const regOptRes = (await f.api('POST', '/api/security/passkeys/register/options', {})).data;
+  assert.equal(regOptRes.ok, true);
+  const { publicKey, privateKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+  const jwk = publicKey.export({ format: 'jwk' });
+  const coseKey = new Map([
+    [1, 2],
+    [3, -7],
+    [-1, 1],
+    [-2, Buffer.from(jwk.x, 'base64url')],
+    [-3, Buffer.from(jwk.y, 'base64url')],
+  ]);
+  const credId = randomBytes(24);
+  const rpIdHash = createHash('sha256').update(regOptRes.options.rp.id).digest();
+  const regCounter = Buffer.alloc(4);
+  regCounter.writeUInt32BE(1, 0);
+  const credLen = Buffer.alloc(2);
+  credLen.writeUInt16BE(credId.length, 0);
+  const regAuthData = Buffer.concat([rpIdHash, Buffer.from([0x45]), regCounter, Buffer.alloc(16), credLen, credId, encodeCbor(coseKey)]);
+  const attObj = encodeCbor(new Map([['fmt', 'none'], ['attStmt', new Map()], ['authData', regAuthData]]));
+  const regClientData = Buffer.from(JSON.stringify({
+    type: 'webauthn.create',
+    challenge: regOptRes.options.challenge,
+    origin: f.base,
+  }));
+
+  const regVerify = (await f.api('POST', '/api/security/passkeys/register/verify', {
+    challenge: regOptRes.options.challenge,
+    label: 'Test Face ID',
+    response: {
+      id: credId.toString('base64url'),
+      clientDataJSON: regClientData.toString('base64url'),
+      attestationObject: attObj.toString('base64url'),
+      transports: ['internal'],
+    },
+  }, 201)).data;
+  assert.equal(regVerify.ok, true);
+  assert.equal(regVerify.passkey.label, 'Test Face ID');
+
+  // 3. Unauthenticated user logs in purely with Passkey -> receives HttpOnly SameSite=Strict session cookie
+  const loginOptRes = await fetch(`${f.base}/api/auth/passkey/login/options`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+  const loginOpts = await loginOptRes.json();
+  assert.equal(loginOpts.available, true);
+  assert.equal(loginOpts.allowCredentials[0].id, credId.toString('base64url'));
+
+  const buildLoginBody = (challenge, signCount) => {
+    const cnt = Buffer.alloc(4);
+    cnt.writeUInt32BE(signCount, 0);
+    const authData = Buffer.concat([rpIdHash, Buffer.from([0x05]), cnt]);
+    const clientData = Buffer.from(JSON.stringify({
+      type: 'webauthn.get',
+      challenge,
+      origin: f.base,
+    }));
+    const sig = cryptoSign('sha256', Buffer.concat([authData, createHash('sha256').update(clientData).digest()]), privateKey);
+    return {
+      challenge,
+      credentialId: credId.toString('base64url'),
+      response: {
+        clientDataJSON: clientData.toString('base64url'),
+        authenticatorData: authData.toString('base64url'),
+        signature: sig.toString('base64url'),
+      },
+    };
+  };
+
+  const loginVerifyRes = await fetch(`${f.base}/api/auth/passkey/login/verify`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(buildLoginBody(loginOpts.challenge, 2)),
+  });
+  assert.equal(loginVerifyRes.status, 200);
+  const setCookie = loginVerifyRes.headers.get('set-cookie') || '';
+  assert.match(setCookie, /HttpOnly/i);
+  assert.match(setCookie, /SameSite=Strict/i);
+  const cookie = setCookie.split(';')[0];
+
+  // Cookie issued via Passkey authenticates /api/state!
+  const stateRes = await fetch(`${f.base}/api/state?scope=bootstrap`, { headers: { Cookie: cookie } });
+  assert.equal(stateRes.status, 200);
+
+  // 4. Stale signCount (2 <= 2) triggers 403 PASSKEY_CLONE_SUSPECTED
+  const cloneOpts = await (await fetch(`${f.base}/api/auth/passkey/login/options`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).json();
+  const cloneRes = await fetch(`${f.base}/api/auth/passkey/login/verify`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(buildLoginBody(cloneOpts.challenge, 2)),
+  });
+  assert.equal(cloneRes.status, 403);
+  assert.equal((await cloneRes.json()).code, 'PASSKEY_CLONE_SUSPECTED');
+
+  // 5. Offsite Encrypted Backup Sync (WebDAV mock server on 127.0.0.1)
+  const webdavUploads = [];
+  const davServer = http.createServer((req, res) => {
+    const chunks = [];
+    req.on('data', c => chunks.push(c));
+    req.on('end', () => {
+      webdavUploads.push({
+        method: req.method,
+        url: req.url,
+        auth: req.headers.authorization || '',
+        sha256: req.headers['x-astinus-backup-sha256'] || '',
+        body: Buffer.concat(chunks),
+      });
+      res.writeHead(req.method === 'PUT' ? 201 : 200);
+      res.end();
+    });
+  });
+  await new Promise(resolve => davServer.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => davServer.close(resolve)));
+  const davPort = davServer.address().port;
+
+  const cfgRes = (await f.api('POST', '/api/security/backups/offsite/config', {
+    enabled: true,
+    provider: 'webdav',
+    baseUrl: `http://127.0.0.1:${davPort}/backups`,
+    username: 'davuser',
+    password: 'dav-secret-password-810',
+    autoSyncNightly: true,
+  })).data;
+  assert.equal(cfgRes.ok, true);
+  assert.equal(cfgRes.offsiteBackup.hasPassword, true);
+
+  const testConn = (await f.api('POST', '/api/security/backups/offsite/test', {})).data;
+  assert.equal(testConn.ok, true);
+
+  const createdBak = (await f.api('POST', '/api/security/backups', { label: 'offsite-e2e' }, 201)).data;
+  const syncRes = (await f.api('POST', `/api/security/backups/${encodeURIComponent(createdBak.backup.filename)}/sync`, {})).data;
+  assert.equal(syncRes.ok, true);
+  const putReq = webdavUploads.find(u => u.method === 'PUT');
+  assert.ok(putReq);
+  assert.equal(putReq.url, `/backups/${createdBak.backup.filename}`);
+  assert.equal(putReq.sha256, syncRes.sha256);
+  const uploadedEnvelope = JSON.parse(putReq.body.toString('utf8'));
+  assert.equal(uploadedEnvelope.encrypted, true);
+  assert.equal(uploadedEnvelope.alg, 'aes-256-gcm');
+
+  // 6. Audit endpoint exposes passkeys, offsiteBackup status, and clone warning event
+  const audit = (await f.api('GET', '/api/security/audit')).data;
+  assert.equal(audit.passkeys.length, 1);
+  assert.equal(audit.offsiteBackup.lastSyncedFile, createdBak.backup.filename);
+  assert.ok(audit.events.some(e => e.event === 'passkey_login_success'));
+  assert.ok(audit.events.some(e => e.event === 'passkey_clone_warning'));
+  assert.ok(audit.events.some(e => e.event === 'backup_offsite_synced'));
+
+  // 7. Delete passkey
+  await f.api('DELETE', `/api/security/passkeys/${encodeURIComponent(regVerify.passkey.id)}`);
+  const afterDel = (await f.api('GET', '/api/security/passkeys')).data;
+  assert.equal(afterDel.passkeys.length, 0);
+});
+
 
 
 

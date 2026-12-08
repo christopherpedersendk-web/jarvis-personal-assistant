@@ -2293,6 +2293,13 @@
       }
     });
 
+    function bufToB64u(buf) {
+      const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+      let bin = '';
+      for (let i = 0; i < bytes.length; i += 1) bin += String.fromCharCode(bytes[i]);
+      return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+    }
+
     function renderSecurityHardening(data) {
       if (!data) return;
       const pill = byId('security-posture-pill');
@@ -2319,6 +2326,70 @@
         }
       }
 
+      // Passkeys list (Face ID / Touch ID / Hardware Keys)
+      const passkeysHost = byId('security-passkeys-list');
+      if (passkeysHost) {
+        const passkeys = Array.isArray(data.passkeys) ? data.passkeys : [];
+        passkeysHost.replaceChildren();
+        if (!passkeys.length) {
+          passkeysHost.append(el('span', { className: 'muted small-text', text: 'Ingen Passkeys registreret endnu. Registrér Face ID / Touch ID ovenfor for kodeordsfri login.' }));
+        } else {
+          for (const pk of passkeys) {
+            const algLabel = pk.alg === -257 ? 'RS256' : 'ES256';
+            const lastUsed = pk.lastUsedAt
+              ? `Sidst brugt ${new Date(pk.lastUsedAt).toLocaleString('da-DK', { dateStyle: 'short', timeStyle: 'short' })}`
+              : 'Ikke brugt endnu';
+            passkeysHost.append(el('div', { className: 'list-row' },
+              el('div', { className: 'stack-sm' },
+                el('strong', { text: pk.label || 'Min enhed' }),
+                el('span', { className: 'muted small-text', text: `${algLabel} · ${lastUsed} · tæller ${pk.signCount || 0}` }),
+              ),
+              el('div', { className: 'row-actions' },
+                el('button', {
+                  type: 'button',
+                  className: 'ghost compact-btn',
+                  text: 'Fjern',
+                  onClick: async () => {
+                    try {
+                      await api(`/api/security/passkeys/${encodeURIComponent(pk.id)}`, { method: 'DELETE' });
+                      toast(`Passkey fjernet: ${pk.label}`);
+                      refreshSecurityHardening();
+                    } catch (error) { toast(error.message); }
+                  },
+                }),
+              ),
+            ));
+          }
+        }
+      }
+
+      // Offsite Encrypted Backup Sync (WebDAV / NAS)
+      const offsite = data.offsiteBackup || null;
+      const offsiteEnabled = Boolean(offsite?.enabled && offsite?.baseUrl);
+      if (offsite) {
+        const urlEl = byId('offsite-url-input');
+        const userEl = byId('offsite-user-input');
+        const enEl = byId('offsite-enabled');
+        const autoEl = byId('offsite-auto-nightly');
+        const statusEl = byId('offsite-status-line');
+        if (urlEl && document.activeElement !== urlEl) urlEl.value = offsite.baseUrl || '';
+        if (userEl && document.activeElement !== userEl) userEl.value = offsite.username || '';
+        if (enEl) enEl.checked = Boolean(offsite.enabled);
+        if (autoEl) autoEl.checked = offsite.autoSyncNightly !== false;
+        if (statusEl) {
+          const parts = [];
+          parts.push(offsiteEnabled ? 'Offsite sync aktiv' : 'Offsite sync ikke aktiveret');
+          if (offsite.hasBearerToken) parts.push('Bearer-token gemt');
+          else if (offsite.hasPassword) parts.push('Kodeord gemt krypteret');
+          if (offsite.lastSyncAt) {
+            const when = new Date(offsite.lastSyncAt).toLocaleString('da-DK', { dateStyle: 'short', timeStyle: 'short' });
+            parts.push(`Sidste sync: ${when}${offsite.lastSyncedFile ? ` (${offsite.lastSyncedFile})` : ''}`);
+          }
+          if (offsite.lastError) parts.push(`Seneste fejl: ${offsite.lastError}`);
+          statusEl.textContent = parts.join(' · ');
+        }
+      }
+
       const backupsHost = byId('security-backups-list');
       if (backupsHost) {
         const backups = Array.isArray(data.backups) ? data.backups : [];
@@ -2329,60 +2400,81 @@
           for (const b of backups) {
             const kb = Math.max(1, Math.round((Number(b.archiveBytes) || 0) / 1024));
             const when = b.createdAt ? new Date(b.createdAt).toLocaleString('da-DK', { dateStyle: 'short', timeStyle: 'short' }) : '';
+            const actionButtons = [
+              el('button', {
+                type: 'button',
+                className: 'secondary compact-btn',
+                text: 'Verificér',
+                onClick: async () => {
+                  try {
+                    const res = await api(`/api/security/backups/${encodeURIComponent(b.filename)}/verify`, { method: 'POST', body: '{}' });
+                    toast(`Backup OK: ${res.fileCount} filer verificeret med SHA-256.`);
+                    refreshSecurityHardening();
+                  } catch (error) { toast(error.message); }
+                },
+              }),
+              offsiteEnabled ? el('button', {
+                type: 'button',
+                className: 'secondary compact-btn',
+                text: 'Synk',
+                onClick: async event => {
+                  const btn = event.currentTarget;
+                  btn.disabled = true;
+                  btn.textContent = 'Synker…';
+                  try {
+                    const res = await api(`/api/security/backups/${encodeURIComponent(b.filename)}/sync`, { method: 'POST', body: '{}' });
+                    toast(`Backup synkroniseret offsite (${Math.max(1, Math.round((res.bytes || 0) / 1024))} KB krypteret).`);
+                    refreshSecurityHardening();
+                  } catch (error) {
+                    toast(error.message);
+                  } finally {
+                    btn.disabled = false;
+                    btn.textContent = 'Synk';
+                  }
+                },
+              }) : null,
+              el('button', {
+                type: 'button',
+                className: 'secondary compact-btn',
+                text: 'Hent',
+                onClick: async () => {
+                  try {
+                    const tok = getToken();
+                    const reqHeaders = tok && tok !== '__cookie__' ? { Authorization: `Bearer ${tok}` } : {};
+                    const resp = await fetch(`/api/security/backups/${encodeURIComponent(b.filename)}/download`, {
+                      credentials: 'same-origin',
+                      headers: reqHeaders,
+                    });
+                    if (!resp.ok) throw new Error('Kunne ikke hente backup.');
+                    const blob = await resp.blob();
+                    const url = URL.createObjectURL(blob);
+                    const a = el('a', { href: url, download: b.filename });
+                    document.body.append(a);
+                    a.click();
+                    a.remove();
+                    setTimeout(() => URL.revokeObjectURL(url), 5000);
+                  } catch (error) { toast(error.message); }
+                },
+              }),
+              el('button', {
+                type: 'button',
+                className: 'ghost compact-btn',
+                text: 'Slet',
+                onClick: async () => {
+                  try {
+                    await api(`/api/security/backups/${encodeURIComponent(b.filename)}`, { method: 'DELETE' });
+                    toast(`Backup slettet: ${b.filename}`);
+                    refreshSecurityHardening();
+                  } catch (error) { toast(error.message); }
+                },
+              }),
+            ].filter(Boolean);
             backupsHost.append(el('div', { className: 'list-row' },
               el('div', { className: 'stack-sm' },
                 el('strong', { text: `${b.label} · ${when}` }),
                 el('span', { className: 'muted small-text', text: `${b.fileCount} filer · ${kb} KB · AES-256-GCM (${b.mode || '0600'})` }),
               ),
-              el('div', { className: 'row-actions' },
-                el('button', {
-                  type: 'button',
-                  className: 'secondary compact-btn',
-                  text: 'Verificér',
-                  onClick: async () => {
-                    try {
-                      const res = await api(`/api/security/backups/${encodeURIComponent(b.filename)}/verify`, { method: 'POST', body: '{}' });
-                      toast(`Backup OK: ${res.fileCount} filer verificeret med SHA-256.`);
-                      refreshSecurityHardening();
-                    } catch (error) { toast(error.message); }
-                  },
-                }),
-                el('button', {
-                  type: 'button',
-                  className: 'secondary compact-btn',
-                  text: 'Hent',
-                  onClick: async () => {
-                    try {
-                      const tok = getToken();
-                      const reqHeaders = tok && tok !== '__cookie__' ? { Authorization: `Bearer ${tok}` } : {};
-                      const resp = await fetch(`/api/security/backups/${encodeURIComponent(b.filename)}/download`, {
-                        credentials: 'same-origin',
-                        headers: reqHeaders,
-                      });
-                      if (!resp.ok) throw new Error('Kunne ikke hente backup.');
-                      const blob = await resp.blob();
-                      const url = URL.createObjectURL(blob);
-                      const a = el('a', { href: url, download: b.filename });
-                      document.body.append(a);
-                      a.click();
-                      a.remove();
-                      setTimeout(() => URL.revokeObjectURL(url), 5000);
-                    } catch (error) { toast(error.message); }
-                  },
-                }),
-                el('button', {
-                  type: 'button',
-                  className: 'ghost compact-btn',
-                  text: 'Slet',
-                  onClick: async () => {
-                    try {
-                      await api(`/api/security/backups/${encodeURIComponent(b.filename)}`, { method: 'DELETE' });
-                      toast(`Backup slettet: ${b.filename}`);
-                      refreshSecurityHardening();
-                    } catch (error) { toast(error.message); }
-                  },
-                }),
-              ),
+              el('div', { className: 'row-actions' }, ...actionButtons),
             ));
           }
         }
@@ -2420,6 +2512,104 @@
       const secData = await api('/api/security/audit?limit=15').catch(() => null);
       if (secData) renderSecurityHardening(secData);
     }
+
+    byId('passkey-register-form')?.addEventListener('submit', async event => {
+      event.preventDefault();
+      if (!('PublicKeyCredential' in window) || !navigator.credentials?.create) {
+        toast('Din browser understøtter ikke Passkeys (kræver HTTPS eller localhost).');
+        return;
+      }
+      const labelInput = byId('passkey-label-input');
+      const btn = byId('passkey-register-btn');
+      const label = (labelInput?.value || '').trim() || 'Min enhed';
+      if (btn) btn.disabled = true;
+      try {
+        const optRes = await api('/api/security/passkeys/register/options', { method: 'POST', body: '{}' });
+        const opts = optRes.options;
+        const publicKey = {
+          ...opts,
+          challenge: urlBase64ToUint8Array(opts.challenge),
+          user: {
+            ...opts.user,
+            id: urlBase64ToUint8Array(opts.user.id),
+          },
+          excludeCredentials: (opts.excludeCredentials || []).map(c => ({
+            ...c,
+            id: urlBase64ToUint8Array(c.id),
+          })),
+        };
+        const cred = await navigator.credentials.create({ publicKey });
+        if (!cred) throw new Error('Passkey-registrering blev annulleret.');
+        const resp = cred.response;
+        const payload = {
+          challenge: opts.challenge,
+          label,
+          response: {
+            id: cred.id || bufToB64u(cred.rawId),
+            clientDataJSON: bufToB64u(resp.clientDataJSON),
+            attestationObject: resp.attestationObject ? bufToB64u(resp.attestationObject) : undefined,
+            authenticatorData: typeof resp.getAuthenticatorData === 'function' ? bufToB64u(resp.getAuthenticatorData()) : undefined,
+            publicKey: typeof resp.getPublicKey === 'function' && resp.getPublicKey() ? bufToB64u(resp.getPublicKey()) : undefined,
+            publicKeyAlgorithm: typeof resp.getPublicKeyAlgorithm === 'function' ? resp.getPublicKeyAlgorithm() : undefined,
+            transports: typeof resp.getTransports === 'function' ? resp.getTransports() : [],
+          },
+        };
+        await api('/api/security/passkeys/register/verify', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+        if (labelInput) labelInput.value = '';
+        toast(`Passkey registreret: ${label}`);
+        await refreshSecurityHardening();
+      } catch (error) {
+        toast(error.message || 'Passkey-registrering fejlede.');
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
+
+    byId('offsite-backup-form')?.addEventListener('submit', async event => {
+      event.preventDefault();
+      const btn = byId('offsite-save-btn');
+      if (btn) btn.disabled = true;
+      try {
+        const passEl = byId('offsite-pass-input');
+        const tokEl = byId('offsite-token-input');
+        await api('/api/security/backups/offsite/config', {
+          method: 'POST',
+          body: JSON.stringify({
+            enabled: Boolean(byId('offsite-enabled')?.checked),
+            provider: 'webdav',
+            baseUrl: byId('offsite-url-input')?.value?.trim() || '',
+            username: byId('offsite-user-input')?.value?.trim() || '',
+            password: passEl?.value || '',
+            bearerToken: tokEl?.value || '',
+            autoSyncNightly: Boolean(byId('offsite-auto-nightly')?.checked),
+          }),
+        });
+        if (passEl) passEl.value = '';
+        if (tokEl) tokEl.value = '';
+        toast('Offsite backup-opsætning gemt krypteret (AES-256-GCM).');
+        await refreshSecurityHardening();
+      } catch (error) {
+        toast(error.message);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
+
+    byId('offsite-test-btn')?.addEventListener('click', async () => {
+      const btn = byId('offsite-test-btn');
+      if (btn) btn.disabled = true;
+      try {
+        const res = await api('/api/security/backups/offsite/test', { method: 'POST', body: '{}' });
+        toast(`Offsite forbindelse OK (HTTP ${res.status} · ${res.provider}).`);
+      } catch (error) {
+        toast(error.message);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
 
     byId('security-backup-now-btn')?.addEventListener('click', async () => {
       const btn = byId('security-backup-now-btn');
