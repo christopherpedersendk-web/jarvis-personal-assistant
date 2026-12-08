@@ -2915,12 +2915,120 @@
       }
       const learnLine = byId('agent-hub-learning-status-line');
       if (learnLine) {
-        learnLine.textContent = 'Antigravity, ChatGPT og Gemini kan foreslå læring live via MCP (astinus_propose_memory) og søge godkendt hukommelse (astinus_search_memory). Alt kræver din 1-klik godkendelse.';
+        learnLine.textContent = 'Antigravity, ChatGPT og Gemini kan foreslå læring live via MCP (astinus_propose_memory) og søge godkendt hukommelse (astinus_search_memory). Godkend forslag nedenfor med 1 klik.';
       }
       if (hub.learningInstruction) {
         latestLearningInstruction = hub.learningInstruction;
       }
+
+      const queue = hub.learningQueue || {};
+      const proposedList = Array.isArray(queue.proposed) ? queue.proposed : [];
+      const confirmedList = Array.isArray(queue.confirmed) ? queue.confirmed : [];
+
+      const proposalsHost = byId('agent-hub-learning-proposals');
+      if (proposalsHost) {
+        proposalsHost.replaceChildren();
+        if (proposedList.length) {
+          proposalsHost.append(el('h3', { text: `Afventer din godkendelse (${proposedList.length})` }));
+          for (const c of proposedList) {
+            proposalsHost.append(el('div', { className: 'list-row' },
+              el('div', { className: 'stack-sm' },
+                el('div', { className: 'row-actions' },
+                  el('strong', { text: c.value }),
+                  pill('yellow', c.category || 'fact'),
+                ),
+                el('span', { className: 'muted small-text', text: `${c.subject} · kilde: ${c.sourceId || 'agent'}` }),
+              ),
+              el('div', { className: 'row-actions' },
+                el('button', {
+                  type: 'button',
+                  className: 'primary compact-btn',
+                  text: 'Bekræft',
+                  onClick: async () => {
+                    try {
+                      await api(`/api/personal-claims/${encodeURIComponent(c.id)}/confirm`, {
+                        method: 'POST',
+                        body: JSON.stringify({ expectedRevision: c.revision }),
+                      });
+                      const fresh = await api('/api/agent-hub');
+                      renderAgentHub(fresh.hub);
+                      toast(`Bekræftet i delt hukommelse: ${c.subject}`);
+                    } catch (error) { toast(error.message); }
+                  },
+                }),
+                el('button', {
+                  type: 'button',
+                  className: 'ghost compact-btn',
+                  text: 'Afvis',
+                  onClick: async () => {
+                    try {
+                      await api(`/api/personal-claims/${encodeURIComponent(c.id)}/archive`, {
+                        method: 'POST',
+                        body: JSON.stringify({ expectedRevision: c.revision }),
+                      });
+                      const fresh = await api('/api/agent-hub');
+                      renderAgentHub(fresh.hub);
+                      toast(`Afvist: ${c.subject}`);
+                    } catch (error) { toast(error.message); }
+                  },
+                }),
+              ),
+            ));
+          }
+        }
+      }
+
+      const confirmedHost = byId('agent-hub-learning-confirmed');
+      if (confirmedHost) {
+        confirmedHost.replaceChildren();
+        if (confirmedList.length) {
+          confirmedHost.append(el('h3', { text: `Aktiv delt hukommelse (${confirmedList.length})` }));
+          for (const c of confirmedList.slice(0, 8)) {
+            confirmedHost.append(el('div', { className: 'list-row' },
+              el('div', { className: 'stack-sm' },
+                el('div', { className: 'row-actions' },
+                  el('strong', { text: c.value }),
+                  pill('green', c.category || 'fact'),
+                ),
+                el('span', { className: 'muted small-text', text: `${c.subject} · kilde: ${c.sourceId || 'manual'}` }),
+              ),
+              el('div', { className: 'row-actions' },
+                el('button', {
+                  type: 'button',
+                  className: 'ghost compact-btn',
+                  text: 'Arkivér',
+                  onClick: async () => {
+                    try {
+                      await api(`/api/personal-claims/${encodeURIComponent(c.id)}/archive`, {
+                        method: 'POST',
+                        body: JSON.stringify({ expectedRevision: c.revision }),
+                      });
+                      const fresh = await api('/api/agent-hub');
+                      renderAgentHub(fresh.hub);
+                      toast(`Arkiveret: ${c.subject}`);
+                    } catch (error) { toast(error.message); }
+                  },
+                }),
+              ),
+            ));
+          }
+        }
+      }
     }
+
+    byId('agent-hub-copy-profile-btn')?.addEventListener('click', async () => {
+      try {
+        const res = await api('/api/agent-hub/learning/profile');
+        const text = res.briefing || '';
+        showAgentHubSetup('ASTINUS Profil-Briefing (til Gemini Gem / ChatGPT / Antigravity)', text);
+        try {
+          await navigator.clipboard.writeText(text);
+          toast('ASTINUS Profil-Briefing kopieret — indsæt i Gemini, ChatGPT eller Antigravity.');
+        } catch {
+          toast('Profil-Briefing vist ovenfor — markér og kopiér teksten.');
+        }
+      } catch (error) { toast(error.message); }
+    });
 
     byId('agent-hub-copy-instructions-btn')?.addEventListener('click', async () => {
       const text = latestLearningInstruction || 'Use ASTINUS MCP tools astinus_search_memory and astinus_propose_memory for preferences and decisions.';
@@ -2939,6 +3047,7 @@
       const fileEl = byId('agent-hub-import-file');
       const textEl = byId('agent-hub-import-text');
       const titleEl = byId('agent-hub-import-title');
+      const aiEl = byId('agent-hub-import-ai');
       if (btn) btn.disabled = true;
       try {
         let content = textEl?.value?.trim() || '';
@@ -2959,13 +3068,14 @@
             title: titleEl?.value?.trim() || (file?.name || ''),
             content,
             extractLearnings: true,
+            useLlm: Boolean(aiEl?.checked),
           }),
         });
         if (textEl) textEl.value = '';
         if (titleEl) titleEl.value = '';
         if (fileEl) fileEl.value = '';
         renderAgentHub(res.hub);
-        toast(`Importerede ${res.archivedTurns || 0} beskeder (${res.source}) og foreslog ${res.proposedClaimsCount || 0} hukommelsespunkter til gennemgang.`);
+        toast(`Importerede ${res.archivedTurns || 0} beskeder (${res.source}) og foreslog ${res.proposedClaimsCount || 0} hukommelsespunkter${res.llmUsed ? ' (inkl. AI-udtræk)' : ''}.`);
       } catch (error) {
         toast(error.message);
       } finally {

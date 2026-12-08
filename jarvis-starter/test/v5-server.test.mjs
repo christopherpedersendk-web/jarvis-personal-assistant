@@ -1650,10 +1650,20 @@ test('v8.4.0 Cross-Agent Memory & Learning Bridge HTTP: ChatGPT import, MCP prop
   assert.equal(beforeSearch.result.structuredContent.memories.length, 0);
 
   // 4. Owner confirms the proposed claim via /api/personal-claims/:id/confirm
+  const hubBefore = (await f.api('GET', '/api/agent-hub')).data.hub;
+  assert.ok(hubBefore.learningQueue.proposed.some(c => c.id === claim.id));
+
   const confirmed = (await f.api('POST', `/api/personal-claims/${encodeURIComponent(claim.id)}/confirm`, {
     expectedRevision: claim.revision,
   })).data;
   assert.equal(confirmed.claim.status, 'confirmed');
+
+  // 4b. Confirmed claim now appears in learningQueue.confirmed and GET /api/agent-hub/learning/profile briefing
+  const hubAfter = (await f.api('GET', '/api/agent-hub')).data.hub;
+  assert.ok(hubAfter.learningQueue.confirmed.some(c => c.id === claim.id));
+  const profile = (await f.api('GET', '/api/agent-hub/learning/profile')).data;
+  assert.equal(profile.ok, true);
+  assert.match(profile.briefing, /kompakte kort/);
 
   // 5. Now Antigravity / ChatGPT / Gemini immediately retrieve the approved memory via astinus_search_memory!
   const afterSearch = await mcp('tools/call', {
