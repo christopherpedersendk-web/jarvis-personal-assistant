@@ -40,18 +40,29 @@ export function createOllamaClient({
   fetcher = fetch,
   now = () => new Date(),
 } = {}) {
-  const rawUrl = (env.OLLAMA_BASE_URL || '').trim();
-  const model = (env.OLLAMA_MODEL || 'llama3.2:3b').trim();
-  const configured = Boolean(rawUrl);
-  const origin = configured ? validateOllamaUrl(rawUrl) : null;
+  const resolveConfig = ({ throwOnInvalid = false } = {}) => {
+    const rawUrl = String(env?.OLLAMA_BASE_URL || '').trim();
+    const model = String(env?.OLLAMA_MODEL || 'llama3.2:3b').trim() || 'llama3.2:3b';
+    if (!rawUrl) return { configured: false, origin: null, model };
+    try {
+      return { configured: true, origin: validateOllamaUrl(rawUrl), model };
+    } catch (error) {
+      if (throwOnInvalid) throw error;
+      return { configured: false, origin: null, model, configError: error.message };
+    }
+  };
+  // Validate immediately on startup if OLLAMA_BASE_URL is already set in env.
+  resolveConfig({ throwOnInvalid: true });
+
   let lastCheckedAt = null;
   let reachable = null;
   let installedModels = [];
 
   async function runFetch(path, init = {}, timeoutMs = 15_000) {
-    if (!configured) throw new Error('Ollama er ikke konfigureret (sæt OLLAMA_BASE_URL i .env).');
+    const cfg = resolveConfig({ throwOnInvalid: true });
+    if (!cfg.configured) throw new Error('Ollama er ikke konfigureret (sæt OLLAMA_BASE_URL i Indstillinger eller .env).');
     const exec = async signal => {
-      const response = await fetcher(new URL(path, origin), {
+      const response = await fetcher(new URL(path, cfg.origin), {
         redirect: 'error',
         signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs),
         ...init,
@@ -63,7 +74,8 @@ export function createOllamaClient({
   }
 
   async function health() {
-    if (!configured) return { configured: false, reachable: false, model, installedModels: [] };
+    const cfg = resolveConfig();
+    if (!cfg.configured) return { configured: false, reachable: false, model: cfg.model, installedModels: [], ...(cfg.configError ? { error: cfg.configError } : {}) };
     try {
       const data = await runFetch('/api/tags', { method: 'GET' }, 4_000);
       installedModels = (Array.isArray(data?.models) ? data.models : [])
@@ -75,9 +87,9 @@ export function createOllamaClient({
       return {
         configured: true,
         reachable: true,
-        endpoint: origin,
-        model,
-        modelInstalled: installedModels.some(m => m === model || m.startsWith(`${model}:`)),
+        endpoint: cfg.origin,
+        model: cfg.model,
+        modelInstalled: installedModels.some(m => m === cfg.model || m.startsWith(`${cfg.model}:`)),
         installedModels,
         lastCheckedAt,
       };
@@ -87,8 +99,8 @@ export function createOllamaClient({
       return {
         configured: true,
         reachable: false,
-        endpoint: origin,
-        model,
+        endpoint: cfg.origin,
+        model: cfg.model,
         error: error.message,
         lastCheckedAt,
       };
@@ -96,7 +108,8 @@ export function createOllamaClient({
   }
 
   async function summarize({ system = 'Du er en kortfattet dansk assistent.', prompt, maxTokens = 300 }) {
-    if (!configured) throw new Error('Ollama er ikke konfigureret.');
+    const cfg = resolveConfig({ throwOnInvalid: true });
+    if (!cfg.configured) throw new Error('Ollama er ikke konfigureret.');
     const cleanPrompt = String(prompt || '').trim().slice(0, 6000);
     if (!cleanPrompt) throw new Error('Tom prompt til lokal opsummering.');
     rejectSecrets(cleanPrompt);
@@ -106,7 +119,7 @@ export function createOllamaClient({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          model,
+          model: cfg.model,
           system: String(system || '').slice(0, 800),
           prompt: cleanPrompt,
           stream: false,
@@ -119,11 +132,12 @@ export function createOllamaClient({
     if (!text) throw new Error('Ollama returnerede et tomt svar.');
     reachable = true;
     lastCheckedAt = now().toISOString();
-    return { provider: 'ollama', model, text };
+    return { provider: 'ollama', model: cfg.model, text };
   }
 
   async function summarizeWithFallback({ system, prompt, maxTokens = 300, fallback }) {
-    if (configured) {
+    const cfg = resolveConfig();
+    if (cfg.configured) {
       try {
         return await summarize({ system, prompt, maxTokens });
       } catch {
@@ -135,14 +149,17 @@ export function createOllamaClient({
   }
 
   return {
-    status: () => ({
-      configured,
-      endpoint: origin,
-      model,
-      reachable,
-      installedModels,
-      lastCheckedAt,
-    }),
+    status: () => {
+      const cfg = resolveConfig();
+      return {
+        configured: cfg.configured,
+        endpoint: cfg.origin,
+        model: cfg.model,
+        reachable,
+        installedModels,
+        lastCheckedAt,
+      };
+    },
     health,
     summarize,
     summarizeWithFallback,

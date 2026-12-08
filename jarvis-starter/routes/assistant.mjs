@@ -82,6 +82,9 @@ export function createAssistantRoutes({
   playbookDrafts = null,
   subagentWorker = null,
   emailAssistant = null,
+  emailPrivacyFirewall = null,
+  configVault = null,
+  applyVaultEnv = null,
   webPush = null,
 }) {
   return async function handleAssistantRoutes(req, res, path) {
@@ -1461,6 +1464,44 @@ export function createAssistantRoutes({
         return true;
       }
       json(res, 200, emailAssistant.status());
+      return true;
+    }
+
+    if (req.method === 'POST' && path === '/api/email/privacy/config') {
+      if (!configVault || !emailAssistant) {
+        json(res, 503, { error: 'E-mail privatlivsfirewall er ikke tilgængelig.' });
+        return true;
+      }
+      try {
+        const input = await bodyJson(req, 4_000);
+        const saved = await configVault.updateEmailPrivacy({
+          mode: input?.mode,
+          localSort: input?.localSort,
+        });
+        applyVaultEnv?.();
+        json(res, 200, { ok: true, privacy: emailPrivacyFirewall?.status?.() || saved, email: emailAssistant.status() });
+      } catch (error) {
+        json(res, error.status || 400, { error: error.message });
+      }
+      return true;
+    }
+
+    if (req.method === 'POST' && path === '/api/email/privacy/screen') {
+      if (!emailPrivacyFirewall) {
+        json(res, 503, { error: 'E-mail privatlivsfirewall er ikke tilgængelig.' });
+        return true;
+      }
+      try {
+        const input = await bodyJson(req, 32_000);
+        const result = await emailPrivacyFirewall.screenEmail({
+          from: input?.from || '',
+          subject: input?.subject || '',
+          body: input?.body || '',
+        }, { summarize: input?.summarize !== false });
+        json(res, 200, { ok: true, ...result });
+      } catch (error) {
+        json(res, error.status || 400, { error: error.message });
+      }
       return true;
     }
 

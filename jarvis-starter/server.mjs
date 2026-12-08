@@ -44,6 +44,7 @@ import { TopicBriefingService } from './topic-briefings.mjs';
 import { SubscriptionTrackerService } from './subscription-tracker.mjs';
 import { EmailTriageService } from './email-triage.mjs';
 import { EmailAssistantService } from './email-client.mjs';
+import { EmailPrivacyFirewall } from './email-privacy-firewall.mjs';
 import { WebPushService } from './web-push.mjs';
 import { createOllamaClient } from './ollama-client.mjs';
 import { QuickCaptureService, isQuickCaptureRequest } from './quick-capture.mjs';
@@ -180,6 +181,7 @@ const VAULT_MANAGED_ENV_KEYS = [
   'ASTINUS_MAIL_SMTP_HOST', 'ASTINUS_MAIL_SMTP_PORT', 'ASTINUS_MAIL_SMTP_USER', 'ASTINUS_MAIL_SMTP_PASSWORD',
   'ASTINUS_MAIL_FROM', 'ASTINUS_MAIL_TRUSTED_SENDERS', 'ASTINUS_MAIL_AUTO_RECIPIENTS',
   'ASTINUS_MAIL_POLL_MINUTES', 'ASTINUS_MAIL_MORNING_DIGEST_TO',
+  'ASTINUS_EMAIL_PRIVACY_MODE', 'ASTINUS_EMAIL_LOCAL_SORT',
   'ASTINUS_STT_PROVIDER', 'GROQ_API_KEY', 'GROQ_STT_MODEL', 'GEMINI_STT_MODEL',
   'LOCAL_STT_URL', 'LOCAL_STT_MODEL', 'LOCAL_STT_API_KEY', 'ASTINUS_SIRI_TOKEN',
   'GOOGLE_OAUTH_CLIENT_ID', 'GOOGLE_OAUTH_CLIENT_SECRET', 'GOOGLE_OAUTH_REDIRECT_URI', 'GOOGLE_CALENDAR_WRITE',
@@ -611,6 +613,13 @@ const quickCapture = new QuickCaptureService({
   personalTasks: { create: input => mutateV5(['personalTasks'], () => personalTasks.create(input)) },
   subscriptionTracker,
 });
+const emailPrivacyFirewall = new EmailPrivacyFirewall({
+  ollamaClient,
+  getMode: () => process.env.ASTINUS_EMAIL_PRIVACY_MODE || 'local_screened',
+  getLocalSortEnabled: () => process.env.ASTINUS_EMAIL_LOCAL_SORT !== 'no',
+  knownSecrets,
+  onAudit: (ev, detail) => securityAudit.record(ev, detail),
+});
 const emailAssistant = new EmailAssistantService({
   state,
   save,
@@ -620,6 +629,7 @@ const emailAssistant = new EmailAssistantService({
   documentVault,
   quickCapture,
   secretary,
+  privacyFirewall: emailPrivacyFirewall,
   getCustomSortRules: () => configVault.customSortRules(),
 });
 const webPush = new WebPushService({
@@ -2328,6 +2338,9 @@ const apiRouteHandlers = [
     playbookDrafts,
     subagentWorker,
     emailAssistant,
+    emailPrivacyFirewall,
+    configVault,
+    applyVaultEnv,
     webPush,
   }),
 ];
