@@ -1581,6 +1581,103 @@ test('v8.3.0 Shared GitHub Project Broker HTTP: encrypted PAT, allowlisted reads
   assert.equal(ghRequests.find(r => r.method === 'POST').auth, `Bearer ${pat}`);
 });
 
+test('v8.4.0 Cross-Agent Memory & Learning Bridge HTTP: ChatGPT import, MCP propose_memory -> owner confirm -> MCP search_memory, and task distillation', { timeout: 20_000 }, async t => {
+  const f = await fixture(t);
+
+  // 1. Owner imports a ChatGPT conversations.json export via /api/agent-hub/learning/import
+  const chatGptExport = JSON.stringify([
+    {
+      title: 'Køkken og Server',
+      create_time: 1765205000,
+      mapping: {
+        a1: {
+          message: {
+            author: { role: 'user' },
+            create_time: 1765205010,
+            content: { parts: ['We decided to deploy ASTINUS on Raspberry Pi 5 with NVMe storage.'] },
+          },
+        },
+        a2: {
+          message: {
+            author: { role: 'assistant' },
+            create_time: 1765205020,
+            content: { parts: ['Great hardware target for 24/7 operation.'] },
+          },
+        },
+      },
+    },
+  ]);
+
+  const imported = (await f.api('POST', '/api/agent-hub/learning/import', {
+    source: 'auto',
+    title: 'conversations.json',
+    content: chatGptExport,
+  }, 201)).data;
+  assert.equal(imported.ok, true);
+  assert.equal(imported.source, 'chatgpt');
+  assert.equal(imported.archivedTurns, 2);
+  assert.ok(imported.proposedClaimsCount >= 1);
+  assert.equal(imported.hub.learning.archivedExternalTurns >= 2, true);
+
+  // 2. Register Antigravity peer and propose a memory via MCP -> MUST be status='proposed' (never auto-confirmed)
+  const peerCreated = (await f.api('POST', '/api/agent-hub/peers', { preset: 'antigravity' }, 201)).data;
+  const mcp = async (method, params = {}) => {
+    const r = await fetch(`${f.base}/api/agent-hub/mcp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${peerCreated.token}` },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+    });
+    assert.equal(r.status, 200);
+    return r.json();
+  };
+
+  const propMem = await mcp('tools/call', {
+    name: 'astinus_propose_memory',
+    arguments: {
+      subject: 'preference:editor_theme',
+      value: 'Foretrækker altid mørkt tema med kompakte kort i ASTINUS.',
+      category: 'preference',
+    },
+  });
+  const claim = propMem.result.structuredContent.claim;
+  assert.equal(claim.status, 'proposed');
+
+  // 3. Before owner confirmation, astinus_search_memory (archive off) does NOT expose unconfirmed claim
+  const beforeSearch = await mcp('tools/call', {
+    name: 'astinus_search_memory',
+    arguments: { query: 'mørkt tema kompakte kort', includeArchive: false },
+  });
+  assert.equal(beforeSearch.result.structuredContent.memories.length, 0);
+
+  // 4. Owner confirms the proposed claim via /api/personal-claims/:id/confirm
+  const confirmed = (await f.api('POST', `/api/personal-claims/${encodeURIComponent(claim.id)}/confirm`, {
+    expectedRevision: claim.revision,
+  })).data;
+  assert.equal(confirmed.claim.status, 'confirmed');
+
+  // 5. Now Antigravity / ChatGPT / Gemini immediately retrieve the approved memory via astinus_search_memory!
+  const afterSearch = await mcp('tools/call', {
+    name: 'astinus_search_memory',
+    arguments: { query: 'mørkt tema kompakte kort', includeArchive: false },
+  });
+  assert.equal(afterSearch.result.structuredContent.memories.length, 1);
+  assert.match(afterSearch.result.structuredContent.memories[0].text, /kompakte kort/);
+
+  // 6. Create + complete a task and distill learning via POST /api/agent-hub/learning/distill/:taskId
+  const taskRes = (await f.api('POST', '/api/agent-hub/tasks', {
+    assignedPeerId: peerCreated.peer.id,
+    title: 'Backup-beslutning',
+    instructions: 'I prefer nightly encrypted NAS backups via WebDAV.',
+  }, 201)).data;
+  await mcp('tools/call', {
+    name: 'astinus_submit_result',
+    arguments: { taskId: taskRes.task.id, result: 'WebDAV backup verificeret.' },
+  });
+  const distilled = (await f.api('POST', `/api/agent-hub/learning/distill/${encodeURIComponent(taskRes.task.id)}`, {})).data;
+  assert.equal(distilled.ok, true);
+  assert.ok(distilled.proposedClaimsCount >= 1);
+});
+
 
 
 
