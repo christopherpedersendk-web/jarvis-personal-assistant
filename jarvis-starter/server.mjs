@@ -1491,6 +1491,9 @@ const agentLearningBridge = new AgentLearningBridge({
   playbookDrafts,
   pulseEngine,
   transact: mutateV5,
+  llmRouter,
+  providerControl,
+  githubHub,
   knownSecrets,
   onAudit: (ev, detail) => securityAudit.record(ev, detail),
   onNotify: ({ title, body, url }) => {

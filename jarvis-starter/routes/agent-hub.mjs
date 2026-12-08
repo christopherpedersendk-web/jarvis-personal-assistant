@@ -368,6 +368,15 @@ export function createAgentHubRoutes({
       return true;
     }
 
+    if (req.method === 'GET' && path === '/api/agent-hub/learning/profile') {
+      if (!learningBridge) {
+        json(res, 503, { error: 'Læringsbroen er ikke tilgængelig.' });
+        return true;
+      }
+      json(res, 200, { ...learningBridge.buildProfileBriefing(), stats: learningBridge.stats() });
+      return true;
+    }
+
     if (req.method === 'POST' && path === '/api/agent-hub/learning/import') {
       if (!learningBridge) {
         json(res, 503, { error: 'Læringsbroen er ikke tilgængelig.' });
@@ -380,6 +389,7 @@ export function createAgentHubRoutes({
           title: input?.title || '',
           content: input?.content ?? '',
           extractLearnings: input?.extractLearnings !== false,
+          useLlm: Boolean(input?.useLlm),
         });
         json(res, 201, { ...out, hub: agentHub.snapshot({ baseUrl }) });
       } catch (error) {
@@ -391,7 +401,10 @@ export function createAgentHubRoutes({
     const distillMatch = path.match(/^\/api\/agent-hub\/learning\/distill\/([^/]+)$/);
     if (req.method === 'POST' && distillMatch) {
       try {
-        const out = await agentHub.distillTask(decodeURIComponent(distillMatch[1]));
+        const input = await bodyJson(req, 4_000).catch(() => ({}));
+        const out = await agentHub.distillTask(decodeURIComponent(distillMatch[1]), {
+          useLlm: Boolean(input?.useLlm),
+        });
         json(res, 200, { ...out, hub: agentHub.snapshot({ baseUrl }) });
       } catch (error) {
         json(res, error.status || 400, { error: error.message });

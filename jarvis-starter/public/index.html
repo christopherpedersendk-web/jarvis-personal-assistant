@@ -578,10 +578,14 @@
               <label class="sr-only" for="agent-hub-import-text">Indsæt samtale eller noter</label>
               <textarea id="agent-hub-import-text" rows="3" maxlength="200000" placeholder="Indsæt tekst fra ChatGPT, Gemini eller Antigravity — eller vælg ChatGPT conversations.json / Gemini eksportfil …"></textarea>
               <div class="row-actions">
+                <label class="checkbox-row"><input id="agent-hub-import-ai" type="checkbox"> Brug AI-udtrækning (LLM)</label>
                 <button id="agent-hub-import-submit" type="submit" class="primary compact-btn">Importér &amp; udtræk læring</button>
+                <button id="agent-hub-copy-profile-btn" type="button" class="secondary compact-btn">Kopiér Profil-Briefing</button>
                 <button id="agent-hub-copy-instructions-btn" type="button" class="secondary compact-btn">Kopiér agent-instruktion</button>
               </div>
             </form>
+            <div id="agent-hub-learning-proposals" class="stack-sm"></div>
+            <div id="agent-hub-learning-confirmed" class="stack-sm"></div>
           </section>
 
           <section id="agent-hub-tasks-card" class="card stack-md">

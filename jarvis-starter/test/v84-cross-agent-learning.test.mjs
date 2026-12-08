@@ -78,7 +78,7 @@ test('v8.4.0 AgentLearningBridge & AgentHub MCP: staged memory proposals, approv
     const claims = new PersonalClaims({ state });
     const knowledge = new PersonalKnowledge({ state });
     const playbookDrafts = new PlaybookDraftsService({ state });
-    const pulseEngine = new PulseEngine({ state });
+    const pulseEngine = new PulseEngine({ state, save: async () => {} });
 
     const secretToken = 'sk-super-secret-value-never-leak-123456';
     const learningBridge = new AgentLearningBridge({
@@ -235,6 +235,108 @@ test('v8.4.0 AgentLearningBridge & AgentHub MCP: staged memory proposals, approv
     const distilled = await hub.distillTask(t.id);
     assert.equal(distilled.ok, true);
     assert.ok(distilled.proposedClaimsCount >= 1);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('v8.4.1 Complete Learning Loop: review queue, Profile Briefing export, opt-in LLM distillation (with secret guard), and auto-injection into outbound Gemini/ChatGPT calls', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'astinus-learn-v841-'));
+  try {
+    const state = { personalClaims: [], memories: [], playbookDrafts: [], pulse: { items: [] } };
+    const archive = new ConversationArchive({ dbPath: ':memory:' });
+    const claims = new PersonalClaims({ state });
+    const knowledge = new PersonalKnowledge({ state });
+    const playbookDrafts = new PlaybookDraftsService({ state });
+    const pulseEngine = new PulseEngine({ state, save: async () => {} });
+    const secretVal = 'sk-never-leak-into-profile-1234567890';
+
+    const outboundPrompts = [];
+    const mockLlmRouter = {
+      status: () => ({ providers: { openai: true, gemini: true } }),
+      responses: async ({ body }) => {
+        outboundPrompts.push(body.input);
+        if (String(body.instructions || '').includes('Returnér KUN gyldigt JSON')) {
+          return {
+            provider: 'openai',
+            model: body.model,
+            output_text: JSON.stringify({
+              claims: [
+                { subject: 'family:soccer', value: 'Børnene spiller fodbold hver tirsdag kl. 17.', category: 'fact' },
+                { subject: 'bad:secret', value: `API key is ${secretVal}`, category: 'fact' },
+              ],
+              commitments: ['Køb nye fodboldstøvler inden tirsdag'],
+            }),
+          };
+        }
+        return { provider: 'gemini', model: body.model, output_text: 'Plan lavet ud fra godkendt hukommelse.' };
+      },
+    };
+
+    const mockGithubHub = {
+      publicStatus: () => ({ enabled: true, hasToken: true, ready: true, allowedRepos: ['acme/astinus-home'] }),
+    };
+
+    const learningBridge = new AgentLearningBridge({
+      archive,
+      claims,
+      knowledge,
+      playbookDrafts,
+      pulseEngine,
+      llmRouter: mockLlmRouter,
+      githubHub: mockGithubHub,
+      knownSecrets: () => [secretVal],
+    });
+
+    // 1. Opt-in AI distillation extracts implicit facts that regex alone wouldn't match, drops secrets, and stages as proposed
+    const imp = await learningBridge.importExternalSession({
+      source: 'gemini',
+      content: 'User: Min datter har fodboldtræning hver tirsdag eftermiddag kl. 17 og vi mangler nye støvler.',
+      useLlm: true,
+    });
+    assert.equal(imp.llmUsed, true);
+    assert.ok(imp.claims.some(c => c.subject === 'family:soccer' && c.status === 'proposed'));
+    assert.equal(imp.claims.some(c => c.subject === 'bad:secret'), false, 'secret-bearing LLM claims must be dropped');
+    assert.ok(imp.items.some(i => /fodboldstøvler/i.test(i.title)));
+
+    // 2. Review queue shows proposed claim; Profile Briefing MUST NOT include unconfirmed proposals
+    const qBefore = learningBridge.listReviewQueue();
+    assert.equal(qBefore.proposed.length, 1);
+    assert.equal(qBefore.confirmed.length, 0);
+    const profBefore = learningBridge.buildProfileBriefing();
+    assert.equal(profBefore.briefing.includes('fodbold'), false);
+    assert.match(profBefore.briefing, /acme\/astinus-home/);
+
+    // 3. Confirm claim -> appears in confirmed queue + Profile Briefing + auto-injected into outbound Gemini/ChatGPT runs!
+    const targetClaim = qBefore.proposed[0];
+    await claims.decision(targetClaim.id, targetClaim.revision, 'confirm');
+
+    const qAfter = learningBridge.listReviewQueue();
+    assert.equal(qAfter.proposed.length, 0);
+    assert.equal(qAfter.confirmed.length, 1);
+
+    const profAfter = learningBridge.buildProfileBriefing();
+    assert.match(profAfter.briefing, /fodbold hver tirsdag/);
+    assert.equal(profAfter.briefing.includes(secretVal), false);
+
+    // 4. Outbound Gemini task automatically injects relevant confirmed ASTINUS memory into prompt context
+    const hub = new AgentHubService({
+      dataDir: dir,
+      getPeers: () => [{ id: 'p-gem', name: 'Gemini', kind: 'gemini', direction: 'outbound_llm', model: 'gemini:gemini-2.5-pro', enabled: true }],
+      llmRouter: mockLlmRouter,
+      learningBridge,
+      knownSecrets: () => [secretVal],
+    });
+    await hub.load();
+    await hub.createTask({
+      title: 'Tirsdagsplan for fodbold',
+      instructions: 'Lav en hurtig plan for tirsdag eftermiddag med fodbold.',
+      assignedPeerId: 'p-gem',
+      autoRun: true,
+    });
+    const outboundCall = outboundPrompts[outboundPrompts.length - 1];
+    assert.match(outboundCall, /Godkendt ASTINUS-hukommelse/);
+    assert.match(outboundCall, /fodbold hver tirsdag/);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
