@@ -959,6 +959,21 @@ export const liveTools = [
       additionalProperties: false,
     },
   },
+  {
+    type: 'function',
+    name: 'import_external_agent_notes',
+    description: 'Importér og arkivér samtaler, beslutninger eller noter fra ChatGPT, Gemini eller Antigravity i ASTINUS samtalearkiv og foreslå udtrukne præferencer/fakta til ejergodkendelse (gemmer aldrig uverificerede fakta direkte).',
+    parameters: {
+      type: 'object',
+      properties: {
+        source: { type: 'string', enum: ['auto', 'chatgpt', 'gemini', 'antigravity', 'other'] },
+        title: { type: 'string', maxLength: 120 },
+        content: { type: 'string', minLength: 8, maxLength: 40000 },
+      },
+      required: ['content'],
+      additionalProperties: false,
+    },
+  },
 ];
 
 export const assistantTools = Object.freeze(availableAssistantTools([...knowledgeTools, ...organizerTools, ...homeTools, ...liveTools, ...planningTools, ...secretaryTools]));

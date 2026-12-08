@@ -562,6 +562,28 @@
             </form>
           </section>
 
+          <section id="agent-hub-learning-card" class="card stack-md">
+            <div class="card-head">
+              <h2>Delt Læring · ChatGPT, Gemini &amp; Antigravity</h2>
+              <span id="agent-hub-learning-pill" class="pill pill-neutral">0 forslag</span>
+            </div>
+            <span id="agent-hub-learning-status-line" class="muted small-text"></span>
+            <form id="agent-hub-import-form" class="stack-sm">
+              <div class="fields-grid">
+                <label class="sr-only" for="agent-hub-import-title">Titel på samtale (valgfri)</label>
+                <input id="agent-hub-import-title" type="text" maxlength="120" placeholder="Valgfri titel (fx ChatGPT arkitektur-snak)">
+                <label class="sr-only" for="agent-hub-import-file">Upload ChatGPT eller Gemini eksportfil</label>
+                <input id="agent-hub-import-file" type="file" accept=".json,.md,.txt">
+              </div>
+              <label class="sr-only" for="agent-hub-import-text">Indsæt samtale eller noter</label>
+              <textarea id="agent-hub-import-text" rows="3" maxlength="200000" placeholder="Indsæt tekst fra ChatGPT, Gemini eller Antigravity — eller vælg ChatGPT conversations.json / Gemini eksportfil …"></textarea>
+              <div class="row-actions">
+                <button id="agent-hub-import-submit" type="submit" class="primary compact-btn">Importér &amp; udtræk læring</button>
+                <button id="agent-hub-copy-instructions-btn" type="button" class="secondary compact-btn">Kopiér agent-instruktion</button>
+              </div>
+            </form>
+          </section>
+
           <section id="agent-hub-tasks-card" class="card stack-md">
             <div class="card-head">
               <h2>Fælles Agent Task Bus &amp; Godkendelser</h2>

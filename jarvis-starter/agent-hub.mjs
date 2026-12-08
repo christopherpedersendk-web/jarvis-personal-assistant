@@ -9,6 +9,7 @@ import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto
 import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { redactSecrets } from './privacy.mjs';
+import { buildCrossAgentLearningPrompt } from './agent-learning.mjs';
 
 export const AGENT_SCOPES = Object.freeze([
   'read:context',
@@ -17,6 +18,8 @@ export const AGENT_SCOPES = Object.freeze([
   'actions:propose',
   'github:read',
   'github:propose',
+  'memory:read',
+  'memory:propose',
 ]);
 
 export const AGENT_PEER_KINDS = Object.freeze([
@@ -41,8 +44,8 @@ export const AGENT_PEER_PRESETS = Object.freeze({
     name: 'Antigravity',
     kind: 'antigravity',
     direction: 'inbound_mcp',
-    scopes: ['read:context', 'tasks:claim', 'tasks:submit', 'actions:propose', 'github:read', 'github:propose'],
-    description: 'Forbinder Antigravity til ASTINUS via scoped MCP-server, fælles opgavekø og delt GitHub Projekt-Broker.',
+    scopes: ['read:context', 'tasks:claim', 'tasks:submit', 'actions:propose', 'github:read', 'github:propose', 'memory:read', 'memory:propose'],
+    description: 'Forbinder Antigravity til ASTINUS via scoped MCP-server, fælles opgavekø, GitHub Broker og delt læring.',
   }),
   chatgpt: Object.freeze({
     id: 'chatgpt',
@@ -50,9 +53,9 @@ export const AGENT_PEER_PRESETS = Object.freeze({
     kind: 'chatgpt',
     direction: 'outbound_llm',
     model: 'openai:gpt-4.1',
-    scopes: ['read:context', 'tasks:claim', 'tasks:submit', 'actions:propose', 'github:read', 'github:propose'],
+    scopes: ['read:context', 'tasks:claim', 'tasks:submit', 'actions:propose', 'github:read', 'github:propose', 'memory:read', 'memory:propose'],
     systemPrompt: 'Du er brugerens ChatGPT-specialist forbundet gennem ASTINUS. Lever præcise, strukturerede svar på dansk.',
-    description: 'Kører ChatGPT/OpenAI-opgaver og planlagte gentagne tasks direkte + understøtter ChatGPT MCP Connector og GitHub-kontekst.',
+    description: 'Kører ChatGPT/OpenAI-opgaver og planlagte gentagne tasks direkte + understøtter ChatGPT MCP Connector, GitHub og delt læring.',
   }),
   gemini: Object.freeze({
     id: 'gemini',
@@ -60,9 +63,9 @@ export const AGENT_PEER_PRESETS = Object.freeze({
     kind: 'gemini',
     direction: 'outbound_llm',
     model: 'gemini:gemini-2.5-pro',
-    scopes: ['read:context', 'tasks:claim', 'tasks:submit', 'actions:propose', 'github:read', 'github:propose'],
+    scopes: ['read:context', 'tasks:claim', 'tasks:submit', 'actions:propose', 'github:read', 'github:propose', 'memory:read', 'memory:propose'],
     systemPrompt: 'Du er brugerens Gemini-researchagent forbundet gennem ASTINUS. Analyser grundigt og svar struktureret på dansk.',
-    description: 'Kører Gemini API-opgaver og kædede research-trin + understøtter Gemini CLI MCP-forbindelse og GitHub-kontekst.',
+    description: 'Kører Gemini API-opgaver og kædede research-trin + understøtter Gemini CLI MCP-forbindelse, GitHub og delt læring.',
   }),
   flow: Object.freeze({
     id: 'flow',
@@ -170,6 +173,7 @@ export function buildMcpClientConfig({ peer, baseUrl = 'https://your-astinus.ts.
       },
     }, null, 2),
     curlExample: `curl -X POST "${mcpUrl}" -H "Authorization: Bearer ${tokenPlaceholder}" -H "Content-Type: application/json" -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'`,
+    learningInstruction: buildCrossAgentLearningPrompt(),
   };
 }
 
@@ -235,6 +239,7 @@ export class AgentHubService {
     llmRouter = null,
     providerControl = null,
     githubHub = null,
+    learningBridge = null,
     getContextSummary = null,
     getGeminiApiKey = () => process.env.GEMINI_API_KEY || '',
     knownSecrets = () => [],
@@ -250,6 +255,7 @@ export class AgentHubService {
     this.llmRouter = llmRouter;
     this.providerControl = providerControl;
     this.githubHub = githubHub;
+    this.learningBridge = learningBridge;
     this.getContextSummary = getContextSummary;
     this.getGeminiApiKey = getGeminiApiKey;
     this.knownSecrets = knownSecrets;
@@ -352,6 +358,13 @@ export class AgentHubService {
         allowedRepos: [],
         allowWriteProposals: true,
       },
+      learning: this.learningBridge?.stats?.() || {
+        pendingMemoryProposals: 0,
+        confirmedMemories: 0,
+        pendingPlaybooks: 0,
+        archivedExternalTurns: 0,
+      },
+      learningInstruction: buildCrossAgentLearningPrompt(),
       llmProviders: this.llmRouter ? this.llmRouter.status().providers : {},
     };
   }
@@ -548,6 +561,7 @@ export class AgentHubService {
 
     await this.#persist();
     if (task.status === 'completed') {
+      await this.learningBridge?.ingestCompletedAgentTask?.(task, { extractLearnings: false }).catch(() => {});
       await this.#advanceDependentTasks(task);
     }
     return task;
@@ -926,9 +940,28 @@ export class AgentHubService {
     task.updates.push({ at: nowIso, by: peer.name, text: 'Resultat modtaget via callback.' });
     await this.#persist();
     if (task.status === 'completed') {
+      await this.learningBridge?.ingestCompletedAgentTask?.(task, { extractLearnings: false }).catch(() => {});
       await this.#advanceDependentTasks(task);
     }
     return { ok: true, task };
+  }
+
+  async distillTask(taskId) {
+    if (!this.learningBridge) {
+      throw Object.assign(new Error('Læringsbroen er ikke tilgængelig.'), { status: 503 });
+    }
+    const task = this.getTask(taskId);
+    if (!task) throw Object.assign(new Error('Agent-opgaven blev ikke fundet.'), { status: 404 });
+    const out = await this.learningBridge.ingestCompletedAgentTask(task, { extractLearnings: true });
+    return {
+      ok: true,
+      taskId: task.id,
+      archived: out.archived,
+      proposedClaimsCount: out.proposedClaims.length,
+      pulseItemsCreated: out.pulseItems.length,
+      claims: out.proposedClaims,
+      items: out.pulseItems,
+    };
   }
 
   async tick() {
@@ -1144,6 +1177,55 @@ export class AgentHubService {
         },
       );
     }
+    if (scopes.has('memory:read')) {
+      tools.push({
+        name: 'astinus_search_memory',
+        description: 'Search owner-confirmed ASTINUS memories, preferences, decisions, and secret-redacted archived agent notes.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            query: { type: 'string', minLength: 1, maxLength: 240 },
+            limit: { type: 'integer', minimum: 1, maximum: 12 },
+            includeArchive: { type: 'boolean' },
+          },
+          required: ['query'],
+          additionalProperties: false,
+        },
+      });
+    }
+    if (scopes.has('memory:propose')) {
+      tools.push(
+        {
+          name: 'astinus_propose_memory',
+          description: 'Propose a preference, fact, or architecture decision learned in Antigravity/ChatGPT/Gemini for ASTINUS owner review. Never auto-confirms without owner approval.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              subject: { type: 'string', maxLength: 100, description: 'Short topic key, e.g. preference:editor or decision:deploy' },
+              value: { type: 'string', minLength: 4, maxLength: 1100, description: 'Clear statement to remember (no secrets/tokens/CPR)' },
+              category: { type: 'string', enum: ['fact', 'preference', 'temporary', 'planned', 'completed'] },
+            },
+            required: ['value'],
+            additionalProperties: false,
+          },
+        },
+        {
+          name: 'astinus_propose_playbook',
+          description: 'Propose a reusable workflow playbook draft learned across agents. Stays draft until ASTINUS owner approves.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              name: { type: 'string', minLength: 2, maxLength: 100 },
+              description: { type: 'string', minLength: 4, maxLength: 240 },
+              triggers: { type: 'array', items: { type: 'string', minLength: 2, maxLength: 60 }, minItems: 1, maxItems: 12 },
+              steps: { type: 'array', items: { type: 'string', minLength: 3, maxLength: 400 }, minItems: 1, maxItems: 15 },
+            },
+            required: ['name', 'description', 'triggers', 'steps'],
+            additionalProperties: false,
+          },
+        },
+      );
+    }
     return tools;
   }
 
@@ -1164,7 +1246,7 @@ export class AgentHubService {
         result: {
           protocolVersion: '2024-11-05',
           capabilities: { tools: {} },
-          serverInfo: { name: 'astinus-agent-hub', version: '8.3.0' },
+          serverInfo: { name: 'astinus-agent-hub', version: '8.4.0' },
         },
       };
     }
@@ -1335,6 +1417,35 @@ export class AgentHubService {
           assignedKind: peer.kind,
         });
         return { ok: true, status: 'waiting_approval', taskId: task.id, repo: task.githubAction.repo };
+      }
+      case 'astinus_search_memory': {
+        if (!this.learningBridge) throw new Error('Læringsbroen er ikke tilgængelig.');
+        return await this.learningBridge.searchApprovedMemory({
+          query: args.query,
+          limit: args.limit || 6,
+          includeArchive: args.includeArchive !== false,
+        });
+      }
+      case 'astinus_propose_memory': {
+        if (!this.learningBridge) throw new Error('Læringsbroen er ikke tilgængelig.');
+        return await this.learningBridge.proposeMemoryFromAgent({
+          peerName: peer.name,
+          peerKind: peer.kind,
+          subject: args.subject || '',
+          value: args.value,
+          category: args.category || 'fact',
+        });
+      }
+      case 'astinus_propose_playbook': {
+        if (!this.learningBridge) throw new Error('Læringsbroen er ikke tilgængelig.');
+        return await this.learningBridge.proposePlaybookFromAgent({
+          peerName: peer.name,
+          peerKind: peer.kind,
+          name: args.name,
+          description: args.description,
+          triggers: args.triggers,
+          steps: args.steps,
+        });
       }
       default:
         throw new Error(`Ukendt MCP-værktøj: ${toolName}`);

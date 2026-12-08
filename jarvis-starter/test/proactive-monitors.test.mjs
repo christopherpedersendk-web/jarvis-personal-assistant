@@ -20,7 +20,7 @@ async function createState(initial = {}) {
 }
 
 test('validates all live Discord/voice assistant tools and rejects unsafe domains', () => {
-  assert.equal(liveTools.length, 62);
+  assert.equal(liveTools.length, 63);
   validateAssistantTool('list_connected_agents', {});
   validateAssistantTool('delegate_agent_task', { targetAgent: 'antigravity', title: 'Test', instructions: 'Kør test' });
   validateAssistantTool('run_agent_collaboration', { goal: 'Samlet plan', repo: 'owner/demo', steps: [{ agent: 'gemini', instructions: 'Research' }] });
@@ -29,6 +29,7 @@ test('validates all live Discord/voice assistant tools and rejects unsafe domain
   validateAssistantTool('github_hub_inspect', { action: 'issues', repo: 'owner/demo', state: 'open', limit: 10 });
   validateAssistantTool('github_hub_propose_issue', { repo: 'owner/demo', title: 'Ny opgave', body: 'Detaljer' });
   validateAssistantTool('github_hub_propose_comment', { repo: 'owner/demo', issueNumber: 42, body: 'Opdatering fra ASTINUS' });
+  validateAssistantTool('import_external_agent_notes', { source: 'chatgpt', title: 'Noter', content: 'User: We decided to use zero runtime dependencies.' });
   validateAssistantTool('get_next_departures', { stopQuery: 'Emdrup St.', maxDepartures: 5 });
   validateAssistantTool('get_home_network_health', {});
   validateAssistantTool('control_home_device', { domain: 'media_player', service: 'media_pause', entityId: 'media_player.stue_sonos' });

@@ -22,6 +22,7 @@ import { createSettingsAndIntegrationsRoutes } from './routes/settings-and-integ
 import { createSecurityRoutes } from './routes/security.mjs';
 import { createKioskAndSiriHandler } from './routes/kiosk-and-siri.mjs';
 import { AgentHubService } from './agent-hub.mjs';
+import { AgentLearningBridge } from './agent-learning.mjs';
 import { GitHubHubService } from './github-hub.mjs';
 import { createAgentHubRoutes } from './routes/agent-hub.mjs';
 import { createAssistantRoutes } from './routes/assistant.mjs';
@@ -1409,6 +1410,21 @@ async function handleLiveTool(name, args, { scope = 'owner' } = {}) {
         note: 'Forslag til GitHub-kommentar er oprettet i Agent Hub og afventer din 1-klik godkendelse før posting.',
       };
     }
+    case 'import_external_agent_notes': {
+      if (scope !== 'owner') {
+        throw Object.assign(new Error('Eksterne agent-noter kan kun importeres i ejerens private kanal.'), { noActionTaken: true });
+      }
+      const out = await agentLearningBridge.importExternalSession({
+        source: args?.source || 'auto',
+        title: args?.title || '',
+        content: args?.content || '',
+        extractLearnings: true,
+      });
+      return {
+        ...out,
+        note: `Arkiverede ${out.archivedTurns} beskeder fra ${out.source} og foreslog ${out.proposedClaimsCount} hukommelsespunkter til ejergodkendelse.`,
+      };
+    }
     default:
       throw new Error('Ukendt live-værktøj.');
   }
@@ -1468,12 +1484,27 @@ const githubHub = new GitHubHubService({
   apiBase: process.env.ASTINUS_GITHUB_HUB_API_BASE || 'https://api.github.com',
 });
 
+const agentLearningBridge = new AgentLearningBridge({
+  archive: conversationArchive,
+  claims,
+  knowledge,
+  playbookDrafts,
+  pulseEngine,
+  transact: mutateV5,
+  knownSecrets,
+  onAudit: (ev, detail) => securityAudit.record(ev, detail),
+  onNotify: ({ title, body, url }) => {
+    notifyApprovalPush(title, body, url || '/?view=agents&tab=overview');
+  },
+});
+
 const agentHub = new AgentHubService({
   dataDir: dirname(dataPath),
   getPeers: () => configVault.storedAgentPeersInternal(),
   llmRouter,
   providerControl,
   githubHub,
+  learningBridge: agentLearningBridge,
   getGeminiApiKey: () => process.env.GEMINI_API_KEY || '',
   knownSecrets,
   getContextSummary: () => ({
@@ -1746,6 +1777,7 @@ const TOOL_PROGRESS_LABELS = {
   github_hub_inspect: 'Læser fra GitHub Projekt-Broker …',
   github_hub_propose_issue: 'Opretter GitHub Issue-forslag til godkendelse …',
   github_hub_propose_comment: 'Opretter GitHub kommentar-forslag til godkendelse …',
+  import_external_agent_notes: 'Importerer og udtrækker læring fra ekstern samtale …',
 };
 
 async function textReply(message, channel = 'text', progress = {}, scope = channel === 'text' ? 'owner' : channel, onProgress = null) {
@@ -2036,6 +2068,7 @@ const agentHubRoutes = createAgentHubRoutes({
   configVault,
   agentHub,
   githubHub,
+  learningBridge: agentLearningBridge,
   securityAudit,
   checkRateLimit,
   clientIpKey,

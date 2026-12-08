@@ -26,6 +26,7 @@ export function createAgentHubRoutes({
   configVault = null,
   agentHub = null,
   githubHub = null,
+  learningBridge = null,
   securityAudit = null,
   checkRateLimit = null,
   clientIpKey = () => 'unknown',
@@ -361,6 +362,37 @@ export function createAgentHubRoutes({
       try {
         const task = await agentHub.cancelTask(decodeURIComponent(cancelMatch[1]));
         json(res, 200, { ok: true, task, hub: agentHub.snapshot({ baseUrl }) });
+      } catch (error) {
+        json(res, error.status || 400, { error: error.message });
+      }
+      return true;
+    }
+
+    if (req.method === 'POST' && path === '/api/agent-hub/learning/import') {
+      if (!learningBridge) {
+        json(res, 503, { error: 'Læringsbroen er ikke tilgængelig.' });
+        return true;
+      }
+      try {
+        const input = await bodyJson(req, 5_000_000);
+        const out = await learningBridge.importExternalSession({
+          source: input?.source || 'auto',
+          title: input?.title || '',
+          content: input?.content ?? '',
+          extractLearnings: input?.extractLearnings !== false,
+        });
+        json(res, 201, { ...out, hub: agentHub.snapshot({ baseUrl }) });
+      } catch (error) {
+        json(res, error.status || 400, { error: error.message });
+      }
+      return true;
+    }
+
+    const distillMatch = path.match(/^\/api\/agent-hub\/learning\/distill\/([^/]+)$/);
+    if (req.method === 'POST' && distillMatch) {
+      try {
+        const out = await agentHub.distillTask(decodeURIComponent(distillMatch[1]));
+        json(res, 200, { ...out, hub: agentHub.snapshot({ baseUrl }) });
       } catch (error) {
         json(res, error.status || 400, { error: error.message });
       }

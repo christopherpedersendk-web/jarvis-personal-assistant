@@ -2676,6 +2676,8 @@
       if (box) box.hidden = false;
     }
 
+    let latestLearningInstruction = '';
+
     function renderAgentHub(hub) {
       if (!hub) return;
       const peers = Array.isArray(hub.peers) ? hub.peers : [];
@@ -2861,6 +2863,18 @@
                   } catch (error) { toast(error.message); }
                 },
               }) : null,
+              t.status === 'completed' ? el('button', {
+                type: 'button',
+                className: 'secondary compact-btn',
+                text: 'Udtræk læring',
+                onClick: async () => {
+                  try {
+                    const res = await api(`/api/agent-hub/learning/distill/${encodeURIComponent(t.id)}`, { method: 'POST', body: '{}' });
+                    renderAgentHub(res.hub);
+                    toast(`Udtrak ${res.proposedClaimsCount || 0} hukommelsesforslag og ${res.pulseItemsCreated || 0} opfølgninger.`);
+                  } catch (error) { toast(error.message); }
+                },
+              }) : null,
               (['queued', 'claimed', 'waiting_approval'].includes(t.status)) ? el('button', {
                 type: 'button',
                 className: 'ghost compact-btn',
@@ -2888,7 +2902,76 @@
           }
         }
       }
+
+      const learn = hub.learning || {};
+      const learnPill = byId('agent-hub-learning-pill');
+      if (learnPill) {
+        const pending = Number(learn.pendingMemoryProposals || 0);
+        const archived = Number(learn.archivedExternalTurns || 0);
+        learnPill.textContent = pending
+          ? `${pending} afventer godkendelse · ${archived} arkiveret`
+          : `${archived} arkiveret · ${Number(learn.confirmedMemories || 0)} bekræftet`;
+        learnPill.className = `pill ${pending ? 'pill-yellow' : archived ? 'pill-green' : 'pill-neutral'}`;
+      }
+      const learnLine = byId('agent-hub-learning-status-line');
+      if (learnLine) {
+        learnLine.textContent = 'Antigravity, ChatGPT og Gemini kan foreslå læring live via MCP (astinus_propose_memory) og søge godkendt hukommelse (astinus_search_memory). Alt kræver din 1-klik godkendelse.';
+      }
+      if (hub.learningInstruction) {
+        latestLearningInstruction = hub.learningInstruction;
+      }
     }
+
+    byId('agent-hub-copy-instructions-btn')?.addEventListener('click', async () => {
+      const text = latestLearningInstruction || 'Use ASTINUS MCP tools astinus_search_memory and astinus_propose_memory for preferences and decisions.';
+      showAgentHubSetup('Agent-instruktion til ChatGPT / Gemini / Antigravity', text);
+      try {
+        await navigator.clipboard.writeText(text);
+        toast('Agent-instruktion kopieret — indsæt i ChatGPT Custom Instructions, Gemini eller Antigravity.');
+      } catch {
+        toast('Instruktion vist ovenfor — markér og kopiér teksten.');
+      }
+    });
+
+    byId('agent-hub-import-form')?.addEventListener('submit', async event => {
+      event.preventDefault();
+      const btn = byId('agent-hub-import-submit');
+      const fileEl = byId('agent-hub-import-file');
+      const textEl = byId('agent-hub-import-text');
+      const titleEl = byId('agent-hub-import-title');
+      if (btn) btn.disabled = true;
+      try {
+        let content = textEl?.value?.trim() || '';
+        const file = fileEl?.files?.[0] || null;
+        if (file) {
+          if (file.size > 5 * 1024 * 1024) {
+            throw new Error('Eksportfilen må højst være 5 MB.');
+          }
+          content = await file.text();
+        }
+        if (!content) {
+          throw new Error('Indsæt samtaletekst eller vælg en ChatGPT/Gemini eksportfil først.');
+        }
+        const res = await api('/api/agent-hub/learning/import', {
+          method: 'POST',
+          body: JSON.stringify({
+            source: 'auto',
+            title: titleEl?.value?.trim() || (file?.name || ''),
+            content,
+            extractLearnings: true,
+          }),
+        });
+        if (textEl) textEl.value = '';
+        if (titleEl) titleEl.value = '';
+        if (fileEl) fileEl.value = '';
+        renderAgentHub(res.hub);
+        toast(`Importerede ${res.archivedTurns || 0} beskeder (${res.source}) og foreslog ${res.proposedClaimsCount || 0} hukommelsespunkter til gennemgang.`);
+      } catch (error) {
+        toast(error.message);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
 
     async function addAgentPreset(preset) {
       try {
