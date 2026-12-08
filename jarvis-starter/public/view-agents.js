@@ -2697,6 +2697,54 @@
         flowPill.className = `pill ${ready ? 'pill-green' : 'pill-yellow'}`;
       }
 
+      const gh = hub.githubHub || {};
+      const ghRepos = Array.isArray(gh.allowedRepos) ? gh.allowedRepos : [];
+      const ghPill = byId('agent-hub-github-pill');
+      if (ghPill) {
+        if (gh.ready) {
+          ghPill.textContent = `Aktiv (${ghRepos.length} ${ghRepos.length === 1 ? 'repo' : 'repos'})`;
+          ghPill.className = 'pill pill-green';
+        } else if (gh.hasToken) {
+          ghPill.textContent = gh.enabled ? 'Mangler allowlist-repos' : 'PAT gemt · deaktiveret';
+          ghPill.className = 'pill pill-yellow';
+        } else {
+          ghPill.textContent = 'Ikke konfigureret';
+          ghPill.className = 'pill pill-neutral';
+        }
+      }
+      const ghStatusLine = byId('agent-hub-gh-status-line');
+      if (ghStatusLine) {
+        ghStatusLine.textContent = gh.hasToken
+          ? `GitHub PAT gemt krypteret (AES-256-GCM · deles aldrig med eksterne agenter). Skriveforslag (issues/kommentarer/draft PRs) kræver altid ejergodkendelse.`
+          : 'Tilføj en GitHub PAT og allowlistede repos, så Antigravity, ChatGPT og Gemini kan læse samme projekter sikkert via ASTINUS.';
+      }
+      const ghOwnerEl = byId('agent-hub-gh-owner');
+      if (ghOwnerEl && document.activeElement !== ghOwnerEl) ghOwnerEl.value = gh.defaultOwner || '';
+      const ghReposEl = byId('agent-hub-gh-repos');
+      if (ghReposEl && document.activeElement !== ghReposEl) ghReposEl.value = ghRepos.join(', ');
+      const ghEnabledEl = byId('agent-hub-gh-enabled');
+      if (ghEnabledEl) ghEnabledEl.checked = Boolean(gh.enabled);
+
+      const ghReposList = byId('agent-hub-gh-repos-list');
+      if (ghReposList) {
+        ghReposList.replaceChildren();
+        for (const repoSlug of ghRepos) {
+          ghReposList.append(el('button', {
+            type: 'button',
+            className: 'secondary compact-btn',
+            text: repoSlug,
+            onClick: () => {
+              const chainRepoEl = byId('agent-hub-chain-repo');
+              if (chainRepoEl) {
+                chainRepoEl.value = repoSlug;
+                chainRepoEl.focus();
+                toast(`Valgte ${repoSlug} til multi-agent samarbejde.`);
+              }
+            },
+          }));
+        }
+      }
+
       const peersHost = byId('agent-hub-peers-list');
       if (peersHost) {
         peersHost.replaceChildren();
@@ -2899,10 +2947,52 @@
       }
     });
 
+    byId('agent-hub-github-form')?.addEventListener('submit', async event => {
+      event.preventDefault();
+      const btn = byId('agent-hub-gh-save-btn');
+      if (btn) btn.disabled = true;
+      try {
+        const tokenEl = byId('agent-hub-gh-token');
+        const payload = {
+          token: tokenEl?.value?.trim() || '',
+          defaultOwner: byId('agent-hub-gh-owner')?.value?.trim() || '',
+          allowedRepos: byId('agent-hub-gh-repos')?.value || '',
+          enabled: Boolean(byId('agent-hub-gh-enabled')?.checked),
+        };
+        const res = await api('/api/agent-hub/github/config', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+        if (tokenEl) tokenEl.value = '';
+        renderAgentHub(res.hub);
+        toast('GitHub Projekt-Broker gemt krypteret.');
+      } catch (error) {
+        toast(error.message);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
+
+    byId('agent-hub-gh-test-btn')?.addEventListener('click', async () => {
+      const btn = byId('agent-hub-gh-test-btn');
+      if (btn) btn.disabled = true;
+      try {
+        const res = await api('/api/agent-hub/github/test', { method: 'POST', body: '{}' });
+        renderAgentHub(res.hub);
+        toast(`GitHub forbundet som @${res.login || 'ukendt'} (${res.allowedReposCount || 0} allowlist-repos).`);
+      } catch (error) {
+        toast(error.message);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
+
     byId('agent-hub-chain-form')?.addEventListener('submit', async event => {
       event.preventDefault();
       const goalEl = byId('agent-hub-chain-goal');
       const goal = goalEl?.value?.trim() || '';
+      const repoEl = byId('agent-hub-chain-repo');
+      const repo = repoEl?.value?.trim() || '';
       if (!goal) return;
       const steps = [];
       if (byId('agent-hub-step-gemini')?.checked) {
@@ -2923,11 +3013,11 @@
       try {
         const res = await api('/api/agent-hub/chains', {
           method: 'POST',
-          body: JSON.stringify({ goal, steps }),
+          body: JSON.stringify({ goal, steps, ...(repo ? { repo } : {}) }),
         });
         if (goalEl) goalEl.value = '';
         renderAgentHub(res.hub);
-        toast(`Multi-agent samarbejde startet (${steps.length} trin).`);
+        toast(`Multi-agent samarbejde startet (${steps.length} trin${res.repo ? ` · ${res.repo}` : ''}).`);
       } catch (error) {
         toast(error.message);
       } finally {

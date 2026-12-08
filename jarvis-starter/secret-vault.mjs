@@ -24,6 +24,7 @@ import {
   normalizeAgentScopes,
   validateAgentEndpointUrl,
 } from './agent-hub.mjs';
+import { normalizeGithubHubConfig } from './github-hub.mjs';
 
 const ENVELOPE_AAD = Buffer.from('astinus-encrypted-config-v1', 'utf8');
 const SCRYPT_PARAMS = { N: 16384, r: 8, p: 1 };
@@ -226,6 +227,7 @@ export function emptyVaultConfig() {
     passkeys: [],
     backupOffsite: normalizeOffsiteBackupConfig({}),
     agentPeers: [],
+    githubHub: normalizeGithubHubConfig({}),
     updatedAt: null,
   };
 }
@@ -426,6 +428,7 @@ function normalizeVaultConfig(raw) {
     passkeys,
     backupOffsite,
     agentPeers,
+    githubHub: normalizeGithubHubConfig(raw.githubHub),
     updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : null,
   };
 }
@@ -1021,6 +1024,51 @@ export class EncryptedConfigVault {
     await this.#persist(normalizeVaultConfig(next));
   }
 
+  githubHubConfigInternal() {
+    return structuredClone(normalizeGithubHubConfig(this.config.githubHub));
+  }
+
+  githubHubPublic() {
+    const cfg = normalizeGithubHubConfig(this.config.githubHub);
+    const hasToken = cfg.token.length >= 12;
+    return {
+      enabled: cfg.enabled,
+      hasToken,
+      ready: Boolean(cfg.enabled && hasToken && cfg.allowedRepos.length > 0),
+      defaultOwner: cfg.defaultOwner,
+      allowedRepos: [...cfg.allowedRepos],
+      allowWriteProposals: cfg.allowWriteProposals,
+    };
+  }
+
+  async updateGithubHub(patch = {}) {
+    if (!patch || typeof patch !== 'object') {
+      throw Object.assign(new Error('Ugyldig GitHub Broker konfiguration.'), { status: 400 });
+    }
+    const next = structuredClone(this.config);
+    const prev = normalizeGithubHubConfig(next.githubHub);
+    const rawToken = patch.clearToken === true
+      ? ''
+      : (typeof patch.token === 'string' && patch.token.trim() ? patch.token.trim() : prev.token);
+    const defaultOwner = patch.defaultOwner !== undefined ? patch.defaultOwner : prev.defaultOwner;
+    const allowedRepos = patch.allowedRepos !== undefined ? patch.allowedRepos : prev.allowedRepos;
+    const enabled = patch.enabled !== undefined ? Boolean(patch.enabled) : prev.enabled;
+    const allowWriteProposals = patch.allowWriteProposals !== undefined
+      ? Boolean(patch.allowWriteProposals)
+      : prev.allowWriteProposals;
+
+    next.githubHub = normalizeGithubHubConfig({
+      enabled,
+      token: rawToken,
+      defaultOwner,
+      allowedRepos,
+      allowWriteProposals,
+    });
+    next.updatedAt = this.now().toISOString();
+    await this.#persist(normalizeVaultConfig(next));
+    return this.githubHubPublic();
+  }
+
   secretValues() {
     const c = this.config;
     const kioskTokens = (c.kiosk?.devices || []).map(d => d.token).filter(Boolean);
@@ -1043,6 +1091,7 @@ export class EncryptedConfigVault {
       c.limits.lanWriteToken,
       c.backupOffsite?.password,
       c.backupOffsite?.bearerToken,
+      c.githubHub?.token,
       ...kioskTokens,
       ...agentTokens,
     ].filter(Boolean);

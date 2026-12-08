@@ -483,6 +483,30 @@
             <div id="agent-hub-peers-list" class="stack-sm"></div>
           </section>
 
+          <section id="agent-hub-github-card" class="card stack-md">
+            <div class="card-head">
+              <h2>GitHub Projekt-Broker · Delt adgang til alle agenter</h2>
+              <span id="agent-hub-github-pill" class="pill pill-neutral">Ikke konfigureret</span>
+            </div>
+            <span id="agent-hub-gh-status-line" class="muted small-text"></span>
+            <form id="agent-hub-github-form" class="stack-sm">
+              <div class="fields-grid">
+                <label class="sr-only" for="agent-hub-gh-token">GitHub Personal Access Token</label>
+                <input id="agent-hub-gh-token" type="password" maxlength="260" autocomplete="off" placeholder="GitHub PAT (gemmes krypteret · blank = behold)">
+                <label class="sr-only" for="agent-hub-gh-owner">Standard GitHub ejer</label>
+                <input id="agent-hub-gh-owner" type="text" maxlength="64" placeholder="Standard ejer/org (valgfri)">
+                <label class="sr-only" for="agent-hub-gh-repos">Allowlistede repositories</label>
+                <input id="agent-hub-gh-repos" type="text" maxlength="800" placeholder="Allowlistede repos (fx ejer/projekt1, ejer/projekt2)">
+              </div>
+              <div class="row-actions">
+                <label class="checkbox-row"><input id="agent-hub-gh-enabled" type="checkbox"> Aktivér delt GitHub-adgang</label>
+                <button id="agent-hub-gh-save-btn" type="submit" class="primary compact-btn">Gem krypteret</button>
+                <button id="agent-hub-gh-test-btn" type="button" class="secondary compact-btn">Test GitHub</button>
+              </div>
+            </form>
+            <div id="agent-hub-gh-repos-list" class="row-actions"></div>
+          </section>
+
           <section id="agent-hub-orchestrator-card" class="card stack-md">
             <div class="card-head">
               <h2>Multi-Agent Samarbejde &amp; Planlagte Opgaver</h2>
@@ -492,6 +516,8 @@
               <div class="fields-grid">
                 <label class="sr-only" for="agent-hub-chain-goal">Mål for multi-agent samarbejde</label>
                 <input id="agent-hub-chain-goal" type="text" maxlength="2000" placeholder="Beskriv målet (fx Undersøg X, lav plan og læg byggeopgave til Antigravity)" required>
+                <label class="sr-only" for="agent-hub-chain-repo">Valgfrit GitHub-repo</label>
+                <input id="agent-hub-chain-repo" type="text" maxlength="180" placeholder="Valgfrit GitHub-repo (owner/repo) til delt projektkontekst">
               </div>
               <div class="row-actions">
                 <label class="checkbox-row"><input id="agent-hub-step-gemini" type="checkbox" checked> 1. Gemini (Research)</label>

@@ -15,6 +15,8 @@ export const AGENT_SCOPES = Object.freeze([
   'tasks:claim',
   'tasks:submit',
   'actions:propose',
+  'github:read',
+  'github:propose',
 ]);
 
 export const AGENT_PEER_KINDS = Object.freeze([
@@ -39,8 +41,8 @@ export const AGENT_PEER_PRESETS = Object.freeze({
     name: 'Antigravity',
     kind: 'antigravity',
     direction: 'inbound_mcp',
-    scopes: ['read:context', 'tasks:claim', 'tasks:submit', 'actions:propose'],
-    description: 'Forbinder Antigravity til ASTINUS via scoped MCP-server og fælles opgavekø (Task Bus).',
+    scopes: ['read:context', 'tasks:claim', 'tasks:submit', 'actions:propose', 'github:read', 'github:propose'],
+    description: 'Forbinder Antigravity til ASTINUS via scoped MCP-server, fælles opgavekø og delt GitHub Projekt-Broker.',
   }),
   chatgpt: Object.freeze({
     id: 'chatgpt',
@@ -48,9 +50,9 @@ export const AGENT_PEER_PRESETS = Object.freeze({
     kind: 'chatgpt',
     direction: 'outbound_llm',
     model: 'openai:gpt-4.1',
-    scopes: ['read:context', 'tasks:claim', 'tasks:submit', 'actions:propose'],
+    scopes: ['read:context', 'tasks:claim', 'tasks:submit', 'actions:propose', 'github:read', 'github:propose'],
     systemPrompt: 'Du er brugerens ChatGPT-specialist forbundet gennem ASTINUS. Lever præcise, strukturerede svar på dansk.',
-    description: 'Kører ChatGPT/OpenAI-opgaver og planlagte gentagne tasks direkte + understøtter ChatGPT MCP Connector.',
+    description: 'Kører ChatGPT/OpenAI-opgaver og planlagte gentagne tasks direkte + understøtter ChatGPT MCP Connector og GitHub-kontekst.',
   }),
   gemini: Object.freeze({
     id: 'gemini',
@@ -58,9 +60,9 @@ export const AGENT_PEER_PRESETS = Object.freeze({
     kind: 'gemini',
     direction: 'outbound_llm',
     model: 'gemini:gemini-2.5-pro',
-    scopes: ['read:context', 'tasks:claim', 'tasks:submit', 'actions:propose'],
+    scopes: ['read:context', 'tasks:claim', 'tasks:submit', 'actions:propose', 'github:read', 'github:propose'],
     systemPrompt: 'Du er brugerens Gemini-researchagent forbundet gennem ASTINUS. Analyser grundigt og svar struktureret på dansk.',
-    description: 'Kører Gemini API-opgaver og kædede research-trin + understøtter Gemini CLI MCP-forbindelse.',
+    description: 'Kører Gemini API-opgaver og kædede research-trin + understøtter Gemini CLI MCP-forbindelse og GitHub-kontekst.',
   }),
   flow: Object.freeze({
     id: 'flow',
@@ -232,6 +234,7 @@ export class AgentHubService {
     getPeers = () => [],
     llmRouter = null,
     providerControl = null,
+    githubHub = null,
     getContextSummary = null,
     getGeminiApiKey = () => process.env.GEMINI_API_KEY || '',
     knownSecrets = () => [],
@@ -246,6 +249,7 @@ export class AgentHubService {
     this.getPeers = getPeers;
     this.llmRouter = llmRouter;
     this.providerControl = providerControl;
+    this.githubHub = githubHub;
     this.getContextSummary = getContextSummary;
     this.getGeminiApiKey = getGeminiApiKey;
     this.knownSecrets = knownSecrets;
@@ -340,6 +344,14 @@ export class AgentHubService {
         videoModel: 'veo-2.0-generate-001',
         imageModel: 'imagen-3.0-generate-002',
       },
+      githubHub: this.githubHub?.publicStatus?.() || {
+        enabled: false,
+        hasToken: false,
+        ready: false,
+        defaultOwner: '',
+        allowedRepos: [],
+        allowWriteProposals: true,
+      },
       llmProviders: this.llmRouter ? this.llmRouter.status().providers : {},
     };
   }
@@ -357,6 +369,7 @@ export class AgentHubService {
     schedule = null,
     requireApproval = false,
     mediaRequest = null,
+    githubAction = null,
     autoRun = true,
   } = {}) {
     const cleanTitle = cleanStr(title, 120);
@@ -369,8 +382,20 @@ export class AgentHubService {
     const resolvedDirection = peer?.direction
       || (mediaRequest ? 'outbound_veo' : resolvedKind === 'chatgpt' || resolvedKind === 'gemini' ? 'outbound_llm' : 'inbound_mcp');
 
+    const cleanGithubAction = githubAction && typeof githubAction === 'object' ? {
+      kind: cleanStr(githubAction.kind, 40),
+      repo: cleanStr(githubAction.repo, 180),
+      title: cleanStr(githubAction.title || '', 180),
+      body: cleanMultiline(githubAction.body || '', 6000),
+      labels: Array.isArray(githubAction.labels) ? githubAction.labels.map(l => cleanStr(l, 40)).filter(Boolean).slice(0, 8) : [],
+      issueNumber: githubAction.issueNumber ? Math.round(Number(githubAction.issueNumber)) : null,
+      head: cleanStr(githubAction.head || '', 120),
+      base: cleanStr(githubAction.base || 'main', 120),
+    } : null;
+
     const nowIso = new Date(this.now()).toISOString();
-    const needsApproval = Boolean(requireApproval || (mediaRequest && createdBy !== 'owner'));
+    // External GitHub writes ALWAYS require explicit owner approval before execution.
+    const needsApproval = Boolean(requireApproval || cleanGithubAction || (mediaRequest && createdBy !== 'owner'));
     const task = {
       id: randomUUID(),
       chainId: chainId || null,
@@ -394,6 +419,7 @@ export class AgentHubService {
         aspectRatio: ['16:9', '9:16', '1:1'].includes(mediaRequest.aspectRatio) ? mediaRequest.aspectRatio : '16:9',
         operationName: null,
       } : null,
+      githubAction: cleanGithubAction,
       updates: [],
       result: null,
       artifacts: [],
@@ -408,10 +434,76 @@ export class AgentHubService {
     await this.#persist();
     this.onAudit?.('agent_hub_task_created', { taskId: task.id, peer: task.assignedPeerName, direction: task.direction, status: task.status });
 
-    if (autoRun && !dependsOnTaskId && task.status === 'queued' && task.direction !== 'inbound_mcp') {
+    if (autoRun && !dependsOnTaskId && task.status === 'queued' && !task.githubAction && task.direction !== 'inbound_mcp') {
       return await this.executeTask(task.id);
     }
     return task;
+  }
+
+  async proposeGithubAction({
+    kind,
+    repo,
+    title = '',
+    body = '',
+    labels = [],
+    issueNumber = null,
+    head = '',
+    base = 'main',
+    createdBy = 'owner',
+    assignedPeerId = '',
+    assignedKind = 'custom',
+  } = {}) {
+    if (!this.githubHub) {
+      throw Object.assign(new Error('GitHub Projekt-Broker er ikke tilgængelig.'), { status: 503 });
+    }
+    const { slug } = this.githubHub.assertRepoAllowed(repo);
+    const actionKind = String(kind || '').trim();
+    if (!['create_issue', 'post_comment', 'create_draft_pr'].includes(actionKind)) {
+      throw Object.assign(new Error('Ugyldig GitHub-handling (brug create_issue, post_comment eller create_draft_pr).'), { status: 400 });
+    }
+    if (actionKind === 'create_issue' && !cleanStr(title, 180)) {
+      throw Object.assign(new Error('Issue-titel er påkrævet.'), { status: 400 });
+    }
+    if (actionKind === 'post_comment' && (!Number.isInteger(Math.round(Number(issueNumber))) || Number(issueNumber) <= 0 || !cleanMultiline(body, 6000))) {
+      throw Object.assign(new Error('Kommentar kræver gyldigt issue/PR-nummer og tekst.'), { status: 400 });
+    }
+    if (actionKind === 'create_draft_pr' && (!cleanStr(title, 180) || !cleanStr(head, 120))) {
+      throw Object.assign(new Error('Draft PR kræver titel og head-branch.'), { status: 400 });
+    }
+
+    const labelMap = {
+      create_issue: `GitHub Issue (${slug}): ${cleanStr(title, 70)}`,
+      post_comment: `GitHub Kommentar (${slug} #${Math.round(Number(issueNumber))})`,
+      create_draft_pr: `GitHub Draft PR (${slug}): ${cleanStr(title, 65)}`,
+    };
+    const instrLines = [
+      `Repository: ${slug}`,
+      `Handling: ${actionKind}`,
+      title ? `Titel: ${cleanStr(title, 180)}` : '',
+      issueNumber ? `Issue/PR: #${Math.round(Number(issueNumber))}` : '',
+      head ? `Branch: ${cleanStr(head, 120)} -> ${cleanStr(base || 'main', 120)}` : '',
+      body ? `\nIndhold:\n${cleanMultiline(body, 2500)}` : '',
+    ].filter(Boolean).join('\n');
+
+    return await this.createTask({
+      title: labelMap[actionKind],
+      instructions: instrLines,
+      assignedPeerId,
+      assignedKind,
+      createdBy,
+      requireApproval: true,
+      githubAction: {
+        kind: actionKind,
+        repo: slug,
+        title,
+        body,
+        labels,
+        issueNumber: issueNumber ? Math.round(Number(issueNumber)) : null,
+        head,
+        base: base || 'main',
+      },
+      autoRun: false,
+    });
   }
 
   async executeTask(taskId) {
@@ -422,7 +514,7 @@ export class AgentHubService {
     }
     if (task.status === 'cancelled' || task.status === 'completed') return task;
 
-    if (task.direction === 'inbound_mcp') {
+    if (!task.githubAction && task.direction === 'inbound_mcp') {
       return task; // Waits on the Shared Task Bus for Antigravity / ChatGPT Connector / Gemini CLI to claim via MCP.
     }
 
@@ -436,7 +528,9 @@ export class AgentHubService {
     await this.#persist();
 
     try {
-      if (task.direction === 'outbound_llm') {
+      if (task.githubAction) {
+        await this.#executeGithubActionTask(task);
+      } else if (task.direction === 'outbound_llm') {
         await this.#executeLlmTask(task);
       } else if (task.direction === 'outbound_a2a') {
         await this.#executeA2aTask(task);
@@ -457,6 +551,33 @@ export class AgentHubService {
       await this.#advanceDependentTasks(task);
     }
     return task;
+  }
+
+  async #executeGithubActionTask(task) {
+    if (!this.githubHub) {
+      throw new Error('GitHub Projekt-Broker er ikke konfigureret.');
+    }
+    const out = await this.githubHub.executeApprovedAction(task.githubAction);
+    const nowIso = new Date(this.now()).toISOString();
+    const summary = out.kind === 'create_issue'
+      ? `GitHub Issue #${out.number} oprettet i ${out.repo}: ${out.url || out.title}`
+      : out.kind === 'post_comment'
+        ? `GitHub kommentar postet på ${out.repo} #${out.issueNumber}: ${out.url || 'OK'}`
+        : `GitHub Draft PR #${out.number} oprettet i ${out.repo}: ${out.url || out.title}`;
+    task.result = this.#redact(summary);
+    if (out.url) {
+      task.artifacts.push({ type: 'github', label: `${out.repo}${out.number ? ` #${out.number}` : ''}`, uri: out.url, createdAt: nowIso });
+    }
+    task.status = 'completed';
+    task.completedAt = nowIso;
+    task.updatedAt = nowIso;
+    task.updates.push({ at: nowIso, by: 'GitHub Broker', text: task.result });
+    this.onAudit?.('agent_hub_github_action_completed', { taskId: task.id, kind: out.kind, repo: out.repo, number: out.number || out.issueNumber || null });
+    this.onNotify?.({
+      title: `GitHub udført: ${out.repo}`,
+      body: task.result.slice(0, 180),
+      url: '/?view=agents&tab=hub',
+    });
   }
 
   async #executeLlmTask(task) {
@@ -685,7 +806,7 @@ export class AgentHubService {
     }
   }
 
-  async runChain({ title, goal, steps = [], createdBy = 'owner' } = {}) {
+  async runChain({ title, goal, steps = [], repo = '', createdBy = 'owner' } = {}) {
     const cleanTitle = cleanStr(title || goal, 120);
     const cleanGoal = cleanMultiline(goal, 2500);
     if (!cleanTitle || !cleanGoal) {
@@ -694,12 +815,34 @@ export class AgentHubService {
     if (!Array.isArray(steps) || steps.length < 1 || steps.length > MAX_CHAIN_STEPS) {
       throw Object.assign(new Error(`Angiv mellem 1 og ${MAX_CHAIN_STEPS} agent-trin i kæden.`), { status: 400 });
     }
+    const cleanRepoInput = cleanStr(repo, 180);
+    let resolvedRepo = '';
+    let repoContext = '';
+    if (cleanRepoInput) {
+      if (!this.githubHub) {
+        throw Object.assign(new Error('GitHub Projekt-Broker er ikke tilgængelig.'), { status: 503 });
+      }
+      const allowed = this.githubHub.assertRepoAllowed(cleanRepoInput);
+      resolvedRepo = allowed.slug;
+      try {
+        repoContext = await this.githubHub.buildRepoContextSummary(resolvedRepo);
+      } catch (error) {
+        repoContext = `GitHub projekt-kontekst (${resolvedRepo}): Kunne ikke hente live-data (${this.#redact(error?.message || 'ukendt fejl')}).`;
+      }
+    }
+
     const chainId = randomUUID();
     const created = [];
     let prevId = null;
     for (let i = 0; i < steps.length; i += 1) {
       const s = steps[i] || {};
       const stepInstr = cleanMultiline(s.instructions || cleanGoal, 3000);
+      const stepContext = i === 0
+        ? [
+          `Overordnet mål: ${cleanGoal}`,
+          repoContext,
+        ].filter(Boolean).join('\n\n')
+        : (resolvedRepo ? `Delt GitHub-projekt: ${resolvedRepo}` : '');
       const task = await this.createTask({
         title: `${cleanTitle} (Trin ${i + 1}/${steps.length})`,
         instructions: stepInstr,
@@ -709,7 +852,7 @@ export class AgentHubService {
         chainId,
         stepIndex: i,
         dependsOnTaskId: prevId,
-        handoffContext: i === 0 ? `Overordnet mål: ${cleanGoal}` : '',
+        handoffContext: stepContext,
         requireApproval: Boolean(s.mediaRequest),
         mediaRequest: s.mediaRequest || null,
         autoRun: false,
@@ -724,7 +867,7 @@ export class AgentHubService {
     }
 
     const freshTasks = created.map(t => this.getTask(t.id));
-    return { ok: true, chainId, tasks: freshTasks };
+    return { ok: true, chainId, repo: resolvedRepo || null, tasks: freshTasks };
   }
 
   async approveTask(taskId) {
@@ -738,8 +881,8 @@ export class AgentHubService {
     task.updatedAt = new Date(this.now()).toISOString();
     task.updates.push({ at: task.updatedAt, by: 'owner', text: 'Godkendt af ejer.' });
     await this.#persist();
-    this.onAudit?.('agent_hub_task_approved', { taskId: task.id, peer: task.assignedPeerName });
-    if (task.direction !== 'inbound_mcp') {
+    this.onAudit?.('agent_hub_task_approved', { taskId: task.id, peer: task.assignedPeerName, githubAction: task.githubAction?.kind || null });
+    if (task.githubAction || task.direction !== 'inbound_mcp') {
       return await this.executeTask(task.id);
     }
     return task;
@@ -916,6 +1059,91 @@ export class AgentHubService {
         },
       });
     }
+    if (scopes.has('github:read')) {
+      tools.push(
+        {
+          name: 'astinus_github_list_repos',
+          description: 'List GitHub repositories allowlisted in ASTINUS GitHub Broker (never exposes raw PAT).',
+          inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+        },
+        {
+          name: 'astinus_github_read_file',
+          description: 'Read a file (<= 120 KB, secrets redacted/blocked) or list a directory from an allowlisted GitHub repo.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              repo: { type: 'string', description: 'Allowlisted owner/repo' },
+              path: { type: 'string', description: 'File or folder path (omit or end with / to list directory)' },
+              ref: { type: 'string', description: 'Optional branch, tag, or commit SHA' },
+              listOnly: { type: 'boolean', description: 'Set true to list directory entries' },
+            },
+            required: ['repo'],
+            additionalProperties: false,
+          },
+        },
+        {
+          name: 'astinus_github_list_issues',
+          description: 'List GitHub issues in an allowlisted repository.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              repo: { type: 'string', description: 'Allowlisted owner/repo' },
+              state: { type: 'string', enum: ['open', 'closed', 'all'] },
+              limit: { type: 'integer', minimum: 1, maximum: 30 },
+            },
+            required: ['repo'],
+            additionalProperties: false,
+          },
+        },
+        {
+          name: 'astinus_github_list_prs',
+          description: 'List GitHub pull requests in an allowlisted repository.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              repo: { type: 'string', description: 'Allowlisted owner/repo' },
+              state: { type: 'string', enum: ['open', 'closed', 'all'] },
+              limit: { type: 'integer', minimum: 1, maximum: 30 },
+            },
+            required: ['repo'],
+            additionalProperties: false,
+          },
+        },
+      );
+    }
+    if (scopes.has('github:propose')) {
+      tools.push(
+        {
+          name: 'astinus_github_propose_issue',
+          description: 'Propose creating a GitHub issue on an allowlisted repo. Always waits for ASTINUS owner approval before execution.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              repo: { type: 'string', description: 'Allowlisted owner/repo' },
+              title: { type: 'string', maxLength: 180 },
+              body: { type: 'string', maxLength: 5000 },
+              labels: { type: 'array', items: { type: 'string' }, maxItems: 8 },
+            },
+            required: ['repo', 'title'],
+            additionalProperties: false,
+          },
+        },
+        {
+          name: 'astinus_github_propose_comment',
+          description: 'Propose posting a comment on a GitHub issue or PR in an allowlisted repo. Always waits for owner approval.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              repo: { type: 'string', description: 'Allowlisted owner/repo' },
+              issueNumber: { type: 'integer', minimum: 1 },
+              body: { type: 'string', maxLength: 5000 },
+            },
+            required: ['repo', 'issueNumber', 'body'],
+            additionalProperties: false,
+          },
+        },
+      );
+    }
     return tools;
   }
 
@@ -936,7 +1164,7 @@ export class AgentHubService {
         result: {
           protocolVersion: '2024-11-05',
           capabilities: { tools: {} },
-          serverInfo: { name: 'astinus-agent-hub', version: '8.2.0' },
+          serverInfo: { name: 'astinus-agent-hub', version: '8.3.0' },
         },
       };
     }
@@ -1062,6 +1290,51 @@ export class AgentHubService {
           autoRun: false,
         });
         return { ok: true, status: 'waiting_approval', taskId: task.id };
+      }
+      case 'astinus_github_list_repos': {
+        if (!this.githubHub) throw new Error('GitHub Projekt-Broker er ikke tilgængelig.');
+        return await this.githubHub.listRepos();
+      }
+      case 'astinus_github_read_file': {
+        if (!this.githubHub) throw new Error('GitHub Projekt-Broker er ikke tilgængelig.');
+        const p = String(args.path || '').trim();
+        if (args.listOnly || !p || p.endsWith('/')) {
+          return await this.githubHub.listDirectory({ repo: args.repo, path: p, ref: args.ref || '' });
+        }
+        return await this.githubHub.readFile({ repo: args.repo, path: p, ref: args.ref || '' });
+      }
+      case 'astinus_github_list_issues': {
+        if (!this.githubHub) throw new Error('GitHub Projekt-Broker er ikke tilgængelig.');
+        return await this.githubHub.listIssues({ repo: args.repo, state: args.state || 'open', limit: args.limit || 15 });
+      }
+      case 'astinus_github_list_prs': {
+        if (!this.githubHub) throw new Error('GitHub Projekt-Broker er ikke tilgængelig.');
+        return await this.githubHub.listPullRequests({ repo: args.repo, state: args.state || 'open', limit: args.limit || 15 });
+      }
+      case 'astinus_github_propose_issue': {
+        const task = await this.proposeGithubAction({
+          kind: 'create_issue',
+          repo: args.repo,
+          title: args.title,
+          body: args.body || '',
+          labels: args.labels || [],
+          createdBy: peer.name,
+          assignedPeerId: peer.id,
+          assignedKind: peer.kind,
+        });
+        return { ok: true, status: 'waiting_approval', taskId: task.id, repo: task.githubAction.repo };
+      }
+      case 'astinus_github_propose_comment': {
+        const task = await this.proposeGithubAction({
+          kind: 'post_comment',
+          repo: args.repo,
+          issueNumber: args.issueNumber,
+          body: args.body || '',
+          createdBy: peer.name,
+          assignedPeerId: peer.id,
+          assignedKind: peer.kind,
+        });
+        return { ok: true, status: 'waiting_approval', taskId: task.id, repo: task.githubAction.repo };
       }
       default:
         throw new Error(`Ukendt MCP-værktøj: ${toolName}`);

@@ -22,7 +22,7 @@ async function freePort() {
   return value;
 }
 
-async function fixture(t, { legacy = null, voice = false, kioskLanPort = null } = {}) {
+async function fixture(t, { legacy = null, voice = false, kioskLanPort = null, githubHubPort = null } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'jarvis-v5-http-'));
   if (legacy) await writeFile(join(dir, 'state.json'), JSON.stringify(legacy));
   let child = null, exit = null, base = '';
@@ -37,7 +37,7 @@ async function fixture(t, { legacy = null, voice = false, kioskLanPort = null } 
   async function start() {
     const port = await freePort(); base = `http://127.0.0.1:${port}`;
     child = spawn(process.execPath, [...(voice?['--import',`data:text/javascript,${encodeURIComponent(realtimeNetworkFixture)}`]:[]),'server.mjs'], { cwd: appRoot,
-      env: syntheticServerEnv({ dataDir: dir, accessToken: token, port, kioskLanPort, ...(voice?{modelKey:'sk-synthetic-voice-http-key-32-characters'}:{}) }),
+      env: syntheticServerEnv({ dataDir: dir, accessToken: token, port, kioskLanPort, githubHubPort, ...(voice?{modelKey:'sk-synthetic-voice-http-key-32-characters'}:{}) }),
       stdio: ['ignore', 'pipe', 'pipe'] });
     child.stdout.on('data', chunk => logs.push(String(chunk)));
     child.stderr.on('data', chunk => logs.push(String(chunk)));
@@ -1493,6 +1493,92 @@ test('v8.2.0 Multi-Agent Federation Hub HTTP: scoped Antigravity MCP server, tok
     body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' }),
   });
   assert.equal(afterRevoke.status, 401);
+});
+
+test('v8.3.0 Shared GitHub Project Broker HTTP: encrypted PAT, allowlisted reads, MCP brokered read/propose, and owner approval execution', { timeout: 20_000 }, async t => {
+  const http = await import('node:http');
+  const ghRequests = [];
+  const mockGh = http.createServer(async (req, res) => {
+    const chunks = [];
+    for await (const c of req) chunks.push(c);
+    const bodyText = Buffer.concat(chunks).toString('utf8');
+    const urlPath = new URL(req.url, 'http://127.0.0.1').pathname;
+    ghRequests.push({ method: req.method, path: urlPath, auth: req.headers.authorization || '', body: bodyText ? JSON.parse(bodyText) : null });
+    const send = (status, obj) => {
+      res.writeHead(status, { 'Content-Type': 'application/json', 'x-oauth-scopes': 'repo' });
+      res.end(JSON.stringify(obj));
+    };
+    if (req.method === 'GET' && urlPath === '/user') return send(200, { login: 'christopher', name: 'Christopher' });
+    if (req.method === 'GET' && urlPath === '/repos/acme/shared-app') {
+      return send(200, { description: 'Shared project', default_branch: 'main', private: true, open_issues_count: 1, html_url: 'https://github.com/acme/shared-app' });
+    }
+    if (req.method === 'GET' && urlPath === '/repos/acme/shared-app/contents/README.md') {
+      return send(200, { type: 'file', encoding: 'base64', size: 22, sha: '112233', content: Buffer.from('# Shared App\nReady.\n', 'utf8').toString('base64') });
+    }
+    if (req.method === 'POST' && urlPath === '/repos/acme/shared-app/issues') {
+      return send(201, { number: 19, title: 'Fælles opgave', html_url: 'https://github.com/acme/shared-app/issues/19' });
+    }
+    return send(404, { message: 'Not Found' });
+  });
+  await new Promise(resolve => mockGh.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => mockGh.close(resolve)));
+  const ghPort = mockGh.address().port;
+
+  const f = await fixture(t, { githubHubPort: ghPort });
+  const pat = 'ghp_SYNTHETICHUBTOKEN1234567890ABCDEF';
+
+  // 1. Owner configures GitHub Project Broker encrypted at rest
+  const saved = await f.api('POST', '/api/agent-hub/github/config', {
+    enabled: true,
+    token: pat,
+    defaultOwner: 'acme',
+    allowedRepos: 'shared-app',
+  });
+  assert.equal(saved.data.ok, true);
+  assert.equal(saved.data.githubHub.ready, true);
+  assert.deepEqual(saved.data.githubHub.allowedRepos, ['acme/shared-app']);
+  assert.equal(saved.raw.includes(pat), false, 'raw GitHub PAT must never appear in HTTP responses');
+
+  // 2. Owner tests connection & lists allowlisted repos
+  const tested = (await f.api('POST', '/api/agent-hub/github/test', {})).data;
+  assert.equal(tested.ok, true);
+  assert.equal(tested.login, 'christopher');
+
+  const repos = (await f.api('GET', '/api/agent-hub/github/repos')).data;
+  assert.equal(repos.repos[0].repo, 'acme/shared-app');
+
+  // 3. Non-allowlisted repo is rejected with 403
+  await f.api('POST', '/api/agent-hub/github/inspect', { action: 'file', repo: 'acme/forbidden-repo', path: 'README.md' }, 403);
+
+  // 4. Register Antigravity peer and use brokered MCP GitHub tools without holding PAT
+  const peerCreated = (await f.api('POST', '/api/agent-hub/peers', { preset: 'antigravity' }, 201)).data;
+  const mcp = async (method, params = {}) => {
+    const r = await fetch(`${f.base}/api/agent-hub/mcp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${peerCreated.token}` },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+    });
+    const text = await r.text();
+    assert.equal(text.includes(pat), false, 'PAT must never leak to MCP peer');
+    return JSON.parse(text);
+  };
+
+  const fileRes = await mcp('tools/call', { name: 'astinus_github_read_file', arguments: { repo: 'acme/shared-app', path: 'README.md' } });
+  assert.match(fileRes.result.structuredContent.content, /# Shared App/);
+
+  // 5. Antigravity proposes an issue -> waiting_approval -> owner clicks approve -> GitHub POST /issues executes
+  const propRes = await mcp('tools/call', {
+    name: 'astinus_github_propose_issue',
+    arguments: { repo: 'acme/shared-app', title: 'Fælles opgave', body: 'Oprettet via delt ASTINUS GitHub Broker.' },
+  });
+  assert.equal(propRes.result.structuredContent.status, 'waiting_approval');
+  assert.equal(ghRequests.filter(r => r.method === 'POST').length, 0);
+
+  const approved = (await f.api('POST', `/api/agent-hub/tasks/${encodeURIComponent(propRes.result.structuredContent.taskId)}/approve`, {})).data;
+  assert.equal(approved.task.status, 'completed');
+  assert.match(approved.task.result, /Issue #19/);
+  assert.equal(ghRequests.filter(r => r.method === 'POST').length, 1);
+  assert.equal(ghRequests.find(r => r.method === 'POST').auth, `Bearer ${pat}`);
 });
 
 

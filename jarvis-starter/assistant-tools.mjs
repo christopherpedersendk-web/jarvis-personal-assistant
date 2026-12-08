@@ -857,11 +857,12 @@ export const liveTools = [
   {
     type: 'function',
     name: 'run_agent_collaboration',
-    description: 'Kør et kædet multi-agent samarbejde gennem ASTINUS (op til 5 trin), hvor én agents output automatisk sendes videre som struktureret handoff til næste agent (fx Gemini researcher -> ChatGPT strukturerer -> Antigravity bygger).',
+    description: 'Kør et kædet multi-agent samarbejde gennem ASTINUS (op til 5 trin), hvor én agents output automatisk sendes videre som struktureret handoff til næste agent (fx Gemini researcher -> ChatGPT strukturerer -> Antigravity bygger). Kan tilknyttes et allowlistet GitHub-repo for delt live projekt-kontekst.',
     parameters: {
       type: 'object',
       properties: {
         goal: { type: 'string', minLength: 4, maxLength: 2000 },
+        repo: { type: 'string', maxLength: 180, description: 'Valgfrit allowlistet GitHub-repo (owner/repo) til delt projektkontekst' },
         steps: {
           type: 'array',
           minItems: 1,
@@ -906,6 +907,55 @@ export const liveTools = [
         taskId: { type: 'string', maxLength: 64 },
         limit: { type: 'integer', minimum: 1, maximum: 20 },
       },
+      additionalProperties: false,
+    },
+  },
+  {
+    type: 'function',
+    name: 'github_hub_inspect',
+    description: 'Læs sikkert fra allowlistede GitHub-repositories gennem ASTINUS GitHub Projekt-Broker (repos, issues, prs, commits, dir eller file <= 120 KB med automatisk hemmelighedsmaskering).',
+    parameters: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['repos', 'issues', 'prs', 'commits', 'file', 'dir'] },
+        repo: { type: 'string', maxLength: 180, description: 'Allowlistet owner/repo (valgfri for action=repos)' },
+        path: { type: 'string', maxLength: 300 },
+        ref: { type: 'string', maxLength: 120 },
+        state: { type: 'string', enum: ['open', 'closed', 'all'] },
+        limit: { type: 'integer', minimum: 1, maximum: 30 },
+      },
+      required: ['action'],
+      additionalProperties: false,
+    },
+  },
+  {
+    type: 'function',
+    name: 'github_hub_propose_issue',
+    description: 'Foreslå oprettelse af et GitHub Issue i et allowlistet repository. Kræver altid 1-klik ejergodkendelse i Agent Hub før skrivning til GitHub.',
+    parameters: {
+      type: 'object',
+      properties: {
+        repo: { type: 'string', minLength: 3, maxLength: 180 },
+        title: { type: 'string', minLength: 2, maxLength: 180 },
+        body: { type: 'string', maxLength: 5000 },
+        labels: { type: 'array', items: { type: 'string', maxLength: 40 }, maxItems: 8 },
+      },
+      required: ['repo', 'title'],
+      additionalProperties: false,
+    },
+  },
+  {
+    type: 'function',
+    name: 'github_hub_propose_comment',
+    description: 'Foreslå en kommentar på et GitHub Issue eller Pull Request i et allowlistet repository. Kræver altid 1-klik ejergodkendelse i Agent Hub før posting.',
+    parameters: {
+      type: 'object',
+      properties: {
+        repo: { type: 'string', minLength: 3, maxLength: 180 },
+        issueNumber: { type: 'integer', minimum: 1 },
+        body: { type: 'string', minLength: 2, maxLength: 5000 },
+      },
+      required: ['repo', 'issueNumber', 'body'],
       additionalProperties: false,
     },
   },
