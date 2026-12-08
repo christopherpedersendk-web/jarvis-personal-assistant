@@ -2847,6 +2847,64 @@
         }
       }
 
+      const playbooksHost = byId('agent-hub-playbooks-list');
+      if (playbooksHost) {
+        const playbooks = Array.isArray(hub.playbooks) ? hub.playbooks : [];
+        playbooksHost.replaceChildren();
+        for (const pb of playbooks.slice(0, 12)) {
+          const sched = pb.schedule || {};
+          const meta = `${pb.templateName || pb.templateId}${pb.repo ? ` · ${pb.repo}` : ''} · ${sched.cadence || 'daily'} kl. ${sched.time || '08:00'}${sched.enabled ? '' : ' · pause'}`;
+          playbooksHost.append(el('div', { className: 'row-item stack-xs' },
+            el('div', { className: 'row-actions' },
+              el('strong', { text: pb.name || pb.templateName }),
+              el('span', { className: `pill ${sched.enabled ? 'pill-green' : 'pill-neutral'}`, text: sched.enabled ? 'Planlagt' : 'Pause' }),
+            ),
+            el('span', { className: 'muted small-text', text: meta }),
+            el('div', { className: 'row-actions' },
+              el('button', {
+                type: 'button',
+                className: 'secondary compact-btn',
+                text: 'Kør nu',
+                onClick: async () => {
+                  try {
+                    const res = await api(`/api/agent-hub/playbooks/${encodeURIComponent(pb.id)}/run`, { method: 'POST', body: '{}' });
+                    renderAgentHub(res.hub);
+                    toast(`Playbook kørt: ${pb.name}`);
+                  } catch (error) { toast(error.message); }
+                },
+              }),
+              el('button', {
+                type: 'button',
+                className: 'ghost compact-btn',
+                text: sched.enabled ? 'Sæt på pause' : 'Aktivér',
+                onClick: async () => {
+                  try {
+                    const res = await api(`/api/agent-hub/playbooks/${encodeURIComponent(pb.id)}/toggle`, {
+                      method: 'POST',
+                      body: JSON.stringify({ enabled: !sched.enabled }),
+                    });
+                    renderAgentHub(res.hub);
+                    toast(sched.enabled ? `Playbook sat på pause: ${pb.name}` : `Playbook aktiveret: ${pb.name}`);
+                  } catch (error) { toast(error.message); }
+                },
+              }),
+              el('button', {
+                type: 'button',
+                className: 'ghost compact-btn',
+                text: 'Slet',
+                onClick: async () => {
+                  try {
+                    const res = await api(`/api/agent-hub/playbooks/${encodeURIComponent(pb.id)}`, { method: 'DELETE' });
+                    renderAgentHub(res.hub);
+                    toast(`Playbook slettet: ${pb.name}`);
+                  } catch (error) { toast(error.message); }
+                },
+              }),
+            ),
+          ));
+        }
+      }
+
       const tasksPill = byId('agent-hub-tasks-pill');
       const waitingCount = tasks.filter(t => t.status === 'waiting_approval').length;
       if (tasksPill) {
@@ -3218,6 +3276,37 @@
         if (btn) btn.disabled = false;
       }
     });
+
+    async function runOrScheduleTemplate(templateId) {
+      const goal = byId('agent-hub-chain-goal')?.value?.trim() || '';
+      const repo = byId('agent-hub-chain-repo')?.value?.trim() || '';
+      const daily = Boolean(byId('agent-hub-chain-daily')?.checked);
+      const time = byId('agent-hub-chain-time')?.value || '08:00';
+      try {
+        if (daily) {
+          const res = await api('/api/agent-hub/playbooks', {
+            method: 'POST',
+            body: JSON.stringify({ templateId, goal, repo, cadence: 'daily', time }),
+          });
+          renderAgentHub(res.hub);
+          toast(`Daglig multi-agent playbook gemt: ${res.playbook?.name} (kl. ${time}).`);
+        } else {
+          const res = await api('/api/agent-hub/templates/run', {
+            method: 'POST',
+            body: JSON.stringify({ templateId, goal, repo }),
+          });
+          renderAgentHub(res.hub);
+          toast(`Skabelon startet: ${res.templateName} (${res.tasks?.length || 0} trin).`);
+        }
+      } catch (error) {
+        toast(error.message);
+      }
+    }
+
+    byId('agent-hub-tpl-repo-digest')?.addEventListener('click', () => runOrScheduleTemplate('repo_digest'));
+    byId('agent-hub-tpl-research')?.addEventListener('click', () => runOrScheduleTemplate('deep_research_draft'));
+    byId('agent-hub-tpl-code-handoff')?.addEventListener('click', () => runOrScheduleTemplate('code_review_handoff'));
+    byId('agent-hub-tpl-media-flow')?.addEventListener('click', () => runOrScheduleTemplate('media_brief_flow'));
 
     byId('agent-hub-chain-form')?.addEventListener('submit', async event => {
       event.preventDefault();

@@ -22,7 +22,7 @@ import { createSettingsAndIntegrationsRoutes } from './routes/settings-and-integ
 import { createSecurityRoutes } from './routes/security.mjs';
 import { runDoctor } from './scripts/doctor.mjs';
 import { createKioskAndSiriHandler } from './routes/kiosk-and-siri.mjs';
-import { AgentHubService } from './agent-hub.mjs';
+import { AgentHubService, handleAgentCommand } from './agent-hub.mjs';
 import { AgentLearningBridge } from './agent-learning.mjs';
 import { GitHubHubService } from './github-hub.mjs';
 import { McpOAuthService } from './mcp-oauth.mjs';
@@ -2022,6 +2022,10 @@ async function handleMasterMessage(message,metadata){
     if(message.startsWith('!stamdata gem ')){let input;try{input=JSON.parse(message.slice(14));}catch{throw new Error('Ugyldige strukturerede stamdata; intet er gemt.');}const review=masterDataReviews.preview(input,identity);return `Gennemgå dine indtastede adresseprofiler: ${review.profiles.map(p=>p.label).join(', ')}. Standard: ${review.defaultProfileId||'intet valg'}. Godkend inden to minutter med !stamdata godkend ${review.id}.`;}
     if(message.startsWith('!stamdata godkend ')){await masterDataReviews.approve(message.slice(18).trim(),identity);return 'Stamdata er gemt én gang. Ældre checkoutgodkendelser gælder ikke længere.';}
     return 'Vedligehold kontakt og adresser privat i ASTINUS-indstillingerne. En eksplicit !stamdata gem med strukturerede profilfelter opretter kun et tidsbegrænset review; !stamdata godkend gemmer det. Ingen adresse udledes fra almindelig samtale.';
+  }
+  if (/^!agent(?:\s|$)/iu.test(message) && typeof handleAgentCommand === 'function') {
+    providerControl.assertAllowed();
+    return await handleAgentCommand(message, { agentHub, isGuild: Boolean(metadata?.guildId) });
   }
  return null;
 }
