@@ -8,6 +8,7 @@ import { LlmRouter, parseProviderModel } from './llm-router.mjs';
 import { summarizeProviderCosts } from './cost-analytics.mjs';
 import { PlaybookDraftsService } from './playbook-drafts.mjs';
 import { SubagentWorkerService } from './subagent-worker.mjs';
+import { buildKioskSnapshot, executeKioskAction, renderEspHomeYaml } from './kiosk-controller.mjs';
 import {configuredCodexBridge} from './codex-bridge-config.mjs';
 import { createCommerceRoutes } from './routes/commerce.mjs';
 import { createSelfDevelopmentRoutes } from './routes/self-development.mjs';
@@ -2021,6 +2022,8 @@ const apiRouteHandlers = [
     configVault,
     applyVaultEnv,
     baseProcessEnv,
+    buildLiveKioskSnapshot: (opts = {}) => buildLiveKioskSnapshot(opts),
+    renderEspHomeYaml,
   }),
   createAssistantRoutes({
     json,
@@ -2107,6 +2110,75 @@ const apiRouteHandlers = [
     webPush,
   }),
 ];
+
+async function buildLiveKioskSnapshot({ device = null, layout = null } = {}) {
+  const todayIso = new Date().toISOString().slice(0, 10);
+  return await buildKioskSnapshot({
+    layout: layout || configVault.kioskLayout(),
+    device,
+    stopped: providerControl.isStopped(),
+    getEnergyWeather: () => energyWeatherClient.getSnapshot(),
+    getCalendarEvents: () => {
+      const cached = googleCalendar.cached();
+      const nowMs = Date.now();
+      return (cached?.events || []).filter(e => {
+        const start = Date.parse(e?.start || '');
+        return !Number.isNaN(start) && start >= nowMs - 30 * 60 * 1000;
+      });
+    },
+    getDinnerToday: () => {
+      const activeId = meals.activePlanId?.();
+      const plan = (state.mealPlans || []).find(p => p.id === activeId) || (state.mealPlans || [])[0];
+      if (!plan) return null;
+      const dish = (plan.dishes || []).find(d => d.date === todayIso && !d.skip)
+        || (plan.dishes || []).find(d => !d.skip);
+      return dish ? { dish: dish.title || dish.name || '', dayLabel: dish.date === todayIso ? 'I aften' : (dish.date || '') } : null;
+    },
+    getOpenTasks: () => personalTasks.list({ includeArchived: false }).filter(t => t.status !== 'completed'),
+    getShoppingItems: () => {
+      const activeId = meals.activePlanId?.();
+      const plan = (state.mealPlans || []).find(p => p.id === activeId) || (state.mealPlans || [])[0];
+      return (plan?.shoppingList || []).filter(i => !i.checked);
+    },
+    getPendingApprovalsCount: () => {
+      const base = (state.approvals || []).filter(a => a.status === 'pending').length;
+      const emailStatus = emailAssistant?.status?.() || {};
+      const emailPending = (emailStatus.pendingBatches?.length || 0) + (emailStatus.pendingDrafts?.length || 0);
+      const calPending = (googleCalendar?.listProposals?.() || []).filter(p => p.status === 'pending').length;
+      return base + emailPending + calPending;
+    },
+    getTransit: async () => {
+      if (!rejseplanenClient?.configured?.()) return null;
+      return await rejseplanenClient.nextNear({ maxDepartures: 2 });
+    },
+  });
+}
+
+function authenticateKioskRequest(req) {
+  const authHeader = String(req.headers.authorization || '');
+  const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  const presented = bearer || String(req.headers['x-astinus-kiosk-token'] || '').trim();
+  if (presented) {
+    const device = configVault.authenticateKioskToken(presented);
+    if (device) return { ok: true, mode: 'device', device };
+  }
+  if (authenticated(req)) {
+    const reqUrl = new URL(req.url, 'http://localhost');
+    const deviceId = reqUrl.searchParams.get('deviceId') || '';
+    const device = deviceId ? configVault.getKioskDeviceInternal(deviceId) : null;
+    return {
+      ok: true,
+      mode: 'owner',
+      device: device || {
+        id: 'owner-preview',
+        name: 'Ejer-forhåndsvisning',
+        scopes: ['read:snapshot', 'act:smarthome', 'act:tasks', 'act:playbooks'],
+        layoutOverride: null,
+      },
+    };
+  }
+  return { ok: false, mode: null, device: null };
+}
 
 async function route(req, res) {
   const path = new URL(req.url, 'http://localhost').pathname;
@@ -2228,6 +2300,76 @@ async function route(req, res) {
     } catch (error) {
       logError('Siri-kald:', error);
       return json(res, error.code === 'ASSISTANT_STOPPED' ? 409 : (error.status || 400), { error: error.message, code: error.code });
+    }
+  }
+
+  // ESP32-S3 4" 480x480 Home Controller endpoints (v7.8.0).
+  // Authenticates via least-privilege scoped kiosk device token (encrypted in vault) or owner session.
+  // Kiosk tokens NEVER authenticate to owner routes (/api/config/center, /api/chat, /api/email/*, /api/approvals/*).
+  if (req.method === 'GET' && path === '/api/kiosk/snapshot') {
+    const kioskReadLimit = checkRateLimit('kiosk-read', clientIpKey(req), 60, 60 * 1000);
+    if (!kioskReadLimit.allowed) {
+      return json(res, 429, { error: 'For mange skærmopdateringer. Prøv igen om lidt.' }, { 'Retry-After': String(kioskReadLimit.retryAfterSec) });
+    }
+    kioskReadLimit.record();
+    const auth = authenticateKioskRequest(req);
+    if (!auth.ok) return json(res, 401, { error: 'Uautoriseret kiosk-anmodning.' });
+    try {
+      const snapshot = await buildLiveKioskSnapshot({ device: auth.device });
+      return json(res, 200, snapshot);
+    } catch (error) {
+      logError('Kiosk snapshot:', error);
+      return json(res, error.status || 500, { error: error.message });
+    }
+  }
+
+  if (req.method === 'POST' && path === '/api/kiosk/action') {
+    const kioskActLimit = checkRateLimit('kiosk-action', clientIpKey(req), 30, 60 * 1000);
+    if (!kioskActLimit.allowed) {
+      return json(res, 429, { error: 'For mange skærmhandlinger. Vent et øjeblik.' }, { 'Retry-After': String(kioskActLimit.retryAfterSec) });
+    }
+    kioskActLimit.record();
+    const auth = authenticateKioskRequest(req);
+    if (!auth.ok) return json(res, 401, { error: 'Uautoriseret kiosk-anmodning.' });
+    try {
+      const payload = await bodyJson(req, 4_000, true);
+      const outcome = await executeKioskAction({
+        device: auth.device,
+        action: payload || {},
+        stopped: providerControl.isStopped(),
+        handlers: {
+          activateHueScene: sceneId => invokeToolWithJournal(
+            { name: 'activate_hue_scene', call_id: req.headers['x-jarvis-action-id'] || randomUUID() },
+            { id: sceneId },
+            handleHomeTool,
+            'kiosk',
+          ),
+          setHueLight: args => invokeToolWithJournal(
+            { name: 'set_hue_light', call_id: req.headers['x-jarvis-action-id'] || randomUUID() },
+            args,
+            handleHomeTool,
+            'kiosk',
+          ),
+          homeAssistantAction: args => lanAgentClient.homeAction(args),
+          completeTask: taskId => mutateV5(['personalTasks'], () => personalTasks.complete(taskId)),
+          quickCapture: text => quickCapture.capture(text, { sourceChannel: 'kiosk' }),
+          runPlaybook: async playbookId => {
+            if (!isLlmConfigured()) {
+              throw Object.assign(new Error('Ingen AI-udbyder er konfigureret til playbooks.'), { status: 503 });
+            }
+            const { playbook, prompt } = await playbookDrafts.prepareExecution(playbookId);
+            const reply = await processTextMessage(prompt, 'kiosk', 'owner');
+            if (secretary?.addInbox) {
+              await secretary.addInbox({ title: `Kiosk Playbook · ${playbook.title}`, kind: 'playbook', text: String(reply || '').slice(0, 1800) }).catch(() => {});
+            }
+            return { playbook, reply };
+          },
+        },
+      });
+      return json(res, 200, outcome);
+    } catch (error) {
+      logError('Kiosk handling:', error);
+      return json(res, error.code === 'ASSISTANT_STOPPED' ? 409 : (error.status || 400), { error: error.message, ...(error.code ? { code: error.code } : {}) });
     }
   }
 

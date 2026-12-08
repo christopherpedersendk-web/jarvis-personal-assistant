@@ -1,0 +1,246 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import {
+  KIOSK_LAYOUT_PRESETS,
+  KIOSK_WIDGET_CATALOG,
+  buildKioskSnapshot,
+  defaultKioskLayout,
+  executeKioskAction,
+  isNightModeActive,
+  normalizeKioskLayout,
+  renderEspHomeYaml,
+} from '../kiosk-controller.mjs';
+import { EncryptedConfigVault } from '../secret-vault.mjs';
+
+test('v7.8.0 configurable display layout: presets, custom pages/widgets, strict validation, and night mode', () => {
+  const balanced = defaultKioskLayout('balanced');
+  assert.equal(balanced.columns, 2);
+  assert.equal(balanced.pages.length, 2);
+
+  // Switching preset without explicit pages expands full preset
+  const smartHome = normalizeKioskLayout({ preset: 'smarthome' }, { strict: true });
+  assert.equal(smartHome.preset, 'smarthome');
+  assert.equal(smartHome.columns, 3);
+  assert.equal(smartHome.theme, 'midnight');
+  assert.equal(smartHome.pages[0].widgets.length, 6);
+
+  // Custom layout with up to 4 pages & 6 widgets per page
+  const custom = normalizeKioskLayout({
+    preset: 'custom',
+    theme: 'light',
+    columns: 3,
+    refreshSeconds: 20,
+    nightMode: { enabled: true, startHour: 22, endHour: 6, brightness: 12 },
+    headerWidgets: ['clock', 'date', 'alerts'],
+    pages: [
+      {
+        id: 'kitchen',
+        title: 'Køkken',
+        widgets: [
+          { type: 'dinner_today', title: 'I aften' },
+          { type: 'shopping_count', title: 'Indkøb' },
+          { type: 'ha_action', title: 'Emhætte', config: { target: 'switch.toggle:switch.emhaette' } },
+        ],
+      },
+    ],
+  }, { strict: true });
+  assert.equal(custom.theme, 'light');
+  assert.equal(custom.columns, 3);
+  assert.equal(custom.pages[0].widgets[2].config.domain, 'switch');
+  assert.equal(custom.pages[0].widgets[2].config.service, 'toggle');
+  assert.equal(custom.pages[0].widgets[2].config.entityId, 'switch.emhaette');
+
+  // Strict validation rejects empty pages, >4 pages, and unknown widgets
+  assert.throws(() => normalizeKioskLayout({ pages: [] }, { strict: true }), /mindst én side/);
+  assert.throws(() => normalizeKioskLayout({ pages: [{ title: 'A', widgets: [{ type: 'unknown_widget' }] }] }, { strict: true }), /Ukendt display-widget/);
+  assert.throws(() => normalizeKioskLayout({
+    pages: Array.from({ length: 5 }, (_, i) => ({ title: `S${i}`, widgets: [{ type: 'clock_weather' }] })),
+  }, { strict: true }), /højst have 4 sider/);
+
+  // Night mode wrap-around across midnight (22:00 -> 07:00)
+  assert.equal(isNightModeActive({ enabled: true, startHour: 22, endHour: 7 }, new Date('2026-12-08T23:30:00')), true);
+  assert.equal(isNightModeActive({ enabled: true, startHour: 22, endHour: 7 }, new Date('2026-12-08T05:15:00')), true);
+  assert.equal(isNightModeActive({ enabled: true, startHour: 22, endHour: 7 }, new Date('2026-12-08T14:00:00')), false);
+  assert.equal(isNightModeActive({ enabled: false, startHour: 22, endHour: 7 }, new Date('2026-12-08T23:30:00')), false);
+  assert.equal(Object.keys(KIOSK_LAYOUT_PRESETS).length, 4);
+  assert.equal(KIOSK_WIDGET_CATALOG.length, 12);
+});
+
+test('v7.8.0 compact ESP32 snapshot builder stays under 6 KB and honors scopes + night brightness', async () => {
+  const layout = normalizeKioskLayout({
+    theme: 'dark',
+    columns: 2,
+    refreshSeconds: 30,
+    nightMode: { enabled: true, startHour: 22, endHour: 7, brightness: 15 },
+    headerWidgets: ['clock', 'weather', 'dk2_price'],
+    pages: [
+      {
+        id: 'p1',
+        title: 'Overblik',
+        widgets: [
+          { id: 'w1', type: 'clock_weather', title: 'Vejr' },
+          { id: 'w2', type: 'dk2_energy', title: 'Elpris' },
+          { id: 'w3', type: 'next_event', title: 'Kalender' },
+          { id: 'w4', type: 'dinner_today', title: 'Aftensmad' },
+        ],
+      },
+      {
+        id: 'p2',
+        title: 'Styring',
+        widgets: [
+          { id: 'w5', type: 'tasks_top', title: 'Opgaver' },
+          { id: 'w6', type: 'hue_scene', title: 'Hygge', config: { sceneId: 'scene-hygge-1' } },
+          { id: 'w7', type: 'quick_capture_btn', title: 'Mælk', config: { text: 'Tilføj mælk' } },
+          { id: 'w8', type: 'approvals_badge', title: 'Godkendelser' },
+        ],
+      },
+    ],
+  }, { strict: true });
+
+  const snap = await buildKioskSnapshot({
+    layout,
+    device: { id: 'dev-1', name: 'Køkken 4"', scopes: ['read:snapshot', 'act:tasks'] },
+    stopped: false,
+    now: new Date('2026-12-08T23:10:00.000Z'),
+    getEnergyWeather: async () => ({
+      weather: { available: true, current: { temperatureC: 6.4, condition: 'Let regn' } },
+      spotPrices: { available: true, current: { priceDkkPerKwh: 0.95 }, cheapestHour: { label: '03:00', priceDkkPerKwh: 0.42 } },
+    }),
+    getCalendarEvents: async () => [{ summary: 'Forældremøde', start: '2026-12-08T17:00:00.000Z', location: 'Skolen' }],
+    getDinnerToday: async () => ({ dish: 'Boller i karry', dayLabel: 'I aften' }),
+    getOpenTasks: async () => [{ id: 'task-1', title: 'Køb vinterstøvler' }],
+    getShoppingItems: async () => [{ name: 'Mælk' }, { name: 'Rugbrød' }],
+    getPendingApprovalsCount: async () => 2,
+  });
+
+  const serialized = JSON.stringify(snap);
+  assert.ok(Buffer.byteLength(serialized, 'utf8') < 6144, `ESP32 snapshot too large: ${serialized.length} bytes`);
+  assert.equal(snap.v, 1);
+  assert.equal(snap.layout.pages.length, 2);
+  assert.equal(snap.layout.pages[0].tiles[3].value, 'Boller i karry');
+  // act:tasks granted -> task & quick_capture tiles expose action; act:smarthome NOT granted -> hue_scene action is null
+  assert.equal(snap.layout.pages[1].tiles[0].action?.type, 'complete_task');
+  assert.equal(snap.layout.pages[1].tiles[1].action, null);
+  assert.equal(snap.layout.pages[1].tiles[2].action?.type, 'quick_capture');
+});
+
+test('v7.8.0 scoped kiosk actions enforce scopes, HA domain/service allowlists, and kill switch', async () => {
+  const deviceReadOnly = { id: 'd1', name: 'Entré', scopes: ['read:snapshot'] };
+  const deviceFull = { id: 'd2', name: 'Stue', scopes: ['read:snapshot', 'act:smarthome', 'act:tasks', 'act:playbooks'] };
+
+  // Ping allowed even on read-only screen
+  const ping = await executeKioskAction({ device: deviceReadOnly, action: { type: 'ping' } });
+  assert.equal(ping.ok, true);
+
+  // Scope denied on read-only screen
+  await assert.rejects(
+    () => executeKioskAction({ device: deviceReadOnly, action: { type: 'quick_capture', text: 'Mælk' } }),
+    err => err.status === 403 && err.code === 'KIOSK_SCOPE_DENIED',
+  );
+
+  // Kill switch blocks all write actions with 409 ASSISTANT_STOPPED
+  await assert.rejects(
+    () => executeKioskAction({ device: deviceFull, stopped: true, action: { type: 'quick_capture', text: 'Mælk' } }),
+    err => err.status === 409 && err.code === 'ASSISTANT_STOPPED',
+  );
+
+  // Dangerous HA domain (lock / shell_command) rejected with 403
+  await assert.rejects(
+    () => executeKioskAction({
+      device: deviceFull,
+      action: { type: 'ha_action', domain: 'lock', service: 'unlock', entityId: 'lock.front_door' },
+      handlers: { homeAssistantAction: async () => ({ ok: true }) },
+    }),
+    err => err.status === 403,
+  );
+
+  // Forbidden arbitrary action type rejected with 403
+  await assert.rejects(
+    () => executeKioskAction({ device: deviceFull, action: { type: 'approve_payment' } }),
+    err => err.status === 403 && err.code === 'KIOSK_ACTION_FORBIDDEN',
+  );
+
+  // Safe HA light toggle succeeds when scope granted
+  let calledHa = null;
+  const okHa = await executeKioskAction({
+    device: deviceFull,
+    action: { type: 'ha_action', domain: 'light', service: 'toggle', entityId: 'light.stue' },
+    handlers: { homeAssistantAction: async args => { calledHa = args; return { state: 'on' }; } },
+  });
+  assert.equal(okHa.ok, true);
+  assert.deepEqual(calledHa, { domain: 'light', service: 'toggle', entity_id: 'light.stue' });
+});
+
+test('v7.8.0 encrypted vault stores kiosk tokens & layout with AES-256-GCM (0600), supports rotation & revocation', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'astinus-kiosk-vault-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+
+  const filePath = join(dir, 'encrypted-config.json');
+  const vault = new EncryptedConfigVault({
+    filePath,
+    primaryKey: 'super-strong-kiosk-vault-key-2026',
+    keySource: 'ASTINUS_SECRETS_KEY',
+  });
+  await vault.load();
+
+  const created = await vault.createKioskDevice({ name: 'Køkken 4"', scopes: ['read:snapshot', 'act:tasks'] });
+  assert.match(created.token, /^astk_/);
+  assert.equal(created.device.hasToken, true);
+  assert.equal(JSON.stringify(vault.publicSnapshot({})).includes(created.token), false);
+  assert.ok(vault.secretValues().includes(created.token));
+
+  // Verify on-disk encryption & zero plaintext token
+  const rawDisk = await readFile(filePath, 'utf8');
+  assert.equal((await stat(filePath)).mode & 0o777, 0o600);
+  assert.equal(rawDisk.includes(created.token), false);
+  assert.equal(rawDisk.includes('Køkken'), false);
+
+  // Constant-time authentication works
+  const authed = vault.authenticateKioskToken(created.token);
+  assert.equal(authed?.id, created.device.id);
+  assert.equal(vault.authenticateKioskToken('astk_invalid_token_value_123456'), null);
+
+  // Rotate invalidates old token immediately
+  const rotated = await vault.rotateKioskDeviceToken(created.device.id);
+  assert.notEqual(rotated.token, created.token);
+  assert.equal(vault.authenticateKioskToken(created.token), null);
+  assert.equal(vault.authenticateKioskToken(rotated.token)?.id, created.device.id);
+
+  // Save custom display layout & reload fresh vault instance
+  await vault.setKioskLayout({ preset: 'smarthome' });
+  const reloaded = new EncryptedConfigVault({ filePath, primaryKey: 'super-strong-kiosk-vault-key-2026' });
+  await reloaded.load();
+  assert.equal(reloaded.kioskLayout().preset, 'smarthome');
+  assert.equal(reloaded.kioskLayout().columns, 3);
+  assert.equal(reloaded.authenticateKioskToken(rotated.token)?.name, 'Køkken 4"');
+
+  // Revoke removes device completely
+  await reloaded.deleteKioskDevice(created.device.id);
+  assert.equal(reloaded.authenticateKioskToken(rotated.token), null);
+  assert.equal(reloaded.listKioskDevices().length, 0);
+});
+
+test('v7.8.0 ESPHome companion YAML generator emits 2x2 and 3x2 LVGL blueprints without embedded secrets', () => {
+  const yaml2 = renderEspHomeYaml({
+    deviceName: 'astinus-koekken',
+    friendlyName: 'Køkken 4"',
+    serverUrl: 'http://192.168.1.25:3000',
+    layout: defaultKioskLayout('balanced'),
+  });
+  assert.match(yaml2, /astinus_url: "http:\/\/192\.168\.1\.25:3000"/);
+  assert.match(yaml2, /Authorization: !secret astinus_kiosk_bearer/);
+  assert.match(yaml2, /id: tile_3/);
+  assert.doesNotMatch(yaml2, /id: tile_5/);
+
+  const yaml3 = renderEspHomeYaml({
+    deviceName: 'astinus-stue',
+    friendlyName: 'Stue 4"',
+    serverUrl: 'http://192.168.1.25:3000',
+    layout: defaultKioskLayout('smarthome'),
+  });
+  assert.match(yaml3, /grid_columns: "3"/);
+  assert.match(yaml3, /id: tile_5/);
+});

@@ -2,9 +2,19 @@
 // Stores Unified Web Config Center secrets & settings encrypted at rest in dataDir/encrypted-config.json (mode 0600).
 // Never writes plaintext secrets to disk and never returns raw secret values in public snapshots.
 
-import { createCipheriv, createDecipheriv, randomBytes, randomUUID, scryptSync } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
 import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import {
+  KIOSK_HEADER_WIDGETS,
+  KIOSK_LAYOUT_PRESETS,
+  KIOSK_SCOPES,
+  KIOSK_THEMES,
+  KIOSK_WIDGET_CATALOG,
+  defaultKioskLayout,
+  normalizeKioskLayout,
+  normalizeKioskScopes,
+} from './kiosk-controller.mjs';
 
 const ENVELOPE_AAD = Buffer.from('astinus-encrypted-config-v1', 'utf8');
 const SCRYPT_PARAMS = { N: 16384, r: 8, p: 1 };
@@ -12,6 +22,7 @@ const FORBIDDEN_SORT_FOLDERS = /^(?:trash|papirkurv|deleted(?:\s+items)?|slettet
 const SAFE_SORT_FOLDER_RE = /^[A-Za-z0-9ÆØÅæøå /_-]{2,40}$/;
 const VALID_STT_PROVIDERS = new Set(['auto', 'openai', 'groq', 'gemini', 'local']);
 const MAX_CUSTOM_SORT_RULES = 25;
+const MAX_KIOSK_DEVICES = 12;
 
 function cleanStr(value, max = 240) {
   return String(value ?? '').replace(/[\r\n\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, max);
@@ -197,7 +208,29 @@ export function emptyVaultConfig() {
       lanReadToken: '',
       lanWriteToken: '',
     },
+    kiosk: {
+      layout: defaultKioskLayout('balanced'),
+      devices: [],
+    },
     updatedAt: null,
+  };
+}
+
+function normalizeKioskDevice(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const id = cleanStr(raw.id, 64);
+  const name = cleanStr(raw.name, 48);
+  const token = cleanSecret(raw.token, 128);
+  if (!id || !name || token.length < 20) return null;
+  return {
+    id,
+    name,
+    token,
+    scopes: normalizeKioskScopes(raw.scopes),
+    layoutOverride: raw.layoutOverride ? normalizeKioskLayout(raw.layoutOverride) : null,
+    createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : new Date().toISOString(),
+    rotatedAt: typeof raw.rotatedAt === 'string' ? raw.rotatedAt : null,
+    lastSeenAt: typeof raw.lastSeenAt === 'string' ? raw.lastSeenAt : null,
   };
 }
 
@@ -211,11 +244,20 @@ function normalizeVaultConfig(raw) {
   const voice = raw.voice && typeof raw.voice === 'object' ? raw.voice : {};
   const calendar = raw.calendar && typeof raw.calendar === 'object' ? raw.calendar : {};
   const limits = raw.limits && typeof raw.limits === 'object' ? raw.limits : {};
+  const kiosk = raw.kiosk && typeof raw.kiosk === 'object' ? raw.kiosk : {};
 
   const rules = [];
   if (Array.isArray(email.customSortRules)) {
     for (const r of email.customSortRules.slice(0, MAX_CUSTOM_SORT_RULES)) {
       try { rules.push(validateCustomSortRule(r)); } catch { /* skip invalid stored rule */ }
+    }
+  }
+
+  const devices = [];
+  if (Array.isArray(kiosk.devices)) {
+    for (const d of kiosk.devices.slice(0, MAX_KIOSK_DEVICES)) {
+      const clean = normalizeKioskDevice(d);
+      if (clean) devices.push(clean);
     }
   }
 
@@ -291,6 +333,10 @@ function normalizeVaultConfig(raw) {
       lanAgentUrl: cleanStr(limits.lanAgentUrl, 200),
       lanReadToken: cleanSecret(limits.lanReadToken),
       lanWriteToken: cleanSecret(limits.lanWriteToken),
+    },
+    kiosk: {
+      layout: normalizeKioskLayout(kiosk.layout),
+      devices,
     },
     updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : null,
   };
@@ -499,8 +545,166 @@ export class EncryptedConfigVault {
     return structuredClone(this.config.email.customSortRules || []);
   }
 
+  kioskLayout() {
+    return structuredClone(this.config.kiosk?.layout || defaultKioskLayout('balanced'));
+  }
+
+  #publicKioskDevice(d) {
+    return {
+      id: d.id,
+      name: d.name,
+      scopes: [...d.scopes],
+      hasToken: Boolean(d.token),
+      tokenHint: d.token ? `${d.token.slice(0, 8)}…${d.token.slice(-4)}` : '',
+      hasLayoutOverride: Boolean(d.layoutOverride),
+      layoutOverride: d.layoutOverride ? structuredClone(d.layoutOverride) : null,
+      createdAt: d.createdAt,
+      rotatedAt: d.rotatedAt,
+      lastSeenAt: d.lastSeenAt,
+    };
+  }
+
+  listKioskDevices() {
+    return (this.config.kiosk?.devices || []).map(d => this.#publicKioskDevice(d));
+  }
+
+  getKioskDeviceInternal(deviceId) {
+    const found = (this.config.kiosk?.devices || []).find(d => d.id === deviceId);
+    return found ? structuredClone(found) : null;
+  }
+
+  async setKioskLayout(layoutInput, { deviceId = '' } = {}) {
+    const normalized = normalizeKioskLayout(layoutInput, { strict: true });
+    const next = structuredClone(this.config);
+    if (deviceId) {
+      const target = (next.kiosk.devices || []).find(d => d.id === deviceId);
+      if (!target) throw Object.assign(new Error('Kiosk-enhed blev ikke fundet.'), { status: 404 });
+      target.layoutOverride = normalized;
+    } else {
+      next.kiosk.layout = normalized;
+    }
+    next.updatedAt = this.now().toISOString();
+    await this.#persist(normalizeVaultConfig(next));
+    return normalized;
+  }
+
+  async createKioskDevice({ name, scopes, layoutOverride = null } = {}) {
+    const cleanName = cleanStr(name, 48);
+    if (cleanName.length < 2) {
+      throw Object.assign(new Error('Navn på 4" skærm skal være mindst 2 tegn (fx Køkken-skærm).'), { status: 400 });
+    }
+    const next = structuredClone(this.config);
+    if ((next.kiosk.devices || []).length >= MAX_KIOSK_DEVICES) {
+      throw Object.assign(new Error(`Maksimalt ${MAX_KIOSK_DEVICES} kiosk-skærme kan registreres.`), { status: 400 });
+    }
+    const token = `astk_${randomBytes(30).toString('base64url')}`;
+    const nowIso = this.now().toISOString();
+    const record = {
+      id: randomUUID(),
+      name: cleanName,
+      token,
+      scopes: normalizeKioskScopes(scopes),
+      layoutOverride: layoutOverride ? normalizeKioskLayout(layoutOverride, { strict: true }) : null,
+      createdAt: nowIso,
+      rotatedAt: null,
+      lastSeenAt: null,
+    };
+    next.kiosk.devices.push(record);
+    next.updatedAt = nowIso;
+    await this.#persist(normalizeVaultConfig(next));
+    return { device: this.#publicKioskDevice(record), token };
+  }
+
+  async updateKioskDevice(deviceId, patch = {}) {
+    const next = structuredClone(this.config);
+    const target = (next.kiosk.devices || []).find(d => d.id === deviceId);
+    if (!target) throw Object.assign(new Error('Kiosk-enhed blev ikke fundet.'), { status: 404 });
+    if (Object.hasOwn(patch, 'name')) {
+      const cleanName = cleanStr(patch.name, 48);
+      if (cleanName.length < 2) throw Object.assign(new Error('Navn skal være mindst 2 tegn.'), { status: 400 });
+      target.name = cleanName;
+    }
+    if (Object.hasOwn(patch, 'scopes')) {
+      target.scopes = normalizeKioskScopes(patch.scopes);
+    }
+    if (Object.hasOwn(patch, 'layoutOverride')) {
+      target.layoutOverride = patch.layoutOverride === null
+        ? null
+        : normalizeKioskLayout(patch.layoutOverride, { strict: true });
+    }
+    next.updatedAt = this.now().toISOString();
+    await this.#persist(normalizeVaultConfig(next));
+    return this.#publicKioskDevice(target);
+  }
+
+  async rotateKioskDeviceToken(deviceId) {
+    const next = structuredClone(this.config);
+    const target = (next.kiosk.devices || []).find(d => d.id === deviceId);
+    if (!target) throw Object.assign(new Error('Kiosk-enhed blev ikke fundet.'), { status: 404 });
+    const token = `astk_${randomBytes(30).toString('base64url')}`;
+    const nowIso = this.now().toISOString();
+    target.token = token;
+    target.rotatedAt = nowIso;
+    next.updatedAt = nowIso;
+    await this.#persist(normalizeVaultConfig(next));
+    return { device: this.#publicKioskDevice(target), token };
+  }
+
+  async deleteKioskDevice(deviceId) {
+    const next = structuredClone(this.config);
+    const before = (next.kiosk.devices || []).length;
+    next.kiosk.devices = (next.kiosk.devices || []).filter(d => d.id !== deviceId);
+    if (next.kiosk.devices.length === before) {
+      throw Object.assign(new Error('Kiosk-enhed blev ikke fundet.'), { status: 404 });
+    }
+    next.updatedAt = this.now().toISOString();
+    await this.#persist(normalizeVaultConfig(next));
+    return { deleted: true, id: deviceId };
+  }
+
+  authenticateKioskToken(presentedToken) {
+    const candidate = cleanSecret(presentedToken, 128);
+    if (candidate.length < 20) return null;
+    const candidateDigest = createHash('sha256').update(candidate).digest();
+    const devices = this.config.kiosk?.devices || [];
+    for (const device of devices) {
+      if (!device.token || device.token.length < 20) continue;
+      const expectedDigest = createHash('sha256').update(device.token).digest();
+      if (timingSafeEqual(candidateDigest, expectedDigest)) {
+        device.lastSeenAt = this.now().toISOString();
+        return {
+          id: device.id,
+          name: device.name,
+          scopes: [...device.scopes],
+          layoutOverride: device.layoutOverride ? structuredClone(device.layoutOverride) : null,
+          lastSeenAt: device.lastSeenAt,
+        };
+      }
+    }
+    return null;
+  }
+
+  kioskPublicSnapshot() {
+    return {
+      layout: this.kioskLayout(),
+      devices: this.listKioskDevices(),
+      presets: Object.values(KIOSK_LAYOUT_PRESETS).map(p => ({
+        preset: p.preset,
+        label: p.label,
+        theme: p.theme,
+        columns: p.columns,
+        pagesCount: p.pages.length,
+      })),
+      themes: [...KIOSK_THEMES],
+      widgetCatalog: [...KIOSK_WIDGET_CATALOG],
+      headerWidgets: [...KIOSK_HEADER_WIDGETS],
+      scopes: [...KIOSK_SCOPES],
+    };
+  }
+
   secretValues() {
     const c = this.config;
+    const kioskTokens = (c.kiosk?.devices || []).map(d => d.token).filter(Boolean);
     return [
       c.llm.openaiApiKey,
       c.llm.anthropicApiKey,
@@ -517,6 +721,7 @@ export class EncryptedConfigVault {
       c.limits.rejseplanenApiKey,
       c.limits.lanReadToken,
       c.limits.lanWriteToken,
+      ...kioskTokens,
     ].filter(Boolean);
   }
 
@@ -697,6 +902,7 @@ export class EncryptedConfigVault {
         hasLanReadToken: Boolean(eff.JARVIS_LAN_READ_TOKEN),
         hasLanWriteToken: Boolean(eff.JARVIS_LAN_WRITE_TOKEN),
       },
+      kiosk: this.kioskPublicSnapshot(),
     };
   }
 }
