@@ -1,3 +1,4 @@
+import { danishRecipes } from './danish-recipes.mjs';
 import {shoppingSearchList} from './shopping-search-list.mjs';
 import {varietyPenalty} from './meal-variety.mjs';
 import { activeMealPlan } from './meal-plan-selection.mjs';
@@ -314,7 +315,9 @@ function validRecipe(value) {
     ? { kind: 'recipe', id: value.sourceRef.id.slice(0, 120), ...(Number.isInteger(value.sourceRef.revision) ? { revision: value.sourceRef.revision } : {}) }
     : { kind: 'recipe-catalog', id: value.id };
   return { id: value.id, title: value.title.trim(), diet: value.diet, minutes: value.minutes, servings: value.servings,
-    ingredients, themes, sourceRef, cuisine:typeof value.cuisine==='string'?value.cuisine.slice(0,40):null, method:typeof value.method==='string'?value.method.slice(0,40):null, favorite: value.favorite === true, doNotSuggest: value.doNotSuggest === true };
+    ingredients, themes, sourceRef,
+    ...(typeof value.instructions === 'string' ? { instructions: value.instructions } : {}),
+    cuisine:typeof value.cuisine==='string'?value.cuisine.slice(0,40):null, method:typeof value.method==='string'?value.method.slice(0,40):null, favorite: value.favorite === true, doNotSuggest: value.doNotSuggest === true };
 }
 
 function checkRevision(plan, expected) {
@@ -568,9 +571,9 @@ export class MealPlanner {
   }
 
   recipes() {
-    const builtins = RECIPES.map(recipe => ({ ...recipe, servings: 2,
+    const builtins = [...RECIPES, ...danishRecipes].map(recipe => ({ ...recipe, servings: 2,
       ingredients: recipe.ingredients.map(([name, quantity, unit]) => ({ name, quantity, unit })),
-      themes: RECIPE_THEMES[recipe.id] || [], sourceRef: { kind: 'recipe-catalog', id: recipe.id } }));
+      themes: recipe.themes || RECIPE_THEMES[recipe.id] || [], sourceRef: { kind: 'recipe-catalog', id: recipe.id } }));
     const added = this.recipeSupplier();
     const recipes = new Map(builtins.map(recipe => [recipe.id, validRecipe(recipe)]));
     for (const input of Array.isArray(added) ? added.slice(0, 200) : []) {
