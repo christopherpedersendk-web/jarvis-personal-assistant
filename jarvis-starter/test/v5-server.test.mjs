@@ -22,7 +22,7 @@ async function freePort() {
   return value;
 }
 
-async function fixture(t, { legacy = null, voice = false, extraEnv = {} } = {}) {
+async function fixture(t, { legacy = null, voice = false, kioskLanPort = null } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'jarvis-v5-http-'));
   if (legacy) await writeFile(join(dir, 'state.json'), JSON.stringify(legacy));
   let child = null, exit = null, base = '';
@@ -37,7 +37,7 @@ async function fixture(t, { legacy = null, voice = false, extraEnv = {} } = {}) 
   async function start() {
     const port = await freePort(); base = `http://127.0.0.1:${port}`;
     child = spawn(process.execPath, [...(voice?['--import',`data:text/javascript,${encodeURIComponent(realtimeNetworkFixture)}`]:[]),'server.mjs'], { cwd: appRoot,
-      env: syntheticServerEnv({ dataDir: dir, accessToken: token, port, extra: extraEnv, ...(voice?{modelKey:'sk-synthetic-voice-http-key-32-characters'}:{}) }),
+      env: syntheticServerEnv({ dataDir: dir, accessToken: token, port, kioskLanPort, ...(voice?{modelKey:'sk-synthetic-voice-http-key-32-characters'}:{}) }),
       stdio: ['ignore', 'pipe', 'pipe'] });
     child.stdout.on('data', chunk => logs.push(String(chunk)));
     child.stderr.on('data', chunk => logs.push(String(chunk)));
@@ -1165,6 +1165,79 @@ test('v7.9.0 Security Hardening HTTP: COOP/CORP headers, CSRF Origin block, XFF 
   assert.equal(got429, true, 'rotating spoofed X-Forwarded-For headers must NOT bypass login rate limit');
 
   await f.api('DELETE', `/api/security/backups/${encodeURIComponent(bakBody.backup.filename)}`);
+});
+
+test('v8.0.0 Dedicated LAN-Only Kiosk listener exposes ONLY /api/kiosk/* + /health, rejects owner routes/tokens, and serves per-device layout overrides', { timeout: 15_000 }, async t => {
+  const lanPort = await freePort();
+  const f = await fixture(t, { kioskLanPort: lanPort });
+  const lanBase = `http://127.0.0.1:${lanPort}`;
+
+  // 1. LAN Kiosk /health reports lan-kiosk-only mode
+  const lanHealth = await (await fetch(`${lanBase}/health`)).json();
+  assert.equal(lanHealth.ok, true);
+  assert.equal(lanHealth.mode, 'lan-kiosk-only');
+
+  // 2. Owner web UI and owner APIs return 404 on the LAN Kiosk port!
+  for (const ownerPath of ['/', '/api/config/center', '/api/state', '/api/auth/login', '/api/security/audit']) {
+    const res = await fetch(`${lanBase}${ownerPath}`);
+    assert.equal(res.status, 404, `LAN kiosk port must return 404 for ${ownerPath}`);
+  }
+
+  // 3. Even the master owner Bearer token is rejected (401) on the LAN Kiosk port
+  const ownerDenied = await fetch(`${lanBase}/api/kiosk/snapshot`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  assert.equal(ownerDenied.status, 401);
+
+  // 4. Register two 4" displays and set a per-device layout override on ONLY the Kitchen display
+  const kitchen = (await f.api('POST', '/api/config/center/kiosk/devices', {
+    name: 'Køkken 4"',
+    scopes: ['read:snapshot', 'act:tasks'],
+  }, 201)).data;
+  const hallway = (await f.api('POST', '/api/config/center/kiosk/devices', {
+    name: 'Entré 4"',
+    scopes: ['read:snapshot'],
+  }, 201)).data;
+
+  await f.api('POST', '/api/config/center/kiosk/layout', {
+    deviceId: kitchen.device.id,
+    layout: {
+      preset: 'family',
+      theme: 'light',
+      columns: 2,
+      refreshSeconds: 45,
+      nightMode: { enabled: true, startHour: 21, endHour: 7, brightness: 15 },
+      headerWidgets: ['clock', 'date'],
+      pages: [{ id: 'k', title: 'Køkken', widgets: [{ id: 'kw1', type: 'dinner_today', title: 'Aftensmad' }] }],
+    },
+  });
+
+  // Kitchen screen gets its per-device light layout via the LAN Kiosk port
+  const kitchenSnap = await (await fetch(`${lanBase}/api/kiosk/snapshot`, {
+    headers: { Authorization: `Bearer ${kitchen.token}` },
+  })).json();
+  assert.equal(kitchenSnap.layout.theme, 'light');
+  assert.equal(kitchenSnap.layout.pages[0].title, 'Køkken');
+
+  // Hallway screen still gets the global default dark layout
+  const hallwaySnap = await (await fetch(`${lanBase}/api/kiosk/snapshot`, {
+    headers: { Authorization: `Bearer ${hallway.token}` },
+  })).json();
+  assert.equal(hallwaySnap.layout.theme, 'dark');
+
+  // Ping action works on the LAN Kiosk port
+  const ping = await (await fetch(`${lanBase}/api/kiosk/action`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${kitchen.token}` },
+    body: JSON.stringify({ type: 'ping' }),
+  })).json();
+  assert.equal(ping.ok, true);
+
+  // ESPHome YAML auto-targets the LAN Kiosk port and supports board profile selection
+  const espYaml = (await f.api('GET', `/api/config/center/kiosk/esphome?deviceId=${kitchen.device.id}&board=waveshare-4inch-s3`)).data;
+  assert.equal(espYaml.ok, true);
+  assert.match(espYaml.yaml, new RegExp(`:${lanPort}"`));
+  assert.match(espYaml.yaml, /tca9554:/);
 });
 
 

@@ -1651,6 +1651,8 @@
       meta: null,
       preview: null,
       devices: [],
+      selectedDeviceId: '',
+      selectedBoard: 'guition-4848s040',
       activePageIdx: 0,
       dirty: false,
     };
@@ -1751,6 +1753,60 @@
       const layout = kioskState.layout;
       if (!layout) return;
 
+      const targetRow = byId('kiosk-target-row');
+      if (targetRow) {
+        targetRow.replaceChildren();
+        const devices = kioskState.devices || [];
+        targetRow.append(el('button', {
+          type: 'button',
+          className: `${!kioskState.selectedDeviceId ? 'primary' : 'ghost'} compact-btn`,
+          text: 'Layout: Standard (alle)',
+          onClick: () => {
+            kioskState.selectedDeviceId = '';
+            kioskState.layout = structuredClone(kioskState.meta?.layout);
+            kioskState.activePageIdx = 0;
+            kioskState.dirty = false;
+            renderKioskLayoutEditor();
+          },
+        }));
+        for (const dev of devices) {
+          targetRow.append(el('button', {
+            type: 'button',
+            className: `${kioskState.selectedDeviceId === dev.id ? 'primary' : 'ghost'} compact-btn`,
+            text: `${dev.name}${dev.hasLayoutOverride ? ' ★' : ''}`,
+            onClick: () => {
+              kioskState.selectedDeviceId = dev.id;
+              kioskState.layout = structuredClone(dev.layoutOverride || kioskState.meta?.layout);
+              kioskState.activePageIdx = 0;
+              kioskState.dirty = false;
+              renderKioskLayoutEditor();
+            },
+          }));
+        }
+      }
+
+      const boardsRow = byId('kiosk-boards-row');
+      if (boardsRow) {
+        boardsRow.replaceChildren();
+        const boards = kioskState.meta?.boards || [
+          { id: 'guition-4848s040', label: 'Guition 4848S040' },
+          { id: 'waveshare-4inch-s3', label: 'Waveshare 4" S3' },
+          { id: 'sunton-4848s040', label: 'Sunton 4" RGB' },
+          { id: 'generic-480x480', label: 'Generisk 480×480' },
+        ];
+        for (const b of boards) {
+          boardsRow.append(el('button', {
+            type: 'button',
+            className: `${kioskState.selectedBoard === b.id ? 'secondary' : 'ghost'} compact-btn`,
+            text: `Board: ${b.label}`,
+            onClick: () => {
+              kioskState.selectedBoard = b.id;
+              renderKioskLayoutEditor();
+            },
+          }));
+        }
+      }
+
       const presetsRow = byId('kiosk-presets-row');
       if (presetsRow) {
         presetsRow.replaceChildren();
@@ -1769,7 +1825,10 @@
               try {
                 const res = await api('/api/config/center/kiosk/layout', {
                   method: 'POST',
-                  body: JSON.stringify({ preset: p.preset }),
+                  body: JSON.stringify({
+                    preset: p.preset,
+                    ...(kioskState.selectedDeviceId ? { deviceId: kioskState.selectedDeviceId } : {}),
+                  }),
                 });
                 kioskState.dirty = false;
                 kioskState.activePageIdx = 0;
@@ -2111,7 +2170,11 @@
       const fname = byId('kiosk-esphome-filename');
       if (!box || !pre) return;
       try {
-        const qs = deviceId ? `?deviceId=${encodeURIComponent(deviceId)}` : '';
+        const params = new URLSearchParams();
+        const targetDevice = deviceId || kioskState.selectedDeviceId || '';
+        if (targetDevice) params.set('deviceId', targetDevice);
+        if (kioskState.selectedBoard) params.set('board', kioskState.selectedBoard);
+        const qs = params.toString() ? `?${params.toString()}` : '';
         const res = await api(`/api/config/center/kiosk/esphome${qs}`);
         if (fname) fname.textContent = res.filename || 'astinus-kiosk.yaml';
         pre.textContent = res.yaml || '';
@@ -2122,11 +2185,17 @@
     function renderKioskController(kioskMeta, preview) {
       if (!kioskMeta) return;
       kioskState.meta = kioskMeta;
-      if (preview) kioskState.preview = preview;
-      if (!kioskState.dirty || !kioskState.layout) {
-        kioskState.layout = structuredClone(kioskMeta.layout);
-      }
       kioskState.devices = kioskMeta.devices || [];
+      if (preview) kioskState.preview = preview;
+      if (kioskState.selectedDeviceId && !kioskState.devices.some(d => d.id === kioskState.selectedDeviceId)) {
+        kioskState.selectedDeviceId = '';
+      }
+      if (!kioskState.dirty || !kioskState.layout) {
+        const activeDev = kioskState.selectedDeviceId
+          ? kioskState.devices.find(d => d.id === kioskState.selectedDeviceId)
+          : null;
+        kioskState.layout = structuredClone(activeDev?.layoutOverride || kioskMeta.layout);
+      }
       renderKioskLayoutEditor();
       renderKioskDevices(kioskState.devices);
     }
@@ -2166,7 +2235,10 @@
       try {
         const res = await api('/api/config/center/kiosk/layout', {
           method: 'POST',
-          body: JSON.stringify({ layout: kioskState.layout }),
+          body: JSON.stringify({
+            layout: kioskState.layout,
+            ...(kioskState.selectedDeviceId ? { deviceId: kioskState.selectedDeviceId } : {}),
+          }),
         });
         kioskState.dirty = false;
         renderKioskController(res.kiosk, res.preview);

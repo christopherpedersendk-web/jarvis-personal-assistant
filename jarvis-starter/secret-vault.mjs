@@ -6,6 +6,7 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID, 
 import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import {
+  KIOSK_BOARD_PROFILES,
   KIOSK_HEADER_WIDGETS,
   KIOSK_LAYOUT_PRESETS,
   KIOSK_SCOPES,
@@ -699,6 +700,7 @@ export class EncryptedConfigVault {
       widgetCatalog: [...KIOSK_WIDGET_CATALOG],
       headerWidgets: [...KIOSK_HEADER_WIDGETS],
       scopes: [...KIOSK_SCOPES],
+      boards: [...KIOSK_BOARD_PROFILES],
     };
   }
 

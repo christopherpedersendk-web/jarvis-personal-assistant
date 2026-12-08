@@ -5,10 +5,12 @@ import { isAbsolute, join } from 'node:path';
 // Git helpers or live integration flags from the test runner's environment.
 const RUNTIME_ENV = ['PATH', 'SystemRoot', 'WINDIR', 'TMPDIR', 'TEMP', 'TMP'];
 export function syntheticServerEnv({ dataDir, accessToken, port, timeZone = 'Europe/Copenhagen',
-  browserResearch = false, modelKey = 'REPLACE_WITH_YOUR_OWN_KEY' }, inherited = process.env) {
+  browserResearch = false, modelKey = 'REPLACE_WITH_YOUR_OWN_KEY', kioskLanPort = null }, inherited = process.env) {
   if (typeof dataDir !== 'string' || !isAbsolute(dataDir)) throw new Error('Synthetic dataDir must be an absolute temporary path.');
   if (typeof accessToken !== 'string' || accessToken.length < 24) throw new Error('A synthetic access token is required.');
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('An explicit local test port is required.');
+  if (kioskLanPort !== null && (!Number.isInteger(kioskLanPort) || kioskLanPort < 1024 || kioskLanPort > 65535))
+    throw new Error('Synthetic kioskLanPort must be an integer between 1024 and 65535.');
   if (modelKey !== 'REPLACE_WITH_YOUR_OWN_KEY' && !/^sk-synthetic-[A-Za-z0-9-]+$/.test(modelKey))
     throw new Error('Only a clearly synthetic model key is allowed in this fixture.');
   return {
@@ -22,5 +24,6 @@ export function syntheticServerEnv({ dataDir, accessToken, port, timeZone = 'Eur
     NEMLIG_ENABLE_LIVE: 'no', NEMLIG_MCP_DIR: '', NEMLIG_MCP_UV: '', NEMLIG_USER: '', NEMLIG_PASS: '',
     GOOGLE_OAUTH_CLIENT_ID: '', GOOGLE_OAUTH_CLIENT_SECRET: '', GOOGLE_OAUTH_REDIRECT_URI: '',
     PUSHOVER_APP_TOKEN: '', PUSHOVER_USER_KEY: '', DISCORD_BOT_TOKEN: '',
+    ...(kioskLanPort !== null ? { ASTINUS_KIOSK_LAN_HOST: '127.0.0.1', ASTINUS_KIOSK_LAN_PORT: String(kioskLanPort) } : {}),
   };
 }

@@ -266,7 +266,7 @@ test('Service Worker v7.5.0 and app.js support deep-linked Web Push approval nav
   const appJs = await readFile(new URL('../public/app.js', import.meta.url), 'utf8');
   const serverJs = await readFile(new URL('../server.mjs', import.meta.url), 'utf8');
 
-  assert.match(sw, /astinus-shell-v7-\d+-\d+/);
+  assert.match(sw, /astinus-shell-v\d+-\d+-\d+/);
   assert.match(sw, /clients\.matchAll/);
   assert.match(sw, /client\.navigate/);
   assert.match(appJs, /window\.location\.hash/);

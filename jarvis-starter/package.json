@@ -1,6 +1,6 @@
 {
   "name": "jarvis-personal-assistant-starter",
-  "version": "7.9.0",
+  "version": "8.0.0",
   "jarvisSchemaVersion": 1,
   "jarvisReadableSchemaFrom": 0,
   "private": true,
@@ -9,6 +9,8 @@
   "scripts": {
     "setup": "node scripts/setup.mjs",
     "start": "node --env-file-if-exists=.env server.mjs",
+    "doctor": "node --env-file-if-exists=.env scripts/doctor.mjs",
+    "restore-backup": "node --env-file-if-exists=.env scripts/restore-backup.mjs",
     "test": "node --test"
   },
   "engines": {
