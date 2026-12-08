@@ -343,527 +343,550 @@
           <button id="agents-refresh" type="button" class="secondary">Opdater status</button>
         </header><div class="row-actions"><button id="global-search-open" class="secondary">Søg</button><a href="?view=food" data-view="food">Mad og indkøb</a><a href="?view=home-network" data-view="home-network">Hjem og netværk</a></div>
 
-        <section class="stack-md">
-          <h2 class="section-title">Agenter &amp; Funktioner</h2>
-          <div id="agents-overview-grid" class="agents-grid"></div>
-        </section>
+        <div class="segmented-tabs" role="tablist" aria-label="Agenter og indstillinger">
+          <button type="button" role="tab" id="tab-btn-agents-overview" class="seg-tab active" data-agents-tab="overview" aria-selected="true" aria-controls="agents-tab-overview">Agenter</button>
+          <button type="button" role="tab" id="tab-btn-agents-integrations" class="seg-tab" data-agents-tab="integrations" aria-selected="false" aria-controls="agents-tab-integrations">Mail &amp; Tjenester</button>
+          <button type="button" role="tab" id="tab-btn-agents-kiosk" class="seg-tab" data-agents-tab="kiosk" aria-selected="false" aria-controls="agents-tab-kiosk">4&quot; Display</button>
+          <button type="button" role="tab" id="tab-btn-agents-security" class="seg-tab" data-agents-tab="security" aria-selected="false" aria-controls="agents-tab-security">Sikkerhed &amp; Backup</button>
+          <button type="button" role="tab" id="tab-btn-agents-settings" class="seg-tab" data-agents-tab="settings" aria-selected="false" aria-controls="agents-tab-settings">Indstillinger</button>
+        </div>
 
-        <section class="card stack-md">
-          <div class="card-head">
-            <h2>OpenClaw Skills</h2>
-            <span class="pill pill-neutral">Read-only · Timebegrænset</span>
-          </div>
-          <div id="openclaw-skills-list" class="stack-sm"></div>
-        </section>
+        <!-- Agents Sub-screen 1: Overview, Skills, Playbooks, Subagents, Automations & Archive -->
+        <div id="agents-tab-overview" class="agents-tab-panel stack-lg" data-agents-tab-panel="overview" role="tabpanel" aria-labelledby="tab-btn-agents-overview">
+          <section class="stack-md">
+            <h2 class="section-title">Agenter &amp; Funktioner</h2>
+            <div id="agents-overview-grid" class="agents-grid"></div>
+          </section>
 
-        <section class="card stack-md">
-          <div class="card-head">
-            <h2>MCP-servere &amp; Værktøjspolitik</h2>
-            <button id="mcp-preset-ha" type="button" class="secondary compact-btn">+ Home Assistant (ha-mcp)</button>
-          </div>
-          <form id="mcp-server-form" class="inline-form">
-            <label class="sr-only" for="mcp-server-name">Servernavn</label>
-            <input id="mcp-server-name" type="text" placeholder="Navn (fx Home Assistant eller Spotify)" required>
-            <label class="sr-only" for="mcp-server-url">MCP HTTP URL</label>
-            <input id="mcp-server-url" type="url" placeholder="https://... eller http://127.0.0.1:8123/mcp" required>
-            <label class="sr-only" for="mcp-server-env">Auth env-variabel</label>
-            <input id="mcp-server-env" type="text" placeholder="Auth env-navn (valgfri, fx HA_MCP_TOKEN)">
-            <button id="mcp-server-submit" type="submit" class="primary compact-btn">Tilføj MCP</button>
-          </form>
-          <div id="mcp-approvals-list" class="stack-sm"></div>
-          <div id="mcp-servers-list" class="stack-sm"></div>
-        </section>
-
-        <section class="card stack-md">
-          <div class="card-head">
-            <h2>LLM-udbydere &amp; Prompt-cache</h2>
-            <span id="llm-cache-pill" class="pill pill-neutral">Henter …</span>
-          </div>
-          <div id="llm-providers-list" class="stack-sm"></div>
-        </section>
-
-        <section class="card stack-md">
-          <div class="card-head">
-            <h2>Playbook-kladder &amp; Godkendelser</h2>
-            <span id="playbooks-count-pill" class="pill pill-neutral">0</span>
-          </div>
-          <form id="playbook-create-form" class="inline-form">
-            <label class="sr-only" for="playbook-name">Playbook-navn</label>
-            <input id="playbook-name" type="text" maxlength="100" placeholder="Ny playbook (fx Fredagsrutine)" required>
-            <label class="sr-only" for="playbook-triggers">Nøgleord (komma-separeret)</label>
-            <input id="playbook-triggers" type="text" maxlength="140" placeholder="Triggers (fx fredag, weekend)" required>
-            <label class="sr-only" for="playbook-step">Første trin</label>
-            <input id="playbook-step" type="text" maxlength="300" placeholder="Trin (fx Tjek indkøbsliste og kalender)" required>
-            <button id="playbook-submit" type="submit" class="secondary compact-btn">+ Kladde</button>
-          </form>
-          <div id="playbooks-list" class="stack-sm"></div>
-        </section>
-
-        <section class="card stack-md">
-          <div class="card-head">
-            <h2>Subagent-opgaver</h2>
-            <span class="pill pill-neutral">Skrivebeskyttet · Maks 6 trin</span>
-          </div>
-          <form id="subagent-form" class="inline-form">
-            <label class="sr-only" for="subagent-title">Opgavetitel</label>
-            <input id="subagent-title" type="text" maxlength="120" placeholder="Titel (fx Sammenlign elaftaler)" required>
-            <label class="sr-only" for="subagent-prompt">Research-opgave</label>
-            <input id="subagent-prompt" type="text" maxlength="1500" placeholder="Hvad skal subagenten undersøge i baggrunden?" required>
-            <button id="subagent-submit" type="submit" class="primary compact-btn">Start subagent</button>
-          </form>
-          <div id="subagents-list" class="stack-sm"></div>
-        </section>
-
-        <section class="card stack-md">
-          <div class="card-head">
-            <h2>E-mail Assistent (Indbakke, Batch-sortering &amp; Udkast)</h2>
-            <div class="row-actions">
-              <button id="email-sort-propose-btn" type="button" class="secondary compact-btn">Foreslå batch-sortering</button>
-              <button id="email-assistant-ingest-btn" type="button" class="ghost compact-btn">Synk ASTINUS-mail</button>
+          <section class="card stack-md">
+            <div class="card-head">
+              <h2>OpenClaw Skills</h2>
+              <span class="pill pill-neutral">Read-only · Timebegrænset</span>
             </div>
-          </div>
-          <div id="email-accounts-status" class="row-actions"></div>
-          <form id="email-draft-form" class="inline-form">
-            <label class="sr-only" for="email-draft-to">Modtager-e-mail</label>
-            <input id="email-draft-to" type="email" maxlength="200" placeholder="Til (fx modtager@eksempel.dk)" required>
-            <label class="sr-only" for="email-draft-subject">Emne</label>
-            <input id="email-draft-subject" type="text" maxlength="200" placeholder="Emne" required>
-            <label class="sr-only" for="email-draft-body">Besked</label>
-            <input id="email-draft-body" type="text" maxlength="2000" placeholder="Kort e-mailtekst (kræver din godkendelse før afsendelse)" required>
-            <button id="email-draft-submit" type="submit" class="primary compact-btn">Opret udkast</button>
-          </form>
-          <div id="email-sort-batches-list" class="stack-sm"></div>
-          <div id="email-drafts-list" class="stack-sm"></div>
-        </section>
+            <div id="openclaw-skills-list" class="stack-sm"></div>
+          </section>
 
-        <section class="card stack-md">
-          <div class="card-head">
-            <h2>Google Kalender-forslag &amp; Mobil Web Push</h2>
-            <div class="row-actions">
-              <span id="calendar-proposals-pill" class="pill pill-neutral">0 kalenderforslag</span>
-              <span id="web-push-pill" class="pill pill-neutral">0 push-enheder</span>
+          <section class="card stack-md">
+            <div class="card-head">
+              <h2>Playbook-kladder &amp; Godkendelser</h2>
+              <span id="playbooks-count-pill" class="pill pill-neutral">0</span>
             </div>
-          </div>
-          <div class="row-actions">
-            <button id="web-push-enable-btn" type="button" class="primary compact-btn">Aktivér mobil-notifikationer (VAPID)</button>
-            <button id="web-push-test-btn" type="button" class="secondary compact-btn">Test Web Push</button>
-          </div>
-          <div id="web-push-devices-list" class="stack-sm"></div>
-          <div id="calendar-proposals-list" class="stack-sm"></div>
-        </section>
+            <form id="playbook-create-form" class="inline-form">
+              <label class="sr-only" for="playbook-name">Playbook-navn</label>
+              <input id="playbook-name" type="text" maxlength="100" placeholder="Ny playbook (fx Fredagsrutine)" required>
+              <label class="sr-only" for="playbook-triggers">Nøgleord (komma-separeret)</label>
+              <input id="playbook-triggers" type="text" maxlength="140" placeholder="Triggers (fx fredag, weekend)" required>
+              <label class="sr-only" for="playbook-step">Første trin</label>
+              <input id="playbook-step" type="text" maxlength="300" placeholder="Trin (fx Tjek indkøbsliste og kalender)" required>
+              <button id="playbook-submit" type="submit" class="secondary compact-btn">+ Kladde</button>
+            </form>
+            <div id="playbooks-list" class="stack-sm"></div>
+          </section>
 
-        <section id="config-center-card" class="card stack-md">
-          <div class="card-head">
-            <h2>Krypteret Konfigurationscenter</h2>
-            <span id="config-vault-pill" class="pill pill-green">AES-256-GCM</span>
-          </div>
-          <div id="config-center-badges" class="row-actions"></div>
+          <section class="card stack-md">
+            <div class="card-head">
+              <h2>Subagent-opgaver</h2>
+              <span class="pill pill-neutral">Skrivebeskyttet · Maks 6 trin</span>
+            </div>
+            <form id="subagent-form" class="inline-form">
+              <label class="sr-only" for="subagent-title">Opgavetitel</label>
+              <input id="subagent-title" type="text" maxlength="120" placeholder="Titel (fx Sammenlign elaftaler)" required>
+              <label class="sr-only" for="subagent-prompt">Research-opgave</label>
+              <input id="subagent-prompt" type="text" maxlength="1500" placeholder="Hvad skal subagenten undersøge i baggrunden?" required>
+              <button id="subagent-submit" type="submit" class="primary compact-btn">Start subagent</button>
+            </form>
+            <div id="subagents-list" class="stack-sm"></div>
+          </section>
 
-          <form id="cfg-llm-form" class="stack-sm">
-            <h3>AI-udbydere &amp; Modelrouting</h3>
-            <div class="fields-grid">
-              <label class="sr-only" for="cfg-openai-key">OpenAI API-nøgle</label>
-              <input id="cfg-openai-key" type="password" autocomplete="off" placeholder="OpenAI API-nøgle (tom bevarer)">
-              <label class="sr-only" for="cfg-anthropic-key">Anthropic API-nøgle</label>
-              <input id="cfg-anthropic-key" type="password" autocomplete="off" placeholder="Anthropic Claude nøgle (tom bevarer)">
-              <label class="sr-only" for="cfg-gemini-key">Gemini API-nøgle</label>
-              <input id="cfg-gemini-key" type="password" autocomplete="off" placeholder="Google Gemini nøgle (tom bevarer)">
-              <label class="sr-only" for="cfg-openrouter-key">OpenRouter API-nøgle</label>
-              <input id="cfg-openrouter-key" type="password" autocomplete="off" placeholder="OpenRouter nøgle (tom bevarer)">
-              <label class="sr-only" for="cfg-ollama-url">Ollama URL</label>
-              <input id="cfg-ollama-url" type="url" placeholder="Ollama URL (fx http://127.0.0.1:11434)">
-              <label class="sr-only" for="cfg-ollama-model">Ollama model</label>
-              <input id="cfg-ollama-model" type="text" placeholder="Ollama model (fx llama3.2)">
-              <label class="sr-only" for="cfg-fast-model">Hurtig model</label>
-              <input id="cfg-fast-model" type="text" placeholder="Fast model (fx gemini:gemini-2.5-flash)">
-              <label class="sr-only" for="cfg-text-model">Primær model</label>
-              <input id="cfg-text-model" type="text" placeholder="Primær model (fx gpt-6.1-sol)">
-              <label class="sr-only" for="cfg-escalation-model">Eskaleringsmodel</label>
-              <input id="cfg-escalation-model" type="text" placeholder="!stor model (fx anthropic:claude-sonnet-4-6)">
-              <label class="sr-only" for="cfg-vision-model">Vision model</label>
-              <input id="cfg-vision-model" type="text" placeholder="Vision model (fx gemini:gemini-2.5-flash)">
-              <label class="sr-only" for="cfg-usd-dkk">USD til DKK kurs</label>
-              <input id="cfg-usd-dkk" type="number" step="0.1" min="1" max="50" placeholder="USD→DKK (fx 7.0)">
+          <section class="card stack-md">
+            <div class="card-head">
+              <h2>Automatiseringer &amp; Indgående Webhooks</h2>
+              <span id="automations-count-pill" class="pill pill-neutral">0 regler</span>
+            </div>
+            <form id="automation-rule-form" class="inline-form">
+              <label class="sr-only" for="automation-rule-name">Regelnavn</label>
+              <input id="automation-rule-name" type="text" maxlength="120" placeholder="Ny DK2-elprisregel (fx Billig vask)" required>
+              <label class="sr-only" for="automation-rule-dk2">Maks kr/kWh</label>
+              <input id="automation-rule-dk2" type="number" step="0.05" min="0.05" max="10" placeholder="Maks kr/kWh (fx 0.80)" required>
+              <button id="automation-rule-submit" type="submit" class="secondary compact-btn">+ Elprisregel</button>
+            </form>
+            <form id="automation-schedule-form" class="inline-form">
+              <label class="sr-only" for="automation-sched-name">Tidsplanregel</label>
+              <input id="automation-sched-name" type="text" maxlength="120" placeholder="Daglig påmindelse (fx Aftentjek)" required>
+              <label class="sr-only" for="automation-sched-time">Klokkeslæt</label>
+              <input id="automation-sched-time" type="time" value="07:30" required>
+              <button id="automation-sched-submit" type="submit" class="secondary compact-btn">+ Daglig tidsplan</button>
+            </form>
+            <div id="automations-rules-list" class="stack-sm"></div>
+            <form id="webhook-form" class="inline-form">
+              <label class="sr-only" for="webhook-name">Webhook-navn</label>
+              <input id="webhook-name" type="text" maxlength="100" placeholder="Ny webhook (fx iOS Genvej · Hurtig fangst)" required>
+              <button id="webhook-submit" type="submit" class="secondary compact-btn">+ Opret webhook</button>
+            </form>
+            <div id="webhook-secret-notice" class="stack-sm"></div>
+            <div id="automations-webhooks-list" class="stack-sm"></div>
+          </section>
+
+          <section class="card stack-md">
+            <div class="card-head">
+              <h2>Samtalearkiv &amp; Opsamling</h2>
+              <div class="row-actions">
+                <span id="archive-stats-pill" class="pill pill-neutral">0 arkiveret</span>
+                <button id="archive-wrapup-btn" type="button" class="secondary compact-btn">Kør opsamling (0 tokens)</button>
+              </div>
+            </div>
+            <form id="archive-search-form" class="inline-form">
+              <label class="sr-only" for="archive-search-input">Søg i samtalearkivet</label>
+              <input id="archive-search-input" type="search" maxlength="200" placeholder="Søg i tidligere samtaler (FTS5) …" required>
+              <button id="archive-search-submit" type="submit" class="secondary compact-btn">Søg arkiv</button>
+            </form>
+            <div id="archive-results-list" class="stack-sm"></div>
+          </section>
+        </div>
+
+        <!-- Agents Sub-screen 2: Email, Calendar, Web Push, MCP & LLM Providers -->
+        <div id="agents-tab-integrations" class="agents-tab-panel stack-lg hidden" data-agents-tab-panel="integrations" role="tabpanel" aria-labelledby="tab-btn-agents-integrations">
+          <section class="card stack-md">
+            <div class="card-head">
+              <h2>E-mail Assistent (Indbakke, Batch-sortering &amp; Udkast)</h2>
+              <div class="row-actions">
+                <button id="email-sort-propose-btn" type="button" class="secondary compact-btn">Foreslå batch-sortering</button>
+                <button id="email-assistant-ingest-btn" type="button" class="ghost compact-btn">Synk ASTINUS-mail</button>
+              </div>
+            </div>
+            <div id="email-accounts-status" class="row-actions"></div>
+            <form id="email-draft-form" class="inline-form">
+              <label class="sr-only" for="email-draft-to">Modtager-e-mail</label>
+              <input id="email-draft-to" type="email" maxlength="200" placeholder="Til (fx modtager@eksempel.dk)" required>
+              <label class="sr-only" for="email-draft-subject">Emne</label>
+              <input id="email-draft-subject" type="text" maxlength="200" placeholder="Emne" required>
+              <label class="sr-only" for="email-draft-body">Besked</label>
+              <input id="email-draft-body" type="text" maxlength="2000" placeholder="Kort e-mailtekst (kræver din godkendelse før afsendelse)" required>
+              <button id="email-draft-submit" type="submit" class="primary compact-btn">Opret udkast</button>
+            </form>
+            <div id="email-sort-batches-list" class="stack-sm"></div>
+            <div id="email-drafts-list" class="stack-sm"></div>
+          </section>
+
+          <section class="card stack-md">
+            <div class="card-head">
+              <h2>Google Kalender-forslag &amp; Mobil Web Push</h2>
+              <div class="row-actions">
+                <span id="calendar-proposals-pill" class="pill pill-neutral">0 kalenderforslag</span>
+                <span id="web-push-pill" class="pill pill-neutral">0 push-enheder</span>
+              </div>
             </div>
             <div class="row-actions">
-              <button id="cfg-llm-submit" type="submit" class="primary compact-btn">Gem LLM-opsætning</button>
+              <button id="web-push-enable-btn" type="button" class="primary compact-btn">Aktivér mobil-notifikationer (VAPID)</button>
+              <button id="web-push-test-btn" type="button" class="secondary compact-btn">Test Web Push</button>
             </div>
-          </form>
+            <div id="web-push-devices-list" class="stack-sm"></div>
+            <div id="calendar-proposals-list" class="stack-sm"></div>
+          </section>
 
-          <form id="cfg-email-form" class="stack-sm">
-            <h3>E-mailkonti (Personlig &amp; ASTINUS Mailboks)</h3>
-            <div class="fields-grid">
-              <label class="sr-only" for="cfg-p-imap-host">Personlig IMAP host</label>
-              <input id="cfg-p-imap-host" type="text" placeholder="Personlig IMAP host (fx imap.gmail.com)">
-              <label class="sr-only" for="cfg-p-imap-user">Personlig e-mail</label>
-              <input id="cfg-p-imap-user" type="email" placeholder="Personlig e-mail / bruger">
-              <label class="sr-only" for="cfg-p-imap-pass">Personlig IMAP kodeord</label>
-              <input id="cfg-p-imap-pass" type="password" autocomplete="off" placeholder="Personlig IMAP app-kode (tom bevarer)">
-              <label class="sr-only" for="cfg-p-smtp-host">Personlig SMTP host</label>
-              <input id="cfg-p-smtp-host" type="text" placeholder="Personlig SMTP host (fx smtp.gmail.com)">
-              <label class="sr-only" for="cfg-p-smtp-pass">Personlig SMTP kodeord</label>
-              <input id="cfg-p-smtp-pass" type="password" autocomplete="off" placeholder="Personlig SMTP kode (tom bevarer)">
-              <label class="sr-only" for="cfg-p-from">Personlig afsenderadresse</label>
-              <input id="cfg-p-from" type="email" placeholder="Personlig afsender (From)">
-              <label class="sr-only" for="cfg-p-sort-hour">Daglig sort-time</label>
-              <input id="cfg-p-sort-hour" type="number" min="0" max="23" placeholder="Daglig sort-time 0–23 (tom = manuel)">
-              <label class="sr-only" for="cfg-a-imap-host">ASTINUS IMAP host</label>
-              <input id="cfg-a-imap-host" type="text" placeholder="ASTINUS IMAP host">
-              <label class="sr-only" for="cfg-a-imap-user">ASTINUS e-mail</label>
-              <input id="cfg-a-imap-user" type="email" placeholder="ASTINUS mailadresse">
-              <label class="sr-only" for="cfg-a-imap-pass">ASTINUS IMAP kodeord</label>
-              <input id="cfg-a-imap-pass" type="password" autocomplete="off" placeholder="ASTINUS IMAP kode (tom bevarer)">
-              <label class="sr-only" for="cfg-a-smtp-host">ASTINUS SMTP host</label>
-              <input id="cfg-a-smtp-host" type="text" placeholder="ASTINUS SMTP host">
-              <label class="sr-only" for="cfg-a-smtp-pass">ASTINUS SMTP kodeord</label>
-              <input id="cfg-a-smtp-pass" type="password" autocomplete="off" placeholder="ASTINUS SMTP kode (tom bevarer)">
-              <label class="sr-only" for="cfg-a-from">ASTINUS afsender</label>
-              <input id="cfg-a-from" type="email" placeholder="ASTINUS From-adresse">
-              <label class="sr-only" for="cfg-a-trusted">Betroede afsendere</label>
-              <input id="cfg-a-trusted" type="text" placeholder="Betroede afsendere (komma-separeret)">
-              <label class="sr-only" for="cfg-a-auto-recip">Auto-modtagere</label>
-              <input id="cfg-a-auto-recip" type="text" placeholder="Auto-tilladte husstandsmodtagere (komma)">
-              <label class="sr-only" for="cfg-a-poll-min">ASTINUS poll-minutter</label>
-              <input id="cfg-a-poll-min" type="number" min="0" max="1440" placeholder="Poll-interval min (10; 0 = fra)">
-              <label class="sr-only" for="cfg-a-digest-to">Morgenbriefing e-mail modtager</label>
-              <input id="cfg-a-digest-to" type="email" placeholder="Morgenbriefing e-mail modtager (valgfri)">
+          <section class="card stack-md">
+            <div class="card-head">
+              <h2>MCP-servere &amp; Værktøjspolitik</h2>
+              <button id="mcp-preset-ha" type="button" class="secondary compact-btn">+ Home Assistant (ha-mcp)</button>
             </div>
-            <div class="row-actions">
-              <label class="checkbox-row"><input id="cfg-p-allow-sort" type="checkbox"> Tillad batch-sortering</label>
-              <button id="cfg-email-submit" type="submit" class="primary compact-btn">Gem e-mailkonti</button>
-            </div>
-          </form>
+            <form id="mcp-server-form" class="inline-form">
+              <label class="sr-only" for="mcp-server-name">Servernavn</label>
+              <input id="mcp-server-name" type="text" placeholder="Navn (fx Home Assistant eller Spotify)" required>
+              <label class="sr-only" for="mcp-server-url">MCP HTTP URL</label>
+              <input id="mcp-server-url" type="url" placeholder="https://... eller http://127.0.0.1:8123/mcp" required>
+              <label class="sr-only" for="mcp-server-env">Auth env-variabel</label>
+              <input id="mcp-server-env" type="text" placeholder="Auth env-navn (valgfri, fx HA_MCP_TOKEN)">
+              <button id="mcp-server-submit" type="submit" class="primary compact-btn">Tilføj MCP</button>
+            </form>
+            <div id="mcp-approvals-list" class="stack-sm"></div>
+            <div id="mcp-servers-list" class="stack-sm"></div>
+          </section>
 
-          <form id="cfg-email-rule-form" class="stack-sm">
-            <div class="fields-grid">
-              <label class="sr-only" for="cfg-rule-match">Afsender eller emneord</label>
-              <input id="cfg-rule-match" type="text" maxlength="120" placeholder="Regel: afsender/emne (fx @skole.dk)" required>
-              <label class="sr-only" for="cfg-rule-folder">Målmappe</label>
-              <input id="cfg-rule-folder" type="text" maxlength="40" placeholder="Mappe (fx Skole — aldrig Trash)" required>
-              <label class="sr-only" for="cfg-rule-label">Beskrivelse</label>
-              <input id="cfg-rule-label" type="text" maxlength="80" placeholder="Etiket (fx Skole & Aula)">
+          <section class="card stack-md">
+            <div class="card-head">
+              <h2>LLM-udbydere &amp; Prompt-cache</h2>
+              <span id="llm-cache-pill" class="pill pill-neutral">Henter …</span>
             </div>
-            <div class="row-actions">
-              <button id="cfg-rule-submit" type="submit" class="secondary compact-btn">+ Sorteringsregel</button>
-            </div>
-          </form>
-          <div id="cfg-email-rules-list" class="stack-sm"></div>
+            <div id="llm-providers-list" class="stack-sm"></div>
+          </section>
+        </div>
 
-          <form id="cfg-voice-cal-form" class="stack-sm">
-            <h3>Stemme (STT), Siri, Kalender &amp; Tjenester</h3>
-            <div class="fields-grid">
-              <label class="sr-only" for="cfg-stt-provider">STT-udbyder</label>
-              <input id="cfg-stt-provider" type="text" placeholder="STT: auto, openai, groq, gemini, local">
-              <label class="sr-only" for="cfg-groq-key">Groq API-nøgle</label>
-              <input id="cfg-groq-key" type="password" autocomplete="off" placeholder="Groq Whisper API-nøgle (tom bevarer)">
-              <label class="sr-only" for="cfg-local-stt-url">Lokal Whisper URL</label>
-              <input id="cfg-local-stt-url" type="url" placeholder="Lokal Whisper URL (http://127.0.0.1:8080/...)">
-              <label class="sr-only" for="cfg-gcal-client-id">Google OAuth Client ID</label>
-              <input id="cfg-gcal-client-id" type="text" placeholder="Google OAuth Client ID">
-              <label class="sr-only" for="cfg-gcal-client-secret">Google OAuth Client Secret</label>
-              <input id="cfg-gcal-client-secret" type="password" autocomplete="off" placeholder="Google OAuth Secret (tom bevarer)">
-              <label class="sr-only" for="cfg-gcal-redirect-uri">Google Redirect URI</label>
-              <input id="cfg-gcal-redirect-uri" type="url" placeholder="https://.../api/google/calendar/callback">
-              <label class="sr-only" for="cfg-vapid-subject">VAPID kontakt e-mail</label>
-              <input id="cfg-vapid-subject" type="text" placeholder="VAPID kontakt (mailto:dig@eksempel.dk)">
-              <label class="sr-only" for="cfg-rejseplanen-key">Rejseplanen API-nøgle</label>
-              <input id="cfg-rejseplanen-key" type="password" autocomplete="off" placeholder="Rejseplanen API-nøgle (tom bevarer)">
+        <!-- Agents Sub-screen 3: 4" ESP32 Home Controller & Layout -->
+        <div id="agents-tab-kiosk" class="agents-tab-panel stack-lg hidden" data-agents-tab-panel="kiosk" role="tabpanel" aria-labelledby="tab-btn-agents-kiosk">
+          <section id="kiosk-controller-card" class="card stack-md">
+            <div class="card-head">
+              <h2>4&quot; ESP32 Hus-display &amp; Layout</h2>
+              <span id="kiosk-devices-pill" class="pill pill-neutral">0 skærme</span>
             </div>
-            <div class="row-actions">
-              <label class="checkbox-row"><input id="cfg-gcal-write" type="checkbox"> Tillad kalenderforslag</label>
-              <button id="cfg-voice-cal-submit" type="submit" class="primary compact-btn">Gem stemme &amp; kalender</button>
-              <button id="cfg-siri-rotate-btn" type="button" class="secondary compact-btn">Generér Siri-token</button>
-            </div>
-          </form>
-          <div id="cfg-siri-token-notice" class="stack-sm"></div>
-        </section>
 
-        <section id="kiosk-controller-card" class="card stack-md">
-          <div class="card-head">
-            <h2>4&quot; ESP32 Hus-display &amp; Layout</h2>
-            <span id="kiosk-devices-pill" class="pill pill-neutral">0 skærme</span>
-          </div>
-
-          <div class="stack-sm">
-            <h3>Skærmlayout (opdateres live uden re-flash)</h3>
-            <div id="kiosk-target-row" class="row-actions"></div>
-            <div id="kiosk-presets-row" class="row-actions"></div>
-            <div id="kiosk-style-row" class="row-actions"></div>
-            <div id="kiosk-header-row" class="row-actions"></div>
-            <div class="fields-grid">
-              <label class="sr-only" for="kiosk-refresh-sec">Opdateringsinterval i sekunder</label>
-              <input id="kiosk-refresh-sec" type="number" min="15" max="300" placeholder="Opdatering sek (30)">
-              <label class="sr-only" for="kiosk-night-start">Nattilstand start-time</label>
-              <input id="kiosk-night-start" type="number" min="0" max="23" placeholder="Nat start-time (22)">
-              <label class="sr-only" for="kiosk-night-end">Nattilstand slut-time</label>
-              <input id="kiosk-night-end" type="number" min="0" max="23" placeholder="Nat slut-time (7)">
-              <label class="sr-only" for="kiosk-night-bright">Nat-lysstyrke procent</label>
-              <input id="kiosk-night-bright" type="number" min="5" max="60" placeholder="Nat-lysstyrke % (15)">
-            </div>
-            <div class="row-actions">
-              <label class="checkbox-row"><input id="kiosk-night-enabled" type="checkbox" checked> Automatisk natdæmpning</label>
-            </div>
-          </div>
-
-          <div class="stack-sm">
-            <div id="kiosk-pages-bar" class="row-actions"></div>
-            <div class="fields-grid">
-              <label class="sr-only" for="kiosk-page-title-input">Sidenavn</label>
-              <input id="kiosk-page-title-input" type="text" maxlength="20" placeholder="Sidenavn (fx Overblik)">
-            </div>
-            <div id="kiosk-tiles-editor" class="stack-sm"></div>
-            <div id="kiosk-widget-palette" class="row-actions"></div>
-            <div id="kiosk-boards-row" class="row-actions"></div>
-            <div class="row-actions">
-              <button id="kiosk-layout-save-btn" type="button" class="primary compact-btn">Gem display-layout</button>
-              <button id="kiosk-esphome-btn" type="button" class="secondary compact-btn">Vis ESPHome YAML</button>
-            </div>
-          </div>
-
-          <div class="stack-sm">
-            <h3>Forhåndsvisning (480×480)</h3>
-            <div id="kiosk-preview-frame" class="kiosk-preview-frame kiosk-theme-dark"></div>
-          </div>
-
-          <div id="kiosk-esphome-box" class="stack-sm" hidden>
-            <div class="row-actions">
-              <strong id="kiosk-esphome-filename">astinus-kiosk.yaml</strong>
-              <button id="kiosk-esphome-copy-btn" type="button" class="secondary compact-btn">Kopiér YAML</button>
-              <button id="kiosk-esphome-close-btn" type="button" class="ghost compact-btn">Skjul</button>
-            </div>
-            <pre id="kiosk-esphome-pre" class="kiosk-yaml-pre"></pre>
-          </div>
-
-          <form id="kiosk-device-form" class="stack-sm">
-            <h3>Tilsluttede 4&quot; ESP32-skærme (krypterede device-tokens)</h3>
-            <div class="fields-grid">
-              <label class="sr-only" for="kiosk-device-name">Skærmnavn</label>
-              <input id="kiosk-device-name" type="text" maxlength="48" placeholder="Navn (fx Køkken-skærm eller Entré)" required>
-            </div>
-            <div class="row-actions">
-              <label class="checkbox-row"><input id="kiosk-scope-smarthome" type="checkbox" checked> Smart Home</label>
-              <label class="checkbox-row"><input id="kiosk-scope-tasks" type="checkbox" checked> Opgaver</label>
-              <label class="checkbox-row"><input id="kiosk-scope-playbooks" type="checkbox"> Playbooks</label>
-              <button id="kiosk-device-submit" type="submit" class="primary compact-btn">+ Tilføj 4&quot; skærm</button>
-            </div>
-          </form>
-          <div id="kiosk-token-notice" class="stack-sm"></div>
-          <div id="kiosk-devices-list" class="stack-sm"></div>
-        </section>
-
-        <section id="security-hardening-card" class="card stack-md">
-          <div class="card-head">
-            <h2>Sikkerhed, Audit &amp; Krypterede Backups</h2>
-            <span id="security-posture-pill" class="pill pill-neutral">Tjekker…</span>
-          </div>
-          <div id="security-posture-checks" class="stack-sm"></div>
-          <div class="row-actions">
-            <button id="security-backup-now-btn" type="button" class="primary compact-btn">Tag backup nu</button>
-            <button id="security-revoke-sessions-btn" type="button" class="secondary compact-btn">Log alle enheder ud</button>
-            <button id="security-audit-refresh-btn" type="button" class="ghost compact-btn">Opdatér</button>
-          </div>
-          <div class="stack-sm">
-            <h3>Passkeys (Face ID / Touch ID / Hardware-nøgle)</h3>
-            <form id="passkey-register-form" class="stack-sm">
+            <div class="stack-sm">
+              <h3>Skærmlayout (opdateres live uden re-flash)</h3>
+              <div id="kiosk-target-row" class="row-actions"></div>
+              <div id="kiosk-presets-row" class="row-actions"></div>
+              <div id="kiosk-style-row" class="row-actions"></div>
+              <div id="kiosk-header-row" class="row-actions"></div>
               <div class="fields-grid">
-                <label class="sr-only" for="passkey-label-input">Passkey-navn</label>
-                <input id="passkey-label-input" type="text" maxlength="48" placeholder="Enhedsnavn (fx iPhone Face ID eller MacBook)">
+                <label class="sr-only" for="kiosk-refresh-sec">Opdateringsinterval i sekunder</label>
+                <input id="kiosk-refresh-sec" type="number" min="15" max="300" placeholder="Opdatering sek (30)">
+                <label class="sr-only" for="kiosk-night-start">Nattilstand start-time</label>
+                <input id="kiosk-night-start" type="number" min="0" max="23" placeholder="Nat start-time (22)">
+                <label class="sr-only" for="kiosk-night-end">Nattilstand slut-time</label>
+                <input id="kiosk-night-end" type="number" min="0" max="23" placeholder="Nat slut-time (7)">
+                <label class="sr-only" for="kiosk-night-bright">Nat-lysstyrke procent</label>
+                <input id="kiosk-night-bright" type="number" min="5" max="60" placeholder="Nat-lysstyrke % (15)">
               </div>
               <div class="row-actions">
-                <button id="passkey-register-btn" type="submit" class="secondary compact-btn">+ Registrér Passkey på denne enhed</button>
+                <label class="checkbox-row"><input id="kiosk-night-enabled" type="checkbox" checked> Automatisk natdæmpning</label>
               </div>
-            </form>
-            <div id="security-passkeys-list" class="stack-sm"></div>
-          </div>
-          <div class="stack-sm">
-            <h3>Offsite Krypteret Backup (WebDAV / NAS)</h3>
-            <form id="offsite-backup-form" class="stack-sm">
-              <div class="fields-grid">
-                <label class="sr-only" for="offsite-url-input">WebDAV eller offsite URL</label>
-                <input id="offsite-url-input" type="url" maxlength="260" placeholder="WebDAV URL (fx https://nas.local/backups)">
-                <label class="sr-only" for="offsite-user-input">Offsite brugernavn</label>
-                <input id="offsite-user-input" type="text" maxlength="120" autocomplete="off" placeholder="Brugernavn (valgfri)">
-                <label class="sr-only" for="offsite-pass-input">Offsite kodeord</label>
-                <input id="offsite-pass-input" type="password" maxlength="300" autocomplete="off" placeholder="Kodeord / App-password (udfyld ved ændring)">
-                <label class="sr-only" for="offsite-token-input">Offsite Bearer-token</label>
-                <input id="offsite-token-input" type="password" maxlength="500" autocomplete="off" placeholder="Bearer-token (valgfri · erstatter Basic)">
-              </div>
-              <div class="row-actions">
-                <label class="checkbox-row"><input id="offsite-enabled" type="checkbox"> Aktivér offsite sync</label>
-                <label class="checkbox-row"><input id="offsite-auto-nightly" type="checkbox" checked> Auto-synk natlig backup</label>
-                <button id="offsite-save-btn" type="submit" class="primary compact-btn">Gem offsite</button>
-                <button id="offsite-test-btn" type="button" class="secondary compact-btn">Test forbindelse</button>
-              </div>
-            </form>
-            <span id="offsite-status-line" class="muted small-text"></span>
-          </div>
-          <div class="stack-sm">
-            <h3>Krypterede backups (AES-256-GCM)</h3>
-            <div id="security-backups-list" class="stack-sm"></div>
-          </div>
-          <div class="stack-sm">
-            <h3>Sikkerhedslog (seneste hændelser)</h3>
-            <div id="security-audit-events" class="stack-sm"></div>
-          </div>
-        </section>
-
-        <section class="card stack-md">
-          <div class="card-head">
-            <h2>Automatiseringer &amp; Indgående Webhooks</h2>
-            <span id="automations-count-pill" class="pill pill-neutral">0 regler</span>
-          </div>
-          <form id="automation-rule-form" class="inline-form">
-            <label class="sr-only" for="automation-rule-name">Regelnavn</label>
-            <input id="automation-rule-name" type="text" maxlength="120" placeholder="Ny DK2-elprisregel (fx Billig vask)" required>
-            <label class="sr-only" for="automation-rule-dk2">Maks kr/kWh</label>
-            <input id="automation-rule-dk2" type="number" step="0.05" min="0.05" max="10" placeholder="Maks kr/kWh (fx 0.80)" required>
-            <button id="automation-rule-submit" type="submit" class="secondary compact-btn">+ Elprisregel</button>
-          </form>
-          <form id="automation-schedule-form" class="inline-form">
-            <label class="sr-only" for="automation-sched-name">Tidsplanregel</label>
-            <input id="automation-sched-name" type="text" maxlength="120" placeholder="Daglig påmindelse (fx Aftentjek)" required>
-            <label class="sr-only" for="automation-sched-time">Klokkeslæt</label>
-            <input id="automation-sched-time" type="time" value="07:30" required>
-            <button id="automation-sched-submit" type="submit" class="secondary compact-btn">+ Daglig tidsplan</button>
-          </form>
-          <div id="automations-rules-list" class="stack-sm"></div>
-          <form id="webhook-form" class="inline-form">
-            <label class="sr-only" for="webhook-name">Webhook-navn</label>
-            <input id="webhook-name" type="text" maxlength="100" placeholder="Ny webhook (fx iOS Genvej · Hurtig fangst)" required>
-            <button id="webhook-submit" type="submit" class="secondary compact-btn">+ Opret webhook</button>
-          </form>
-          <div id="webhook-secret-notice" class="stack-sm"></div>
-          <div id="automations-webhooks-list" class="stack-sm"></div>
-        </section>
-
-        <section class="card stack-md">
-          <div class="card-head">
-            <h2>Samtalearkiv &amp; Opsamling</h2>
-            <div class="row-actions">
-              <span id="archive-stats-pill" class="pill pill-neutral">0 arkiveret</span>
-              <button id="archive-wrapup-btn" type="button" class="secondary compact-btn">Kør opsamling (0 tokens)</button>
             </div>
-          </div>
-          <form id="archive-search-form" class="inline-form">
-            <label class="sr-only" for="archive-search-input">Søg i samtalearkivet</label>
-            <input id="archive-search-input" type="search" maxlength="200" placeholder="Søg i tidligere samtaler (FTS5) …" required>
-            <button id="archive-search-submit" type="submit" class="secondary compact-btn">Søg arkiv</button>
-          </form>
-          <div id="archive-results-list" class="stack-sm"></div>
-        </section>
 
-        <section class="stack-md">
-          <h2 class="section-title">Kontrol &amp; Indstillinger</h2>
-          <div class="settings-grid">
-            <article class="card stack-md">
-              <div class="card-head">
-                <h3>Global Stop-knap &amp; Forbrug</h3>
-                <button id="assistant-control-refresh" type="button" class="ghost compact-btn">Opdater</button>
+            <div class="stack-sm">
+              <div id="kiosk-pages-bar" class="row-actions"></div>
+              <div class="fields-grid">
+                <label class="sr-only" for="kiosk-page-title-input">Sidenavn</label>
+                <input id="kiosk-page-title-input" type="text" maxlength="20" placeholder="Sidenavn (fx Overblik)">
               </div>
-              <p id="assistant-control-status" class="muted small-text" role="status">Henter status …</p>
+              <div id="kiosk-tiles-editor" class="stack-sm"></div>
+              <div id="kiosk-widget-palette" class="row-actions"></div>
+              <div id="kiosk-boards-row" class="row-actions"></div>
               <div class="row-actions">
-                <button id="assistant-control-stop" type="button" class="danger">Stop alt nu</button>
-                <button id="assistant-control-resume" type="button" class="secondary">Genoptag</button>
+                <button id="kiosk-layout-save-btn" type="button" class="primary compact-btn">Gem display-layout</button>
+                <button id="kiosk-esphome-btn" type="button" class="secondary compact-btn">Vis ESPHome YAML</button>
               </div>
-            </article>
+            </div>
 
-            <article class="card stack-md" id="ai-setup" tabindex="-1">
-              <div class="card-head">
-                <h3>Opdateringer &amp; Dev-status</h3>
-              </div>
-              <p id="update-status" class="muted small-text" role="status">Henter versionsstatus …</p>
-              <div id="updates-controls" class="row-actions">
-                <button id="update-check" type="button" class="secondary">Søg efter opdatering</button>
-                <button id="update-stage" type="button" class="secondary">Hent og test</button>
-                <button id="update-approve" type="button" class="primary" hidden>Godkend testet version</button>
-              </div>
-            </article>
+            <div class="stack-sm">
+              <h3>Forhåndsvisning (480×480)</h3>
+              <div id="kiosk-preview-frame" class="kiosk-preview-frame kiosk-theme-dark"></div>
+            </div>
 
-            <form id="proactive-form" class="card stack-md">
-              <div class="card-head">
-                <h3>Proaktive Briefinger &amp; Stilletid</h3>
-                <button id="proactive-reload" type="button" class="ghost compact-btn">Genindlæs</button>
+            <div id="kiosk-esphome-box" class="stack-sm" hidden>
+              <div class="row-actions">
+                <strong id="kiosk-esphome-filename">astinus-kiosk.yaml</strong>
+                <button id="kiosk-esphome-copy-btn" type="button" class="secondary compact-btn">Kopiér YAML</button>
+                <button id="kiosk-esphome-close-btn" type="button" class="ghost compact-btn">Skjul</button>
               </div>
-              <p id="proactive-status" class="muted small-text"></p>
-              <div class="toggle-list">
-                <label class="toggle-row"><input id="proactive-daily" type="checkbox"><span>Daglig morgenbriefing</span></label>
-                <label class="toggle-row"><input id="proactive-weekly" type="checkbox"><span>Ugentlig opsamling</span></label>
-                <label class="toggle-row"><input id="proactive-discord" type="checkbox"><span>Levering via Discord DM</span></label>
+              <pre id="kiosk-esphome-pre" class="kiosk-yaml-pre"></pre>
+            </div>
+
+            <form id="kiosk-device-form" class="stack-sm">
+              <h3>Tilsluttede 4&quot; ESP32-skærme (krypterede device-tokens)</h3>
+              <div class="fields-grid">
+                <label class="sr-only" for="kiosk-device-name">Skærmnavn</label>
+                <input id="kiosk-device-name" type="text" maxlength="48" placeholder="Navn (fx Køkken-skærm eller Entré)" required>
               </div>
-              <div class="time-grid">
-                <label class="field"><span>Daglig kl.</span><input id="proactive-daily-time" type="time"></label>
-                <label class="field"><span>Ugentlig kl.</span><input id="proactive-weekly-time" type="time"></label>
-                <label class="field"><span>Stille fra</span><input id="proactive-quiet-start" type="time"></label>
-                <label class="field"><span>Stille til</span><input id="proactive-quiet-end" type="time"></label>
+              <div class="row-actions">
+                <label class="checkbox-row"><input id="kiosk-scope-smarthome" type="checkbox" checked> Smart Home</label>
+                <label class="checkbox-row"><input id="kiosk-scope-tasks" type="checkbox" checked> Opgaver</label>
+                <label class="checkbox-row"><input id="kiosk-scope-playbooks" type="checkbox"> Playbooks</label>
+                <button id="kiosk-device-submit" type="submit" class="primary compact-btn">+ Tilføj 4&quot; skærm</button>
               </div>
-              <p id="proactive-draft-status" class="muted small-text" role="status"></p>
-              <button id="proactive-submit" type="submit" class="primary">Gem briefinger</button>
             </form>
+            <div id="kiosk-token-notice" class="stack-sm"></div>
+            <div id="kiosk-devices-list" class="stack-sm"></div>
+          </section>
+        </div>
 
-            <article class="card stack-md">
-              <div class="card-head">
-                <h3>Morgenrapport · Emner</h3>
-                <button id="briefing-topics-run" type="button" class="secondary compact-btn">Kør nu</button>
-              </div>
-              <form id="briefing-topic-form" class="inline-form">
-                <label class="sr-only" for="briefing-topic-input">Tilføj emne til morgenrapport</label>
-                <input id="briefing-topic-input" type="text" maxlength="80" placeholder="Tilføj emne (fx AI-nyheder, dansk økonomi)">
-                <button type="submit" class="secondary">Tilføj</button>
+        <!-- Agents Sub-screen 4: Security, Passkeys, Offsite & Encrypted Backups, Session -->
+        <div id="agents-tab-security" class="agents-tab-panel stack-lg hidden" data-agents-tab-panel="security" role="tabpanel" aria-labelledby="tab-btn-agents-security">
+          <section id="security-hardening-card" class="card stack-md">
+            <div class="card-head">
+              <h2>Sikkerhed, Audit &amp; Krypterede Backups</h2>
+              <span id="security-posture-pill" class="pill pill-neutral">Tjekker…</span>
+            </div>
+            <div id="security-posture-checks" class="stack-sm"></div>
+            <div class="row-actions">
+              <button id="security-backup-now-btn" type="button" class="primary compact-btn">Tag backup nu</button>
+              <button id="security-revoke-sessions-btn" type="button" class="secondary compact-btn">Log alle enheder ud</button>
+              <button id="security-audit-refresh-btn" type="button" class="ghost compact-btn">Opdatér</button>
+            </div>
+            <div class="stack-sm">
+              <h3>Passkeys (Face ID / Touch ID / Hardware-nøgle)</h3>
+              <form id="passkey-register-form" class="stack-sm">
+                <div class="fields-grid">
+                  <label class="sr-only" for="passkey-label-input">Passkey-navn</label>
+                  <input id="passkey-label-input" type="text" maxlength="48" placeholder="Enhedsnavn (fx iPhone Face ID eller MacBook)">
+                </div>
+                <div class="row-actions">
+                  <button id="passkey-register-btn" type="submit" class="secondary compact-btn">+ Registrér Passkey på denne enhed</button>
+                </div>
               </form>
-              <div id="briefing-topics-list" class="stack-sm"></div>
-            </article>
+              <div id="security-passkeys-list" class="stack-sm"></div>
+            </div>
+            <div class="stack-sm">
+              <h3>Offsite Krypteret Backup (WebDAV / NAS)</h3>
+              <form id="offsite-backup-form" class="stack-sm">
+                <div class="fields-grid">
+                  <label class="sr-only" for="offsite-url-input">WebDAV eller offsite URL</label>
+                  <input id="offsite-url-input" type="url" maxlength="260" placeholder="WebDAV URL (fx https://nas.local/backups)">
+                  <label class="sr-only" for="offsite-user-input">Offsite brugernavn</label>
+                  <input id="offsite-user-input" type="text" maxlength="120" autocomplete="off" placeholder="Brugernavn (valgfri)">
+                  <label class="sr-only" for="offsite-pass-input">Offsite kodeord</label>
+                  <input id="offsite-pass-input" type="password" maxlength="300" autocomplete="off" placeholder="Kodeord / App-password (udfyld ved ændring)">
+                  <label class="sr-only" for="offsite-token-input">Offsite Bearer-token</label>
+                  <input id="offsite-token-input" type="password" maxlength="500" autocomplete="off" placeholder="Bearer-token (valgfri · erstatter Basic)">
+                </div>
+                <div class="row-actions">
+                  <label class="checkbox-row"><input id="offsite-enabled" type="checkbox"> Aktivér offsite sync</label>
+                  <label class="checkbox-row"><input id="offsite-auto-nightly" type="checkbox" checked> Auto-synk natlig backup</label>
+                  <button id="offsite-save-btn" type="submit" class="primary compact-btn">Gem offsite</button>
+                  <button id="offsite-test-btn" type="button" class="secondary compact-btn">Test forbindelse</button>
+                </div>
+              </form>
+              <span id="offsite-status-line" class="muted small-text"></span>
+            </div>
+            <div class="stack-sm">
+              <h3>Krypterede backups (AES-256-GCM)</h3>
+              <div id="security-backups-list" class="stack-sm"></div>
+            </div>
+            <div class="stack-sm">
+              <h3>Sikkerhedslog (seneste hændelser)</h3>
+              <div id="security-audit-events" class="stack-sm"></div>
+            </div>
+          </section>
 
-            <form id="settings-form" class="card stack-md">
-              <div class="card-head">
-                <h3>System &amp; Pushover</h3>
-                <button id="settings-reload" type="button" class="ghost compact-btn">Genindlæs</button>
-              </div>
-              <p id="settings-status" class="muted small-text"></p>
-              <div class="toggle-list">
-                <label class="toggle-row"><input id="reminders-enabled" type="checkbox"><span>Lokale påmindelser</span></label>
-                <label class="toggle-row"><input id="discord-alerts-enabled" type="checkbox"><span>Discord-advarsler</span></label>
-              </div>
+          <article class="card stack-md">
+            <div class="card-head">
+              <h3>Session &amp; Enhed</h3>
+            </div>
+            <p id="session-summary" class="muted small-text">Cookie-session med HttpOnly og SameSite=Strict.</p>
+            <div class="row-actions">
+              <button id="logout-settings" type="button" class="danger">Log ud fra denne enhed</button>
+            </div>
+          </article>
+        </div>
+
+        <!-- Agents Sub-screen 5: Encrypted Config Center & System Settings -->
+        <div id="agents-tab-settings" class="agents-tab-panel stack-lg hidden" data-agents-tab-panel="settings" role="tabpanel" aria-labelledby="tab-btn-agents-settings">
+          <section id="config-center-card" class="card stack-md">
+            <div class="card-head">
+              <h2>Krypteret Konfigurationscenter</h2>
+              <span id="config-vault-pill" class="pill pill-green">AES-256-GCM</span>
+            </div>
+            <div id="config-center-badges" class="row-actions"></div>
+
+            <form id="cfg-llm-form" class="stack-sm">
+              <h3>AI-udbydere &amp; Modelrouting</h3>
               <div class="fields-grid">
-                <label class="field"><span>Daglig kørselsgrænse</span><input id="max-runs" type="number" min="1" max="100"></label>
-                <label class="field"><span>HTTPS-adresse</span><input id="https-url" type="url" placeholder="https://..."></label>
-                <label class="field"><span>Pushover User Key</span><input id="push-user" type="password" autocomplete="off" placeholder="Udfyld kun ved ændring"></label>
-                <label class="field"><span>Pushover App Token</span><input id="push-token" type="password" autocomplete="off" placeholder="Udfyld kun ved ændring"></label>
+                <label class="sr-only" for="cfg-openai-key">OpenAI API-nøgle</label>
+                <input id="cfg-openai-key" type="password" autocomplete="off" placeholder="OpenAI API-nøgle (tom bevarer)">
+                <label class="sr-only" for="cfg-anthropic-key">Anthropic API-nøgle</label>
+                <input id="cfg-anthropic-key" type="password" autocomplete="off" placeholder="Anthropic Claude nøgle (tom bevarer)">
+                <label class="sr-only" for="cfg-gemini-key">Gemini API-nøgle</label>
+                <input id="cfg-gemini-key" type="password" autocomplete="off" placeholder="Google Gemini nøgle (tom bevarer)">
+                <label class="sr-only" for="cfg-openrouter-key">OpenRouter API-nøgle</label>
+                <input id="cfg-openrouter-key" type="password" autocomplete="off" placeholder="OpenRouter nøgle (tom bevarer)">
+                <label class="sr-only" for="cfg-ollama-url">Ollama URL</label>
+                <input id="cfg-ollama-url" type="url" placeholder="Ollama URL (fx http://127.0.0.1:11434)">
+                <label class="sr-only" for="cfg-ollama-model">Ollama model</label>
+                <input id="cfg-ollama-model" type="text" placeholder="Ollama model (fx llama3.2)">
+                <label class="sr-only" for="cfg-fast-model">Hurtig model</label>
+                <input id="cfg-fast-model" type="text" placeholder="Fast model (fx gemini:gemini-2.5-flash)">
+                <label class="sr-only" for="cfg-text-model">Primær model</label>
+                <input id="cfg-text-model" type="text" placeholder="Primær model (fx gpt-6.1-sol)">
+                <label class="sr-only" for="cfg-escalation-model">Eskaleringsmodel</label>
+                <input id="cfg-escalation-model" type="text" placeholder="!stor model (fx anthropic:claude-sonnet-4-6)">
+                <label class="sr-only" for="cfg-vision-model">Vision model</label>
+                <input id="cfg-vision-model" type="text" placeholder="Vision model (fx gemini:gemini-2.5-flash)">
+                <label class="sr-only" for="cfg-usd-dkk">USD til DKK kurs</label>
+                <input id="cfg-usd-dkk" type="number" step="0.1" min="1" max="50" placeholder="USD→DKK (fx 7.0)">
               </div>
-              <p id="settings-draft-status" class="muted small-text" role="status"></p>
               <div class="row-actions">
-                <button id="settings-submit" type="submit" class="primary">Gem system</button>
-                <button id="push-test" type="button" class="secondary">Test push</button>
+                <button id="cfg-llm-submit" type="submit" class="primary compact-btn">Gem LLM-opsætning</button>
               </div>
             </form>
 
-            <form id="discord-form" class="card stack-md">
-              <div class="card-head">
-                <h3>Discord-forbindelse</h3>
-                <button id="discord-reload" type="button" class="ghost compact-btn">Genindlæs</button>
-              </div>
-              <p id="discord-status" class="muted small-text"></p>
-              <label class="toggle-row"><input id="discord-enabled" type="checkbox"><span>Discord Bot aktiv</span></label>
+            <form id="cfg-email-form" class="stack-sm">
+              <h3>E-mailkonti (Personlig &amp; ASTINUS Mailboks)</h3>
               <div class="fields-grid">
-                <label class="field"><span>Dit Discord User ID</span><input id="discord-user-id" type="text" inputmode="numeric"></label>
-                <label class="field"><span>Discord Server ID</span><input id="discord-guild-id" type="text" inputmode="numeric"></label>
-                <label class="field"><span>Rapportkanal ID</span><input id="discord-report-channel-id" type="text" inputmode="numeric"></label>
-                <label class="field"><span>Discord Bot Token</span><input id="discord-token" type="password" autocomplete="off" placeholder="Udfyld kun ved ændring"></label>
+                <label class="sr-only" for="cfg-p-imap-host">Personlig IMAP host</label>
+                <input id="cfg-p-imap-host" type="text" placeholder="Personlig IMAP host (fx imap.gmail.com)">
+                <label class="sr-only" for="cfg-p-imap-user">Personlig e-mail</label>
+                <input id="cfg-p-imap-user" type="email" placeholder="Personlig e-mail / bruger">
+                <label class="sr-only" for="cfg-p-imap-pass">Personlig IMAP kodeord</label>
+                <input id="cfg-p-imap-pass" type="password" autocomplete="off" placeholder="Personlig IMAP app-kode (tom bevarer)">
+                <label class="sr-only" for="cfg-p-smtp-host">Personlig SMTP host</label>
+                <input id="cfg-p-smtp-host" type="text" placeholder="Personlig SMTP host (fx smtp.gmail.com)">
+                <label class="sr-only" for="cfg-p-smtp-pass">Personlig SMTP kodeord</label>
+                <input id="cfg-p-smtp-pass" type="password" autocomplete="off" placeholder="Personlig SMTP kode (tom bevarer)">
+                <label class="sr-only" for="cfg-p-from">Personlig afsenderadresse</label>
+                <input id="cfg-p-from" type="email" placeholder="Personlig afsender (From)">
+                <label class="sr-only" for="cfg-p-sort-hour">Daglig sort-time</label>
+                <input id="cfg-p-sort-hour" type="number" min="0" max="23" placeholder="Daglig sort-time 0–23 (tom = manuel)">
+                <label class="sr-only" for="cfg-a-imap-host">ASTINUS IMAP host</label>
+                <input id="cfg-a-imap-host" type="text" placeholder="ASTINUS IMAP host">
+                <label class="sr-only" for="cfg-a-imap-user">ASTINUS e-mail</label>
+                <input id="cfg-a-imap-user" type="email" placeholder="ASTINUS mailadresse">
+                <label class="sr-only" for="cfg-a-imap-pass">ASTINUS IMAP kodeord</label>
+                <input id="cfg-a-imap-pass" type="password" autocomplete="off" placeholder="ASTINUS IMAP kode (tom bevarer)">
+                <label class="sr-only" for="cfg-a-smtp-host">ASTINUS SMTP host</label>
+                <input id="cfg-a-smtp-host" type="text" placeholder="ASTINUS SMTP host">
+                <label class="sr-only" for="cfg-a-smtp-pass">ASTINUS SMTP kodeord</label>
+                <input id="cfg-a-smtp-pass" type="password" autocomplete="off" placeholder="ASTINUS SMTP kode (tom bevarer)">
+                <label class="sr-only" for="cfg-a-from">ASTINUS afsender</label>
+                <input id="cfg-a-from" type="email" placeholder="ASTINUS From-adresse">
+                <label class="sr-only" for="cfg-a-trusted">Betroede afsendere</label>
+                <input id="cfg-a-trusted" type="text" placeholder="Betroede afsendere (komma-separeret)">
+                <label class="sr-only" for="cfg-a-auto-recip">Auto-modtagere</label>
+                <input id="cfg-a-auto-recip" type="text" placeholder="Auto-tilladte husstandsmodtagere (komma)">
+                <label class="sr-only" for="cfg-a-poll-min">ASTINUS poll-minutter</label>
+                <input id="cfg-a-poll-min" type="number" min="0" max="1440" placeholder="Poll-interval min (10; 0 = fra)">
+                <label class="sr-only" for="cfg-a-digest-to">Morgenbriefing e-mail modtager</label>
+                <input id="cfg-a-digest-to" type="email" placeholder="Morgenbriefing e-mail modtager (valgfri)">
               </div>
-              <p id="discord-draft-status" class="muted small-text" role="status"></p>
-              <button id="discord-submit" type="submit" class="primary">Gem Discord</button>
+              <div class="row-actions">
+                <label class="checkbox-row"><input id="cfg-p-allow-sort" type="checkbox"> Tillad batch-sortering</label>
+                <button id="cfg-email-submit" type="submit" class="primary compact-btn">Gem e-mailkonti</button>
+              </div>
             </form>
 
-            <article class="card stack-md">
-              <div class="card-head">
-                <h3>Session &amp; Enhed</h3>
+            <form id="cfg-email-rule-form" class="stack-sm">
+              <div class="fields-grid">
+                <label class="sr-only" for="cfg-rule-match">Afsender eller emneord</label>
+                <input id="cfg-rule-match" type="text" maxlength="120" placeholder="Regel: afsender/emne (fx @skole.dk)" required>
+                <label class="sr-only" for="cfg-rule-folder">Målmappe</label>
+                <input id="cfg-rule-folder" type="text" maxlength="40" placeholder="Mappe (fx Skole — aldrig Trash)" required>
+                <label class="sr-only" for="cfg-rule-label">Beskrivelse</label>
+                <input id="cfg-rule-label" type="text" maxlength="80" placeholder="Etiket (fx Skole & Aula)">
               </div>
-              <p id="session-summary" class="muted small-text">Cookie-session med HttpOnly og SameSite=Strict.</p>
               <div class="row-actions">
-                <button id="logout-settings" type="button" class="danger">Log ud fra denne enhed</button>
+                <button id="cfg-rule-submit" type="submit" class="secondary compact-btn">+ Sorteringsregel</button>
               </div>
-            </article>
-          </div>
-        </section>
+            </form>
+            <div id="cfg-email-rules-list" class="stack-sm"></div>
+
+            <form id="cfg-voice-cal-form" class="stack-sm">
+              <h3>Stemme (STT), Siri, Kalender &amp; Tjenester</h3>
+              <div class="fields-grid">
+                <label class="sr-only" for="cfg-stt-provider">STT-udbyder</label>
+                <input id="cfg-stt-provider" type="text" placeholder="STT: auto, openai, groq, gemini, local">
+                <label class="sr-only" for="cfg-groq-key">Groq API-nøgle</label>
+                <input id="cfg-groq-key" type="password" autocomplete="off" placeholder="Groq Whisper API-nøgle (tom bevarer)">
+                <label class="sr-only" for="cfg-local-stt-url">Lokal Whisper URL</label>
+                <input id="cfg-local-stt-url" type="url" placeholder="Lokal Whisper URL (http://127.0.0.1:8080/...)">
+                <label class="sr-only" for="cfg-gcal-client-id">Google OAuth Client ID</label>
+                <input id="cfg-gcal-client-id" type="text" placeholder="Google OAuth Client ID">
+                <label class="sr-only" for="cfg-gcal-client-secret">Google OAuth Client Secret</label>
+                <input id="cfg-gcal-client-secret" type="password" autocomplete="off" placeholder="Google OAuth Secret (tom bevarer)">
+                <label class="sr-only" for="cfg-gcal-redirect-uri">Google Redirect URI</label>
+                <input id="cfg-gcal-redirect-uri" type="url" placeholder="https://.../api/google/calendar/callback">
+                <label class="sr-only" for="cfg-vapid-subject">VAPID kontakt e-mail</label>
+                <input id="cfg-vapid-subject" type="text" placeholder="VAPID kontakt (mailto:dig@eksempel.dk)">
+                <label class="sr-only" for="cfg-rejseplanen-key">Rejseplanen API-nøgle</label>
+                <input id="cfg-rejseplanen-key" type="password" autocomplete="off" placeholder="Rejseplanen API-nøgle (tom bevarer)">
+              </div>
+              <div class="row-actions">
+                <label class="checkbox-row"><input id="cfg-gcal-write" type="checkbox"> Tillad kalenderforslag</label>
+                <button id="cfg-voice-cal-submit" type="submit" class="primary compact-btn">Gem stemme &amp; kalender</button>
+                <button id="cfg-siri-rotate-btn" type="button" class="secondary compact-btn">Generér Siri-token</button>
+              </div>
+            </form>
+            <div id="cfg-siri-token-notice" class="stack-sm"></div>
+          </section>
+
+          <section class="stack-md">
+            <h2 class="section-title">Kontrol &amp; Indstillinger</h2>
+            <div class="settings-grid">
+              <article class="card stack-md">
+                <div class="card-head">
+                  <h3>Global Stop-knap &amp; Forbrug</h3>
+                  <button id="assistant-control-refresh" type="button" class="ghost compact-btn">Opdater</button>
+                </div>
+                <p id="assistant-control-status" class="muted small-text" role="status">Henter status …</p>
+                <div class="row-actions">
+                  <button id="assistant-control-stop" type="button" class="danger">Stop alt nu</button>
+                  <button id="assistant-control-resume" type="button" class="secondary">Genoptag</button>
+                </div>
+              </article>
+
+              <article class="card stack-md" id="ai-setup" tabindex="-1">
+                <div class="card-head">
+                  <h3>Opdateringer &amp; Dev-status</h3>
+                </div>
+                <p id="update-status" class="muted small-text" role="status">Henter versionsstatus …</p>
+                <div id="updates-controls" class="row-actions">
+                  <button id="update-check" type="button" class="secondary">Søg efter opdatering</button>
+                  <button id="update-stage" type="button" class="secondary">Hent og test</button>
+                  <button id="update-approve" type="button" class="primary" hidden>Godkend testet version</button>
+                </div>
+              </article>
+
+              <form id="proactive-form" class="card stack-md">
+                <div class="card-head">
+                  <h3>Proaktive Briefinger &amp; Stilletid</h3>
+                  <button id="proactive-reload" type="button" class="ghost compact-btn">Genindlæs</button>
+                </div>
+                <p id="proactive-status" class="muted small-text"></p>
+                <div class="toggle-list">
+                  <label class="toggle-row"><input id="proactive-daily" type="checkbox"><span>Daglig morgenbriefing</span></label>
+                  <label class="toggle-row"><input id="proactive-weekly" type="checkbox"><span>Ugentlig opsamling</span></label>
+                  <label class="toggle-row"><input id="proactive-discord" type="checkbox"><span>Levering via Discord DM</span></label>
+                </div>
+                <div class="time-grid">
+                  <label class="field"><span>Daglig kl.</span><input id="proactive-daily-time" type="time"></label>
+                  <label class="field"><span>Ugentlig kl.</span><input id="proactive-weekly-time" type="time"></label>
+                  <label class="field"><span>Stille fra</span><input id="proactive-quiet-start" type="time"></label>
+                  <label class="field"><span>Stille til</span><input id="proactive-quiet-end" type="time"></label>
+                </div>
+                <p id="proactive-draft-status" class="muted small-text" role="status"></p>
+                <button id="proactive-submit" type="submit" class="primary">Gem briefinger</button>
+              </form>
+
+              <article class="card stack-md">
+                <div class="card-head">
+                  <h3>Morgenrapport · Emner</h3>
+                  <button id="briefing-topics-run" type="button" class="secondary compact-btn">Kør nu</button>
+                </div>
+                <form id="briefing-topic-form" class="inline-form">
+                  <label class="sr-only" for="briefing-topic-input">Tilføj emne til morgenrapport</label>
+                  <input id="briefing-topic-input" type="text" maxlength="80" placeholder="Tilføj emne (fx AI-nyheder, dansk økonomi)">
+                  <button type="submit" class="secondary">Tilføj</button>
+                </form>
+                <div id="briefing-topics-list" class="stack-sm"></div>
+              </article>
+
+              <form id="settings-form" class="card stack-md">
+                <div class="card-head">
+                  <h3>System &amp; Pushover</h3>
+                  <button id="settings-reload" type="button" class="ghost compact-btn">Genindlæs</button>
+                </div>
+                <p id="settings-status" class="muted small-text"></p>
+                <div class="toggle-list">
+                  <label class="toggle-row"><input id="reminders-enabled" type="checkbox"><span>Lokale påmindelser</span></label>
+                  <label class="toggle-row"><input id="discord-alerts-enabled" type="checkbox"><span>Discord-advarsler</span></label>
+                </div>
+                <div class="fields-grid">
+                  <label class="field"><span>Daglig kørselsgrænse</span><input id="max-runs" type="number" min="1" max="100"></label>
+                  <label class="field"><span>HTTPS-adresse</span><input id="https-url" type="url" placeholder="https://..."></label>
+                  <label class="field"><span>Pushover User Key</span><input id="push-user" type="password" autocomplete="off" placeholder="Udfyld kun ved ændring"></label>
+                  <label class="field"><span>Pushover App Token</span><input id="push-token" type="password" autocomplete="off" placeholder="Udfyld kun ved ændring"></label>
+                </div>
+                <p id="settings-draft-status" class="muted small-text" role="status"></p>
+                <div class="row-actions">
+                  <button id="settings-submit" type="submit" class="primary">Gem system</button>
+                  <button id="push-test" type="button" class="secondary">Test push</button>
+                </div>
+              </form>
+
+              <form id="discord-form" class="card stack-md">
+                <div class="card-head">
+                  <h3>Discord-forbindelse</h3>
+                  <button id="discord-reload" type="button" class="ghost compact-btn">Genindlæs</button>
+                </div>
+                <p id="discord-status" class="muted small-text"></p>
+                <label class="toggle-row"><input id="discord-enabled" type="checkbox"><span>Discord Bot aktiv</span></label>
+                <div class="fields-grid">
+                  <label class="field"><span>Dit Discord User ID</span><input id="discord-user-id" type="text" inputmode="numeric"></label>
+                  <label class="field"><span>Discord Server ID</span><input id="discord-guild-id" type="text" inputmode="numeric"></label>
+                  <label class="field"><span>Rapportkanal ID</span><input id="discord-report-channel-id" type="text" inputmode="numeric"></label>
+                  <label class="field"><span>Discord Bot Token</span><input id="discord-token" type="password" autocomplete="off" placeholder="Udfyld kun ved ændring"></label>
+                </div>
+                <p id="discord-draft-status" class="muted small-text" role="status"></p>
+                <button id="discord-submit" type="submit" class="primary">Gem Discord</button>
+              </form>
+            </div>
+          </section>
+        </div>
       </section>
     </main>
 

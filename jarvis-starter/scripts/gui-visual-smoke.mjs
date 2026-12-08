@@ -178,20 +178,20 @@ try {
       await checkLayout(page, `${name}-${width}-home-network`);
       await page.screenshot({ caret: 'initial', path: join(artifacts, `${name}-${width}-home-network.png`), fullPage: true });
 
-      // View 4: Agents & Settings (12-agent grid)
+      // View 4: Agents & Settings (12-agent grid + all 5 sub-screens)
       await page.locator('a[data-view="agents"]:visible').first().click();
       await page.locator('#view-agents').waitFor({ state: 'visible' });
       await page.waitForFunction(() => document.querySelectorAll('#agents-overview-grid > *').length === 12);
-      await checkLayout(page, `${name}-${width}-agents`);
+      await checkLayout(page, `${name}-${width}-agents-overview`);
       await page.screenshot({ caret: 'initial', path: join(artifacts, `${name}-${width}-agents.png`), fullPage: true });
 
-      // Global Search modal via keyboard shortcut + Escape close
-      await page.keyboard.press('Control+k');
-      await page.locator('#search-modal').waitFor({ state: 'visible' });
-      await page.keyboard.press('Escape');
-      await page.locator('#search-modal').waitFor({ state: 'hidden' });
+      for (const tab of ['integrations', 'kiosk', 'security', 'settings']) {
+        await page.locator(`button[data-agents-tab="${tab}"]`).click();
+        await page.locator(`#agents-tab-${tab}`).waitFor({ state: 'visible' });
+        await checkLayout(page, `${name}-${width}-agents-${tab}`);
+      }
 
-      // Contrast spot-check on primary heading & nav
+      // Contrast spot-check on primary heading & settings submit button
       const contrast = await page.evaluate(renderedAccessibilityReport, [
         { name: 'Agents heading', selector: '#heading-agents', kind: 'text' },
         { name: 'Primary submit button', selector: '#proactive-submit', kind: 'text' },
@@ -201,8 +201,17 @@ try {
         assert.ok(check.textRatio >= 4.5, `${name}-${width}: low contrast ${JSON.stringify(check)}`);
       }
 
+      await page.locator('button[data-agents-tab="overview"]').click();
+      await page.locator('#agents-tab-overview').waitFor({ state: 'visible' });
+
+      // Global Search modal via keyboard shortcut + Escape close
+      await page.keyboard.press('Control+k');
+      await page.locator('#search-modal').waitFor({ state: 'visible' });
+      await page.keyboard.press('Escape');
+      await page.locator('#search-modal').waitFor({ state: 'hidden' });
+
       // Direct legacy URL ?view=knowledge opens #search-modal once authenticated
-    await page.waitForLoadState("networkidle");
+      await page.waitForLoadState('networkidle');
       await page.goto(`${origin}/?view=knowledge`, { waitUntil: 'domcontentloaded' });
       await page.locator('#search-modal').waitFor({ state: 'visible' });
       await page.keyboard.press('Escape');
@@ -211,7 +220,7 @@ try {
       assert.deepEqual(pageErrors, [], `${name}-${width} page errors`);
       assert.deepEqual(httpFailures, [], `${name}-${width} HTTP failures`);
 
-      report.cases.push({ browser: name, width, views: 4, foodTabs: 3, agents: 12, searchModal: true, contrast: 'passed', errors: 0 });
+      report.cases.push({ browser: name, width, views: 4, foodTabs: 3, agentsTabs: 5, agents: 12, searchModal: true, contrast: 'passed', errors: 0 });
       await context.close();
     }
     await browser.close();

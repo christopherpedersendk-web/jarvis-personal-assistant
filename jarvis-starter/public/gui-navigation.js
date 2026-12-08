@@ -3,6 +3,7 @@
 (() => {
   const mainViews = ['home', 'food', 'home-network', 'agents'];
   const foodTabs = ['meals', 'watches', 'receipts'];
+  const agentsTabs = ['overview', 'integrations', 'kiosk', 'security', 'settings'];
 
   const names = {
     home: 'I dag',
@@ -15,6 +16,11 @@
     meals: 'Madplan & Dagligvarer',
     watches: 'Overvågninger, Gaver & Abonnementer',
     receipts: 'Kvitteringer & Garanti',
+    overview: 'Agenter',
+    integrations: 'Mail & Tjenester',
+    kiosk: '4" Display',
+    security: 'Sikkerhed & Backup',
+    settings: 'Indstillinger',
   };
 
   const aliases = {
@@ -86,7 +92,9 @@
     const main = mainViews.includes(candidate.view) ? candidate.view : 'home';
     const tab = main === 'food'
       ? (foodTabs.includes(candidate.tab) ? candidate.tab : 'meals')
-      : null;
+      : main === 'agents'
+        ? (agentsTabs.includes(candidate.tab) ? candidate.tab : null)
+        : null;
     const panel = candidate.panel === 'search' ? 'search' : null;
     const attention = main === 'home' && candidate.attention === true;
 
@@ -119,7 +127,7 @@
     for (const key of ['section', 'kind']) url.searchParams.delete(key);
     const params = {
       view: route.view,
-      tab: route.view === 'food' && route.tab ? route.tab : null,
+      tab: (route.view === 'food' || route.view === 'agents') && route.tab ? route.tab : null,
       panel: route.panel || null,
       source: route.sourceId || null,
       attention: route.view === 'home' && route.attention ? '1' : null,
@@ -148,5 +156,6 @@
     context,
     mainViews: Object.freeze(mainViews),
     foodTabs: Object.freeze(foodTabs),
+    agentsTabs: Object.freeze(agentsTabs),
   });
 })();
