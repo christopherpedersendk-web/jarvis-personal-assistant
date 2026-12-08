@@ -1,8 +1,17 @@
-// Modular Multi-Agent Federation Hub HTTP Routes (v8.2.0):
+// Modular Multi-Agent Federation Hub HTTP Routes (v8.2.0 – v8.7.0):
 // - Public scoped peer routes: POST /api/agent-hub/mcp (MCP JSON-RPC 2.0) & POST /api/agent-hub/callback/:taskId
-// - Owner routes: /api/agent-hub, peers CRUD/rotation/setup, tasks, multi-agent chains, approvals & Flow (Veo/Imagen) studio
+// - Public OAuth 2.1 + PKCE (S256) routes for hosted ChatGPT Web / Mobile Custom MCP Connectors:
+//   GET /.well-known/oauth-protected-resource, GET /.well-known/oauth-authorization-server,
+//   POST /oauth/register, GET/POST /oauth/authorize, POST /oauth/token
+// - Owner routes: /api/agent-hub, peers CRUD/rotation/setup, OAuth guide, tasks, multi-agent chains, approvals & Flow (Veo/Imagen) studio
 
 import { buildMcpClientConfig } from '../agent-hub.mjs';
+import {
+  buildProtectedResourceMetadata,
+  buildAuthServerMetadata,
+  buildChatGptConnectorGuide,
+  renderConsentHtml,
+} from '../mcp-oauth.mjs';
 
 function extractBearer(req) {
   const auth = String(req.headers.authorization || '').trim();
@@ -20,18 +29,281 @@ function resolveRequestBaseUrl(req) {
   return `${proto}://${host}`;
 }
 
+async function parseFormOrJsonBody(req, bodyTextFn, limit = 16_000) {
+  const ct = String(req.headers['content-type'] || '').toLowerCase();
+  const raw = await bodyTextFn(req, limit);
+  if (ct.includes('application/json')) {
+    try { return { fields: JSON.parse(raw || '{}'), multi: {} }; } catch { throw new Error('Ugyldig JSON.'); }
+  }
+  const params = new URLSearchParams(raw);
+  const fields = {};
+  const multi = {};
+  for (const [k, v] of params.entries()) {
+    if (!(k in fields)) fields[k] = v;
+    if (!multi[k]) multi[k] = [];
+    multi[k].push(v);
+  }
+  return { fields, multi };
+}
+
+function sendOAuthHtml(res, status, html) {
+  res.writeHead(status, {
+    'Content-Type': 'text/html; charset=utf-8',
+    'Cache-Control': 'no-store',
+    Pragma: 'no-cache',
+    'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'DENY',
+    'Referrer-Policy': 'no-referrer',
+    'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+  });
+  res.end(html);
+}
+
+function sendOAuthRedirect(res, redirectUri, params = {}) {
+  const target = new URL(redirectUri);
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== undefined && v !== null && String(v) !== '') target.searchParams.set(k, String(v));
+  }
+  res.writeHead(302, {
+    Location: target.toString(),
+    'Cache-Control': 'no-store',
+    Pragma: 'no-cache',
+    'Referrer-Policy': 'no-referrer',
+  });
+  res.end();
+}
+
 export function createAgentHubRoutes({
   json,
   bodyJson,
+  bodyText = null,
   configVault = null,
   agentHub = null,
   githubHub = null,
   learningBridge = null,
+  mcpOAuth = null,
+  isOwnerAuthenticated = () => false,
+  verifyOwnerToken = () => false,
   securityAudit = null,
   checkRateLimit = null,
   clientIpKey = () => 'unknown',
 }) {
   async function handlePublicPeerRoutes(req, res, path) {
+    const baseUrl = resolveRequestBaseUrl(req);
+
+    // OAuth 2.1 Protected Resource Metadata (RFC 9728) & Authorization Server Metadata (RFC 8414)
+    if (req.method === 'GET' && (path === '/.well-known/oauth-protected-resource' || path === '/.well-known/oauth-protected-resource/api/agent-hub/mcp')) {
+      json(res, 200, buildProtectedResourceMetadata(baseUrl), { 'Cache-Control': 'public, max-age=300' });
+      return true;
+    }
+    if (req.method === 'GET' && path === '/.well-known/oauth-authorization-server') {
+      json(res, 200, buildAuthServerMetadata(baseUrl), { 'Cache-Control': 'public, max-age=300' });
+      return true;
+    }
+
+    // Dynamic Client Registration (RFC 7591) for hosted ChatGPT / MCP clients
+    if (req.method === 'POST' && path === '/oauth/register') {
+      if (!mcpOAuth) {
+        json(res, 503, { error: 'server_error', error_description: 'OAuth 2.1 er ikke aktiveret.' });
+        return true;
+      }
+      const ip = clientIpKey(req);
+      if (typeof checkRateLimit === 'function') {
+        const lim = checkRateLimit('oauth-register', ip, 15, 60 * 60 * 1000);
+        if (!lim.allowed) {
+          json(res, 429, { error: 'temporarily_unavailable', error_description: 'For mange klientregistreringer.' }, { 'Retry-After': String(lim.retryAfterSec) });
+          return true;
+        }
+        lim.record();
+      }
+      try {
+        const input = await bodyJson(req, 8_000);
+        const client = await mcpOAuth.registerClient(input || {});
+        securityAudit?.record?.('agent_hub_oauth_client_registered', { clientId: client.client_id, clientName: client.client_name }, { ip });
+        json(res, 201, client, { 'Cache-Control': 'no-store' });
+      } catch (error) {
+        json(res, error.status || 400, {
+          error: error.oauthError || 'invalid_client_metadata',
+          error_description: error.message,
+        }, { 'Cache-Control': 'no-store' });
+      }
+      return true;
+    }
+
+    // Owner-Approved Authorization Endpoint (OAuth 2.1 + mandatory PKCE S256)
+    if (req.method === 'GET' && path === '/oauth/authorize') {
+      if (!mcpOAuth) {
+        json(res, 503, { error: 'server_error', error_description: 'OAuth 2.1 er ikke aktiveret.' });
+        return true;
+      }
+      try {
+        const params = new URL(req.url, 'http://localhost').searchParams;
+        const validated = mcpOAuth.validateAuthorizeRequest(params, { baseUrl });
+        const csrfToken = mcpOAuth.createConsentChallenge(validated);
+        const ownerAuthed = Boolean(isOwnerAuthenticated(req));
+        const html = renderConsentHtml({
+          client: validated.client,
+          redirectUri: validated.redirectUri,
+          scopes: validated.scopes,
+          csrfToken,
+          authenticated: ownerAuthed,
+        });
+        sendOAuthHtml(res, 200, html);
+      } catch (error) {
+        json(res, error.status || 400, {
+          error: error.oauthError || 'invalid_request',
+          error_description: error.message,
+        }, { 'Cache-Control': 'no-store' });
+      }
+      return true;
+    }
+
+    if (req.method === 'POST' && path === '/oauth/authorize') {
+      if (!mcpOAuth || typeof bodyText !== 'function') {
+        json(res, 503, { error: 'server_error', error_description: 'OAuth 2.1 er ikke aktiveret.' });
+        return true;
+      }
+      const ip = clientIpKey(req);
+      let parsed;
+      try {
+        parsed = await parseFormOrJsonBody(req, bodyText, 12_000);
+      } catch (error) {
+        json(res, 400, { error: 'invalid_request', error_description: error.message });
+        return true;
+      }
+      const { fields, multi } = parsed;
+      const csrfToken = String(fields.csrf_token || '').trim();
+      const challenge = mcpOAuth.consumeConsentChallenge(csrfToken);
+      if (!challenge) {
+        json(res, 400, { error: 'invalid_request', error_description: 'Godkendelsessessionen er udløbet eller ugyldig. Start forbindelsen igen fra klienten.' });
+        return true;
+      }
+      const decision = String(fields.decision || '').trim().toLowerCase();
+      if (decision === 'deny') {
+        securityAudit?.record?.('agent_hub_oauth_denied', { clientId: challenge.clientId, clientName: challenge.clientName }, { ip });
+        sendOAuthRedirect(res, challenge.redirectUri, { error: 'access_denied', state: challenge.state });
+        return true;
+      }
+
+      let ownerOk = Boolean(isOwnerAuthenticated(req));
+      if (!ownerOk) {
+        if (typeof checkRateLimit === 'function') {
+          const lim = checkRateLimit('oauth-authorize-login', ip, 10, 15 * 60 * 1000);
+          if (!lim.allowed) {
+            securityAudit?.record?.('agent_hub_oauth_rate_limited', { clientId: challenge.clientId }, { severity: 'high', ip });
+            json(res, 429, { error: 'temporarily_unavailable', error_description: 'For mange forkerte loginforsøg. Prøv igen senere.' }, { 'Retry-After': String(lim.retryAfterSec) });
+            return true;
+          }
+          ownerOk = Boolean(verifyOwnerToken(fields.owner_token));
+          if (!ownerOk) {
+            lim.record();
+          } else {
+            lim.clear?.();
+          }
+        } else {
+          ownerOk = Boolean(verifyOwnerToken(fields.owner_token));
+        }
+      }
+
+      if (!ownerOk) {
+        securityAudit?.record?.('agent_hub_oauth_auth_failed', { clientId: challenge.clientId }, { severity: 'warn', ip });
+        const client = mcpOAuth.getClient(challenge.clientId) || { client_id: challenge.clientId, client_name: challenge.clientName };
+        const nextCsrf = mcpOAuth.createConsentChallenge({
+          client,
+          clientId: challenge.clientId,
+          redirectUri: challenge.redirectUri,
+          codeChallenge: challenge.codeChallenge,
+          state: challenge.state,
+          scopes: challenge.scopes,
+        });
+        const html = renderConsentHtml({
+          client,
+          redirectUri: challenge.redirectUri,
+          scopes: challenge.scopes,
+          csrfToken: nextCsrf,
+          authenticated: false,
+          errorMessage: 'Forkert ASTINUS ejeradgangskode. Prøv igen.',
+        });
+        sendOAuthHtml(res, 401, html);
+        return true;
+      }
+
+      // Owner can only narrow scopes on the consent screen, never widen beyond the request.
+      const submittedScopes = Array.isArray(multi.scope)
+        ? multi.scope
+        : (Array.isArray(fields.scope) ? fields.scope : (fields.scope ? String(fields.scope).split(/[\s,]+/) : []));
+      const allowedSet = new Set(challenge.scopes);
+      const grantedScopes = submittedScopes.filter(s => allowedSet.has(s));
+      const finalScopes = grantedScopes.length ? grantedScopes : challenge.scopes;
+
+      const code = mcpOAuth.issueAuthorizationCode({
+        clientId: challenge.clientId,
+        clientName: challenge.clientName,
+        redirectUri: challenge.redirectUri,
+        codeChallenge: challenge.codeChallenge,
+        scopes: finalScopes,
+      });
+      securityAudit?.record?.('agent_hub_oauth_approved', {
+        clientId: challenge.clientId,
+        clientName: challenge.clientName,
+        scopes: finalScopes,
+      }, { ip });
+      sendOAuthRedirect(res, challenge.redirectUri, { code, state: challenge.state });
+      return true;
+    }
+
+    // OAuth 2.1 Token Exchange Endpoint (verifies PKCE S256 & mints encrypted revocable asta_... peer)
+    if (req.method === 'POST' && path === '/oauth/token') {
+      if (!mcpOAuth || !configVault || typeof bodyText !== 'function') {
+        json(res, 503, { error: 'server_error', error_description: 'OAuth 2.1 token-endpoint er ikke tilgængeligt.' });
+        return true;
+      }
+      const ip = clientIpKey(req);
+      if (typeof checkRateLimit === 'function') {
+        const lim = checkRateLimit('oauth-token', ip, 30, 15 * 60 * 1000);
+        if (!lim.allowed) {
+          json(res, 429, { error: 'temporarily_unavailable', error_description: 'For mange token-anmodninger.' }, { 'Retry-After': String(lim.retryAfterSec) });
+          return true;
+        }
+        lim.record();
+      }
+      try {
+        const { fields } = await parseFormOrJsonBody(req, bodyText, 12_000);
+        const exchanged = await mcpOAuth.exchangeCodeForToken({
+          grantType: fields.grant_type,
+          code: fields.code,
+          clientId: fields.client_id,
+          redirectUri: fields.redirect_uri,
+          codeVerifier: fields.code_verifier,
+          createPeer: input => configVault.addAgentPeer(input),
+        });
+        securityAudit?.record?.('agent_hub_oauth_token_issued', {
+          peerId: exchanged.peer.id,
+          peerName: exchanged.peer.name,
+          kind: exchanged.peer.kind,
+        }, { ip });
+        // One-time plaintext OAuth access_token return (encrypted at rest in configVault; never logged or redacted).
+        res.writeHead(200, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'no-store',
+          Pragma: 'no-cache',
+          'X-Content-Type-Options': 'nosniff',
+        });
+        res.end(JSON.stringify({
+          access_token: exchanged.access_token,
+          token_type: exchanged.token_type,
+          scope: exchanged.scope,
+        }));
+      } catch (error) {
+        securityAudit?.record?.('agent_hub_oauth_token_failed', { reason: error.oauthError || 'invalid_grant' }, { severity: 'warn', ip });
+        json(res, error.status || 400, {
+          error: error.oauthError || 'invalid_grant',
+          error_description: error.message,
+        }, { 'Cache-Control': 'no-store', Pragma: 'no-cache' });
+      }
+      return true;
+    }
+
     if (req.method === 'POST' && path === '/api/agent-hub/mcp') {
       if (!configVault || !agentHub) {
         json(res, 503, { error: 'Agent Hub er ikke tilgængelig.' });
@@ -50,7 +322,9 @@ export function createAgentHubRoutes({
       const peer = configVault.authenticateAgentPeer(token);
       if (!peer) {
         securityAudit?.record?.('agent_hub_auth_failed', { path }, { severity: 'warn', ip });
-        json(res, 401, { error: 'Ugyldig eller tilbagekaldt agent-token (kræver Bearer asta_...).' });
+        json(res, 401, { error: 'Ugyldig eller tilbagekaldt agent-token (kræver Bearer asta_... eller OAuth 2.1).' }, {
+          'WWW-Authenticate': `Bearer resource_metadata="${baseUrl}/.well-known/oauth-protected-resource"`,
+        });
         return true;
       }
       configVault.touchAgentPeer(peer.id).catch(() => {});
@@ -102,7 +376,26 @@ export function createAgentHubRoutes({
     const baseUrl = resolveRequestBaseUrl(req);
 
     if (req.method === 'GET' && path === '/api/agent-hub') {
-      json(res, 200, { ok: true, hub: agentHub.snapshot({ baseUrl }) });
+      const hub = agentHub.snapshot({ baseUrl });
+      hub.oauth = {
+        enabled: Boolean(mcpOAuth),
+        protectedResourceUrl: `${baseUrl}/.well-known/oauth-protected-resource`,
+        authServerUrl: `${baseUrl}/.well-known/oauth-authorization-server`,
+        registeredClientsCount: mcpOAuth ? mcpOAuth.listClients().length : 0,
+      };
+      json(res, 200, { ok: true, hub });
+      return true;
+    }
+
+    if (req.method === 'GET' && path === '/api/agent-hub/oauth/guide') {
+      json(res, 200, {
+        ok: true,
+        mcpEndpoint: `${baseUrl}/api/agent-hub/mcp`,
+        protectedResourceUrl: `${baseUrl}/.well-known/oauth-protected-resource`,
+        authServerUrl: `${baseUrl}/.well-known/oauth-authorization-server`,
+        registeredClients: mcpOAuth ? mcpOAuth.listClients() : [],
+        guide: buildChatGptConnectorGuide(baseUrl),
+      });
       return true;
     }
 

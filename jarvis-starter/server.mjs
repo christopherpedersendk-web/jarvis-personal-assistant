@@ -24,6 +24,7 @@ import { createKioskAndSiriHandler } from './routes/kiosk-and-siri.mjs';
 import { AgentHubService } from './agent-hub.mjs';
 import { AgentLearningBridge } from './agent-learning.mjs';
 import { GitHubHubService } from './github-hub.mjs';
+import { McpOAuthService } from './mcp-oauth.mjs';
 import { createAgentHubRoutes } from './routes/agent-hub.mjs';
 import { createAssistantRoutes } from './routes/assistant.mjs';
 import { createLanAgentClient } from './lan-agent-client.mjs';
@@ -2146,13 +2147,19 @@ await receiptVault.recoverMedia();
 await groceryMcp.recover();
 await subagentWorker.recover();
 await agentHub.load();
+const mcpOAuth = new McpOAuthService({ filePath: join(dirname(dataPath), 'oauth-clients.json') });
+await mcpOAuth.load();
 const agentHubRoutes = createAgentHubRoutes({
   json,
   bodyJson,
+  bodyText,
   configVault,
   agentHub,
   githubHub,
   learningBridge: agentLearningBridge,
+  mcpOAuth,
+  isOwnerAuthenticated: authenticated,
+  verifyOwnerToken: validMasterToken,
   securityAudit,
   checkRateLimit,
   clientIpKey,
