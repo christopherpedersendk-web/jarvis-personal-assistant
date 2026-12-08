@@ -1551,9 +1551,104 @@
       return Uint8Array.from([...raw].map(c => c.charCodeAt(0)));
     }
 
+    function renderConfigCenter(cfg) {
+      if (!cfg) return;
+      const vaultPill = byId('config-vault-pill');
+      if (vaultPill && cfg.encryption) {
+        vaultPill.textContent = cfg.encryption.persistedEncrypted
+          ? `AES-256-GCM · Krypteret (${cfg.encryption.keySource})`
+          : `AES-256-GCM · Klar (${cfg.encryption.keySource})`;
+        vaultPill.className = 'pill pill-green';
+      }
+      const badges = byId('config-center-badges');
+      if (badges) {
+        badges.replaceChildren(
+          pill(cfg.llm?.hasOpenaiKey ? 'green' : 'neutral', `OpenAI: ${cfg.llm?.hasOpenaiKey ? 'Gemt' : 'Mangler'}`),
+          pill(cfg.llm?.hasAnthropicKey ? 'green' : 'neutral', `Anthropic: ${cfg.llm?.hasAnthropicKey ? 'Gemt' : 'Fra'}`),
+          pill(cfg.llm?.hasGeminiKey ? 'green' : 'neutral', `Gemini: ${cfg.llm?.hasGeminiKey ? 'Gemt' : 'Fra'}`),
+          pill(cfg.llm?.hasOpenrouterKey ? 'green' : 'neutral', `OpenRouter: ${cfg.llm?.hasOpenrouterKey ? 'Gemt' : 'Fra'}`),
+          pill(cfg.voice?.hasGroqKey ? 'green' : 'neutral', `Groq STT: ${cfg.voice?.hasGroqKey ? 'Gemt' : 'Fra'}`),
+          pill(cfg.voice?.hasSiriToken ? 'green' : 'neutral', `Siri-token: ${cfg.voice?.hasSiriToken ? 'Aktiv' : 'Ikke sat'}`),
+          pill(cfg.calendar?.allowWrite ? 'green' : 'neutral', `Kalender: ${cfg.calendar?.allowWrite ? 'Forslag til' : 'Kun læsning'}`),
+        );
+      }
+
+      const setVal = (id, val) => {
+        const node = byId(id);
+        if (!node || document.activeElement === node) return;
+        node.value = val === null || val === undefined ? '' : String(val);
+      };
+      const setCheck = (id, flag) => {
+        const node = byId(id);
+        if (!node || document.activeElement === node) return;
+        node.checked = Boolean(flag);
+      };
+
+      setVal('cfg-ollama-url', cfg.llm?.ollamaBaseUrl || '');
+      setVal('cfg-ollama-model', cfg.llm?.ollamaModel || '');
+      setVal('cfg-fast-model', cfg.llm?.fastModel || '');
+      setVal('cfg-text-model', cfg.llm?.textModel || '');
+      setVal('cfg-escalation-model', cfg.llm?.escalationModel || '');
+      setVal('cfg-vision-model', cfg.llm?.visionModel || '');
+      setVal('cfg-usd-dkk', cfg.llm?.usdToDkk ?? 7.0);
+
+      setVal('cfg-p-imap-host', cfg.email?.personal?.imapHost || '');
+      setVal('cfg-p-imap-user', cfg.email?.personal?.imapUser || '');
+      setVal('cfg-p-smtp-host', cfg.email?.personal?.smtpHost || '');
+      setVal('cfg-p-from', cfg.email?.personal?.from || '');
+      setCheck('cfg-p-allow-sort', cfg.email?.personal?.allowSort);
+      setVal('cfg-p-sort-hour', cfg.email?.personal?.dailySortHour ?? '');
+
+      setVal('cfg-a-imap-host', cfg.email?.assistant?.imapHost || '');
+      setVal('cfg-a-imap-user', cfg.email?.assistant?.imapUser || '');
+      setVal('cfg-a-smtp-host', cfg.email?.assistant?.smtpHost || '');
+      setVal('cfg-a-from', cfg.email?.assistant?.from || '');
+      setVal('cfg-a-trusted', cfg.email?.assistant?.trustedSenders || '');
+      setVal('cfg-a-auto-recip', cfg.email?.assistant?.autoRecipients || '');
+      setVal('cfg-a-poll-min', cfg.email?.assistant?.pollMinutes ?? 10);
+      setVal('cfg-a-digest-to', cfg.email?.assistant?.morningDigestTo || '');
+
+      setVal('cfg-stt-provider', cfg.voice?.sttProvider || 'auto');
+      setVal('cfg-local-stt-url', cfg.voice?.localSttUrl || '');
+      setVal('cfg-gcal-client-id', cfg.calendar?.clientId || '');
+      setVal('cfg-gcal-redirect-uri', cfg.calendar?.redirectUri || '');
+      setCheck('cfg-gcal-write', cfg.calendar?.allowWrite);
+      setVal('cfg-vapid-subject', cfg.limits?.vapidSubject || '');
+
+      const rulesHost = byId('cfg-email-rules-list');
+      if (rulesHost) {
+        const rules = Array.isArray(cfg.email?.customSortRules) ? cfg.email.customSortRules : [];
+        rulesHost.replaceChildren();
+        if (!rules.length) {
+          rulesHost.append(el('span', { className: 'muted small-text', text: 'Ingen egne e-mail sorteringsregler endnu (standardregler: Pakker, Regninger, Kvitteringer, Nyhedsbreve, Afventer svar).' }));
+        } else {
+          for (const rule of rules) {
+            rulesHost.append(el('div', { className: 'list-row' },
+              el('div', { className: 'stack-sm' },
+                el('strong', { text: `${rule.match} → ${rule.folder}` }),
+                el('span', { className: 'muted small-text', text: rule.label || rule.folder }),
+              ),
+              el('button', {
+                type: 'button',
+                className: 'ghost compact-btn',
+                text: 'Slet',
+                onClick: async () => {
+                  try {
+                    const res = await api(`/api/config/center/email-rules/${encodeURIComponent(rule.id)}`, { method: 'DELETE' });
+                    renderConfigCenter(res.config);
+                    toast(`Sorteringsregel slettet: ${rule.match}`);
+                  } catch (error) { toast(error.message); }
+                },
+              }),
+            ));
+          }
+        }
+      }
+    }
+
     async function refreshTier2AndArchivePanels(controlRes) {
       if (!getToken()) return;
-      const [llmData, playbooksData, subagentsData, automationsData, archiveStats, emailData, calData, pushData] = await Promise.all([
+      const [llmData, playbooksData, subagentsData, automationsData, archiveStats, emailData, calData, pushData, configCenter] = await Promise.all([
         api('/api/llm/providers').catch(() => null),
         api('/api/playbooks').catch(() => null),
         api('/api/subagents').catch(() => null),
@@ -1562,6 +1657,7 @@
         api('/api/email/status').catch(() => null),
         api('/api/calendar/proposals').catch(() => null),
         api('/api/web-push/status').catch(() => null),
+        api('/api/config/center').catch(() => null),
       ]);
       renderLlmProviders(llmData, controlRes);
       renderPlaybooks(playbooksData?.playbooks);
@@ -1571,7 +1667,184 @@
       renderEmailAssistant(emailData);
       renderCalendarProposals(calData);
       renderWebPush(pushData);
+      renderConfigCenter(configCenter);
     }
+
+    byId('cfg-llm-form')?.addEventListener('submit', async event => {
+      event.preventDefault();
+      const btn = byId('cfg-llm-submit');
+      if (btn) btn.disabled = true;
+      try {
+        const res = await api('/api/config/center', {
+          method: 'POST',
+          body: JSON.stringify({
+            llm: {
+              openaiApiKey: byId('cfg-openai-key')?.value || '',
+              anthropicApiKey: byId('cfg-anthropic-key')?.value || '',
+              geminiApiKey: byId('cfg-gemini-key')?.value || '',
+              openrouterApiKey: byId('cfg-openrouter-key')?.value || '',
+              ollamaBaseUrl: byId('cfg-ollama-url')?.value?.trim() || '',
+              ollamaModel: byId('cfg-ollama-model')?.value?.trim() || '',
+              fastModel: byId('cfg-fast-model')?.value?.trim() || '',
+              textModel: byId('cfg-text-model')?.value?.trim() || '',
+              escalationModel: byId('cfg-escalation-model')?.value?.trim() || '',
+              visionModel: byId('cfg-vision-model')?.value?.trim() || '',
+              usdToDkk: byId('cfg-usd-dkk')?.value || null,
+            },
+          }),
+        });
+        for (const id of ['cfg-openai-key', 'cfg-anthropic-key', 'cfg-gemini-key', 'cfg-openrouter-key']) {
+          const node = byId(id);
+          if (node) node.value = '';
+        }
+        renderConfigCenter(res.config);
+        const llmData = await api('/api/llm/providers').catch(() => null);
+        if (llmData) renderLlmProviders(llmData, null);
+        toast('LLM-opsætning gemt krypteret (AES-256-GCM) og aktiveret live.');
+      } catch (error) {
+        toast(error.message);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
+
+    byId('cfg-email-form')?.addEventListener('submit', async event => {
+      event.preventDefault();
+      const btn = byId('cfg-email-submit');
+      if (btn) btn.disabled = true;
+      try {
+        const res = await api('/api/config/center', {
+          method: 'POST',
+          body: JSON.stringify({
+            email: {
+              personal: {
+                imapHost: byId('cfg-p-imap-host')?.value?.trim() || '',
+                imapUser: byId('cfg-p-imap-user')?.value?.trim() || '',
+                imapPassword: byId('cfg-p-imap-pass')?.value || '',
+                smtpHost: byId('cfg-p-smtp-host')?.value?.trim() || '',
+                smtpPassword: byId('cfg-p-smtp-pass')?.value || '',
+                from: byId('cfg-p-from')?.value?.trim() || '',
+                allowSort: Boolean(byId('cfg-p-allow-sort')?.checked),
+                dailySortHour: byId('cfg-p-sort-hour')?.value === '' ? null : byId('cfg-p-sort-hour')?.value,
+              },
+              assistant: {
+                imapHost: byId('cfg-a-imap-host')?.value?.trim() || '',
+                imapUser: byId('cfg-a-imap-user')?.value?.trim() || '',
+                imapPassword: byId('cfg-a-imap-pass')?.value || '',
+                smtpHost: byId('cfg-a-smtp-host')?.value?.trim() || '',
+                smtpPassword: byId('cfg-a-smtp-pass')?.value || '',
+                from: byId('cfg-a-from')?.value?.trim() || '',
+                trustedSenders: byId('cfg-a-trusted')?.value?.trim() || '',
+                autoRecipients: byId('cfg-a-auto-recip')?.value?.trim() || '',
+                pollMinutes: byId('cfg-a-poll-min')?.value === '' ? null : byId('cfg-a-poll-min')?.value,
+                morningDigestTo: byId('cfg-a-digest-to')?.value?.trim() || '',
+              },
+            },
+          }),
+        });
+        for (const id of ['cfg-p-imap-pass', 'cfg-p-smtp-pass', 'cfg-a-imap-pass', 'cfg-a-smtp-pass']) {
+          const node = byId(id);
+          if (node) node.value = '';
+        }
+        renderConfigCenter(res.config);
+        const emailData = await api('/api/email/status').catch(() => null);
+        if (emailData) renderEmailAssistant(emailData);
+        toast('E-mailkonti gemt krypteret (AES-256-GCM) og aktiveret live.');
+      } catch (error) {
+        toast(error.message);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
+
+    byId('cfg-email-rule-form')?.addEventListener('submit', async event => {
+      event.preventDefault();
+      const matchInput = byId('cfg-rule-match');
+      const folderInput = byId('cfg-rule-folder');
+      const labelInput = byId('cfg-rule-label');
+      const btn = byId('cfg-rule-submit');
+      if (btn) btn.disabled = true;
+      try {
+        const res = await api('/api/config/center/email-rules', {
+          method: 'POST',
+          body: JSON.stringify({
+            match: matchInput?.value?.trim() || '',
+            folder: folderInput?.value?.trim() || '',
+            label: labelInput?.value?.trim() || '',
+          }),
+        });
+        if (matchInput) matchInput.value = '';
+        if (folderInput) folderInput.value = '';
+        if (labelInput) labelInput.value = '';
+        renderConfigCenter(res.config);
+        toast(`Sorteringsregel tilføjet: ${res.rule?.match} → ${res.rule?.folder}`);
+      } catch (error) {
+        toast(error.message);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
+
+    byId('cfg-voice-cal-form')?.addEventListener('submit', async event => {
+      event.preventDefault();
+      const btn = byId('cfg-voice-cal-submit');
+      if (btn) btn.disabled = true;
+      try {
+        const res = await api('/api/config/center', {
+          method: 'POST',
+          body: JSON.stringify({
+            voice: {
+              sttProvider: byId('cfg-stt-provider')?.value?.trim() || 'auto',
+              groqApiKey: byId('cfg-groq-key')?.value || '',
+              localSttUrl: byId('cfg-local-stt-url')?.value?.trim() || '',
+            },
+            calendar: {
+              clientId: byId('cfg-gcal-client-id')?.value?.trim() || '',
+              clientSecret: byId('cfg-gcal-client-secret')?.value || '',
+              redirectUri: byId('cfg-gcal-redirect-uri')?.value?.trim() || '',
+              allowWrite: Boolean(byId('cfg-gcal-write')?.checked),
+            },
+            limits: {
+              vapidSubject: byId('cfg-vapid-subject')?.value?.trim() || '',
+              rejseplanenApiKey: byId('cfg-rejseplanen-key')?.value || '',
+            },
+          }),
+        });
+        for (const id of ['cfg-groq-key', 'cfg-gcal-client-secret', 'cfg-rejseplanen-key']) {
+          const node = byId(id);
+          if (node) node.value = '';
+        }
+        renderConfigCenter(res.config);
+        toast('Stemme-, kalender- og tjenesteopsætning gemt krypteret.');
+      } catch (error) {
+        toast(error.message);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
+
+    byId('cfg-siri-rotate-btn')?.addEventListener('click', async () => {
+      const btn = byId('cfg-siri-rotate-btn');
+      const notice = byId('cfg-siri-token-notice');
+      if (btn) btn.disabled = true;
+      try {
+        const res = await api('/api/config/center/siri-token', { method: 'POST', body: '{}' });
+        renderConfigCenter(res.config);
+        if (notice && res.token) {
+          notice.replaceChildren(el('div', { className: 'list-row' },
+            el('div', { className: 'stack-sm' },
+              el('strong', { text: 'Ny Siri-token (vises kun denne ene gang · gem i iOS Genvej)' }),
+              el('span', { className: 'muted small-text mono-data', text: `POST ${globalThis.location?.origin || ''}/api/siri · Authorization: Bearer ${res.token}` }),
+            ),
+          ));
+        }
+        toast('Ny Siri-token genereret og gemt krypteret.');
+      } catch (error) {
+        toast(error.message);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
 
     byId('playbook-create-form')?.addEventListener('submit', async event => {
       event.preventDefault();

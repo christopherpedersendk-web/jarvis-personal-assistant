@@ -110,12 +110,14 @@ import { extractRecipeDraft } from './recipe-extractor.mjs';
 import { ShoppingPlanner } from './shopping-planner.mjs';
 import { busyMealDates } from './calendar-planning.mjs';
 import { planningTools, createPlanningToolHandler } from './planning-tools.mjs';
+import { EncryptedConfigVault } from './secret-vault.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const publicRoot = join(root, 'public');
 const packageVersion = JSON.parse(await readFile(join(root, 'package.json'), 'utf8')).version;
 const dataPath = join(process.env.JARVIS_DATA_DIR || join(root, 'data'), 'state.json');
 const privateSettingsPath = join(dirname(dataPath), 'private-settings.json');
+const encryptedConfigPath = join(dirname(dataPath), 'encrypted-config.json');
 await recoverStateBundle(dirname(dataPath));
 const updates = await new UpdateManager({
   dataDirectory: dirname(dataPath),
@@ -126,8 +128,8 @@ const updates = await new UpdateManager({
 const port = Number(process.env.JARVIS_PORT || 8787);
 const host = process.env.JARVIS_HOST || '127.0.0.1';
 const accessToken = process.env.JARVIS_ACCESS_TOKEN || '';
-const apiKey = process.env.OPENAI_API_KEY || '';
-const validApiKey = apiKey.startsWith('sk-') && !apiKey.includes('REPLACE');
+let apiKey = process.env.OPENAI_API_KEY || '';
+let validApiKey = apiKey.startsWith('sk-') && !apiKey.includes('REPLACE');
 const persona = await readFile(join(root, 'persona.md'), 'utf8');
 const skills = await loadBundledSkills(root);
 let pushConfig = notificationConfig();
@@ -153,6 +155,56 @@ if (accessToken.length < 24) {
   console.error('Kør npm run setup først og angiv JARVIS_ACCESS_TOKEN i .env.');
   process.exit(1);
 }
+
+const baseProcessEnv = { ...process.env };
+const VAULT_MANAGED_ENV_KEYS = [
+  'OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'GEMINI_API_KEY', 'OPENROUTER_API_KEY',
+  'OLLAMA_BASE_URL', 'OLLAMA_MODEL', 'OPENAI_FAST_MODEL', 'OPENAI_TEXT_MODEL',
+  'OPENAI_ESCALATION_MODEL', 'ASTINUS_VISION_MODEL', 'OPENAI_VOICE_MODEL', 'ASTINUS_USD_TO_DKK',
+  'JARVIS_IMAP_HOST', 'JARVIS_IMAP_PORT', 'JARVIS_IMAP_USER', 'JARVIS_IMAP_PASSWORD',
+  'JARVIS_SMTP_HOST', 'JARVIS_SMTP_PORT', 'JARVIS_SMTP_USER', 'JARVIS_SMTP_PASSWORD',
+  'JARVIS_SMTP_FROM', 'JARVIS_IMAP_ALLOW_SORT', 'JARVIS_EMAIL_DAILY_SORT_HOUR',
+  'ASTINUS_MAIL_IMAP_HOST', 'ASTINUS_MAIL_IMAP_PORT', 'ASTINUS_MAIL_IMAP_USER', 'ASTINUS_MAIL_IMAP_PASSWORD',
+  'ASTINUS_MAIL_SMTP_HOST', 'ASTINUS_MAIL_SMTP_PORT', 'ASTINUS_MAIL_SMTP_USER', 'ASTINUS_MAIL_SMTP_PASSWORD',
+  'ASTINUS_MAIL_FROM', 'ASTINUS_MAIL_TRUSTED_SENDERS', 'ASTINUS_MAIL_AUTO_RECIPIENTS',
+  'ASTINUS_MAIL_POLL_MINUTES', 'ASTINUS_MAIL_MORNING_DIGEST_TO',
+  'ASTINUS_STT_PROVIDER', 'GROQ_API_KEY', 'GROQ_STT_MODEL', 'GEMINI_STT_MODEL',
+  'LOCAL_STT_URL', 'LOCAL_STT_MODEL', 'LOCAL_STT_API_KEY', 'ASTINUS_SIRI_TOKEN',
+  'GOOGLE_OAUTH_CLIENT_ID', 'GOOGLE_OAUTH_CLIENT_SECRET', 'GOOGLE_OAUTH_REDIRECT_URI', 'GOOGLE_CALENDAR_WRITE',
+  'JARVIS_API_CALLS_PER_DAY', 'JARVIS_API_OUTPUT_TOKENS_PER_DAY', 'JARVIS_API_OUTPUT_TOKENS_PER_CALL',
+  'JARVIS_API_INPUT_BYTES', 'VAPID_SUBJECT', 'REJSEPLANEN_API_KEY',
+  'JARVIS_LAN_AGENT_URL', 'JARVIS_LAN_READ_TOKEN', 'JARVIS_LAN_WRITE_TOKEN',
+];
+const configVault = new EncryptedConfigVault({
+  filePath: encryptedConfigPath,
+  primaryKey: process.env.ASTINUS_SECRETS_KEY || accessToken,
+  fallbackKeys: [process.env.ASTINUS_SECRETS_PREVIOUS_KEY, accessToken].filter(Boolean),
+  keySource: process.env.ASTINUS_SECRETS_KEY ? 'ASTINUS_SECRETS_KEY' : 'JARVIS_ACCESS_TOKEN',
+});
+await configVault.load();
+let googleCalendarRef = null;
+function applyVaultEnv() {
+  const overrides = configVault.toEnvOverrides();
+  for (const key of VAULT_MANAGED_ENV_KEYS) {
+    if (Object.hasOwn(overrides, key)) {
+      process.env[key] = overrides[key];
+    } else if (Object.hasOwn(baseProcessEnv, key)) {
+      process.env[key] = baseProcessEnv[key];
+    } else {
+      delete process.env[key];
+    }
+  }
+  apiKey = process.env.OPENAI_API_KEY || '';
+  validApiKey = apiKey.startsWith('sk-') && !apiKey.includes('REPLACE');
+  if (googleCalendarRef) {
+    googleCalendarRef.clientId = process.env.GOOGLE_OAUTH_CLIENT_ID || '';
+    googleCalendarRef.clientSecret = process.env.GOOGLE_OAUTH_CLIENT_SECRET || '';
+    googleCalendarRef.redirectUri = process.env.GOOGLE_OAUTH_REDIRECT_URI || '';
+    googleCalendarRef.allowWrite = process.env.GOOGLE_CALENDAR_WRITE === 'yes';
+    googleCalendarRef.checkCacheConfiguration?.();
+  }
+}
+applyVaultEnv();
 
 let state = { schemaVersion: STATE_SCHEMA_VERSION, preferences: '', history: [], tasks: [], usage: { day: '', started: 0 }, codeProposals: [], projects: [], memories: [], inbox: [], approvals: [],
   // A new installation has no prior choice to activate background activities.
@@ -370,14 +422,16 @@ function json(res, status, payload, extraHeaders = {}) {
 }
 
 function knownSecrets() {
-  return [accessToken, apiKey, process.env.ANTHROPIC_API_KEY, process.env.GEMINI_API_KEY, process.env.OPENROUTER_API_KEY,
+  return [accessToken, apiKey, process.env.ASTINUS_SECRETS_KEY, process.env.ASTINUS_SECRETS_PREVIOUS_KEY,
+    process.env.ANTHROPIC_API_KEY, process.env.GEMINI_API_KEY, process.env.OPENROUTER_API_KEY,
     process.env.GROQ_API_KEY, process.env.LOCAL_STT_API_KEY, process.env.ASTINUS_SIRI_TOKEN,
     discordConfig.token, homeConfig.sonosToken, homeConfig.sonosRefreshToken, process.env.SONOS_CLIENT_SECRET, hueConfig.applicationKey,
     googleConfig.refreshToken, pushConfig.token, pushConfig.user, vapidConfig?.privateKey, process.env.VAPID_PRIVATE_KEY,
     process.env.JARVIS_DEV_GITHUB_TOKEN, process.env.OPENCLAW_BROWSER_CONTROL_TOKEN,
     process.env.REJSEPLANEN_API_KEY, process.env.JARVIS_LAN_READ_TOKEN, process.env.JARVIS_LAN_WRITE_TOKEN,
     process.env.JARVIS_IMAP_PASSWORD, process.env.JARVIS_SMTP_PASSWORD,
-    process.env.ASTINUS_MAIL_IMAP_PASSWORD, process.env.ASTINUS_MAIL_SMTP_PASSWORD];
+    process.env.ASTINUS_MAIL_IMAP_PASSWORD, process.env.ASTINUS_MAIL_SMTP_PASSWORD,
+    ...(typeof configVault !== 'undefined' && configVault ? configVault.secretValues() : [])];
 }
 
 function logError(label, error) {
@@ -501,6 +555,7 @@ const googleCalendar = new GoogleCalendarReadOnly({
   saveRefreshToken: async refreshToken => persistPrivateSettings(next => { next.googleCalendar.refreshToken = refreshToken; }),
   saveCalendarId: async calendarId => persistPrivateSettings(next => { next.googleCalendar.calendarId = calendarId; }),
 });
+googleCalendarRef = googleCalendar;
 boundIntegration(googleCalendar, ['upcoming', 'exchange']);
 async function createMealPlan(input = {}) {
   let calendarBusyDates = [];
@@ -594,6 +649,7 @@ const emailAssistant = new EmailAssistantService({
   documentVault,
   quickCapture,
   secretary,
+  getCustomSortRules: () => configVault.customSortRules(),
 });
 const webPush = new WebPushService({
   state,
@@ -1962,6 +2018,9 @@ const apiRouteHandlers = [
     sendPushover,
     getLastTestNotificationAt: () => lastTestNotificationAt,
     setLastTestNotificationAt: value => { lastTestNotificationAt = value; },
+    configVault,
+    applyVaultEnv,
+    baseProcessEnv,
   }),
   createAssistantRoutes({
     json,

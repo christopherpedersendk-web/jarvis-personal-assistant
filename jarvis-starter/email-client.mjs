@@ -265,7 +265,30 @@ function parseAddressList(csv) {
   );
 }
 
-export function classifyFolderSuggestion(msg) {
+const FORBIDDEN_CUSTOM_FOLDERS = /^(?:trash|papirkurv|deleted(?:\s+items)?|slettet|slettede(?:\s+elementer)?|bin|spam|junk|uønsket)$/i;
+const SAFE_CUSTOM_FOLDER_RE = /^[A-Za-z0-9ÆØÅæøå /_-]{2,40}$/;
+
+function isSafeSortFolder(folder, extraAllowed = null) {
+  const f = String(folder || '').trim();
+  if (!f || f.includes('..') || !SAFE_CUSTOM_FOLDER_RE.test(f)) return false;
+  const leaf = f.split('/').pop().trim();
+  if (FORBIDDEN_CUSTOM_FOLDERS.test(f) || FORBIDDEN_CUSTOM_FOLDERS.test(leaf)) return false;
+  if (ALLOWED_SORT_FOLDERS.has(f)) return true;
+  if (extraAllowed && extraAllowed.has(f)) return true;
+  return false;
+}
+
+export function classifyFolderSuggestion(msg, customRules = []) {
+  if (Array.isArray(customRules) && customRules.length) {
+    const headerHay = `${msg.from || ''}\n${msg.subject || ''}`.toLowerCase();
+    for (const rule of customRules) {
+      const pattern = String(rule?.match || '').trim().toLowerCase();
+      const folder = String(rule?.folder || '').trim();
+      if (pattern.length >= 2 && isSafeSortFolder(folder, new Set([folder])) && headerHay.includes(pattern)) {
+        return { folder, reason: `Regel: ${rule.label || pattern}` };
+      }
+    }
+  }
   const triage = classifyEmailMessage(msg);
   if (triage?.kind === 'parcel') return { folder: 'Pakker', reason: `Pakke (${triage.carrier})` };
   if (triage?.kind === 'bill') return { folder: 'Regninger', reason: 'Faktura / betaling' };
@@ -429,10 +452,12 @@ export async function applyImapsBatchSort({
   password,
   mailbox = 'INBOX',
   moves = [],
+  extraAllowedFolders = [],
   timeoutMs = 20_000,
 }) {
   if (!Array.isArray(moves) || !moves.length) return { moved: 0, results: [] };
   const cleanMailbox = stripHeader(mailbox, 80) || 'INBOX';
+  const extraSet = new Set(Array.isArray(extraAllowedFolders) ? extraAllowedFolders.map(f => String(f || '').trim()) : []);
   return runImapsSession({ host, port, user, password, timeoutMs }, async sendCmd => {
     await sendCmd(`SELECT ${JSON.stringify(cleanMailbox)}`);
     const ensured = new Set();
@@ -442,7 +467,7 @@ export async function applyImapsBatchSort({
     for (const move of moves.slice(0, 30)) {
       const uid = String(move?.uid || '').trim();
       const folder = String(move?.folder || '').trim();
-      if (!/^\d{1,12}$/.test(uid) || !ALLOWED_SORT_FOLDERS.has(folder)) {
+      if (!/^\d{1,12}$/.test(uid) || !isSafeSortFolder(folder, extraSet)) {
         results.push({ uid, folder, ok: false, error: 'Ugyldigt UID eller mappe.' });
         continue;
       }
@@ -617,6 +642,7 @@ export class EmailAssistantService {
     documentVault = null,
     quickCapture = null,
     secretary = null,
+    getCustomSortRules = () => [],
     now = () => new Date(),
   } = {}) {
     this.state = state;
@@ -631,6 +657,7 @@ export class EmailAssistantService {
     this.documentVault = documentVault;
     this.quickCapture = quickCapture;
     this.secretary = secretary;
+    this.getCustomSortRules = typeof getCustomSortRules === 'function' ? getCustomSortRules : () => [];
     this.now = now;
   }
 
@@ -737,6 +764,7 @@ export class EmailAssistantService {
         pollMinutes: this.pollMinutes(),
         dailySortHour: this.dailySortHour(),
         lastDailySortDate: data.lastDailySortDate,
+        customSortRulesCount: (this.getCustomSortRules() || []).length,
       },
       drafts: data.drafts.map(decorate).reverse(),
       sortBatches: data.sortBatches.map(decorate).reverse(),
@@ -759,6 +787,7 @@ export class EmailAssistantService {
       limit: Math.max(1, Math.min(25, Number(limit) || 15)),
       query,
     });
+    const customRules = this.getCustomSortRules() || [];
     return {
       account: cfg.account,
       untrustedData: true,
@@ -770,7 +799,7 @@ export class EmailAssistantService {
         date: m.date,
         messageId: m.messageId,
         snippet: redactSecrets(String(m.body || '').replace(/\s+/g, ' ').trim().slice(0, 240), [cfg.imapPassword]),
-        suggestedFolder: classifyFolderSuggestion(m)?.folder || null,
+        suggestedFolder: classifyFolderSuggestion(m, customRules)?.folder || null,
       })),
     };
   }
@@ -820,11 +849,13 @@ export class EmailAssistantService {
       password: cfg.imapPassword,
       limit: Math.max(1, Math.min(25, Number(limit) || 20)),
     });
+    const customRules = this.getCustomSortRules() || [];
+    const customFolders = new Set(customRules.map(r => String(r?.folder || '').trim()).filter(Boolean));
     const moves = [];
     for (const msg of messages) {
       if (!/^\d{1,12}$/.test(String(msg.uid || ''))) continue;
-      const suggestion = classifyFolderSuggestion(msg);
-      if (suggestion && ALLOWED_SORT_FOLDERS.has(suggestion.folder)) {
+      const suggestion = classifyFolderSuggestion(msg, customRules);
+      if (suggestion && isSafeSortFolder(suggestion.folder, customFolders)) {
         moves.push({
           uid: String(msg.uid),
           folder: suggestion.folder,
@@ -873,7 +904,7 @@ export class EmailAssistantService {
       }
       const cfg = this.#accountConfig(item.account);
       if (!cfg.sortAllowed) {
-        throw Object.assign(new Error('IMAP-sortering er deaktiveret. Sæt JARVIS_IMAP_ALLOW_SORT=yes i .env for at tillade flytning til mapper.'), { status: 409 });
+        throw Object.assign(new Error('IMAP-sortering er deaktiveret. Aktivér batch-sortering i Web Konfigurationscenter (eller JARVIS_IMAP_ALLOW_SORT=yes).'), { status: 409 });
       }
       item.status = 'executing';
       item.decidedAt = ts;
@@ -881,6 +912,7 @@ export class EmailAssistantService {
     });
 
     const cfg = this.#accountConfig(target.account);
+    const customFolders = (this.getCustomSortRules() || []).map(r => String(r?.folder || '').trim()).filter(Boolean);
     try {
       const outcome = await this.applySort({
         host: cfg.imapHost,
@@ -888,6 +920,7 @@ export class EmailAssistantService {
         user: cfg.imapUser,
         password: cfg.imapPassword,
         moves: target.moves,
+        extraAllowedFolders: customFolders,
       });
       const done = await this.#commit(data => {
         const item = data.sortBatches.find(b => b.id === batchId);
