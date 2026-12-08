@@ -56,6 +56,9 @@ export function createSettingsAndIntegrationsRoutes({
   sendPushover,
   getLastTestNotificationAt,
   setLastTestNotificationAt,
+  configVault = null,
+  applyVaultEnv = null,
+  baseProcessEnv = process.env,
 }) {
   return async function handleSettingsAndIntegrationsRoutes(req, res, path) {
     if (req.method === 'POST' && path === '/api/discord/voice') {
@@ -756,6 +759,86 @@ export function createSettingsAndIntegrationsRoutes({
         json(res, 200, { ok: true });
       } catch (error) {
         json(res, 502, { error: error.message });
+      }
+      return true;
+    }
+
+    if (req.method === 'GET' && path === '/api/config/center') {
+      if (!configVault) {
+        json(res, 503, { error: 'Krypteret konfigurationsboks er ikke tilgængelig.' });
+        return true;
+      }
+      json(res, 200, configVault.publicSnapshot(baseProcessEnv));
+      return true;
+    }
+
+    if (req.method === 'POST' && path === '/api/config/center') {
+      if (!configVault) {
+        json(res, 503, { error: 'Krypteret konfigurationsboks er ikke tilgængelig.' });
+        return true;
+      }
+      try {
+        const input = await bodyJson(req, 32_000);
+        await configVault.update(input || {});
+        if (typeof applyVaultEnv === 'function') applyVaultEnv();
+        json(res, 200, { ok: true, config: configVault.publicSnapshot(baseProcessEnv) });
+      } catch (error) {
+        json(res, error.status || 400, { error: error.message });
+      }
+      return true;
+    }
+
+    if (req.method === 'POST' && path === '/api/config/center/siri-token') {
+      if (!configVault) {
+        json(res, 503, { error: 'Krypteret konfigurationsboks er ikke tilgængelig.' });
+        return true;
+      }
+      try {
+        const rotated = await configVault.rotateSiriToken();
+        if (typeof applyVaultEnv === 'function') applyVaultEnv();
+        res.writeHead(200, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff',
+        });
+        res.end(JSON.stringify({
+          ok: true,
+          token: rotated.token,
+          createdAt: rotated.createdAt,
+          config: configVault.publicSnapshot(baseProcessEnv),
+        }));
+      } catch (error) {
+        json(res, error.status || 400, { error: error.message });
+      }
+      return true;
+    }
+
+    if (req.method === 'POST' && path === '/api/config/center/email-rules') {
+      if (!configVault) {
+        json(res, 503, { error: 'Krypteret konfigurationsboks er ikke tilgængelig.' });
+        return true;
+      }
+      try {
+        const input = await bodyJson(req, 4_000);
+        const rule = await configVault.addCustomSortRule(input || {});
+        json(res, 201, { ok: true, rule, config: configVault.publicSnapshot(baseProcessEnv) });
+      } catch (error) {
+        json(res, error.status || 400, { error: error.message });
+      }
+      return true;
+    }
+
+    const emailRuleDelete = path.match(/^\/api\/config\/center\/email-rules\/([^/]+)$/);
+    if (req.method === 'DELETE' && emailRuleDelete) {
+      if (!configVault) {
+        json(res, 503, { error: 'Krypteret konfigurationsboks er ikke tilgængelig.' });
+        return true;
+      }
+      try {
+        const removed = await configVault.removeCustomSortRule(decodeURIComponent(emailRuleDelete[1]));
+        json(res, 200, { ok: true, ...removed, config: configVault.publicSnapshot(baseProcessEnv) });
+      } catch (error) {
+        json(res, error.status || 404, { error: error.message });
       }
       return true;
     }

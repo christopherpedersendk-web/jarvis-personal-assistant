@@ -889,6 +889,93 @@ test('v7.6.0 POST /api/siri (Siri Shortcut auth, quick-capture JSON & text/plain
   assert.match(runDraft.data.error, /AI-udbyder|godkendt/i);
 });
 
+test('v7.7.0 Unified Encrypted Web Config Center encrypts secrets on disk (AES-256-GCM) and hot-reloads LLM, email, calendar, and Siri token live', { timeout: 15_000 }, async t => {
+  const { stat } = await import('node:fs/promises');
+  const f = await fixture(t);
+
+  // Initial public config snapshot
+  const initCfg = (await f.api('GET', '/api/config/center')).data;
+  assert.equal(initCfg.encryption.algorithm, 'aes-256-gcm');
+  assert.equal(initCfg.llm.hasAnthropicKey, false);
+
+  // Save Anthropic key, Personal & Assistant email accounts, and Google Calendar write opt-in
+  const savedRes = (await f.api('POST', '/api/config/center', {
+    llm: {
+      anthropicApiKey: 'sk-ant-http-live-secret-123456',
+      fastModel: 'anthropic:claude-haiku-4-5',
+      usdToDkk: 7.1,
+    },
+    email: {
+      personal: {
+        imapHost: 'imap.hjem.dk',
+        imapUser: 'ejer@hjem.dk',
+        imapPassword: 'http-personal-imap-secret',
+        allowSort: true,
+        dailySortHour: 20,
+      },
+      assistant: {
+        imapHost: 'imap.astinus.dk',
+        imapUser: 'astinus@hjem.dk',
+        imapPassword: 'http-assistant-imap-secret',
+        trustedSenders: 'ejer@hjem.dk',
+      },
+    },
+    calendar: { allowWrite: true },
+  })).data;
+  assert.equal(savedRes.ok, true);
+  assert.equal(savedRes.config.llm.hasAnthropicKey, true);
+  assert.equal(savedRes.config.email.personal.hasImapPassword, true);
+  assert.equal(savedRes.config.calendar.allowWrite, true);
+  assert.equal(JSON.stringify(savedRes).includes('sk-ant-http-live-secret-123456'), false);
+  assert.equal(JSON.stringify(savedRes).includes('http-personal-imap-secret'), false);
+
+  // Verify encrypted-config.json on disk is 0600 AES-256-GCM with ZERO plaintext secrets
+  const vaultFile = join(f.dir, 'encrypted-config.json');
+  assert.equal((await stat(vaultFile)).mode & 0o777, 0o600);
+  const rawVault = await readFile(vaultFile, 'utf8');
+  const parsedVault = JSON.parse(rawVault);
+  assert.equal(parsedVault.encrypted, true);
+  assert.equal(parsedVault.alg, 'aes-256-gcm');
+  assert.equal(rawVault.includes('sk-ant-http-live-secret-123456'), false);
+  assert.equal(rawVault.includes('http-personal-imap-secret'), false);
+  assert.equal(rawVault.includes('http-assistant-imap-secret'), false);
+
+  // Live hot-reload verification WITHOUT server restart
+  const providers = (await f.api('GET', '/api/llm/providers')).data;
+  assert.equal(providers.providers.anthropic.configured, true);
+  const emailStatus = (await f.api('GET', '/api/email/status')).data;
+  assert.equal(emailStatus.accounts.personal.imapConfigured, true);
+  assert.equal(emailStatus.accounts.personal.sortAllowed, true);
+  assert.equal(emailStatus.accounts.assistant.imapConfigured, true);
+
+  // Rotate Siri token in UI and verify immediate live authentication on POST /api/siri
+  const rotated = (await f.api('POST', '/api/config/center/siri-token', {})).data;
+  assert.equal(rotated.ok, true);
+  assert.match(rotated.token, /^ast_siri_/);
+  const siriLive = await fetch(`${f.base}/api/siri`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${rotated.token}` },
+    body: JSON.stringify({ prompt: '!fang husk pærer' }),
+  });
+  assert.equal(siriLive.status, 200);
+  // Subsequent GET /api/config/center never returns the token
+  const afterRotate = (await f.api('GET', '/api/config/center')).data;
+  assert.equal(afterRotate.voice.hasSiriToken, true);
+  assert.equal(JSON.stringify(afterRotate).includes(rotated.token), false);
+
+  // Custom email batch-sort rules CRUD + Trash guard
+  await f.api('POST', '/api/config/center/email-rules', { match: '@spam.dk', folder: 'Trash' }, 400);
+  const addedRule = (await f.api('POST', '/api/config/center/email-rules', {
+    match: '@skole.dk',
+    folder: 'Skole',
+    label: 'Skole & Aula',
+  }, 201)).data;
+  assert.equal(addedRule.rule.folder, 'Skole');
+  const deletedRule = (await f.api('DELETE', `/api/config/center/email-rules/${addedRule.rule.id}`)).data;
+  assert.equal(deletedRule.deleted, true);
+});
+
+
 
 
 
