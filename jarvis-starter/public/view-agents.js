@@ -531,9 +531,33 @@
     const byId = id => document.getElementById(id);
 
     const settingsDrafts = JarvisSettings.attach({ document, api, getToken });
+    const AGENTS_TABS = ['overview', 'integrations', 'kiosk', 'security', 'settings'];
+    let activeTab = 'overview';
     let latestUpdates = null;
     let updateBusy = false;
     let controlBusy = false;
+
+    function setTab(tab, { silent = false } = {}) {
+      activeTab = AGENTS_TABS.includes(tab) ? tab : 'overview';
+      const tabButtons = typeof document.querySelectorAll === 'function'
+        ? document.querySelectorAll('[data-agents-tab]')
+        : [];
+      for (const btn of tabButtons) {
+        const selected = btn.dataset?.agentsTab === activeTab;
+        btn.classList?.toggle('active', selected);
+        btn.setAttribute?.('aria-selected', String(selected));
+      }
+      for (const name of AGENTS_TABS) {
+        byId(`agents-tab-${name}`)?.classList?.toggle('hidden', name !== activeTab);
+      }
+      if (!silent) navigate('agents', { tab: activeTab });
+    }
+
+    if (typeof document.querySelectorAll === 'function') {
+      for (const btn of document.querySelectorAll('[data-agents-tab]')) {
+        btn.addEventListener('click', () => setTab(btn.dataset.agentsTab));
+      }
+    }
 
     function agentCard({ title, level, badge, metric, actionLabel, onAction }) {
       return el('article', { className: 'agent-card' },
@@ -3090,7 +3114,7 @@
       refresh().then(() => toast('Agentstatus opdateret.')).catch(error => toast(error.message));
     });
 
-    return Object.freeze({ refresh });
+    return Object.freeze({ refresh, setTab });
   }
 
   globalThis.JarvisAgentsView = Object.freeze({ mount });

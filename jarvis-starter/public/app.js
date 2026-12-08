@@ -310,12 +310,19 @@
     }
 
     const hashId = /^#[a-z0-9-]+$/i.test(window.location.hash || '') ? window.location.hash.slice(1) : '';
+    let hashAgentsTab = null;
     if (hashId) {
       const targetEl = byId(hashId);
       if (targetEl) {
+        const tabPanel = targetEl.closest?.('[data-agents-tab-panel]');
+        if (tabPanel?.dataset?.agentsTabPanel) hashAgentsTab = tabPanel.dataset.agentsTabPanel;
         if (hashId === 'approvals-panel') targetEl.open = true;
         setTimeout(() => targetEl.scrollIntoView?.({ behavior: 'smooth', block: 'start' }), 120);
       }
+    }
+
+    if (route.view === 'agents') {
+      agentsView.setTab?.(hashAgentsTab || route.tab || 'overview', { silent: true });
     }
 
     if (isWorkspaceVisible() && getToken()) {

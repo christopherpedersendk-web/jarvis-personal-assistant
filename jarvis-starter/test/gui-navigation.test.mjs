@@ -129,6 +129,19 @@ test('GUI-T07 a resolved watches destination stays on food/watches after reloadi
   assert.equal(reloaded.tab, 'watches');
 });
 
+test('v8.1.1 Agents & Settings sub-screens roundtrip cleanly via ?view=agents&tab=<name> without altering default null tab', () => {
+  assert.deepEqual(plain(navigation.agentsTabs), ['overview', 'integrations', 'kiosk', 'security', 'settings']);
+  for (const tab of ['overview', 'integrations', 'kiosk', 'security', 'settings']) {
+    const route = navigation.fromURL(`https://synthetic.invalid/?view=agents&tab=${tab}`);
+    assert.equal(route.view, 'agents');
+    assert.equal(route.tab, tab);
+    const url = navigation.toURL('https://synthetic.invalid/', route);
+    assert.equal(url.searchParams.get('view'), 'agents');
+    assert.equal(url.searchParams.get('tab'), tab);
+    assert.deepEqual(plain(navigation.fromURL(url.href)), plain(route));
+  }
+});
+
 test('GUI-T10 route context uses the exact source identity and never manufactures a conversation ID', () => {
   const value = navigation.context(navigation.resolve('food', { tab: 'receipts', sourceId: 'receipt:sonos-1' }));
   assert.equal(value.sourceId, 'receipt:sonos-1');
