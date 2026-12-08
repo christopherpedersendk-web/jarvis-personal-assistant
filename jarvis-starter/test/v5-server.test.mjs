@@ -1937,6 +1937,39 @@ test('v8.7.0 Hosted ChatGPT MCP Connector HTTP: OAuth 2.1 discovery, DCR, owner 
   assert.ok(doc.doctor.checks.some(c => c.id === 'agent_hub_oauth'));
 });
 
+test('v8.9.0 Multi-Agent Playbooks & !agent Triggers HTTP: create/toggle/delete scheduled playbook and invoke !agent liste/status via /api/message', { timeout: 20_000 }, async t => {
+  const f = await fixture(t);
+
+  // 1. Agent Hub snapshot exposes built-in chainTemplates
+  const hub0 = (await f.api('GET', '/api/agent-hub')).data.hub;
+  assert.ok(Array.isArray(hub0.chainTemplates) && hub0.chainTemplates.length >= 4);
+
+  // 2. Create, toggle, and list a scheduled multi-agent playbook
+  const created = (await f.api('POST', '/api/agent-hub/playbooks', {
+    name: 'Ugentlig Tech Research',
+    templateId: 'deep_research_draft',
+    goal: 'Opsummér nyeste home-server trends',
+    cadence: 'weekly',
+    time: '09:00',
+  }, 201)).data;
+  assert.equal(created.ok, true);
+  assert.equal(created.playbook.schedule.cadence, 'weekly');
+  assert.equal(created.hub.playbooks.length, 1);
+
+  const toggled = (await f.api('POST', `/api/agent-hub/playbooks/${encodeURIComponent(created.playbook.id)}/toggle`, { enabled: false }, 200)).data;
+  assert.equal(toggled.playbook.schedule.enabled, false);
+
+  // 3. !agent liste works directly via POST /api/message with zero cloud API key configured
+  const msgList = (await f.api('POST', '/api/message', { message: '!agent liste' }, 200)).data;
+  assert.match(msgList.answer, /repo_digest/);
+  assert.match(msgList.answer, /Ugentlig Tech Research/);
+
+  // 4. Delete playbook cleanly
+  const del = (await f.api('DELETE', `/api/agent-hub/playbooks/${encodeURIComponent(created.playbook.id)}`, null, 200)).data;
+  assert.equal(del.deleted, true);
+  assert.equal(del.hub.playbooks.length, 0);
+});
+
 
 
 

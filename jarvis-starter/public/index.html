@@ -514,20 +514,30 @@
               <h2>Multi-Agent Samarbejde &amp; Planlagte Opgaver</h2>
               <span class="pill pill-neutral">Kædet handoff</span>
             </div>
+            <div class="row-actions">
+              <button id="agent-hub-tpl-repo-digest" type="button" class="secondary compact-btn">Repo PR/Issue-Briefing</button>
+              <button id="agent-hub-tpl-research" type="button" class="secondary compact-btn">Research → Udkast</button>
+              <button id="agent-hub-tpl-code-handoff" type="button" class="secondary compact-btn">Arkitektur → Antigravity</button>
+              <button id="agent-hub-tpl-media-flow" type="button" class="secondary compact-btn">Idé → Flow (Veo/Imagen)</button>
+            </div>
             <form id="agent-hub-chain-form" class="stack-sm">
               <div class="fields-grid">
                 <label class="sr-only" for="agent-hub-chain-goal">Mål for multi-agent samarbejde</label>
                 <input id="agent-hub-chain-goal" type="text" maxlength="2000" placeholder="Beskriv målet (fx Undersøg X, lav plan og læg byggeopgave til Antigravity)" required>
                 <label class="sr-only" for="agent-hub-chain-repo">Valgfrit GitHub-repo</label>
                 <input id="agent-hub-chain-repo" type="text" maxlength="180" placeholder="Valgfrit GitHub-repo (owner/repo) til delt projektkontekst">
+                <label class="sr-only" for="agent-hub-chain-time">Planlagt klokkeslæt for skabelon</label>
+                <input id="agent-hub-chain-time" type="time" value="08:00">
               </div>
               <div class="row-actions">
                 <label class="checkbox-row"><input id="agent-hub-step-gemini" type="checkbox" checked> 1. Gemini (Research)</label>
                 <label class="checkbox-row"><input id="agent-hub-step-chatgpt" type="checkbox" checked> 2. ChatGPT (Struktur)</label>
                 <label class="checkbox-row"><input id="agent-hub-step-antigravity" type="checkbox" checked> 3. Antigravity (Task Bus)</label>
+                <label class="checkbox-row"><input id="agent-hub-chain-daily" type="checkbox"> Planlæg skabelon dagligt</label>
                 <button id="agent-hub-chain-submit" type="submit" class="primary compact-btn">Kør samarbejde</button>
               </div>
             </form>
+            <div id="agent-hub-playbooks-list" class="stack-sm"></div>
             <form id="agent-hub-task-form" class="stack-sm">
               <h3>Uddelegér eller planlæg enkelt agent-opgave</h3>
               <div class="fields-grid">

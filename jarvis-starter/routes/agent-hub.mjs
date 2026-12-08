@@ -508,6 +508,80 @@ export function createAgentHubRoutes({
       return true;
     }
 
+    if (req.method === 'POST' && path === '/api/agent-hub/templates/run') {
+      try {
+        const input = await bodyJson(req, 16_000);
+        const out = await agentHub.runChainTemplate({
+          templateId: input?.templateId,
+          goal: input?.goal || '',
+          repo: input?.repo || '',
+          mediaKind: input?.mediaKind || 'image',
+          createdBy: 'owner',
+        });
+        json(res, 201, { ...out, hub: agentHub.snapshot({ baseUrl }) });
+      } catch (error) {
+        json(res, error.status || 400, { error: error.message });
+      }
+      return true;
+    }
+
+    if (req.method === 'POST' && path === '/api/agent-hub/playbooks') {
+      try {
+        const input = await bodyJson(req, 16_000);
+        const playbook = await agentHub.createScheduledPlaybook({
+          name: input?.name || '',
+          templateId: input?.templateId,
+          goal: input?.goal || '',
+          repo: input?.repo || '',
+          cadence: input?.cadence || 'daily',
+          time: input?.time || '08:00',
+          mediaKind: input?.mediaKind || 'image',
+          enabled: input?.enabled !== false,
+        });
+        json(res, 201, { ok: true, playbook, hub: agentHub.snapshot({ baseUrl }) });
+      } catch (error) {
+        json(res, error.status || 400, { error: error.message });
+      }
+      return true;
+    }
+
+    const pbRunMatch = path.match(/^\/api\/agent-hub\/playbooks\/([^/]+)\/run$/);
+    if (req.method === 'POST' && pbRunMatch) {
+      try {
+        const out = await agentHub.runScheduledPlaybookNow(decodeURIComponent(pbRunMatch[1]));
+        json(res, 200, { ...out, hub: agentHub.snapshot({ baseUrl }) });
+      } catch (error) {
+        json(res, error.status || 404, { error: error.message });
+      }
+      return true;
+    }
+
+    const pbToggleMatch = path.match(/^\/api\/agent-hub\/playbooks\/([^/]+)\/toggle$/);
+    if (req.method === 'POST' && pbToggleMatch) {
+      try {
+        const input = await bodyJson(req, 4_000, true);
+        const playbook = await agentHub.toggleScheduledPlaybook(
+          decodeURIComponent(pbToggleMatch[1]),
+          typeof input?.enabled === 'boolean' ? input.enabled : undefined,
+        );
+        json(res, 200, { ok: true, playbook, hub: agentHub.snapshot({ baseUrl }) });
+      } catch (error) {
+        json(res, error.status || 404, { error: error.message });
+      }
+      return true;
+    }
+
+    const pbDeleteMatch = path.match(/^\/api\/agent-hub\/playbooks\/([^/]+)$/);
+    if (req.method === 'DELETE' && pbDeleteMatch) {
+      try {
+        const removed = await agentHub.deleteScheduledPlaybook(decodeURIComponent(pbDeleteMatch[1]));
+        json(res, 200, { ok: true, ...removed, hub: agentHub.snapshot({ baseUrl }) });
+      } catch (error) {
+        json(res, error.status || 404, { error: error.message });
+      }
+      return true;
+    }
+
     if (req.method === 'POST' && path === '/api/agent-hub/github/config') {
       try {
         const input = await bodyJson(req, 12_000);

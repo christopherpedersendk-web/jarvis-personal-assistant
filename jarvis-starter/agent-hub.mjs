@@ -86,10 +86,58 @@ export const AGENT_PEER_PRESETS = Object.freeze({
   }),
 });
 
+export const AGENT_CHAIN_TEMPLATES = Object.freeze({
+  repo_digest: Object.freeze({
+    id: 'repo_digest',
+    name: 'GitHub Repo PR/Issue-Briefing',
+    description: 'Henter live GitHub-projektstatus → Gemini analyserer PRs/issues → ChatGPT laver dansk handlingsplan.',
+    requiresRepo: true,
+    defaultGoal: 'Gennemgå åbne PRs, issues og risici og lav en prioriteret handlingsplan.',
+    steps: Object.freeze([
+      Object.freeze({ kind: 'gemini', role: 'GitHub-analyse', instructionPrefix: 'Analysér den vedhæftede live GitHub-kontekst (åbne PRs, issues, seneste commits). Peg på risici, blokeringer og vigtigste prioriteter.' }),
+      Object.freeze({ kind: 'chatgpt', role: 'Handlingsplan', instructionPrefix: 'Opsummér analysen til en konkret, kort dansk handlingsplan med foreslåede næste skridt og eventuelle issues/PRs.' }),
+    ]),
+  }),
+  deep_research_draft: Object.freeze({
+    id: 'deep_research_draft',
+    name: 'Dyb Research → Færdigt Udkast',
+    description: 'Gemini laver dyb research og fakta-sammenligning → ChatGPT skriver et færdigt, velstruktureret dansk udkast.',
+    requiresRepo: false,
+    defaultGoal: 'Undersøg emnet grundigt og lav et klart beslutningsnotat med anbefaling.',
+    steps: Object.freeze([
+      Object.freeze({ kind: 'gemini', role: 'Research', instructionPrefix: 'Lav en grundig, struktureret research-gennemgang med fakta, fordele/ulemper og centrale spørgsmål.' }),
+      Object.freeze({ kind: 'chatgpt', role: 'Udkast', instructionPrefix: 'Brug researchen til at skrive et klart, handlingsorienteret dansk udkast med konkret anbefaling.' }),
+    ]),
+  }),
+  code_review_handoff: Object.freeze({
+    id: 'code_review_handoff',
+    name: 'Arkitektur → Antigravity Task Bus',
+    description: 'Gemini analyserer arkitektur og krav (med valgfri GitHub-kontekst) → lægger implementeringsopgave i Antigravity MCP-køen.',
+    requiresRepo: false,
+    defaultGoal: 'Analysér opgaven og forbered en præcis teknisk specifikation klar til Antigravity.',
+    steps: Object.freeze([
+      Object.freeze({ kind: 'gemini', role: 'Arkitektur', instructionPrefix: 'Gennemgå arkitektur, edge-cases, sikkerhedskrav og testplan for opgaven.' }),
+      Object.freeze({ kind: 'antigravity', role: 'Implementering', instructionPrefix: 'Implementér løsningen ud fra arkitekturanalysen, skriv tests og aflevér resultat via ASTINUS MCP.' }),
+    ]),
+  }),
+  media_brief_flow: Object.freeze({
+    id: 'media_brief_flow',
+    name: 'Idé → Google Flow (Veo/Imagen) Forslag',
+    description: 'ChatGPT skærper koncept & engelsk prompt → opretter ejergodkendt Google Flow (Veo/Imagen) forslag.',
+    requiresRepo: false,
+    defaultGoal: 'Lav et skarpt visuelt koncept og forbered et Google Flow-medieforslag.',
+    steps: Object.freeze([
+      Object.freeze({ kind: 'chatgpt', role: 'Kreativt koncept', instructionPrefix: 'Udarbejd et skarpt visuelt koncept og en præcis engelsk prompt (uden hemmeligheder) til Google Flow (Imagen/Veo).' }),
+      Object.freeze({ kind: 'flow', role: 'Google Flow forslag', requiresApproval: true, instructionPrefix: 'Generér visuelt forslag via Google Flow efter ejergodkendelse.' }),
+    ]),
+  }),
+});
+
 const VALID_SCOPES = new Set(AGENT_SCOPES);
 const VALID_KINDS = new Set(AGENT_PEER_KINDS);
 const VALID_DIRECTIONS = new Set(AGENT_DIRECTIONS);
 const MAX_TASKS = 150;
+const MAX_PLAYBOOKS = 25;
 const MAX_UPDATES = 25;
 const MAX_CHAIN_STEPS = 5;
 
@@ -263,7 +311,7 @@ export class AgentHubService {
     this.onAudit = onAudit;
     this.fetch = fetchImpl;
     this.now = now;
-    this.store = { tasks: [], updatedAt: null };
+    this.store = { tasks: [], playbooks: [], updatedAt: null };
   }
 
   async load() {
@@ -272,11 +320,12 @@ export class AgentHubService {
       const parsed = JSON.parse(raw);
       this.store = {
         tasks: Array.isArray(parsed?.tasks) ? parsed.tasks.slice(0, MAX_TASKS) : [],
+        playbooks: Array.isArray(parsed?.playbooks) ? parsed.playbooks.slice(0, MAX_PLAYBOOKS) : [],
         updatedAt: typeof parsed?.updatedAt === 'string' ? parsed.updatedAt : null,
       };
     } catch (error) {
       if (error?.code !== 'ENOENT') throw error;
-      this.store = { tasks: [], updatedAt: null };
+      this.store = { tasks: [], playbooks: [], updatedAt: null };
     }
     return this.store;
   }
@@ -285,6 +334,7 @@ export class AgentHubService {
     const snapshot = JSON.stringify({
       version: 1,
       tasks: this.store.tasks.slice(0, MAX_TASKS),
+      playbooks: (this.store.playbooks || []).slice(0, MAX_PLAYBOOKS),
       updatedAt: new Date(this.now()).toISOString(),
     }, null, 2);
     const run = async () => {
@@ -324,6 +374,14 @@ export class AgentHubService {
     return this.store.tasks.find(t => t.id === id) || null;
   }
 
+  listChainTemplates() {
+    return Object.values(AGENT_CHAIN_TEMPLATES);
+  }
+
+  listScheduledPlaybooks() {
+    return (this.store.playbooks || []).map(p => ({ ...p, schedule: p.schedule ? { ...p.schedule } : null }));
+  }
+
   snapshot({ baseUrl = '' } = {}) {
     const peers = (this.getPeers() || []).map(p => ({
       id: p.id,
@@ -342,6 +400,8 @@ export class AgentHubService {
     return {
       peers,
       presets: Object.values(AGENT_PEER_PRESETS),
+      chainTemplates: this.listChainTemplates(),
+      playbooks: this.listScheduledPlaybooks(),
       tasks: this.listTasks({ limit: 40 }),
       pendingApprovals: this.store.tasks.filter(t => t.status === 'waiting_approval'),
       mcpEndpoint: baseUrl ? `${String(baseUrl).replace(/\/+$/, '')}/api/agent-hub/mcp` : '/api/agent-hub/mcp',
@@ -896,7 +956,157 @@ export class AgentHubService {
     }
 
     const freshTasks = created.map(t => this.getTask(t.id));
+    const pendingStep = freshTasks.find(t => t?.status === 'waiting_approval');
+    if (pendingStep) {
+      this.onNotify?.({
+        title: `Agent-kæde afventer godkendelse: ${cleanTitle}`,
+        body: `${pendingStep.assignedPeerName} er klar til din godkendelse (ID ${pendingStep.id.slice(0, 8)}).`,
+        url: '/?view=agents&tab=hub',
+      });
+    } else if (freshTasks.every(t => t?.status === 'completed')) {
+      const lastResult = freshTasks[freshTasks.length - 1]?.result || '';
+      this.onNotify?.({
+        title: `Agent-kæde færdig: ${cleanTitle}`,
+        body: lastResult.slice(0, 180) || `${freshTasks.length} trin afsluttet.`,
+        url: '/?view=agents&tab=hub',
+      });
+    }
     return { ok: true, chainId, repo: resolvedRepo || null, tasks: freshTasks };
+  }
+
+  async runChainTemplate({ templateId, goal = '', repo = '', mediaKind = 'image', createdBy = 'owner' } = {}) {
+    const key = cleanStr(templateId, 60).toLowerCase();
+    const tpl = Object.hasOwn(AGENT_CHAIN_TEMPLATES, key) ? AGENT_CHAIN_TEMPLATES[key] : null;
+    if (!tpl) {
+      throw Object.assign(new Error(`Ukendt multi-agent skabelon: ${key || '(tom)'}. Tilgængelige: ${Object.keys(AGENT_CHAIN_TEMPLATES).join(', ')}`), { status: 400 });
+    }
+    const cleanGoal = cleanMultiline(goal || tpl.defaultGoal, 2500);
+    let cleanRepo = cleanStr(repo, 180);
+    if (!cleanRepo && tpl.requiresRepo) {
+      const allowed = this.githubHub?.publicStatus?.()?.allowedRepos || [];
+      if (allowed.length === 1) {
+        cleanRepo = allowed[0];
+      } else {
+        throw Object.assign(new Error('Skabelonen repo_digest kræver et GitHub-repo (owner/repo) fra GitHub Projekt-Broker.'), { status: 400 });
+      }
+    }
+    const safeMediaKind = String(mediaKind || 'image').toLowerCase() === 'video' ? 'video' : 'image';
+    const steps = tpl.steps.map(step => {
+      const base = {
+        kind: step.kind,
+        instructions: `${step.instructionPrefix}\n\nMål: ${cleanGoal}`,
+      };
+      if (step.kind === 'flow') {
+        base.mediaRequest = {
+          kind: safeMediaKind,
+          prompt: cleanGoal.slice(0, 600),
+          aspectRatio: '16:9',
+        };
+      }
+      return base;
+    });
+    const out = await this.runChain({
+      title: tpl.name,
+      goal: cleanGoal,
+      steps,
+      repo: cleanRepo,
+      createdBy,
+    });
+    this.onAudit?.('agent_hub_template_ran', { templateId: tpl.id, chainId: out.chainId, repo: out.repo || null, createdBy });
+    return { ...out, templateId: tpl.id, templateName: tpl.name };
+  }
+
+  async createScheduledPlaybook({
+    name = '',
+    templateId,
+    goal = '',
+    repo = '',
+    cadence = 'daily',
+    time = '08:00',
+    mediaKind = 'image',
+    enabled = true,
+  } = {}) {
+    const key = cleanStr(templateId, 60).toLowerCase();
+    const tpl = Object.hasOwn(AGENT_CHAIN_TEMPLATES, key) ? AGENT_CHAIN_TEMPLATES[key] : null;
+    if (!tpl) {
+      throw Object.assign(new Error(`Ukendt skabelon: ${key || '(tom)'}.`), { status: 400 });
+    }
+    const cleanRepo = cleanStr(repo, 180);
+    if (cleanRepo && this.githubHub) {
+      this.githubHub.assertRepoAllowed(cleanRepo);
+    } else if (tpl.requiresRepo && !cleanRepo) {
+      const allowed = this.githubHub?.publicStatus?.()?.allowedRepos || [];
+      if (!allowed.length) {
+        throw Object.assign(new Error('Angiv et allowlistet GitHub-repo (owner/repo) til repo_digest.'), { status: 400 });
+      }
+    }
+    if ((this.store.playbooks || []).length >= MAX_PLAYBOOKS) {
+      throw Object.assign(new Error(`Maksimalt ${MAX_PLAYBOOKS} planlagte multi-agent playbooks understøttes.`), { status: 400 });
+    }
+    const nowMs = this.now();
+    const schedule = normalizeSchedule({ cadence, time, enabled }, nowMs);
+    if (!schedule) {
+      throw Object.assign(new Error('Angiv gyldig kadence (daily, weekly eller once) og klokkeslæt (HH:MM).'), { status: 400 });
+    }
+    const record = {
+      id: randomUUID(),
+      name: cleanStr(name || `${tpl.name}${cleanRepo ? ` · ${cleanRepo}` : ''}`, 100),
+      templateId: tpl.id,
+      templateName: tpl.name,
+      goal: cleanMultiline(goal || tpl.defaultGoal, 2000),
+      repo: cleanRepo,
+      mediaKind: String(mediaKind || 'image').toLowerCase() === 'video' ? 'video' : 'image',
+      schedule,
+      createdAt: new Date(nowMs).toISOString(),
+      lastChainId: null,
+      runCount: 0,
+    };
+    this.store.playbooks = [record, ...(this.store.playbooks || [])].slice(0, MAX_PLAYBOOKS);
+    await this.#persist();
+    this.onAudit?.('agent_hub_playbook_created', { playbookId: record.id, templateId: tpl.id, cadence: schedule.cadence, time: schedule.time });
+    return { ...record, schedule: { ...record.schedule } };
+  }
+
+  async toggleScheduledPlaybook(playbookId, enabled) {
+    const target = (this.store.playbooks || []).find(p => p.id === playbookId);
+    if (!target) throw Object.assign(new Error('Planlagt playbook blev ikke fundet.'), { status: 404 });
+    const nextEnabled = typeof enabled === 'boolean' ? enabled : !target.schedule.enabled;
+    target.schedule.enabled = nextEnabled;
+    if (nextEnabled && (!target.schedule.nextRunAt || Date.parse(target.schedule.nextRunAt) <= this.now())) {
+      target.schedule.nextRunAt = computeNextRunAt(target.schedule, this.now());
+    }
+    await this.#persist();
+    this.onAudit?.('agent_hub_playbook_toggled', { playbookId: target.id, enabled: nextEnabled });
+    return { ...target, schedule: { ...target.schedule } };
+  }
+
+  async deleteScheduledPlaybook(playbookId) {
+    const before = (this.store.playbooks || []).length;
+    this.store.playbooks = (this.store.playbooks || []).filter(p => p.id !== playbookId);
+    if (this.store.playbooks.length === before) {
+      throw Object.assign(new Error('Planlagt playbook blev ikke fundet.'), { status: 404 });
+    }
+    await this.#persist();
+    this.onAudit?.('agent_hub_playbook_deleted', { playbookId });
+    return { deleted: true, id: playbookId };
+  }
+
+  async runScheduledPlaybookNow(playbookId, { createdBy = 'owner' } = {}) {
+    const target = (this.store.playbooks || []).find(p => p.id === playbookId);
+    if (!target) throw Object.assign(new Error('Planlagt playbook blev ikke fundet.'), { status: 404 });
+    const out = await this.runChainTemplate({
+      templateId: target.templateId,
+      goal: target.goal,
+      repo: target.repo,
+      mediaKind: target.mediaKind,
+      createdBy,
+    });
+    const nowIso = new Date(this.now()).toISOString();
+    target.schedule.lastRunAt = nowIso;
+    target.lastChainId = out.chainId;
+    target.runCount = (Number(target.runCount) || 0) + 1;
+    await this.#persist();
+    return { ...out, playbook: { ...target, schedule: { ...target.schedule } } };
   }
 
   async approveTask(taskId) {
@@ -981,9 +1191,10 @@ export class AgentHubService {
   }
 
   async tick() {
-    if (this.providerControl?.isStopped?.()) return { ran: 0 };
+    if (this.providerControl?.isStopped?.()) return { ran: 0, playbooksRan: 0 };
     const nowMs = this.now();
     let ran = 0;
+    let playbooksRan = 0;
     const due = this.store.tasks.filter(
       t => t.schedule?.enabled && t.schedule?.nextRunAt && Date.parse(t.schedule.nextRunAt) <= nowMs && t.status !== 'running' && t.status !== 'cancelled',
     );
@@ -1007,7 +1218,39 @@ export class AgentHubService {
         ran += 1;
       }
     }
-    return { ran };
+
+    const duePlaybooks = (this.store.playbooks || []).filter(
+      p => p.schedule?.enabled && p.schedule?.nextRunAt && Date.parse(p.schedule.nextRunAt) <= nowMs,
+    );
+    for (const pb of duePlaybooks.slice(0, 2)) {
+      pb.schedule.lastRunAt = new Date(nowMs).toISOString();
+      pb.schedule.nextRunAt = pb.schedule.cadence === 'once'
+        ? null
+        : computeNextRunAt(pb.schedule, nowMs + 60_000);
+      if (pb.schedule.cadence === 'once') pb.schedule.enabled = false;
+      await this.#persist();
+      try {
+        const out = await this.runChainTemplate({
+          templateId: pb.templateId,
+          goal: pb.goal,
+          repo: pb.repo,
+          mediaKind: pb.mediaKind,
+          createdBy: 'schedule',
+        });
+        pb.lastChainId = out.chainId;
+        pb.runCount = (Number(pb.runCount) || 0) + 1;
+        await this.#persist();
+        playbooksRan += 1;
+      } catch (error) {
+        this.onNotify?.({
+          title: `Planlagt playbook fejlede: ${pb.name}`,
+          body: this.#redact(error?.message || 'Ukendt fejl').slice(0, 180),
+          url: '/?view=agents&tab=hub',
+        });
+      }
+    }
+
+    return { ran, playbooksRan };
   }
 
   // =========================================================================
@@ -1479,3 +1722,112 @@ export function verifyAgentHmac(rawBody, signatureHeader, secret) {
 export function hashAgentToken(token) {
   return createHash('sha256').update(String(token || ''), 'utf8').digest();
 }
+
+function findTaskByPrefix(tasks, prefixRaw) {
+  const prefix = cleanStr(prefixRaw, 64).toLowerCase();
+  if (!prefix || prefix.length < 4) return { error: 'Angiv mindst de første 4 tegn af opgave-ID.' };
+  const matches = tasks.filter(t => String(t.id || '').toLowerCase().startsWith(prefix));
+  if (!matches.length) return { error: `Ingen opgave fundet med ID "${prefix}".` };
+  if (matches.length > 1) return { error: `Flere opgaver matcher "${prefix}" — angiv et længere ID.` };
+  return { task: matches[0] };
+}
+
+export async function handleAgentCommand(message, { agentHub, isGuild = false } = {}) {
+  const raw = String(message || '').trim();
+  if (!/^!agent(?:\s|$)/iu.test(raw)) return null;
+  if (isGuild) {
+    return 'Agent Hub-kommandoer (!agent) kan kun køres privat i DM eller i web-appen af sikkerhedshensyn.';
+  }
+  if (!agentHub) return 'Agent Hub er ikke tilgængelig lige nu.';
+
+  const rest = raw.replace(/^!agent\b/iu, '').trim();
+  if (!rest || /^(?:hjælp|help|liste|list|skabeloner|templates)$/iu.test(rest)) {
+    const templates = agentHub.listChainTemplates();
+    const playbooks = agentHub.listScheduledPlaybooks();
+    const pending = agentHub.listTasks({ status: 'waiting_approval', limit: 5 });
+    const lines = [
+      'Agent Hub · Hurtigkommandoer (`!agent`):',
+      ...templates.map(t => `• \`!agent ${t.id}${t.requiresRepo ? ' repo:owner/repo' : ''} <mål>\` — ${t.name}`),
+      '• `!agent status` — vis seneste opgaver & ventende godkendelser',
+      '• `!agent godkend <id>` / `!agent afvis <id>` — godkend eller afvis fra mobil/Discord',
+    ];
+    if (playbooks.length) {
+      lines.push('', `Planlagte playbooks (${playbooks.length}):`, ...playbooks.slice(0, 5).map(p => `• ${p.name} (${p.schedule?.cadence || '?'} ${p.schedule?.time || ''}${p.schedule?.enabled ? '' : ' · pause'})`));
+    }
+    if (pending.length) {
+      lines.push('', `Afventer godkendelse (${pending.length}):`, ...pending.map(t => `• \`${t.id.slice(0, 8)}\` — ${t.title} (${t.assignedPeerName})`));
+    }
+    return lines.join('\n');
+  }
+
+  if (/^status$/iu.test(rest)) {
+    const recent = agentHub.listTasks({ limit: 5 });
+    const pending = agentHub.listTasks({ status: 'waiting_approval', limit: 5 });
+    if (!recent.length) return 'Agent Hub har ingen opgaver endnu. Skriv `!agent liste` for skabeloner.';
+    const lines = [
+      'Agent Hub · Seneste status:',
+      ...recent.map(t => `• \`${t.id.slice(0, 8)}\` [${t.status}] ${t.title} (${t.assignedPeerName})`),
+    ];
+    if (pending.length) {
+      lines.push('', 'Godkend fra mobilen med `!agent godkend <id>`:', ...pending.map(t => `• \`${t.id.slice(0, 8)}\` — ${t.title}`));
+    }
+    return lines.join('\n');
+  }
+
+  const approveMatch = rest.match(/^(?:godkend|approve)\s+(\S+)$/iu);
+  if (approveMatch) {
+    const found = findTaskByPrefix(agentHub.listTasks({ status: 'waiting_approval', limit: 30 }), approveMatch[1]);
+    if (found.error) return found.error;
+    const approved = await agentHub.approveTask(found.task.id);
+    const tail = approved?.result ? `\n\n${approved.result.slice(0, 700)}` : '';
+    return `Godkendt og startet: ${approved.title} (${approved.status}).${tail}`;
+  }
+
+  const cancelMatch = rest.match(/^(?:afvis|cancel|annuller)\s+(\S+)$/iu);
+  if (cancelMatch) {
+    const found = findTaskByPrefix(agentHub.listTasks({ limit: 40 }), cancelMatch[1]);
+    if (found.error) return found.error;
+    const cancelled = await agentHub.cancelTask(found.task.id);
+    return `Opgave annulleret: ${cancelled.title} (\`${cancelled.id.slice(0, 8)}\`).`;
+  }
+
+  // Parse optional repo:owner/repo token anywhere in arguments
+  let repo = '';
+  const cleanedTokens = [];
+  for (const part of rest.split(/\s+/)) {
+    const repoMatch = part.match(/^repo:([a-zA-Z0-9._-]+\/[a-zA-Z0-9._-]+)$/i);
+    if (repoMatch && !repo) {
+      repo = repoMatch[1];
+    } else {
+      cleanedTokens.push(part);
+    }
+  }
+  const firstToken = String(cleanedTokens[0] || '').toLowerCase();
+  let templateId = 'deep_research_draft';
+  let goalText = '';
+  if (Object.hasOwn(AGENT_CHAIN_TEMPLATES, firstToken)) {
+    templateId = firstToken;
+    goalText = cleanedTokens.slice(1).join(' ').trim();
+  } else if (firstToken === 'kør' || firstToken === 'run') {
+    goalText = cleanedTokens.slice(1).join(' ').trim();
+  } else {
+    goalText = cleanedTokens.join(' ').trim();
+  }
+
+  const out = await agentHub.runChainTemplate({
+    templateId,
+    goal: goalText,
+    repo,
+    createdBy: 'owner-command',
+  });
+  const lines = [
+    `Startet multi-agent playbook **${out.templateName}**${out.repo ? ` (${out.repo})` : ''} — ${out.tasks.length} trin:`,
+    ...out.tasks.map((t, i) => `${i + 1}. ${t.assignedPeerName} [${t.status}]${t.status === 'waiting_approval' ? ` — godkend med \`!agent godkend ${t.id.slice(0, 8)}\`` : ''}`),
+  ];
+  const lastDone = [...out.tasks].reverse().find(t => t.status === 'completed' && t.result);
+  if (lastDone) {
+    lines.push('', lastDone.result.slice(0, 900));
+  }
+  return lines.join('\n');
+}
+
