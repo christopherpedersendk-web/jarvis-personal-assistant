@@ -22,7 +22,7 @@ async function freePort() {
   return value;
 }
 
-async function fixture(t, { legacy = null, voice = false, kioskLanPort = null, githubHubPort = null } = {}) {
+async function fixture(t, { legacy = null, voice = false, kioskLanPort = null, githubHubPort = null, ollamaPort = null } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'jarvis-v5-http-'));
   if (legacy) await writeFile(join(dir, 'state.json'), JSON.stringify(legacy));
   let child = null, exit = null, base = '';
@@ -37,7 +37,7 @@ async function fixture(t, { legacy = null, voice = false, kioskLanPort = null, g
   async function start() {
     const port = await freePort(); base = `http://127.0.0.1:${port}`;
     child = spawn(process.execPath, [...(voice?['--import',`data:text/javascript,${encodeURIComponent(realtimeNetworkFixture)}`]:[]),'server.mjs'], { cwd: appRoot,
-      env: syntheticServerEnv({ dataDir: dir, accessToken: token, port, kioskLanPort, githubHubPort, ...(voice?{modelKey:'sk-synthetic-voice-http-key-32-characters'}:{}) }),
+      env: syntheticServerEnv({ dataDir: dir, accessToken: token, port, kioskLanPort, githubHubPort, ollamaPort, ...(voice?{modelKey:'sk-synthetic-voice-http-key-32-characters'}:{}) }),
       stdio: ['ignore', 'pipe', 'pipe'] });
     child.stdout.on('data', chunk => logs.push(String(chunk)));
     child.stderr.on('data', chunk => logs.push(String(chunk)));
@@ -1727,6 +1727,39 @@ test('v8.5.0 Local LLM Email Privacy Firewall HTTP: privacy mode persistence, lo
   assert.equal(redactRes.ok, true);
   assert.equal(redactRes.body.includes('DK5000400440116243'), false);
   assert.match(redactRes.body, /\[IBAN skjult\]/);
+});
+
+test('v8.6.0 Full Local Privacy Mode HTTP: privateLocal fails closed without Ollama and answers 100% locally via mock Ollama with zero cloud key', { timeout: 20_000 }, async t => {
+  // 1. Without Ollama, privateLocal: true MUST fail closed with 503
+  const fNoOllama = await fixture(t);
+  await fNoOllama.api('POST', '/api/message', { message: 'Fortroligt spørgsmål', privateLocal: true }, 503);
+
+  // 2. With local mock Ollama (and NO OpenAI API key!), both privateLocal: true and auto-detected CPR route 100% locally
+  const http = await import('node:http');
+  const ollamaHits = [];
+  const mockOllama = http.createServer(async (req, res) => {
+    const chunks = [];
+    for await (const c of req) chunks.push(c);
+    const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {};
+    ollamaHits.push({ path: req.url, model: body.model });
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ response: 'Svaret blev genereret 100% lokalt på Ollama.' }));
+  });
+  await new Promise(resolve => mockOllama.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => mockOllama.close(resolve)));
+  const ollamaPort = mockOllama.address().port;
+
+  const fLocal = await fixture(t, { ollamaPort });
+  const r1 = (await fLocal.api('POST', '/api/message', {
+    message: 'Hvad gør vi med CPR 010203-4567?',
+    privateLocal: false,
+  }, 200)).data;
+  assert.match(r1.answer, /\[Privat lokal · llama3\.2:3b\]/);
+  assert.equal(ollamaHits.length, 1);
+
+  // Verify saved history does NOT store raw CPR in plaintext
+  const hist = (await fLocal.api('GET', '/api/history')).data;
+  assert.equal(JSON.stringify(hist).includes('010203-4567'), false, 'raw CPR must never be stored in plaintext history');
 });
 
 

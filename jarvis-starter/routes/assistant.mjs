@@ -741,17 +741,22 @@ export function createAssistantRoutes({
     if (req.method === 'POST' && path === '/api/message') {
       const input = await bodyJson(req);
       const message = typeof input.message === 'string' ? input.message.trim() : '';
+      const privateLocal = Boolean(input.privateLocal);
       if (!message || message.length > 5000) {
         json(res, 400, { error: 'Skriv mellem 1 og 5.000 tegn.' });
         return true;
       }
       try {
-        const masterAnswer = await handleMasterMessage(message, {
-          ownerId: 'web-owner',
-          channelId: 'private-web',
-          guildId: '',
+        const masterAnswer = privateLocal
+          ? null
+          : await handleMasterMessage(message, {
+            ownerId: 'web-owner',
+            channelId: 'private-web',
+            guildId: '',
+          });
+        json(res, 200, {
+          answer: masterAnswer === null ? await processTextMessage(message, 'text', 'owner', { privateLocal }) : masterAnswer,
         });
-        json(res, 200, { answer: masterAnswer === null ? await processTextMessage(message) : masterAnswer });
       } catch (error) {
         logError('Samtalefejl:', error);
         const failure = error.chatFailure || {
@@ -759,9 +764,12 @@ export function createAssistantRoutes({
           message: 'Samtalen kunne ikke færdiggøres.',
           outcome: 'unknown',
         };
+        const status = (failure.code === 'CHAT_NOT_CONFIGURED' || failure.code === 'LOCAL_PRIVACY_UNAVAILABLE')
+          ? 503
+          : failure.outcome === 'no_actions' ? 502 : 500;
         json(
           res,
-          failure.code === 'CHAT_NOT_CONFIGURED' ? 503 : failure.outcome === 'no_actions' ? 502 : 500,
+          status,
           { error: failure.message, code: failure.code, outcome: failure.outcome, requestId: failure.requestId }
         );
       }
@@ -771,6 +779,7 @@ export function createAssistantRoutes({
     if (req.method === 'POST' && path === '/api/message/stream') {
       const input = await bodyJson(req);
       const message = typeof input.message === 'string' ? input.message.trim() : '';
+      const privateLocal = Boolean(input.privateLocal);
       if (!message || message.length > 5000) {
         json(res, 400, { error: 'Skriv mellem 1 og 5.000 tegn.' });
         return true;
@@ -786,13 +795,16 @@ export function createAssistantRoutes({
         res.write(`event: ${name}\ndata: ${JSON.stringify(safePayload)}\n\n`);
       };
       try {
-        const masterAnswer = await handleMasterMessage(message, {
-          ownerId: 'web-owner',
-          channelId: 'private-web',
-          guildId: '',
-        });
+        const masterAnswer = privateLocal
+          ? null
+          : await handleMasterMessage(message, {
+            ownerId: 'web-owner',
+            channelId: 'private-web',
+            guildId: '',
+          });
         const answer = masterAnswer === null
           ? await processTextMessage(message, 'text', 'owner', {
+            privateLocal,
             onProgress: event => sendEvent('progress', event),
           })
           : masterAnswer;

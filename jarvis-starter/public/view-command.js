@@ -199,6 +199,26 @@
       toast(speakRepliesEnabled ? 'Oplæsning af svar slået til (dansk).' : 'Oplæsning af svar slået fra.');
     });
 
+    let privateLocalMode = false;
+    try { privateLocalMode = localStorage.getItem('astinus_chat_private_local') === '1'; } catch { /* ignore */ }
+    function syncPrivateToggleUi() {
+      const btn = byId('chat-private-toggle');
+      if (!btn) return;
+      btn.setAttribute('aria-pressed', privateLocalMode ? 'true' : 'false');
+      btn.textContent = privateLocalMode ? 'Privat (Lokal): til' : 'Privat (Lokal): fra';
+      btn.className = `${privateLocalMode ? 'primary' : 'ghost'} compact-btn`;
+    }
+    syncPrivateToggleUi();
+    byId('chat-private-toggle')?.addEventListener('click', () => {
+      privateLocalMode = !privateLocalMode;
+      try { localStorage.setItem('astinus_chat_private_local', privateLocalMode ? '1' : '0'); } catch { /* ignore */ }
+      syncPrivateToggleUi();
+      document.dispatchEvent(new CustomEvent('jarvis:refreshed'));
+      toast(privateLocalMode
+        ? 'Privat lokal tilstand slået til — beskeder kører KUN på lokal Ollama (intet sendes til skyen).'
+        : 'Privat lokal tilstand slået fra.');
+    });
+
     function acceptHistoryPage(page, { older = false } = {}) {
       if (!older && page.revision && page.revision === historySnapshot.revision) return;
       historySnapshot = {
@@ -1023,6 +1043,7 @@
       stopVoice,
       clearState,
       prefillPrompt,
+      isPrivateLocal: () => privateLocalMode,
     });
   }
 
