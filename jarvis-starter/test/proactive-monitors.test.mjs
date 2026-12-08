@@ -20,7 +20,12 @@ async function createState(initial = {}) {
 }
 
 test('validates all live Discord/voice assistant tools and rejects unsafe domains', () => {
-  assert.equal(liveTools.length, 54);
+  assert.equal(liveTools.length, 59);
+  validateAssistantTool('list_connected_agents', {});
+  validateAssistantTool('delegate_agent_task', { targetAgent: 'antigravity', title: 'Test', instructions: 'Kør test' });
+  validateAssistantTool('run_agent_collaboration', { goal: 'Samlet plan', steps: [{ agent: 'gemini', instructions: 'Research' }] });
+  validateAssistantTool('propose_flow_media', { mode: 'video', prompt: 'Solopgang over havnen', aspectRatio: '16:9' });
+  validateAssistantTool('get_agent_task_status', { limit: 5 });
   validateAssistantTool('get_next_departures', { stopQuery: 'Emdrup St.', maxDepartures: 5 });
   validateAssistantTool('get_home_network_health', {});
   validateAssistantTool('control_home_device', { domain: 'media_player', service: 'media_pause', entityId: 'media_player.stue_sonos' });
