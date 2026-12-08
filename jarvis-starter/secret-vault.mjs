@@ -17,12 +17,20 @@ import {
   normalizeKioskScopes,
 } from './kiosk-controller.mjs';
 import { normalizeOffsiteBackupConfig } from './offsite-backup.mjs';
+import {
+  AGENT_DIRECTIONS,
+  AGENT_PEER_KINDS,
+  AGENT_PEER_PRESETS,
+  normalizeAgentScopes,
+  validateAgentEndpointUrl,
+} from './agent-hub.mjs';
 
 const ENVELOPE_AAD = Buffer.from('astinus-encrypted-config-v1', 'utf8');
 const SCRYPT_PARAMS = { N: 16384, r: 8, p: 1 };
 const FORBIDDEN_SORT_FOLDERS = /^(?:trash|papirkurv|deleted(?:\s+items)?|slettet|slettede(?:\s+elementer)?|bin|spam|junk|uønsket)$/i;
 const SAFE_SORT_FOLDER_RE = /^[A-Za-z0-9ÆØÅæøå /_-]{2,40}$/;
 const VALID_STT_PROVIDERS = new Set(['auto', 'openai', 'groq', 'gemini', 'local']);
+const MAX_AGENT_PEERS = 16;
 const MAX_CUSTOM_SORT_RULES = 25;
 const MAX_KIOSK_DEVICES = 12;
 const MAX_PASSKEYS = 10;
@@ -217,7 +225,38 @@ export function emptyVaultConfig() {
     },
     passkeys: [],
     backupOffsite: normalizeOffsiteBackupConfig({}),
+    agentPeers: [],
     updatedAt: null,
+  };
+}
+
+function normalizeAgentPeer(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const id = cleanStr(raw.id, 64);
+  const name = cleanStr(raw.name, 60);
+  const kind = AGENT_PEER_KINDS.includes(String(raw.kind || '').toLowerCase()) ? String(raw.kind).toLowerCase() : 'custom';
+  const direction = AGENT_DIRECTIONS.includes(String(raw.direction || '').toLowerCase()) ? String(raw.direction).toLowerCase() : 'inbound_mcp';
+  const token = cleanSecret(raw.token, 128);
+  if (!id || !name || token.length < 20) return null;
+  let endpointUrl = '';
+  if (raw.endpointUrl) {
+    try { endpointUrl = validateAgentEndpointUrl(raw.endpointUrl); } catch { endpointUrl = ''; }
+  }
+  return {
+    id,
+    name,
+    kind,
+    direction,
+    token,
+    scopes: normalizeAgentScopes(raw.scopes),
+    model: cleanStr(raw.model, 120),
+    endpointUrl,
+    outboundSecret: cleanSecret(raw.outboundSecret, 256),
+    systemPrompt: cleanStr(raw.systemPrompt, 600),
+    enabled: raw.enabled !== false,
+    createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : new Date().toISOString(),
+    rotatedAt: typeof raw.rotatedAt === 'string' ? raw.rotatedAt : null,
+    lastSeenAt: typeof raw.lastSeenAt === 'string' ? raw.lastSeenAt : null,
   };
 }
 
@@ -299,6 +338,14 @@ function normalizeVaultConfig(raw) {
     backupOffsite = normalizeOffsiteBackupConfig(raw.backupOffsite);
   } catch { /* fallback to empty offsite config if corrupted */ }
 
+  const agentPeers = [];
+  if (Array.isArray(raw.agentPeers)) {
+    for (const ap of raw.agentPeers.slice(0, MAX_AGENT_PEERS)) {
+      const clean = normalizeAgentPeer(ap);
+      if (clean) agentPeers.push(clean);
+    }
+  }
+
   return {
     llm: {
       openaiApiKey: cleanSecret(llm.openaiApiKey),
@@ -378,6 +425,7 @@ function normalizeVaultConfig(raw) {
     },
     passkeys,
     backupOffsite,
+    agentPeers,
     updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : null,
   };
 }
@@ -853,9 +901,130 @@ export class EncryptedConfigVault {
     return this.offsiteBackupPublic();
   }
 
+  // =========================================================================
+  // Multi-Agent Federation Hub Peers (Antigravity, ChatGPT, Gemini, Flow, A2A)
+  // =========================================================================
+  listAgentPeers() {
+    return (this.config.agentPeers || []).map(p => ({
+      id: p.id,
+      name: p.name,
+      kind: p.kind,
+      direction: p.direction,
+      scopes: [...p.scopes],
+      model: p.model || '',
+      endpointUrl: p.endpointUrl || '',
+      hasOutboundSecret: Boolean(p.outboundSecret),
+      systemPrompt: p.systemPrompt || '',
+      tokenPrefix: `${p.token.slice(0, 10)}…`,
+      enabled: p.enabled !== false,
+      createdAt: p.createdAt,
+      rotatedAt: p.rotatedAt || null,
+      lastSeenAt: p.lastSeenAt || null,
+    }));
+  }
+
+  storedAgentPeersInternal() {
+    return structuredClone(this.config.agentPeers || []);
+  }
+
+  async addAgentPeer(input = {}) {
+    const presetKey = String(input.preset || '').toLowerCase();
+    const preset = Object.hasOwn(AGENT_PEER_PRESETS, presetKey) ? AGENT_PEER_PRESETS[presetKey] : null;
+    const name = cleanStr(input.name || preset?.name || '', 60);
+    if (!name) throw Object.assign(new Error('Angiv et navn til agenten.'), { status: 400 });
+    const kind = AGENT_PEER_KINDS.includes(String(input.kind || preset?.kind || '').toLowerCase())
+      ? String(input.kind || preset?.kind).toLowerCase()
+      : 'custom';
+    const direction = AGENT_DIRECTIONS.includes(String(input.direction || preset?.direction || '').toLowerCase())
+      ? String(input.direction || preset?.direction).toLowerCase()
+      : 'inbound_mcp';
+    const endpointUrl = input.endpointUrl ? validateAgentEndpointUrl(input.endpointUrl) : '';
+    if (direction === 'outbound_a2a' && !endpointUrl) {
+      throw Object.assign(new Error('Ekstern A2A / Webhook-agent kræver en gyldig HTTPS (eller lokal LAN) URL.'), { status: 400 });
+    }
+    const next = structuredClone(this.config);
+    if ((next.agentPeers || []).length >= MAX_AGENT_PEERS) {
+      throw Object.assign(new Error(`Maksimalt ${MAX_AGENT_PEERS} tilsluttede agenter understøttes.`), { status: 400 });
+    }
+    const token = `asta_${randomBytes(24).toString('hex')}`;
+    const nowIso = this.now().toISOString();
+    const record = normalizeAgentPeer({
+      id: randomUUID(),
+      name,
+      kind,
+      direction,
+      token,
+      scopes: Array.isArray(input.scopes) && input.scopes.length ? input.scopes : (preset?.scopes || ['read:context', 'tasks:claim', 'tasks:submit']),
+      model: cleanStr(input.model || preset?.model || '', 120),
+      endpointUrl,
+      outboundSecret: cleanSecret(input.outboundSecret || '', 256),
+      systemPrompt: cleanStr(input.systemPrompt || preset?.systemPrompt || '', 600),
+      enabled: true,
+      createdAt: nowIso,
+      rotatedAt: null,
+      lastSeenAt: null,
+    });
+    next.agentPeers = [...(next.agentPeers || []), record];
+    next.updatedAt = nowIso;
+    await this.#persist(normalizeVaultConfig(next));
+    return { peer: this.listAgentPeers().find(p => p.id === record.id), token };
+  }
+
+  async rotateAgentPeerToken(peerId) {
+    const next = structuredClone(this.config);
+    const target = (next.agentPeers || []).find(p => p.id === peerId);
+    if (!target) throw Object.assign(new Error('Agent blev ikke fundet.'), { status: 404 });
+    const token = `asta_${randomBytes(24).toString('hex')}`;
+    const nowIso = this.now().toISOString();
+    target.token = token;
+    target.rotatedAt = nowIso;
+    next.updatedAt = nowIso;
+    await this.#persist(normalizeVaultConfig(next));
+    return { peer: this.listAgentPeers().find(p => p.id === peerId), token };
+  }
+
+  async deleteAgentPeer(peerId) {
+    const next = structuredClone(this.config);
+    const before = (next.agentPeers || []).length;
+    next.agentPeers = (next.agentPeers || []).filter(p => p.id !== peerId);
+    if (next.agentPeers.length === before) {
+      throw Object.assign(new Error('Agent blev ikke fundet.'), { status: 404 });
+    }
+    next.updatedAt = this.now().toISOString();
+    await this.#persist(normalizeVaultConfig(next));
+    return { deleted: true, id: peerId };
+  }
+
+  authenticateAgentPeer(presentedToken) {
+    const raw = String(presentedToken || '').trim();
+    if (!raw || !raw.startsWith('asta_') || raw.length < 24) return null;
+    const providedHash = createHash('sha256').update(raw, 'utf8').digest();
+    for (const p of this.config.agentPeers || []) {
+      if (!p.token || p.enabled === false) continue;
+      const expectedHash = createHash('sha256').update(p.token, 'utf8').digest();
+      if (timingSafeEqual(providedHash, expectedHash)) {
+        return structuredClone(p);
+      }
+    }
+    return null;
+  }
+
+  async touchAgentPeer(peerId) {
+    const target = (this.config.agentPeers || []).find(p => p.id === peerId);
+    if (!target) return;
+    const nowMs = this.now().getTime();
+    if (target.lastSeenAt && (nowMs - Date.parse(target.lastSeenAt)) < 60_000) return;
+    const next = structuredClone(this.config);
+    const copy = (next.agentPeers || []).find(p => p.id === peerId);
+    if (!copy) return;
+    copy.lastSeenAt = new Date(nowMs).toISOString();
+    await this.#persist(normalizeVaultConfig(next));
+  }
+
   secretValues() {
     const c = this.config;
     const kioskTokens = (c.kiosk?.devices || []).map(d => d.token).filter(Boolean);
+    const agentTokens = (c.agentPeers || []).flatMap(p => [p.token, p.outboundSecret]).filter(Boolean);
     return [
       c.llm.openaiApiKey,
       c.llm.anthropicApiKey,
@@ -875,6 +1044,7 @@ export class EncryptedConfigVault {
       c.backupOffsite?.password,
       c.backupOffsite?.bearerToken,
       ...kioskTokens,
+      ...agentTokens,
     ].filter(Boolean);
   }
 

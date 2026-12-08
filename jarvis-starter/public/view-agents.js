@@ -531,7 +531,7 @@
     const byId = id => document.getElementById(id);
 
     const settingsDrafts = JarvisSettings.attach({ document, api, getToken });
-    const AGENTS_TABS = ['overview', 'integrations', 'kiosk', 'security', 'settings'];
+    const AGENTS_TABS = ['overview', 'hub', 'integrations', 'kiosk', 'security', 'settings'];
     let activeTab = 'overview';
     let latestUpdates = null;
     let updateBusy = false;
@@ -2667,9 +2667,338 @@
       refreshSecurityHardening().then(() => toast('Sikkerhedsstatus opdateret.')).catch(error => toast(error.message));
     });
 
+    function showAgentHubSetup(title, content) {
+      const box = byId('agent-hub-setup-box');
+      const titleEl = byId('agent-hub-setup-title');
+      const preEl = byId('agent-hub-setup-pre');
+      if (titleEl) titleEl.textContent = title || 'MCP-opsætning';
+      if (preEl) preEl.textContent = content || '';
+      if (box) box.hidden = false;
+    }
+
+    function renderAgentHub(hub) {
+      if (!hub) return;
+      const peers = Array.isArray(hub.peers) ? hub.peers : [];
+      const tasks = Array.isArray(hub.tasks) ? hub.tasks : [];
+
+      const peersPill = byId('agent-hub-peers-pill');
+      if (peersPill) {
+        peersPill.textContent = `${peers.length} ${peers.length === 1 ? 'agent' : 'agenter'}`;
+        peersPill.className = `pill ${peers.length ? 'pill-green' : 'pill-neutral'}`;
+      }
+      const mcpLine = byId('agent-hub-mcp-line');
+      if (mcpLine) {
+        mcpLine.textContent = `Inbound MCP-endpoint: ${hub.mcpEndpoint || '/api/agent-hub/mcp'} (Bearer asta_...)`;
+      }
+      const flowPill = byId('agent-hub-flow-pill');
+      if (flowPill) {
+        const ready = Boolean(hub.flowStudio?.ready);
+        flowPill.textContent = ready ? 'Gemini API klar (Veo + Imagen)' : 'Tilføj GEMINI_API_KEY i Indstillinger';
+        flowPill.className = `pill ${ready ? 'pill-green' : 'pill-yellow'}`;
+      }
+
+      const peersHost = byId('agent-hub-peers-list');
+      if (peersHost) {
+        peersHost.replaceChildren();
+        if (!peers.length) {
+          peersHost.append(el('span', { className: 'muted small-text', text: 'Ingen agenter forbundet endnu. Klik på Antigravity, ChatGPT, Gemini eller Google Flow ovenfor.' }));
+        } else {
+          for (const p of peers) {
+            const seen = p.lastSeenAt
+              ? `Sidst set ${new Date(p.lastSeenAt).toLocaleString('da-DK', { dateStyle: 'short', timeStyle: 'short' })}`
+              : 'Ikke forbundet endnu';
+            const sub = [
+              p.direction,
+              p.model || p.endpointUrl || '',
+              `token ${p.tokenPrefix || 'asta_…'}`,
+              seen,
+            ].filter(Boolean).join(' · ');
+            peersHost.append(el('div', { className: 'list-row' },
+              el('div', { className: 'stack-sm' },
+                el('div', { className: 'row-actions' },
+                  el('strong', { text: p.name }),
+                  pill(p.enabled ? 'green' : 'neutral', p.kind),
+                ),
+                el('span', { className: 'muted small-text', text: sub }),
+              ),
+              el('div', { className: 'row-actions' },
+                el('button', {
+                  type: 'button',
+                  className: 'secondary compact-btn',
+                  text: 'MCP-opsætning',
+                  onClick: async () => {
+                    try {
+                      const res = await api(`/api/agent-hub/peers/${encodeURIComponent(p.id)}/setup`);
+                      showAgentHubSetup(`MCP-forbindelse · ${p.name}`, res.setup?.mcpJson || '');
+                    } catch (error) { toast(error.message); }
+                  },
+                }),
+                el('button', {
+                  type: 'button',
+                  className: 'secondary compact-btn',
+                  text: 'Rotér token',
+                  onClick: async () => {
+                    try {
+                      const res = await api(`/api/agent-hub/peers/${encodeURIComponent(p.id)}/rotate`, { method: 'POST', body: '{}' });
+                      renderAgentHub(res.hub);
+                      const filled = (res.setup?.mcpJson || '').replace(/<INDSÆT_[^>]+>/, res.token || '');
+                      showAgentHubSetup(`Ny engangstoken · ${p.name} (vises kun nu)`, `Token: ${res.token}\n\n${filled}`);
+                      toast(`Ny token genereret til ${p.name}.`);
+                    } catch (error) { toast(error.message); }
+                  },
+                }),
+                el('button', {
+                  type: 'button',
+                  className: 'ghost compact-btn',
+                  text: 'Fjern',
+                  onClick: async () => {
+                    try {
+                      const res = await api(`/api/agent-hub/peers/${encodeURIComponent(p.id)}`, { method: 'DELETE' });
+                      renderAgentHub(res.hub);
+                      toast(`Agent fjernet: ${p.name}`);
+                    } catch (error) { toast(error.message); }
+                  },
+                }),
+              ),
+            ));
+          }
+        }
+      }
+
+      const tasksPill = byId('agent-hub-tasks-pill');
+      const waitingCount = tasks.filter(t => t.status === 'waiting_approval').length;
+      if (tasksPill) {
+        tasksPill.textContent = waitingCount ? `${waitingCount} afventer · ${tasks.length} i alt` : `${tasks.length} opgaver`;
+        tasksPill.className = `pill ${waitingCount ? 'pill-yellow' : 'pill-neutral'}`;
+      }
+
+      const tasksHost = byId('agent-hub-tasks-list');
+      if (tasksHost) {
+        tasksHost.replaceChildren();
+        if (!tasks.length) {
+          tasksHost.append(el('span', { className: 'muted small-text', text: 'Ingen opgaver på den fælles Agent Task Bus endnu.' }));
+        } else {
+          for (const t of tasks.slice(0, 20)) {
+            const level = t.status === 'completed' ? 'green'
+              : t.status === 'failed' ? 'red'
+                : (t.status === 'waiting_approval' || t.status === 'running' || t.status === 'claimed') ? 'yellow' : 'neutral';
+            const detail = t.result
+              ? String(t.result).slice(0, 260)
+              : t.error
+                ? `Fejl: ${t.error}`
+                : String(t.instructions || '').slice(0, 200);
+            const schedTxt = t.schedule?.enabled && t.schedule?.cadence ? ` · ${t.schedule.cadence} kl. ${t.schedule.time || '08:00'}` : '';
+            const btns = [
+              t.status === 'waiting_approval' ? el('button', {
+                type: 'button',
+                className: 'primary compact-btn',
+                text: 'Godkend & Kør',
+                onClick: async () => {
+                  try {
+                    const res = await api(`/api/agent-hub/tasks/${encodeURIComponent(t.id)}/approve`, { method: 'POST', body: '{}' });
+                    renderAgentHub(res.hub);
+                    toast(`Godkendt: ${t.title}`);
+                  } catch (error) { toast(error.message); }
+                },
+              }) : null,
+              (t.status === 'running' && t.mediaRequest?.operationName) ? el('button', {
+                type: 'button',
+                className: 'secondary compact-btn',
+                text: 'Tjek Veo-status',
+                onClick: async () => {
+                  try {
+                    const res = await api(`/api/agent-hub/flow/${encodeURIComponent(t.id)}/poll`, { method: 'POST', body: '{}' });
+                    renderAgentHub(res.hub);
+                    toast(res.done ? 'Veo videogenerering færdig.' : 'Veo arbejder stadig…');
+                  } catch (error) { toast(error.message); }
+                },
+              }) : null,
+              (['queued', 'claimed', 'waiting_approval'].includes(t.status)) ? el('button', {
+                type: 'button',
+                className: 'ghost compact-btn',
+                text: 'Annullér',
+                onClick: async () => {
+                  try {
+                    const res = await api(`/api/agent-hub/tasks/${encodeURIComponent(t.id)}/cancel`, { method: 'POST', body: '{}' });
+                    renderAgentHub(res.hub);
+                    toast(`Opgave annulleret: ${t.title}`);
+                  } catch (error) { toast(error.message); }
+                },
+              }) : null,
+            ].filter(Boolean);
+
+            tasksHost.append(el('div', { className: 'list-row' },
+              el('div', { className: 'stack-sm' },
+                el('div', { className: 'row-actions' },
+                  el('strong', { text: `${t.title} · ${t.assignedPeerName}${schedTxt}` }),
+                  pill(level, t.status),
+                ),
+                el('span', { className: 'muted small-text', text: detail }),
+              ),
+              el('div', { className: 'row-actions' }, ...btns),
+            ));
+          }
+        }
+      }
+    }
+
+    async function addAgentPreset(preset) {
+      try {
+        const res = await api('/api/agent-hub/peers', { method: 'POST', body: JSON.stringify({ preset }) });
+        renderAgentHub(res.hub);
+        const filled = (res.setup?.mcpJson || '').replace(/<INDSÆT_[^>]+>/, res.token || '');
+        showAgentHubSetup(`Tilføjet: ${res.peer?.name} (engangstoken vises kun nu)`, `Token: ${res.token}\n\n${filled}`);
+        toast(`Agent tilføjet i Agent Hub: ${res.peer?.name}`);
+      } catch (error) { toast(error.message); }
+    }
+
+    byId('agent-hub-preset-antigravity')?.addEventListener('click', () => addAgentPreset('antigravity'));
+    byId('agent-hub-preset-chatgpt')?.addEventListener('click', () => addAgentPreset('chatgpt'));
+    byId('agent-hub-preset-gemini')?.addEventListener('click', () => addAgentPreset('gemini'));
+    byId('agent-hub-preset-flow')?.addEventListener('click', () => addAgentPreset('flow'));
+
+    byId('agent-hub-setup-copy-btn')?.addEventListener('click', async () => {
+      const text = byId('agent-hub-setup-pre')?.textContent || '';
+      try {
+        await navigator.clipboard.writeText(text);
+        toast('MCP-konfiguration kopieret.');
+      } catch { toast('Kunne ikke kopiere automatisk — markér teksten manuelt.'); }
+    });
+
+    byId('agent-hub-setup-close-btn')?.addEventListener('click', () => {
+      const box = byId('agent-hub-setup-box');
+      if (box) box.hidden = true;
+    });
+
+    byId('agent-hub-a2a-form')?.addEventListener('submit', async event => {
+      event.preventDefault();
+      const btn = byId('agent-hub-a2a-submit');
+      if (btn) btn.disabled = true;
+      try {
+        const res = await api('/api/agent-hub/peers', {
+          method: 'POST',
+          body: JSON.stringify({
+            name: byId('agent-hub-a2a-name')?.value?.trim() || '',
+            kind: 'a2a',
+            direction: 'outbound_a2a',
+            endpointUrl: byId('agent-hub-a2a-url')?.value?.trim() || '',
+            outboundSecret: byId('agent-hub-a2a-secret')?.value || '',
+          }),
+        });
+        for (const id of ['agent-hub-a2a-name', 'agent-hub-a2a-url', 'agent-hub-a2a-secret']) {
+          const n = byId(id);
+          if (n) n.value = '';
+        }
+        renderAgentHub(res.hub);
+        showAgentHubSetup(`A2A-agent tilføjet: ${res.peer?.name}`, `Callback Bearer token: ${res.token}\nCallback URL: ${res.setup?.callbackUrl || ''}`);
+        toast(`Ekstern A2A-agent tilføjet: ${res.peer?.name}`);
+      } catch (error) {
+        toast(error.message);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
+
+    byId('agent-hub-chain-form')?.addEventListener('submit', async event => {
+      event.preventDefault();
+      const goalEl = byId('agent-hub-chain-goal');
+      const goal = goalEl?.value?.trim() || '';
+      if (!goal) return;
+      const steps = [];
+      if (byId('agent-hub-step-gemini')?.checked) {
+        steps.push({ agent: 'gemini', instructions: `Undersøg og saml nøglefakta om: ${goal}` });
+      }
+      if (byId('agent-hub-step-chatgpt')?.checked) {
+        steps.push({ agent: 'chatgpt', instructions: `Gennemgå research og lav en konkret handlingsplan for: ${goal}` });
+      }
+      if (byId('agent-hub-step-antigravity')?.checked) {
+        steps.push({ agent: 'antigravity', instructions: `Udfør næste tekniske skridt baseret på handoff-planen for: ${goal}` });
+      }
+      if (!steps.length) {
+        toast('Vælg mindst én agent i samarbejdskæden.');
+        return;
+      }
+      const btn = byId('agent-hub-chain-submit');
+      if (btn) btn.disabled = true;
+      try {
+        const res = await api('/api/agent-hub/chains', {
+          method: 'POST',
+          body: JSON.stringify({ goal, steps }),
+        });
+        if (goalEl) goalEl.value = '';
+        renderAgentHub(res.hub);
+        toast(`Multi-agent samarbejde startet (${steps.length} trin).`);
+      } catch (error) {
+        toast(error.message);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
+
+    byId('agent-hub-task-form')?.addEventListener('submit', async event => {
+      event.preventDefault();
+      const btn = byId('agent-hub-task-submit');
+      if (btn) btn.disabled = true;
+      try {
+        const daily = Boolean(byId('agent-hub-task-daily')?.checked);
+        const time = byId('agent-hub-task-time')?.value?.trim() || '08:00';
+        const res = await api('/api/agent-hub/tasks', {
+          method: 'POST',
+          body: JSON.stringify({
+            assignedKind: byId('agent-hub-task-target')?.value?.trim() || 'antigravity',
+            assignedPeerId: byId('agent-hub-task-target')?.value?.trim() || '',
+            title: byId('agent-hub-task-title')?.value?.trim() || '',
+            instructions: byId('agent-hub-task-instructions')?.value?.trim() || '',
+            ...(daily ? { schedule: { cadence: 'daily', time } } : {}),
+          }),
+        });
+        for (const id of ['agent-hub-task-title', 'agent-hub-task-instructions']) {
+          const n = byId(id);
+          if (n) n.value = '';
+        }
+        renderAgentHub(res.hub);
+        toast(`Opgave sendt til ${res.task?.assignedPeerName || 'agent'}.`);
+      } catch (error) {
+        toast(error.message);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
+
+    async function triggerFlowMedia(mode) {
+      const promptEl = byId('agent-hub-flow-prompt');
+      const prompt = promptEl?.value?.trim() || '';
+      if (!prompt) {
+        toast('Skriv først en prompt til Google Flow.');
+        return;
+      }
+      const btn = byId(mode === 'video' ? 'agent-hub-flow-video-btn' : 'agent-hub-flow-image-btn');
+      if (btn) btn.disabled = true;
+      try {
+        const res = await api('/api/agent-hub/flow/generate', {
+          method: 'POST',
+          body: JSON.stringify({ mode, prompt, aspectRatio: '16:9' }),
+        });
+        if (promptEl) promptEl.value = '';
+        renderAgentHub(res.hub);
+        toast(mode === 'video' ? 'Google Flow (Veo) videogenerering startet.' : 'Google Flow (Imagen) billede genereret.');
+      } catch (error) {
+        toast(error.message);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
+    byId('agent-hub-flow-image-btn')?.addEventListener('click', () => triggerFlowMedia('image'));
+    byId('agent-hub-flow-video-btn')?.addEventListener('click', () => triggerFlowMedia('video'));
+    byId('agent-hub-flow-form')?.addEventListener('submit', event => {
+      event.preventDefault();
+      triggerFlowMedia('image');
+    });
+
     async function refreshTier2AndArchivePanels(controlRes) {
       if (!getToken()) return;
-      const [llmData, playbooksData, subagentsData, automationsData, archiveStats, emailData, calData, pushData, configCenter, kioskData, secData] = await Promise.all([
+      const [llmData, playbooksData, subagentsData, automationsData, archiveStats, emailData, calData, pushData, configCenter, kioskData, secData, hubData] = await Promise.all([
         api('/api/llm/providers').catch(() => null),
         api('/api/playbooks').catch(() => null),
         api('/api/subagents').catch(() => null),
@@ -2681,6 +3010,7 @@
         api('/api/config/center').catch(() => null),
         api('/api/config/center/kiosk').catch(() => null),
         api('/api/security/audit?limit=15').catch(() => null),
+        api('/api/agent-hub').catch(() => null),
       ]);
       renderLlmProviders(llmData, controlRes);
       renderPlaybooks(playbooksData?.playbooks);
@@ -2693,6 +3023,7 @@
       renderConfigCenter(configCenter);
       if (kioskData?.kiosk) renderKioskController(kioskData.kiosk, kioskData.preview);
       if (secData) renderSecurityHardening(secData);
+      if (hubData?.hub) renderAgentHub(hubData.hub);
     }
 
     byId('cfg-llm-form')?.addEventListener('submit', async event => {

@@ -345,6 +345,7 @@
 
         <div class="segmented-tabs" role="tablist" aria-label="Agenter og indstillinger">
           <button type="button" role="tab" id="tab-btn-agents-overview" class="seg-tab active" data-agents-tab="overview" aria-selected="true" aria-controls="agents-tab-overview">Agenter</button>
+          <button type="button" role="tab" id="tab-btn-agents-hub" class="seg-tab" data-agents-tab="hub" aria-selected="false" aria-controls="agents-tab-hub">Agent Hub</button>
           <button type="button" role="tab" id="tab-btn-agents-integrations" class="seg-tab" data-agents-tab="integrations" aria-selected="false" aria-controls="agents-tab-integrations">Mail &amp; Tjenester</button>
           <button type="button" role="tab" id="tab-btn-agents-kiosk" class="seg-tab" data-agents-tab="kiosk" aria-selected="false" aria-controls="agents-tab-kiosk">4&quot; Display</button>
           <button type="button" role="tab" id="tab-btn-agents-security" class="seg-tab" data-agents-tab="security" aria-selected="false" aria-controls="agents-tab-security">Sikkerhed &amp; Backup</button>
@@ -441,6 +442,106 @@
               <button id="archive-search-submit" type="submit" class="secondary compact-btn">Søg arkiv</button>
             </form>
             <div id="archive-results-list" class="stack-sm"></div>
+          </section>
+        </div>
+
+        <!-- Agents Sub-screen 2: Multi-Agent Federation Hub (Antigravity, ChatGPT, Gemini, Google Flow & A2A) -->
+        <div id="agents-tab-hub" class="agents-tab-panel stack-lg hidden" data-agents-tab-panel="hub" role="tabpanel" aria-labelledby="tab-btn-agents-hub">
+          <section id="agent-hub-peers-card" class="card stack-md">
+            <div class="card-head">
+              <h2>Agent Hub · Antigravity, ChatGPT, Gemini &amp; Flow</h2>
+              <span id="agent-hub-peers-pill" class="pill pill-neutral">0 agenter</span>
+            </div>
+            <span id="agent-hub-mcp-line" class="muted small-text mono-data"></span>
+            <div class="row-actions">
+              <button id="agent-hub-preset-antigravity" type="button" class="secondary compact-btn">+ Antigravity (MCP)</button>
+              <button id="agent-hub-preset-chatgpt" type="button" class="secondary compact-btn">+ ChatGPT / OpenAI</button>
+              <button id="agent-hub-preset-gemini" type="button" class="secondary compact-btn">+ Gemini</button>
+              <button id="agent-hub-preset-flow" type="button" class="secondary compact-btn">+ Google Flow (Veo)</button>
+            </div>
+            <form id="agent-hub-a2a-form" class="stack-sm">
+              <div class="fields-grid">
+                <label class="sr-only" for="agent-hub-a2a-name">Ekstern agent-navn</label>
+                <input id="agent-hub-a2a-name" type="text" maxlength="60" placeholder="Ekstern A2A/Webhook agent-navn" required>
+                <label class="sr-only" for="agent-hub-a2a-url">Ekstern agent URL</label>
+                <input id="agent-hub-a2a-url" type="url" maxlength="300" placeholder="HTTPS (eller LAN) endpoint URL" required>
+                <label class="sr-only" for="agent-hub-a2a-secret">HMAC / Bearer hemmelighed</label>
+                <input id="agent-hub-a2a-secret" type="password" maxlength="256" autocomplete="off" placeholder="Valgfri HMAC/Bearer-nøgle">
+              </div>
+              <div class="row-actions">
+                <button id="agent-hub-a2a-submit" type="submit" class="secondary compact-btn">+ Tilføj ekstern A2A-agent</button>
+              </div>
+            </form>
+            <div id="agent-hub-setup-box" class="stack-sm" hidden>
+              <div class="row-actions">
+                <strong id="agent-hub-setup-title">MCP-forbindelse</strong>
+                <button id="agent-hub-setup-copy-btn" type="button" class="secondary compact-btn">Kopiér JSON</button>
+                <button id="agent-hub-setup-close-btn" type="button" class="ghost compact-btn">Skjul</button>
+              </div>
+              <pre id="agent-hub-setup-pre" class="kiosk-yaml-pre"></pre>
+            </div>
+            <div id="agent-hub-peers-list" class="stack-sm"></div>
+          </section>
+
+          <section id="agent-hub-orchestrator-card" class="card stack-md">
+            <div class="card-head">
+              <h2>Multi-Agent Samarbejde &amp; Planlagte Opgaver</h2>
+              <span class="pill pill-neutral">Kædet handoff</span>
+            </div>
+            <form id="agent-hub-chain-form" class="stack-sm">
+              <div class="fields-grid">
+                <label class="sr-only" for="agent-hub-chain-goal">Mål for multi-agent samarbejde</label>
+                <input id="agent-hub-chain-goal" type="text" maxlength="2000" placeholder="Beskriv målet (fx Undersøg X, lav plan og læg byggeopgave til Antigravity)" required>
+              </div>
+              <div class="row-actions">
+                <label class="checkbox-row"><input id="agent-hub-step-gemini" type="checkbox" checked> 1. Gemini (Research)</label>
+                <label class="checkbox-row"><input id="agent-hub-step-chatgpt" type="checkbox" checked> 2. ChatGPT (Struktur)</label>
+                <label class="checkbox-row"><input id="agent-hub-step-antigravity" type="checkbox" checked> 3. Antigravity (Task Bus)</label>
+                <button id="agent-hub-chain-submit" type="submit" class="primary compact-btn">Kør samarbejde</button>
+              </div>
+            </form>
+            <form id="agent-hub-task-form" class="stack-sm">
+              <h3>Uddelegér eller planlæg enkelt agent-opgave</h3>
+              <div class="fields-grid">
+                <label class="sr-only" for="agent-hub-task-target">Målagent</label>
+                <input id="agent-hub-task-target" type="text" maxlength="64" placeholder="Agent (antigravity, chatgpt, gemini, a2a)" required>
+                <label class="sr-only" for="agent-hub-task-title">Opgavetitel</label>
+                <input id="agent-hub-task-title" type="text" maxlength="120" placeholder="Opgavetitel" required>
+                <label class="sr-only" for="agent-hub-task-instructions">Instruktioner</label>
+                <input id="agent-hub-task-instructions" type="text" maxlength="3000" placeholder="Instruktioner til agenten" required>
+                <label class="sr-only" for="agent-hub-task-time">Dagligt klokkeslæt (valgfri)</label>
+                <input id="agent-hub-task-time" type="time" placeholder="Valgfri daglig tid">
+              </div>
+              <div class="row-actions">
+                <label class="checkbox-row"><input id="agent-hub-task-daily" type="checkbox"> Gentag dagligt (Task)</label>
+                <button id="agent-hub-task-submit" type="submit" class="secondary compact-btn">Send opgave</button>
+              </div>
+            </form>
+          </section>
+
+          <section id="agent-hub-flow-card" class="card stack-md">
+            <div class="card-head">
+              <h2>Google Flow Studio (Veo Video &amp; Imagen Billede)</h2>
+              <span id="agent-hub-flow-pill" class="pill pill-neutral">Tjekker Gemini API…</span>
+            </div>
+            <form id="agent-hub-flow-form" class="stack-sm">
+              <div class="fields-grid">
+                <label class="sr-only" for="agent-hub-flow-prompt">Prompt til Google Flow</label>
+                <input id="agent-hub-flow-prompt" type="text" maxlength="1200" placeholder="Beskriv billede eller video til Google Flow (Veo / Imagen) …" required>
+              </div>
+              <div class="row-actions">
+                <button id="agent-hub-flow-image-btn" type="button" class="secondary compact-btn">Generér billede (Imagen)</button>
+                <button id="agent-hub-flow-video-btn" type="button" class="primary compact-btn">Generér video (Veo)</button>
+              </div>
+            </form>
+          </section>
+
+          <section id="agent-hub-tasks-card" class="card stack-md">
+            <div class="card-head">
+              <h2>Fælles Agent Task Bus &amp; Godkendelser</h2>
+              <span id="agent-hub-tasks-pill" class="pill pill-neutral">0 opgaver</span>
+            </div>
+            <div id="agent-hub-tasks-list" class="stack-sm"></div>
           </section>
         </div>
 

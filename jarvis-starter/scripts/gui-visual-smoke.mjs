@@ -185,7 +185,7 @@ try {
       await checkLayout(page, `${name}-${width}-agents-overview`);
       await page.screenshot({ caret: 'initial', path: join(artifacts, `${name}-${width}-agents.png`), fullPage: true });
 
-      for (const tab of ['integrations', 'kiosk', 'security', 'settings']) {
+      for (const tab of ['hub', 'integrations', 'kiosk', 'security', 'settings']) {
         await page.locator(`button[data-agents-tab="${tab}"]`).click();
         await page.locator(`#agents-tab-${tab}`).waitFor({ state: 'visible' });
         await checkLayout(page, `${name}-${width}-agents-${tab}`);
@@ -220,7 +220,7 @@ try {
       assert.deepEqual(pageErrors, [], `${name}-${width} page errors`);
       assert.deepEqual(httpFailures, [], `${name}-${width} HTTP failures`);
 
-      report.cases.push({ browser: name, width, views: 4, foodTabs: 3, agentsTabs: 5, agents: 12, searchModal: true, contrast: 'passed', errors: 0 });
+      report.cases.push({ browser: name, width, views: 4, foodTabs: 3, agentsTabs: 6, agents: 12, searchModal: true, contrast: 'passed', errors: 0 });
       await context.close();
     }
     await browser.close();

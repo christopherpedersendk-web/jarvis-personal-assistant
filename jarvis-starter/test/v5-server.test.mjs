@@ -1423,6 +1423,78 @@ test('v8.1.0 Passkeys (WebAuthn ES256 passwordless login + clone block) and Offs
   assert.equal(afterDel.passkeys.length, 0);
 });
 
+test('v8.2.0 Multi-Agent Federation Hub HTTP: scoped Antigravity MCP server, token isolation, shared Task Bus claim/submit, owner approval, and revocation', { timeout: 20_000 }, async t => {
+  const f = await fixture(t);
+
+  // 1. Register Antigravity preset peer via owner API
+  const created = (await f.api('POST', '/api/agent-hub/peers', { preset: 'antigravity' }, 201)).data;
+  assert.equal(created.ok, true);
+  assert.match(created.token, /^asta_[0-9a-f]{48}$/);
+  assert.match(created.setup.mcpUrl, /\/api\/agent-hub\/mcp$/);
+
+  // 2. Peer token MUST be rejected (401) on owner APIs!
+  for (const ownerPath of ['/api/state', '/api/config/center', '/api/agent-hub', '/api/security/audit']) {
+    const res = await fetch(`${f.base}${ownerPath}`, {
+      headers: { Authorization: `Bearer ${created.token}` },
+    });
+    assert.equal(res.status, 401, `agent peer token must not access ${ownerPath}`);
+  }
+
+  // 3. Owner delegates a task to Antigravity (lands queued on Shared Task Bus)
+  const taskRes = (await f.api('POST', '/api/agent-hub/tasks', {
+    assignedPeerId: created.peer.id,
+    title: 'Byg ny feature i repo',
+    instructions: 'Tilføj enhedstest og kør CI',
+  }, 201)).data;
+  assert.equal(taskRes.task.status, 'queued');
+
+  // 4. Antigravity connects via POST /api/agent-hub/mcp (JSON-RPC 2.0)
+  const mcpCall = async (method, params = {}) => {
+    const r = await fetch(`${f.base}/api/agent-hub/mcp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${created.token}` },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+    });
+    assert.equal(r.status, 200);
+    return r.json();
+  };
+
+  const init = await mcpCall('initialize');
+  assert.equal(init.result.serverInfo.name, 'astinus-agent-hub');
+
+  const listed = await mcpCall('tools/call', { name: 'astinus_list_tasks', arguments: { assignedToMe: true } });
+  assert.equal(listed.result.structuredContent.tasks.length, 1);
+
+  const claimed = await mcpCall('tools/call', { name: 'astinus_claim_task', arguments: { taskId: taskRes.task.id } });
+  assert.equal(claimed.result.structuredContent.task.status, 'claimed');
+
+  const submitted = await mcpCall('tools/call', {
+    name: 'astinus_submit_result',
+    arguments: { taskId: taskRes.task.id, result: 'Feature bygget og verificeret.' },
+  });
+  assert.equal(submitted.result.structuredContent.task.status, 'completed');
+
+  // 5. Antigravity proposes an action -> waiting_approval -> owner approves
+  const proposal = await mcpCall('tools/call', {
+    name: 'astinus_propose_action',
+    arguments: { title: 'Publicér release notes', details: 'Klar til publicering efter godkendelse.' },
+  });
+  assert.equal(proposal.result.structuredContent.status, 'waiting_approval');
+
+  const approved = (await f.api('POST', `/api/agent-hub/tasks/${encodeURIComponent(proposal.result.structuredContent.taskId)}/approve`, {})).data;
+  assert.equal(approved.ok, true);
+  assert.equal(approved.task.approvedByOwner, true);
+
+  // 6. Revoking Antigravity peer immediately blocks MCP access with 401
+  await f.api('DELETE', `/api/agent-hub/peers/${encodeURIComponent(created.peer.id)}`);
+  const afterRevoke = await fetch(`${f.base}/api/agent-hub/mcp`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${created.token}` },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' }),
+  });
+  assert.equal(afterRevoke.status, 401);
+});
+
 
 
 
