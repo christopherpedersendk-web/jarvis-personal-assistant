@@ -59,6 +59,8 @@ export function createSettingsAndIntegrationsRoutes({
   configVault = null,
   applyVaultEnv = null,
   baseProcessEnv = process.env,
+  buildLiveKioskSnapshot = null,
+  renderEspHomeYaml = null,
 }) {
   return async function handleSettingsAndIntegrationsRoutes(req, res, path) {
     if (req.method === 'POST' && path === '/api/discord/voice') {
@@ -839,6 +841,153 @@ export function createSettingsAndIntegrationsRoutes({
         json(res, 200, { ok: true, ...removed, config: configVault.publicSnapshot(baseProcessEnv) });
       } catch (error) {
         json(res, error.status || 404, { error: error.message });
+      }
+      return true;
+    }
+
+    if (req.method === 'GET' && path === '/api/config/center/kiosk') {
+      if (!configVault) {
+        json(res, 503, { error: 'Krypteret konfigurationsboks er ikke tilgængelig.' });
+        return true;
+      }
+      try {
+        const deviceId = new URL(req.url, 'http://localhost').searchParams.get('deviceId') || '';
+        const device = deviceId ? configVault.getKioskDeviceInternal(deviceId) : null;
+        const preview = typeof buildLiveKioskSnapshot === 'function'
+          ? await buildLiveKioskSnapshot({ device })
+          : null;
+        json(res, 200, { kiosk: configVault.kioskPublicSnapshot(), preview });
+      } catch (error) {
+        json(res, error.status || 400, { error: error.message });
+      }
+      return true;
+    }
+
+    if (req.method === 'POST' && path === '/api/config/center/kiosk/layout') {
+      if (!configVault) {
+        json(res, 503, { error: 'Krypteret konfigurationsboks er ikke tilgængelig.' });
+        return true;
+      }
+      try {
+        const input = await bodyJson(req, 32_000);
+        const deviceId = typeof input?.deviceId === 'string' ? input.deviceId.trim() : '';
+        const layoutInput = input?.layout || input || {};
+        const layout = await configVault.setKioskLayout(layoutInput, { deviceId });
+        const device = deviceId ? configVault.getKioskDeviceInternal(deviceId) : null;
+        const preview = typeof buildLiveKioskSnapshot === 'function'
+          ? await buildLiveKioskSnapshot({ device, layout })
+          : null;
+        json(res, 200, { ok: true, layout, kiosk: configVault.kioskPublicSnapshot(), preview });
+      } catch (error) {
+        json(res, error.status || 400, { error: error.message });
+      }
+      return true;
+    }
+
+    if (req.method === 'POST' && path === '/api/config/center/kiosk/devices') {
+      if (!configVault) {
+        json(res, 503, { error: 'Krypteret konfigurationsboks er ikke tilgængelig.' });
+        return true;
+      }
+      try {
+        const input = await bodyJson(req, 16_000);
+        const created = await configVault.createKioskDevice(input || {});
+        // One-time plaintext token return (never persisted unencrypted, never returned again).
+        res.writeHead(201, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff',
+        });
+        res.end(JSON.stringify({
+          ok: true,
+          device: created.device,
+          token: created.token,
+          kiosk: configVault.kioskPublicSnapshot(),
+        }));
+      } catch (error) {
+        json(res, error.status || 400, { error: error.message });
+      }
+      return true;
+    }
+
+    const kioskDeviceRotate = path.match(/^\/api\/config\/center\/kiosk\/devices\/([^/]+)\/rotate$/);
+    if (req.method === 'POST' && kioskDeviceRotate) {
+      if (!configVault) {
+        json(res, 503, { error: 'Krypteret konfigurationsboks er ikke tilgængelig.' });
+        return true;
+      }
+      try {
+        const rotated = await configVault.rotateKioskDeviceToken(decodeURIComponent(kioskDeviceRotate[1]));
+        res.writeHead(200, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff',
+        });
+        res.end(JSON.stringify({
+          ok: true,
+          device: rotated.device,
+          token: rotated.token,
+          kiosk: configVault.kioskPublicSnapshot(),
+        }));
+      } catch (error) {
+        json(res, error.status || 404, { error: error.message });
+      }
+      return true;
+    }
+
+    const kioskDeviceMatch = path.match(/^\/api\/config\/center\/kiosk\/devices\/([^/]+)$/);
+    if (req.method === 'POST' && kioskDeviceMatch) {
+      if (!configVault) {
+        json(res, 503, { error: 'Krypteret konfigurationsboks er ikke tilgængelig.' });
+        return true;
+      }
+      try {
+        const input = await bodyJson(req, 32_000);
+        const device = await configVault.updateKioskDevice(decodeURIComponent(kioskDeviceMatch[1]), input || {});
+        json(res, 200, { ok: true, device, kiosk: configVault.kioskPublicSnapshot() });
+      } catch (error) {
+        json(res, error.status || 400, { error: error.message });
+      }
+      return true;
+    }
+
+    if (req.method === 'DELETE' && kioskDeviceMatch) {
+      if (!configVault) {
+        json(res, 503, { error: 'Krypteret konfigurationsboks er ikke tilgængelig.' });
+        return true;
+      }
+      try {
+        const removed = await configVault.deleteKioskDevice(decodeURIComponent(kioskDeviceMatch[1]));
+        json(res, 200, { ok: true, ...removed, kiosk: configVault.kioskPublicSnapshot() });
+      } catch (error) {
+        json(res, error.status || 404, { error: error.message });
+      }
+      return true;
+    }
+
+    if (req.method === 'GET' && path === '/api/config/center/kiosk/esphome') {
+      if (!configVault || typeof renderEspHomeYaml !== 'function') {
+        json(res, 503, { error: 'ESPHome-generator er ikke tilgængelig.' });
+        return true;
+      }
+      try {
+        const params = new URL(req.url, 'http://localhost').searchParams;
+        const deviceId = params.get('deviceId') || '';
+        const device = deviceId ? configVault.getKioskDeviceInternal(deviceId) : null;
+        const proto = String(req.headers['x-forwarded-proto'] || 'http').split(',')[0].trim();
+        const host = String(req.headers['x-forwarded-host'] || req.headers.host || '192.168.1.10:3000').split(',')[0].trim();
+        const serverUrl = params.get('serverUrl') || `${proto}://${host}`;
+        const friendlyName = device?.name || 'ASTINUS 4" Display';
+        const slug = `astinus-${friendlyName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'kiosk'}`.slice(0, 32);
+        const yaml = renderEspHomeYaml({
+          deviceName: slug,
+          friendlyName,
+          serverUrl,
+          layout: device?.layoutOverride || configVault.kioskLayout(),
+        });
+        json(res, 200, { ok: true, filename: `${slug}.yaml`, deviceName: friendlyName, yaml });
+      } catch (error) {
+        json(res, error.status || 400, { error: error.message });
       }
       return true;
     }

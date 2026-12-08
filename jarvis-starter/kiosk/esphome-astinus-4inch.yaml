@@ -1,0 +1,264 @@
+# ASTINUS v7.8.0 — Reference ESPHome + LVGL Companion Config for 4" 480x480 ESP32-S3 Displays
+# Tested architecture: Guition ESP32-S3-4848S040 / Waveshare / Sunton 4" 480x480 IPS RGB (ST7701S + GT911)
+#
+# Quick start:
+#   1. Copy secrets.example.yaml -> secrets.yaml and fill in wifi_ssid, wifi_password, and astinus_kiosk_bearer
+#      (generated in ASTINUS Web UI -> Agenter -> "4\" ESP32 Hus-display & Layout").
+#   2. Adjust astinus_url below to your ASTINUS server LAN/Tailscale address.
+#   3. Flash once via ESPHome. All layout changes (pages, tiles, presets, night mode) happen live in ASTINUS Web UI!
+
+substitutions:
+  device_name: "astinus-kiosk-4inch"
+  friendly_name: "ASTINUS 4\" Hus-display"
+  astinus_url: "http://192.168.1.10:3000"
+  poll_interval: "30s"
+
+esphome:
+  name: ${device_name}
+  friendly_name: ${friendly_name}
+  platformio_options:
+    board_build.flash_mode: dio
+
+esp32:
+  board: esp32-s3-devkitc-1
+  framework:
+    type: esp-idf
+
+psram:
+  mode: octal
+  speed: 80MHz
+
+logger:
+  level: INFO
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  ap:
+    ssid: "${device_name}-setup"
+
+http_request:
+  useragent: "ASTINUS-ESP32-Kiosk/7.8"
+  timeout: 8s
+  verify_ssl: false
+
+output:
+  - platform: ledc
+    pin: GPIO38
+    id: backlight_pwm
+
+light:
+  - platform: monochromatic
+    output: backlight_pwm
+    name: "Skærm lysstyrke"
+    id: screen_backlight
+    restore_mode: ALWAYS_ON
+
+i2c:
+  sda: GPIO19
+  scl: GPIO45
+  scan: false
+
+touchscreen:
+  platform: gt911
+  id: touch_panel
+  transform:
+    mirror_x: false
+    mirror_y: false
+
+# Uncomment & match your exact board's RGB ST7701S pinout (Guition ESP32-S3-4848S040):
+# display:
+#   - platform: rpi_dpi_rgb ...
+
+lvgl:
+  buffer_size: 25%
+  theme:
+    obj:
+      bg_color: 0x0F172A
+      text_color: 0xF8FAFC
+  pages:
+    - id: main_page
+      bg_color: 0x0F172A
+      widgets:
+        - obj:
+            id: header_bar
+            width: 480
+            height: 54
+            bg_color: 0x1E293B
+            border_width: 0
+            layout:
+              type: FLEX
+              flex_flow: ROW
+              flex_align_main: SPACE_BETWEEN
+              flex_align_cross: CENTER
+            widgets:
+              - label: { id: hdr_left, text: "ASTINUS", text_color: 0x38BDF8 }
+              - label: { id: hdr_mid, text: "--:--" }
+              - label: { id: hdr_right, text: "-- kr" }
+        - obj:
+            id: tile_grid
+            y: 62
+            width: 480
+            height: 364
+            bg_opa: TRANSP
+            border_width: 0
+            pad_all: 10
+            layout:
+              type: GRID
+              grid_columns: [FR(1), FR(1)]
+              grid_rows: [FR(1), FR(1)]
+            widgets:
+              - button:
+                  id: tile_0
+                  bg_color: 0x1E293B
+                  radius: 14
+                  widgets:
+                    - label: { id: tile_0_title, text: "Henter...", align: TOP_LEFT }
+                    - label: { id: tile_0_val, text: "--", align: CENTER, text_color: 0x38BDF8 }
+                    - label: { id: tile_0_sub, text: "", align: BOTTOM_LEFT }
+                  on_click:
+                    - script.execute: { id: trigger_tile_action, tile_index: 0 }
+              - button:
+                  id: tile_1
+                  bg_color: 0x1E293B
+                  radius: 14
+                  widgets:
+                    - label: { id: tile_1_title, text: "Henter...", align: TOP_LEFT }
+                    - label: { id: tile_1_val, text: "--", align: CENTER, text_color: 0x38BDF8 }
+                    - label: { id: tile_1_sub, text: "", align: BOTTOM_LEFT }
+                  on_click:
+                    - script.execute: { id: trigger_tile_action, tile_index: 1 }
+              - button:
+                  id: tile_2
+                  bg_color: 0x1E293B
+                  radius: 14
+                  widgets:
+                    - label: { id: tile_2_title, text: "Henter...", align: TOP_LEFT }
+                    - label: { id: tile_2_val, text: "--", align: CENTER, text_color: 0x38BDF8 }
+                    - label: { id: tile_2_sub, text: "", align: BOTTOM_LEFT }
+                  on_click:
+                    - script.execute: { id: trigger_tile_action, tile_index: 2 }
+              - button:
+                  id: tile_3
+                  bg_color: 0x1E293B
+                  radius: 14
+                  widgets:
+                    - label: { id: tile_3_title, text: "Henter...", align: TOP_LEFT }
+                    - label: { id: tile_3_val, text: "--", align: CENTER, text_color: 0x38BDF8 }
+                    - label: { id: tile_3_sub, text: "", align: BOTTOM_LEFT }
+                  on_click:
+                    - script.execute: { id: trigger_tile_action, tile_index: 3 }
+        - obj:
+            id: footer_nav
+            y: 430
+            width: 480
+            height: 50
+            bg_color: 0x1E293B
+            layout:
+              type: FLEX
+              flex_flow: ROW
+              flex_align_main: SPACE_EVENLY
+              flex_align_cross: CENTER
+            widgets:
+              - button:
+                  id: prev_page_btn
+                  widgets: [{ label: { text: "< Side" } }]
+                  on_click:
+                    - lambda: |-
+                        if (id(active_page) > 0) id(active_page) -= 1;
+                    - script.execute: poll_astinus_snapshot
+              - label:
+                  id: page_title_lbl
+                  text: "Overblik"
+              - button:
+                  id: next_page_btn
+                  widgets: [{ label: { text: "Side >" } }]
+                  on_click:
+                    - lambda: |-
+                        id(active_page) = (id(active_page) + 1) % max(1, id(total_pages));
+                    - script.execute: poll_astinus_snapshot
+
+globals:
+  - id: active_page
+    type: int
+    initial_value: "0"
+  - id: total_pages
+    type: int
+    initial_value: "2"
+  - id: tile_actions
+    type: std::vector<std::string>
+    initial_value: '{"", "", "", "", "", ""}'
+
+interval:
+  - interval: ${poll_interval}
+    then:
+      - script.execute: poll_astinus_snapshot
+
+script:
+  - id: poll_astinus_snapshot
+    then:
+      - http_request.get:
+          url: "${astinus_url}/api/kiosk/snapshot"
+          headers:
+            Authorization: !secret astinus_kiosk_bearer
+            Accept: "application/json"
+          capture_response: true
+          on_response:
+            then:
+              - lambda: |-
+                  if (response->status_code != 200) return;
+                  json::parse_json(body, [](JsonObject root) -> bool {
+                    int bright = root["status"]["brightness"] | 100;
+                    auto call = id(screen_backlight).turn_on();
+                    call.set_brightness(bright / 100.0f);
+                    call.perform();
+
+                    JsonArray hdr = root["layout"]["header"].as<JsonArray>();
+                    if (hdr.size() > 0) lv_label_set_text(id(hdr_left), hdr[0]["text"] | "ASTINUS");
+                    if (hdr.size() > 1) lv_label_set_text(id(hdr_mid), hdr[1]["text"] | "");
+                    if (hdr.size() > 2) lv_label_set_text(id(hdr_right), hdr[2]["text"] | "");
+
+                    JsonArray pages = root["layout"]["pages"].as<JsonArray>();
+                    id(total_pages) = max(1, (int)pages.size());
+                    int p = id(active_page) % id(total_pages);
+                    JsonObject page = pages[p];
+                    lv_label_set_text(id(page_title_lbl), page["title"] | "ASTINUS");
+
+                    JsonArray tiles = page["tiles"].as<JsonArray>();
+                    lv_obj_t* titles[4] = {id(tile_0_title), id(tile_1_title), id(tile_2_title), id(tile_3_title)};
+                    lv_obj_t* vals[4]   = {id(tile_0_val), id(tile_1_val), id(tile_2_val), id(tile_3_val)};
+                    lv_obj_t* subs[4]   = {id(tile_0_sub), id(tile_1_sub), id(tile_2_sub), id(tile_3_sub)};
+                    for (int i = 0; i < 4; i++) {
+                      if (i < (int)tiles.size()) {
+                        lv_label_set_text(titles[i], tiles[i]["title"] | "");
+                        lv_label_set_text(vals[i], tiles[i]["value"] | "");
+                        lv_label_set_text(subs[i], tiles[i]["sub"] | "");
+                        std::string act;
+                        if (!tiles[i]["action"].isNull()) serializeJson(tiles[i]["action"], act);
+                        id(tile_actions)[i] = act;
+                      } else {
+                        lv_label_set_text(titles[i], "");
+                        lv_label_set_text(vals[i], "");
+                        lv_label_set_text(subs[i], "");
+                        id(tile_actions)[i] = "";
+                      }
+                    }
+                    return true;
+                  });
+
+  - id: trigger_tile_action
+    parameters:
+      tile_index: int
+    then:
+      - lambda: |-
+          if (tile_index < 0 || tile_index >= (int)id(tile_actions).size()) return;
+          if (id(tile_actions)[tile_index].empty()) return;
+      - http_request.post:
+          url: "${astinus_url}/api/kiosk/action"
+          headers:
+            Authorization: !secret astinus_kiosk_bearer
+            Content-Type: "application/json"
+          body: !lambda 'return id(tile_actions)[tile_index];'
+          on_response:
+            then:
+              - script.execute: poll_astinus_snapshot

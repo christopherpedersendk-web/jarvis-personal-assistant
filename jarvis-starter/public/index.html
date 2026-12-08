@@ -577,6 +577,77 @@
           <div id="cfg-siri-token-notice" class="stack-sm"></div>
         </section>
 
+        <section id="kiosk-controller-card" class="card stack-md">
+          <div class="card-head">
+            <h2>4&quot; ESP32 Hus-display &amp; Layout</h2>
+            <span id="kiosk-devices-pill" class="pill pill-neutral">0 skærme</span>
+          </div>
+
+          <div class="stack-sm">
+            <h3>Skærmlayout (opdateres live uden re-flash)</h3>
+            <div id="kiosk-presets-row" class="row-actions"></div>
+            <div id="kiosk-style-row" class="row-actions"></div>
+            <div id="kiosk-header-row" class="row-actions"></div>
+            <div class="fields-grid">
+              <label class="sr-only" for="kiosk-refresh-sec">Opdateringsinterval i sekunder</label>
+              <input id="kiosk-refresh-sec" type="number" min="15" max="300" placeholder="Opdatering sek (30)">
+              <label class="sr-only" for="kiosk-night-start">Nattilstand start-time</label>
+              <input id="kiosk-night-start" type="number" min="0" max="23" placeholder="Nat start-time (22)">
+              <label class="sr-only" for="kiosk-night-end">Nattilstand slut-time</label>
+              <input id="kiosk-night-end" type="number" min="0" max="23" placeholder="Nat slut-time (7)">
+              <label class="sr-only" for="kiosk-night-bright">Nat-lysstyrke procent</label>
+              <input id="kiosk-night-bright" type="number" min="5" max="60" placeholder="Nat-lysstyrke % (15)">
+            </div>
+            <div class="row-actions">
+              <label class="checkbox-row"><input id="kiosk-night-enabled" type="checkbox" checked> Automatisk natdæmpning</label>
+            </div>
+          </div>
+
+          <div class="stack-sm">
+            <div id="kiosk-pages-bar" class="row-actions"></div>
+            <div class="fields-grid">
+              <label class="sr-only" for="kiosk-page-title-input">Sidenavn</label>
+              <input id="kiosk-page-title-input" type="text" maxlength="20" placeholder="Sidenavn (fx Overblik)">
+            </div>
+            <div id="kiosk-tiles-editor" class="stack-sm"></div>
+            <div id="kiosk-widget-palette" class="row-actions"></div>
+            <div class="row-actions">
+              <button id="kiosk-layout-save-btn" type="button" class="primary compact-btn">Gem display-layout</button>
+              <button id="kiosk-esphome-btn" type="button" class="secondary compact-btn">Vis ESPHome YAML</button>
+            </div>
+          </div>
+
+          <div class="stack-sm">
+            <h3>Forhåndsvisning (480×480)</h3>
+            <div id="kiosk-preview-frame" class="kiosk-preview-frame kiosk-theme-dark"></div>
+          </div>
+
+          <div id="kiosk-esphome-box" class="stack-sm" hidden>
+            <div class="row-actions">
+              <strong id="kiosk-esphome-filename">astinus-kiosk.yaml</strong>
+              <button id="kiosk-esphome-copy-btn" type="button" class="secondary compact-btn">Kopiér YAML</button>
+              <button id="kiosk-esphome-close-btn" type="button" class="ghost compact-btn">Skjul</button>
+            </div>
+            <pre id="kiosk-esphome-pre" class="kiosk-yaml-pre"></pre>
+          </div>
+
+          <form id="kiosk-device-form" class="stack-sm">
+            <h3>Tilsluttede 4&quot; ESP32-skærme (krypterede device-tokens)</h3>
+            <div class="fields-grid">
+              <label class="sr-only" for="kiosk-device-name">Skærmnavn</label>
+              <input id="kiosk-device-name" type="text" maxlength="48" placeholder="Navn (fx Køkken-skærm eller Entré)" required>
+            </div>
+            <div class="row-actions">
+              <label class="checkbox-row"><input id="kiosk-scope-smarthome" type="checkbox" checked> Smart Home</label>
+              <label class="checkbox-row"><input id="kiosk-scope-tasks" type="checkbox" checked> Opgaver</label>
+              <label class="checkbox-row"><input id="kiosk-scope-playbooks" type="checkbox"> Playbooks</label>
+              <button id="kiosk-device-submit" type="submit" class="primary compact-btn">+ Tilføj 4&quot; skærm</button>
+            </div>
+          </form>
+          <div id="kiosk-token-notice" class="stack-sm"></div>
+          <div id="kiosk-devices-list" class="stack-sm"></div>
+        </section>
+
         <section class="card stack-md">
           <div class="card-head">
             <h2>Automatiseringer &amp; Indgående Webhooks</h2>

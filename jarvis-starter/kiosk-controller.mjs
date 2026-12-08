@@ -1,0 +1,1036 @@
+// Zero-dependency ESP32-S3 4" 480x480 Home Controller engine for ASTINUS (v7.8.0).
+// Provides server-driven configurable display layouts, compact microcontroller-friendly JSON snapshots,
+// least-privilege scoped kiosk actions, and ESPHome + LVGL companion YAML generation.
+
+import { randomUUID } from 'node:crypto';
+
+export const KIOSK_THEMES = Object.freeze(['dark', 'light', 'midnight']);
+
+export const KIOSK_SCOPES = Object.freeze([
+  { id: 'read:snapshot', label: 'Læs visning', description: 'Hent kompakt status og layout til skærmen', required: true },
+  { id: 'act:smarthome', label: 'Smart Home', description: 'Styr Philips Hue-scener/lys og Home Assistant-knapper', required: false },
+  { id: 'act:tasks', label: 'Opgaver & fangst', description: 'Afslut opgaver og tilføj hurtige noter/indkøb', required: false },
+  { id: 'act:playbooks', label: 'Playbooks', description: 'Start godkendte 1-tryk playbooks fra skærmen', required: false },
+]);
+
+export const VALID_KIOSK_SCOPES = new Set(KIOSK_SCOPES.map(s => s.id));
+
+export const KIOSK_HEADER_WIDGETS = Object.freeze([
+  { id: 'clock', label: 'Ur' },
+  { id: 'weather', label: 'Vejr' },
+  { id: 'dk2_price', label: 'DK2 Elpris' },
+  { id: 'alerts', label: 'Godkendelser' },
+  { id: 'date', label: 'Dato' },
+]);
+
+export const VALID_HEADER_WIDGETS = new Set(KIOSK_HEADER_WIDGETS.map(h => h.id));
+
+export const KIOSK_WIDGET_CATALOG = Object.freeze([
+  { type: 'clock_weather', label: 'Ur & Vejr', category: 'status', interactive: false, defaultTitle: 'Vejr & Tid', targetHint: '' },
+  { type: 'dk2_energy', label: 'DK2 Elpris', category: 'status', interactive: false, defaultTitle: 'Elpris DK2', targetHint: '' },
+  { type: 'next_event', label: 'Næste aftale', category: 'calendar', interactive: false, defaultTitle: 'Kalender', targetHint: '' },
+  { type: 'dinner_today', label: 'Aftensmad', category: 'food', interactive: false, defaultTitle: 'Aftensmad', targetHint: '' },
+  { type: 'tasks_top', label: 'Opgaver', category: 'tasks', interactive: true, defaultTitle: 'Opgaver', targetHint: '' },
+  { type: 'shopping_count', label: 'Indkøbsliste', category: 'food', interactive: false, defaultTitle: 'Indkøb', targetHint: '' },
+  { type: 'approvals_badge', label: 'Godkendelser', category: 'status', interactive: false, defaultTitle: 'Godkendelser', targetHint: '' },
+  { type: 'transit_next', label: 'Rejseplanen', category: 'status', interactive: false, defaultTitle: 'Næste afgang', targetHint: 'Stoppested (valgfri)' },
+  { type: 'hue_scene', label: 'Hue-scene', category: 'control', interactive: true, defaultTitle: 'Hue Scene', targetHint: 'Hue scene-ID' },
+  { type: 'ha_action', label: 'Hjem-knap (HA)', category: 'control', interactive: true, defaultTitle: 'Hjem-knap', targetHint: 'domain.service:entity_id (fx light.toggle:light.stue)' },
+  { type: 'quick_playbook', label: 'Playbook-knap', category: 'control', interactive: true, defaultTitle: 'Playbook', targetHint: 'Playbook-ID' },
+  { type: 'quick_capture_btn', label: 'Hurtig fangst', category: 'control', interactive: true, defaultTitle: 'Tilføj vare', targetHint: 'Tekst der fanges ved tryk (fx Tilføj mælk på indkøbslisten)' },
+]);
+
+export const VALID_WIDGET_TYPES = new Set(KIOSK_WIDGET_CATALOG.map(w => w.type));
+
+const SAFE_HA_DOMAINS = new Set(['light', 'switch', 'scene', 'script', 'fan', 'climate', 'cover', 'media_player', 'input_boolean']);
+const SAFE_HA_SERVICES = new Set(['turn_on', 'turn_off', 'toggle', 'activate', 'media_play_pause', 'open_cover', 'close_cover', 'stop_cover']);
+const SAFE_ENTITY_RE = /^[a-z0-9_]+\.[a-z0-9_]{1,64}$/i;
+const MAX_PAGES = 4;
+const MAX_WIDGETS_PER_PAGE = 6;
+
+function cleanStr(value, max = 120) {
+  return String(value ?? '').replace(/[\r\n\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, max);
+}
+
+function clampInt(value, min, max, fallback) {
+  const n = Math.round(Number(value));
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, n));
+}
+
+function makePresetTile(id, type, title, config = {}) {
+  return { id, type, title, config };
+}
+
+export const KIOSK_LAYOUT_PRESETS = Object.freeze({
+  balanced: {
+    preset: 'balanced',
+    label: 'Balanceret',
+    theme: 'dark',
+    columns: 2,
+    refreshSeconds: 30,
+    nightMode: { enabled: true, startHour: 22, endHour: 7, brightness: 15 },
+    headerWidgets: ['clock', 'weather', 'dk2_price'],
+    pages: [
+      {
+        id: 'home',
+        title: 'Overblik',
+        widgets: [
+          makePresetTile('t-weather', 'clock_weather', 'Vejr & Tid'),
+          makePresetTile('t-energy', 'dk2_energy', 'Elpris DK2'),
+          makePresetTile('t-event', 'next_event', 'Kalender'),
+          makePresetTile('t-dinner', 'dinner_today', 'Aftensmad'),
+        ],
+      },
+      {
+        id: 'daily',
+        title: 'Hverdag',
+        widgets: [
+          makePresetTile('t-tasks', 'tasks_top', 'Opgaver'),
+          makePresetTile('t-shop', 'shopping_count', 'Indkøb'),
+          makePresetTile('t-approvals', 'approvals_badge', 'Godkendelser'),
+          makePresetTile('t-capture', 'quick_capture_btn', 'Tilføj mælk', { text: 'Tilføj mælk på indkøbslisten' }),
+        ],
+      },
+    ],
+  },
+  morning: {
+    preset: 'morning',
+    label: 'Morgen',
+    theme: 'dark',
+    columns: 2,
+    refreshSeconds: 30,
+    nightMode: { enabled: true, startHour: 22, endHour: 6, brightness: 10 },
+    headerWidgets: ['clock', 'date', 'weather'],
+    pages: [
+      {
+        id: 'morning',
+        title: 'Morgen',
+        widgets: [
+          makePresetTile('m-weather', 'clock_weather', 'Vejr nu'),
+          makePresetTile('m-event', 'next_event', 'Næste aftale'),
+          makePresetTile('m-transit', 'transit_next', 'Næste afgang'),
+          makePresetTile('m-energy', 'dk2_energy', 'Elpris DK2'),
+        ],
+      },
+      {
+        id: 'tasks',
+        title: 'Dagen i dag',
+        widgets: [
+          makePresetTile('m-tasks', 'tasks_top', 'Opgaver'),
+          makePresetTile('m-dinner', 'dinner_today', 'Aftensmad'),
+          makePresetTile('m-shop', 'shopping_count', 'Indkøb'),
+          makePresetTile('m-approvals', 'approvals_badge', 'Godkendelser'),
+        ],
+      },
+    ],
+  },
+  smarthome: {
+    preset: 'smarthome',
+    label: 'Smart Home',
+    theme: 'midnight',
+    columns: 3,
+    refreshSeconds: 20,
+    nightMode: { enabled: true, startHour: 23, endHour: 7, brightness: 12 },
+    headerWidgets: ['clock', 'dk2_price', 'alerts'],
+    pages: [
+      {
+        id: 'controls',
+        title: 'Styring',
+        widgets: [
+          makePresetTile('s-energy', 'dk2_energy', 'Elpris DK2'),
+          makePresetTile('s-weather', 'clock_weather', 'Vejr'),
+          makePresetTile('s-approvals', 'approvals_badge', 'Godkendelser'),
+          makePresetTile('s-hue-1', 'hue_scene', 'Hygge', { sceneId: '' }),
+          makePresetTile('s-ha-1', 'ha_action', 'Stue lys', { domain: 'light', service: 'toggle', entityId: 'light.stue' }),
+          makePresetTile('s-cap-1', 'quick_capture_btn', 'Husk opvask', { text: 'Opgave: Tøm opvaskemaskine' }),
+        ],
+      },
+    ],
+  },
+  family: {
+    preset: 'family',
+    label: 'Familie',
+    theme: 'light',
+    columns: 2,
+    refreshSeconds: 45,
+    nightMode: { enabled: true, startHour: 21, endHour: 7, brightness: 15 },
+    headerWidgets: ['clock', 'date', 'weather'],
+    pages: [
+      {
+        id: 'family',
+        title: 'Familie',
+        widgets: [
+          makePresetTile('f-dinner', 'dinner_today', 'Aftensmad'),
+          makePresetTile('f-event', 'next_event', 'Kalender'),
+          makePresetTile('f-shop', 'shopping_count', 'Indkøb'),
+          makePresetTile('f-tasks', 'tasks_top', 'Opgaver'),
+        ],
+      },
+    ],
+  },
+});
+
+export function defaultKioskLayout(presetName = 'balanced') {
+  const preset = KIOSK_LAYOUT_PRESETS[presetName] || KIOSK_LAYOUT_PRESETS.balanced;
+  return structuredClone({
+    preset: preset.preset,
+    theme: preset.theme,
+    columns: preset.columns,
+    refreshSeconds: preset.refreshSeconds,
+    nightMode: preset.nightMode,
+    headerWidgets: preset.headerWidgets,
+    pages: preset.pages,
+  });
+}
+
+function normalizeWidgetConfig(type, rawConfig) {
+  const cfg = rawConfig && typeof rawConfig === 'object' ? rawConfig : {};
+  switch (type) {
+    case 'hue_scene':
+      return {
+        sceneId: cleanStr(cfg.sceneId || cfg.target, 80),
+      };
+    case 'ha_action': {
+      let domain = cleanStr(cfg.domain, 32).toLowerCase();
+      let service = cleanStr(cfg.service, 40).toLowerCase();
+      let entityId = cleanStr(cfg.entityId, 80).toLowerCase();
+      if ((!domain || !service || !entityId) && typeof cfg.target === 'string' && cfg.target.includes(':')) {
+        const [left, right] = cfg.target.split(':');
+        const [d, s] = String(left || '').split('.');
+        domain = cleanStr(d, 32).toLowerCase();
+        service = cleanStr(s, 40).toLowerCase();
+        entityId = cleanStr(right, 80).toLowerCase();
+      }
+      return {
+        domain: SAFE_HA_DOMAINS.has(domain) ? domain : 'light',
+        service: SAFE_HA_SERVICES.has(service) ? service : 'toggle',
+        entityId: SAFE_ENTITY_RE.test(entityId) ? entityId : '',
+      };
+    }
+    case 'quick_playbook':
+      return {
+        playbookId: cleanStr(cfg.playbookId || cfg.target, 64),
+      };
+    case 'quick_capture_btn':
+      return {
+        text: cleanStr(cfg.text || cfg.target, 160),
+      };
+    case 'transit_next':
+      return {
+        stopQuery: cleanStr(cfg.stopQuery || cfg.target, 80),
+      };
+    default:
+      return {};
+  }
+}
+
+export function normalizeKioskLayout(raw, { strict = false } = {}) {
+  if (!raw || typeof raw !== 'object') {
+    if (strict) throw new Error('Ugyldigt display-layout.');
+    return defaultKioskLayout('balanced');
+  }
+
+  // Allow 1-step preset selection when pages aren't explicitly provided.
+  if (typeof raw.preset === 'string' && KIOSK_LAYOUT_PRESETS[raw.preset] && !Array.isArray(raw.pages)) {
+    const base = defaultKioskLayout(raw.preset);
+    return normalizeKioskLayout({
+      ...base,
+      ...(raw.theme ? { theme: raw.theme } : {}),
+      ...(raw.columns !== undefined ? { columns: raw.columns } : {}),
+      ...(raw.refreshSeconds !== undefined ? { refreshSeconds: raw.refreshSeconds } : {}),
+      ...(raw.nightMode ? { nightMode: raw.nightMode } : {}),
+      ...(Array.isArray(raw.headerWidgets) ? { headerWidgets: raw.headerWidgets } : {}),
+    }, { strict });
+  }
+
+  const theme = KIOSK_THEMES.includes(String(raw.theme || '').toLowerCase())
+    ? String(raw.theme).toLowerCase()
+    : 'dark';
+  const presetKey = typeof raw.preset === 'string' && (KIOSK_LAYOUT_PRESETS[raw.preset] || raw.preset === 'custom')
+    ? raw.preset
+    : 'custom';
+  const columns = Number(raw.columns) === 3 ? 3 : 2;
+  const refreshSeconds = clampInt(raw.refreshSeconds, 15, 300, 30);
+
+  const nm = raw.nightMode && typeof raw.nightMode === 'object' ? raw.nightMode : {};
+  const nightMode = {
+    enabled: nm.enabled !== false,
+    startHour: clampInt(nm.startHour, 0, 23, 22),
+    endHour: clampInt(nm.endHour, 0, 23, 7),
+    brightness: clampInt(nm.brightness, 5, 60, 15),
+  };
+
+  const rawHeaders = Array.isArray(raw.headerWidgets) ? raw.headerWidgets : ['clock', 'weather', 'dk2_price'];
+  const headerWidgets = [...new Set(rawHeaders.map(h => String(h || '').trim()).filter(h => VALID_HEADER_WIDGETS.has(h)))].slice(0, 3);
+  if (!headerWidgets.length) headerWidgets.push('clock');
+
+  const rawPages = Array.isArray(raw.pages) ? raw.pages : [];
+  if (strict && rawPages.length === 0) {
+    throw new Error('Display-layout skal indeholde mindst én side.');
+  }
+  if (strict && rawPages.length > MAX_PAGES) {
+    throw new Error(`Display-layout kan højst have ${MAX_PAGES} sider.`);
+  }
+
+  const pages = [];
+  for (let pIdx = 0; pIdx < Math.min(rawPages.length, MAX_PAGES); pIdx++) {
+    const p = rawPages[pIdx];
+    if (!p || typeof p !== 'object') continue;
+    const rawWidgets = Array.isArray(p.widgets) ? p.widgets : [];
+    if (strict && rawWidgets.length === 0) {
+      throw new Error(`Side ${pIdx + 1} skal indeholde mindst ét felt.`);
+    }
+    const widgets = [];
+    for (let wIdx = 0; wIdx < Math.min(rawWidgets.length, MAX_WIDGETS_PER_PAGE); wIdx++) {
+      const w = rawWidgets[wIdx];
+      if (!w || typeof w !== 'object') continue;
+      const type = String(w.type || '').trim();
+      if (!VALID_WIDGET_TYPES.has(type)) {
+        if (strict) throw new Error(`Ukendt display-widget: ${type}`);
+        continue;
+      }
+      const meta = KIOSK_WIDGET_CATALOG.find(item => item.type === type);
+      widgets.push({
+        id: cleanStr(w.id, 48) || `w-${pIdx + 1}-${wIdx + 1}-${randomUUID().slice(0, 6)}`,
+        type,
+        title: cleanStr(w.title || meta?.defaultTitle || type, 28) || (meta?.defaultTitle || type),
+        config: normalizeWidgetConfig(type, w.config),
+      });
+    }
+    if (!widgets.length) continue;
+    pages.push({
+      id: cleanStr(p.id, 32) || `page-${pIdx + 1}`,
+      title: cleanStr(p.title, 20) || `Side ${pIdx + 1}`,
+      widgets,
+    });
+  }
+
+  if (!pages.length) {
+    if (strict) throw new Error('Display-layout skal have mindst ét gyldigt felt.');
+    return defaultKioskLayout('balanced');
+  }
+
+  return {
+    preset: presetKey,
+    theme,
+    columns,
+    refreshSeconds,
+    nightMode,
+    headerWidgets,
+    pages,
+  };
+}
+
+export function normalizeKioskScopes(rawScopes) {
+  const list = Array.isArray(rawScopes) ? rawScopes : ['read:snapshot', 'act:smarthome', 'act:tasks'];
+  const set = new Set(['read:snapshot']);
+  for (const s of list) {
+    const val = String(s || '').trim();
+    if (VALID_KIOSK_SCOPES.has(val)) set.add(val);
+  }
+  return [...set];
+}
+
+export function isNightModeActive(nightMode, now = new Date()) {
+  if (!nightMode?.enabled) return false;
+  const hour = now.getHours();
+  const start = clampInt(nightMode.startHour, 0, 23, 22);
+  const end = clampInt(nightMode.endHour, 0, 23, 7);
+  if (start === end) return false;
+  if (start > end) return hour >= start || hour < end;
+  return hour >= start && hour < end;
+}
+
+function formatClock(now) {
+  const hh = String(now.getHours()).padStart(2, '0');
+  const mm = String(now.getMinutes()).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
+function formatDanishDate(now) {
+  const days = ['søn', 'man', 'tir', 'ons', 'tor', 'fre', 'lør'];
+  const months = ['jan', 'feb', 'mar', 'apr', 'maj', 'jun', 'jul', 'aug', 'sep', 'okt', 'nov', 'dec'];
+  return `${days[now.getDay()]} ${now.getDate()}. ${months[now.getMonth()]}`;
+}
+
+function formatDkkPrice(price) {
+  const n = Number(price);
+  if (!Number.isFinite(n)) return '—';
+  return `${n.toFixed(2).replace('.', ',')} kr`;
+}
+
+function formatEventTime(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return formatClock(d);
+}
+
+function resolveTile(widget, ctx, scopes) {
+  const hasScope = s => scopes.includes(s);
+  const { now, energyWeather, calendarEvents, dinner, openTasks, shoppingItems, pendingApprovals, transit } = ctx;
+
+  switch (widget.type) {
+    case 'clock_weather': {
+      const w = energyWeather?.weather?.current;
+      const temp = w && Number.isFinite(Number(w.temperatureC)) ? `${Math.round(Number(w.temperatureC))}°C` : '—';
+      const cond = cleanStr(w?.condition || 'Vejrdata afventer', 26);
+      return {
+        id: widget.id,
+        type: widget.type,
+        title: widget.title,
+        value: `${formatClock(now)} · ${temp}`,
+        sub: `${cond} · ${formatDanishDate(now)}`.slice(0, 44),
+        level: 'neutral',
+        action: null,
+      };
+    }
+    case 'dk2_energy': {
+      const sp = energyWeather?.spotPrices;
+      const cur = sp?.available ? sp.current?.priceDkkPerKwh : null;
+      const cheapest = sp?.cheapestWindow || sp?.cheapestHour || null;
+      const cheapText = cheapest
+        ? `Billigst ${cleanStr(cheapest.label || cheapest.hour || '', 12)}: ${formatDkkPrice(cheapest.priceDkkPerKwh ?? cheapest.avgDkkPerKwh)}`
+        : 'DK2 spotpris';
+      const level = !Number.isFinite(Number(cur))
+        ? 'neutral'
+        : Number(cur) <= 1.2 ? 'green' : Number(cur) >= 2.8 ? 'red' : 'yellow';
+      return {
+        id: widget.id,
+        type: widget.type,
+        title: widget.title,
+        value: Number.isFinite(Number(cur)) ? `${formatDkkPrice(cur)}/kWh` : 'Utilgængelig',
+        sub: cheapText.slice(0, 44),
+        level,
+        action: null,
+      };
+    }
+    case 'next_event': {
+      const next = calendarEvents[0] || null;
+      if (!next) {
+        return {
+          id: widget.id,
+          type: widget.type,
+          title: widget.title,
+          value: 'Ingen aftaler',
+          sub: 'Kalenderen er fri i dag',
+          level: 'green',
+          action: null,
+        };
+      }
+      const time = formatEventTime(next.start);
+      return {
+        id: widget.id,
+        type: widget.type,
+        title: widget.title,
+        value: cleanStr(next.summary || next.title || 'Aftale', 28),
+        sub: cleanStr(`${time ? `kl. ${time}` : 'I dag'}${next.location ? ` · ${next.location}` : ''}`, 44),
+        level: 'neutral',
+        action: null,
+      };
+    }
+    case 'dinner_today': {
+      const title = cleanStr(dinner?.dish || dinner?.title || '', 30);
+      return {
+        id: widget.id,
+        type: widget.type,
+        title: widget.title,
+        value: title || 'Ikke planlagt',
+        sub: title ? cleanStr(dinner?.dayLabel || 'Dagens madplan', 40) : 'Åbn Mad i ASTINUS',
+        level: title ? 'green' : 'neutral',
+        action: null,
+      };
+    }
+    case 'tasks_top': {
+      const top = openTasks[0] || null;
+      return {
+        id: widget.id,
+        type: widget.type,
+        title: widget.title,
+        value: `${openTasks.length} aktive`,
+        sub: top ? cleanStr(top.title, 44) : 'Alt klaret i dag',
+        level: openTasks.length === 0 ? 'green' : openTasks.length > 5 ? 'yellow' : 'neutral',
+        action: top && hasScope('act:tasks')
+          ? { type: 'complete_task', taskId: top.id, label: 'Markér færdig' }
+          : null,
+      };
+    }
+    case 'shopping_count': {
+      const count = shoppingItems.length;
+      const preview = shoppingItems.slice(0, 3).map(i => cleanStr(i.name || i.title || i, 14)).filter(Boolean).join(', ');
+      return {
+        id: widget.id,
+        type: widget.type,
+        title: widget.title,
+        value: `${count} varer`,
+        sub: preview ? preview.slice(0, 44) : 'Indkøbslisten er tom',
+        level: count > 0 ? 'neutral' : 'green',
+        action: null,
+      };
+    }
+    case 'approvals_badge': {
+      return {
+        id: widget.id,
+        type: widget.type,
+        title: widget.title,
+        value: `${pendingApprovals} afventer`,
+        sub: pendingApprovals > 0 ? 'Godkend i ASTINUS web/mobil' : 'Ingen ventende godkendelser',
+        level: pendingApprovals > 0 ? 'yellow' : 'green',
+        action: null,
+      };
+    }
+    case 'transit_next': {
+      const dep = transit?.departures?.[0] || null;
+      return {
+        id: widget.id,
+        type: widget.type,
+        title: widget.title,
+        value: dep ? cleanStr(`${dep.line || dep.name || ''} ${dep.time || ''}`.trim(), 28) : 'Ingen data',
+        sub: dep ? cleanStr(dep.direction || dep.stop || '', 44) : 'Rejseplanen ikke aktiv',
+        level: 'neutral',
+        action: null,
+      };
+    }
+    case 'hue_scene': {
+      const sceneId = cleanStr(widget.config?.sceneId, 80);
+      const allowed = Boolean(sceneId && hasScope('act:smarthome'));
+      return {
+        id: widget.id,
+        type: widget.type,
+        title: widget.title,
+        value: sceneId ? 'Tryk for scene' : 'Mangler scene-ID',
+        sub: allowed ? 'Philips Hue · 1-tryk' : (sceneId ? 'Kræver Smart Home-tilladelse' : 'Angiv scene-ID i layout'),
+        level: allowed ? 'green' : 'neutral',
+        action: allowed ? { type: 'hue_scene', sceneId } : null,
+      };
+    }
+    case 'ha_action': {
+      const domain = cleanStr(widget.config?.domain, 32);
+      const service = cleanStr(widget.config?.service, 40);
+      const entityId = cleanStr(widget.config?.entityId, 80);
+      const allowed = Boolean(domain && service && entityId && hasScope('act:smarthome'));
+      return {
+        id: widget.id,
+        type: widget.type,
+        title: widget.title,
+        value: entityId ? `${domain}.${service}` : 'Mangler enhed',
+        sub: allowed ? entityId.slice(0, 44) : 'Kræver Smart Home-tilladelse',
+        level: allowed ? 'green' : 'neutral',
+        action: allowed ? { type: 'ha_action', domain, service, entityId } : null,
+      };
+    }
+    case 'quick_playbook': {
+      const playbookId = cleanStr(widget.config?.playbookId, 64);
+      const allowed = Boolean(playbookId && hasScope('act:playbooks'));
+      return {
+        id: widget.id,
+        type: widget.type,
+        title: widget.title,
+        value: playbookId ? 'Start playbook' : 'Mangler ID',
+        sub: allowed ? '1-tryk automatisering' : 'Kræver Playbook-tilladelse',
+        level: allowed ? 'green' : 'neutral',
+        action: allowed ? { type: 'run_playbook', playbookId } : null,
+      };
+    }
+    case 'quick_capture_btn': {
+      const text = cleanStr(widget.config?.text, 160);
+      const allowed = Boolean(text && hasScope('act:tasks'));
+      return {
+        id: widget.id,
+        type: widget.type,
+        title: widget.title,
+        value: 'Hurtig fangst',
+        sub: text ? text.slice(0, 44) : 'Angiv fangst-tekst i layout',
+        level: allowed ? 'green' : 'neutral',
+        action: allowed ? { type: 'quick_capture', text } : null,
+      };
+    }
+    default:
+      return {
+        id: widget.id,
+        type: widget.type,
+        title: widget.title,
+        value: '—',
+        sub: '',
+        level: 'neutral',
+        action: null,
+      };
+  }
+}
+
+function resolveHeaderItem(kind, ctx) {
+  const { now, energyWeather, pendingApprovals } = ctx;
+  switch (kind) {
+    case 'clock':
+      return { type: 'clock', text: formatClock(now) };
+    case 'date':
+      return { type: 'date', text: formatDanishDate(now) };
+    case 'weather': {
+      const w = energyWeather?.weather?.current;
+      const temp = w && Number.isFinite(Number(w.temperatureC)) ? `${Math.round(Number(w.temperatureC))}°C` : '—';
+      return { type: 'weather', text: `${temp} ${cleanStr(w?.condition || '', 14)}`.trim() };
+    }
+    case 'dk2_price': {
+      const cur = energyWeather?.spotPrices?.available ? energyWeather.spotPrices.current?.priceDkkPerKwh : null;
+      return { type: 'dk2_price', text: Number.isFinite(Number(cur)) ? formatDkkPrice(cur) : '—' };
+    }
+    case 'alerts':
+      return { type: 'alerts', text: `${pendingApprovals} godk.` };
+    default:
+      return { type: kind, text: '' };
+  }
+}
+
+export async function buildKioskSnapshot({
+  layout,
+  device = null,
+  stopped = false,
+  getEnergyWeather = null,
+  getCalendarEvents = null,
+  getDinnerToday = null,
+  getOpenTasks = null,
+  getShoppingItems = null,
+  getPendingApprovalsCount = null,
+  getTransit = null,
+  now = new Date(),
+} = {}) {
+  const effectiveLayout = normalizeKioskLayout(device?.layoutOverride || layout);
+  const scopes = normalizeKioskScopes(device?.scopes || ['read:snapshot', 'act:smarthome', 'act:tasks', 'act:playbooks']);
+
+  const neededTypes = new Set(effectiveLayout.headerWidgets);
+  for (const page of effectiveLayout.pages) {
+    for (const w of page.widgets) neededTypes.add(w.type);
+  }
+
+  const wantEnergyWeather = neededTypes.has('weather') || neededTypes.has('dk2_price') || neededTypes.has('clock_weather') || neededTypes.has('dk2_energy');
+  const wantCalendar = neededTypes.has('next_event');
+  const wantDinner = neededTypes.has('dinner_today');
+  const wantTasks = neededTypes.has('tasks_top');
+  const wantShopping = neededTypes.has('shopping_count');
+  const wantApprovals = neededTypes.has('alerts') || neededTypes.has('approvals_badge');
+  const wantTransit = neededTypes.has('transit_next');
+
+  const safeCall = async (fn, fallback) => {
+    if (typeof fn !== 'function') return fallback;
+    try { return await fn(); } catch { return fallback; }
+  };
+
+  const [energyWeather, calendarEvents, dinner, openTasks, shoppingItems, pendingApprovals, transit] = await Promise.all([
+    wantEnergyWeather ? safeCall(getEnergyWeather, null) : null,
+    wantCalendar ? safeCall(getCalendarEvents, []) : [],
+    wantDinner ? safeCall(getDinnerToday, null) : null,
+    wantTasks ? safeCall(getOpenTasks, []) : [],
+    wantShopping ? safeCall(getShoppingItems, []) : [],
+    wantApprovals ? safeCall(getPendingApprovalsCount, 0) : 0,
+    wantTransit ? safeCall(getTransit, null) : null,
+  ]);
+
+  const ctx = {
+    now,
+    energyWeather,
+    calendarEvents: Array.isArray(calendarEvents) ? calendarEvents : [],
+    dinner,
+    openTasks: Array.isArray(openTasks) ? openTasks : [],
+    shoppingItems: Array.isArray(shoppingItems) ? shoppingItems : [],
+    pendingApprovals: Number(pendingApprovals) || 0,
+    transit,
+  };
+
+  const night = isNightModeActive(effectiveLayout.nightMode, now);
+
+  return {
+    v: 1,
+    ts: now.toISOString(),
+    device: device
+      ? { id: device.id, name: device.name, scopes }
+      : { id: 'preview', name: 'Forhåndsvisning', scopes },
+    status: {
+      stopped: Boolean(stopped),
+      banner: stopped ? 'ASTINUS er stoppet' : '',
+      nightMode: night,
+      brightness: night ? effectiveLayout.nightMode.brightness : 100,
+      refreshSec: effectiveLayout.refreshSeconds,
+    },
+    layout: {
+      preset: effectiveLayout.preset,
+      theme: effectiveLayout.theme,
+      columns: effectiveLayout.columns,
+      header: effectiveLayout.headerWidgets.map(h => resolveHeaderItem(h, ctx)),
+      pages: effectiveLayout.pages.map(page => ({
+        id: page.id,
+        title: page.title,
+        tiles: page.widgets.map(w => resolveTile(w, ctx, scopes)),
+      })),
+    },
+  };
+}
+
+export async function executeKioskAction({
+  device,
+  action,
+  stopped = false,
+  handlers = {},
+} = {}) {
+  const scopes = normalizeKioskScopes(device?.scopes || ['read:snapshot']);
+  const type = cleanStr(action?.type, 40);
+  if (!type) {
+    throw Object.assign(new Error('Angiv handlingstype i action.type.'), { status: 400 });
+  }
+
+  if (type === 'ping') {
+    return { ok: true, type: 'ping', message: 'Forbindelse OK', ts: new Date().toISOString() };
+  }
+
+  if (stopped) {
+    throw Object.assign(new Error('ASTINUS er stoppet. Kiosk-handlinger er sat på pause.'), { status: 409, code: 'ASSISTANT_STOPPED' });
+  }
+
+  const requireScope = scope => {
+    if (!scopes.includes(scope)) {
+      throw Object.assign(new Error(`Denne skærm har ikke tilladelse til '${scope}'.`), { status: 403, code: 'KIOSK_SCOPE_DENIED' });
+    }
+  };
+
+  switch (type) {
+    case 'hue_scene': {
+      requireScope('act:smarthome');
+      const sceneId = cleanStr(action.sceneId, 80);
+      if (!sceneId) throw Object.assign(new Error('Angiv sceneId.'), { status: 400 });
+      if (typeof handlers.activateHueScene !== 'function') {
+        throw Object.assign(new Error('Philips Hue er ikke tilgængelig.'), { status: 503 });
+      }
+      const result = await handlers.activateHueScene(sceneId);
+      return { ok: true, type, message: 'Hue-scene aktiveret.', result };
+    }
+    case 'hue_light': {
+      requireScope('act:smarthome');
+      const lightId = cleanStr(action.lightId || action.id, 80);
+      if (!lightId) throw Object.assign(new Error('Angiv lightId.'), { status: 400 });
+      if (typeof handlers.setHueLight !== 'function') {
+        throw Object.assign(new Error('Philips Hue er ikke tilgængelig.'), { status: 503 });
+      }
+      const payload = { id: lightId, on: action.on !== false };
+      if (action.brightness !== undefined) payload.brightness = clampInt(action.brightness, 1, 100, 80);
+      const result = await handlers.setHueLight(payload);
+      return { ok: true, type, message: payload.on ? 'Lys tændt.' : 'Lys slukket.', result };
+    }
+    case 'ha_action': {
+      requireScope('act:smarthome');
+      const domain = cleanStr(action.domain, 32).toLowerCase();
+      const service = cleanStr(action.service, 40).toLowerCase();
+      const entityId = cleanStr(action.entityId, 80).toLowerCase();
+      if (!SAFE_HA_DOMAINS.has(domain)) {
+        throw Object.assign(new Error(`Home Assistant-domænet '${domain}' er ikke tilladt fra kiosk.`), { status: 403 });
+      }
+      if (!SAFE_HA_SERVICES.has(service)) {
+        throw Object.assign(new Error(`Home Assistant-tjenesten '${service}' er ikke tilladt fra kiosk.`), { status: 403 });
+      }
+      if (!SAFE_ENTITY_RE.test(entityId)) {
+        throw Object.assign(new Error('Ugyldigt entityId (fx light.stue).'), { status: 400 });
+      }
+      if (typeof handlers.homeAssistantAction !== 'function') {
+        throw Object.assign(new Error('LAN Home Assistant agent er ikke tilgængelig.'), { status: 503 });
+      }
+      const result = await handlers.homeAssistantAction({ domain, service, entity_id: entityId });
+      return { ok: true, type, message: `${entityId} opdateret.`, result };
+    }
+    case 'complete_task': {
+      requireScope('act:tasks');
+      const taskId = cleanStr(action.taskId, 64);
+      if (!taskId) throw Object.assign(new Error('Angiv taskId.'), { status: 400 });
+      if (typeof handlers.completeTask !== 'function') {
+        throw Object.assign(new Error('Opgavemodulet er ikke tilgængeligt.'), { status: 503 });
+      }
+      const task = await handlers.completeTask(taskId);
+      return { ok: true, type, message: `Opgave afsluttet: ${cleanStr(task?.title || taskId, 60)}` };
+    }
+    case 'quick_capture': {
+      requireScope('act:tasks');
+      const text = cleanStr(action.text, 160);
+      if (text.length < 2) throw Object.assign(new Error('Angiv tekst til hurtig fangst.'), { status: 400 });
+      if (typeof handlers.quickCapture !== 'function') {
+        throw Object.assign(new Error('Hurtig fangst er ikke tilgængelig.'), { status: 503 });
+      }
+      const captured = await handlers.quickCapture(text);
+      return { ok: true, type, message: cleanStr(captured?.summary || 'Fanget i ASTINUS.', 120), count: captured?.count || 1 };
+    }
+    case 'run_playbook': {
+      requireScope('act:playbooks');
+      const playbookId = cleanStr(action.playbookId, 64);
+      if (!playbookId) throw Object.assign(new Error('Angiv playbookId.'), { status: 400 });
+      if (typeof handlers.runPlaybook !== 'function') {
+        throw Object.assign(new Error('Playbook-motoren er ikke tilgængelig.'), { status: 503 });
+      }
+      const out = await handlers.runPlaybook(playbookId);
+      return { ok: true, type, message: `Playbook kørt: ${cleanStr(out?.playbook?.title || playbookId, 60)}` };
+    }
+    default:
+      throw Object.assign(new Error(`Kiosk-handling '${type}' er ikke tilladt.`), { status: 403, code: 'KIOSK_ACTION_FORBIDDEN' });
+  }
+}
+
+export function renderEspHomeYaml({
+  deviceName = 'astinus-kiosk-4inch',
+  friendlyName = 'ASTINUS 4" Display',
+  serverUrl = 'http://192.168.1.10:3000',
+  layout = null,
+} = {}) {
+  const safeSlug = cleanStr(deviceName, 32)
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/^-+|-+$/g, '') || 'astinus-kiosk-4inch';
+  const safeFriendly = cleanStr(friendlyName, 40) || 'ASTINUS 4" Display';
+  const safeOrigin = cleanStr(serverUrl, 160).replace(/\/+$/, '') || 'http://192.168.1.10:3000';
+  const effective = normalizeKioskLayout(layout);
+  const bgHex = effective.theme === 'light' ? '0xF4F6F8' : effective.theme === 'midnight' ? '0x05070E' : '0x0F172A';
+  const cardHex = effective.theme === 'light' ? '0xFFFFFF' : effective.theme === 'midnight' ? '0x0E1424' : '0x1E293B';
+  const textHex = effective.theme === 'light' ? '0x0F172A' : '0xF8FAFC';
+  const accentHex = effective.theme === 'light' ? '0x2563EB' : '0x38BDF8';
+
+  const tileSlots = effective.columns === 3 ? 6 : 4;
+  const tileWidgetBlocks = Array.from({ length: tileSlots }, (_, i) => `              - button:
+                  id: tile_${i}
+                  bg_color: ${cardHex}
+                  radius: 14
+                  widgets:
+                    - label: { id: tile_${i}_title, text: "Henter...", align: TOP_LEFT }
+                    - label: { id: tile_${i}_val, text: "--", align: CENTER, text_color: ${accentHex} }
+                    - label: { id: tile_${i}_sub, text: "", align: BOTTOM_LEFT }
+                  on_click:
+                    - script.execute: { id: trigger_tile_action, tile_index: ${i} }`).join('\n');
+  const titleIds = Array.from({ length: tileSlots }, (_, i) => `id(tile_${i}_title)`).join(', ');
+  const valIds = Array.from({ length: tileSlots }, (_, i) => `id(tile_${i}_val)`).join(', ');
+  const subIds = Array.from({ length: tileSlots }, (_, i) => `id(tile_${i}_sub)`).join(', ');
+
+  return `# ASTINUS v7.8.0 — ESP32-S3 4" 480x480 Touchscreen Controller (ESPHome + LVGL)
+# Hardware target: Guition ESP32-S3-4848S040 / Waveshare / Sunton 4" 480x480 RGB (ST7701S + GT911)
+# Put wifi_ssid, wifi_password, and astinus_kiosk_bearer ("Bearer astk_...") in secrets.yaml!
+# Display layout is server-driven via GET ${safeOrigin}/api/kiosk/snapshot — edit layout in ASTINUS Web UI without reflashing!
+
+substitutions:
+  device_name: "${safeSlug}"
+  friendly_name: "${safeFriendly}"
+  astinus_url: "${safeOrigin}"
+  poll_interval: "${effective.refreshSeconds}s"
+  grid_columns: "${effective.columns}"
+
+esphome:
+  name: \${device_name}
+  friendly_name: \${friendly_name}
+  platformio_options:
+    board_build.flash_mode: dio
+
+esp32:
+  board: esp32-s3-devkitc-1
+  framework:
+    type: esp-idf
+
+psram:
+  mode: octal
+  speed: 80MHz
+
+logger:
+  level: INFO
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  ap:
+    ssid: "\${device_name}-setup"
+
+http_request:
+  useragent: "ASTINUS-ESP32-Kiosk/7.8"
+  timeout: 8s
+  verify_ssl: false
+
+output:
+  - platform: ledc
+    pin: GPIO38
+    id: backlight_pwm
+
+light:
+  - platform: monochromatic
+    output: backlight_pwm
+    name: "Skærm lysstyrke"
+    id: screen_backlight
+    restore_mode: ALWAYS_ON
+
+i2c:
+  sda: GPIO19
+  scl: GPIO45
+  scan: false
+
+touchscreen:
+  platform: gt911
+  id: touch_panel
+  transform:
+    mirror_x: false
+    mirror_y: false
+
+# Configure your board's ST7701S 480x480 RGB panel pins here (Guition ESP32-S3-4848S040 defaults)
+# display:
+#   - platform: rpi_dpi_rgb ...
+
+lvgl:
+  buffer_size: 25%
+  theme:
+    obj:
+      bg_color: ${bgHex}
+      text_color: ${textHex}
+  pages:
+    - id: main_page
+      bg_color: ${bgHex}
+      widgets:
+        - obj:
+            id: header_bar
+            width: 480
+            height: 54
+            bg_color: ${cardHex}
+            border_width: 0
+            layout:
+              type: FLEX
+              flex_flow: ROW
+              flex_align_main: SPACE_BETWEEN
+              flex_align_cross: CENTER
+            widgets:
+              - label:
+                  id: hdr_left
+                  text: "ASTINUS"
+                  text_color: ${accentHex}
+              - label:
+                  id: hdr_mid
+                  text: "--:--"
+              - label:
+                  id: hdr_right
+                  text: "-- kr"
+        - obj:
+            id: tile_grid
+            y: 62
+            width: 480
+            height: 364
+            bg_opa: TRANSP
+            border_width: 0
+            pad_all: 10
+            layout:
+              type: GRID
+              grid_columns: [${Array.from({ length: effective.columns }, () => 'FR(1)').join(', ')}]
+              grid_rows: [FR(1), FR(1)]
+            widgets:
+${tileWidgetBlocks}
+        - obj:
+            id: footer_nav
+            y: 430
+            width: 480
+            height: 50
+            bg_color: ${cardHex}
+            layout:
+              type: FLEX
+              flex_flow: ROW
+              flex_align_main: SPACE_EVENLY
+              flex_align_cross: CENTER
+            widgets:
+              - button:
+                  id: prev_page_btn
+                  widgets: [{ label: { text: "< Side" } }]
+                  on_click:
+                    - lambda: |-
+                        if (id(active_page) > 0) id(active_page) -= 1;
+                    - script.execute: poll_astinus_snapshot
+              - label:
+                  id: page_title_lbl
+                  text: "${cleanStr(effective.pages[0]?.title || 'Overblik', 20)}"
+              - button:
+                  id: next_page_btn
+                  widgets: [{ label: { text: "Side >" } }]
+                  on_click:
+                    - lambda: |-
+                        id(active_page) = (id(active_page) + 1) % max(1, id(total_pages));
+                    - script.execute: poll_astinus_snapshot
+
+globals:
+  - id: active_page
+    type: int
+    initial_value: "0"
+  - id: total_pages
+    type: int
+    initial_value: "${effective.pages.length}"
+  - id: tile_actions
+    type: std::vector<std::string>
+    initial_value: '{"", "", "", "", "", ""}'
+
+interval:
+  - interval: \${poll_interval}
+    then:
+      - script.execute: poll_astinus_snapshot
+
+script:
+  - id: poll_astinus_snapshot
+    then:
+      - http_request.get:
+          url: "\${astinus_url}/api/kiosk/snapshot"
+          headers:
+            Authorization: !secret astinus_kiosk_bearer
+            Accept: "application/json"
+          capture_response: true
+          on_response:
+            then:
+              - lambda: |-
+                  if (response->status_code != 200) return;
+                  json::parse_json(body, [](JsonObject root) -> bool {
+                    int bright = root["status"]["brightness"] | 100;
+                    auto call = id(screen_backlight).turn_on();
+                    call.set_brightness(bright / 100.0f);
+                    call.perform();
+
+                    JsonArray hdr = root["layout"]["header"].as<JsonArray>();
+                    if (hdr.size() > 0) lv_label_set_text(id(hdr_left), hdr[0]["text"] | "ASTINUS");
+                    if (hdr.size() > 1) lv_label_set_text(id(hdr_mid), hdr[1]["text"] | "");
+                    if (hdr.size() > 2) lv_label_set_text(id(hdr_right), hdr[2]["text"] | "");
+
+                    JsonArray pages = root["layout"]["pages"].as<JsonArray>();
+                    id(total_pages) = max(1, (int)pages.size());
+                    int p = id(active_page) % id(total_pages);
+                    JsonObject page = pages[p];
+                    lv_label_set_text(id(page_title_lbl), page["title"] | "ASTINUS");
+
+                    JsonArray tiles = page["tiles"].as<JsonArray>();
+                    lv_obj_t* titles[${tileSlots}] = {${titleIds}};
+                    lv_obj_t* vals[${tileSlots}]   = {${valIds}};
+                    lv_obj_t* subs[${tileSlots}]   = {${subIds}};
+                    for (int i = 0; i < ${tileSlots}; i++) {
+                      if (i < (int)tiles.size()) {
+                        lv_label_set_text(titles[i], tiles[i]["title"] | "");
+                        lv_label_set_text(vals[i], tiles[i]["value"] | "");
+                        lv_label_set_text(subs[i], tiles[i]["sub"] | "");
+                        std::string act;
+                        if (!tiles[i]["action"].isNull()) serializeJson(tiles[i]["action"], act);
+                        id(tile_actions)[i] = act;
+                      } else {
+                        lv_label_set_text(titles[i], "");
+                        lv_label_set_text(vals[i], "");
+                        lv_label_set_text(subs[i], "");
+                        id(tile_actions)[i] = "";
+                      }
+                    }
+                    return true;
+                  });
+
+  - id: trigger_tile_action
+    parameters:
+      tile_index: int
+    then:
+      - lambda: |-
+          if (tile_index < 0 || tile_index >= (int)id(tile_actions).size()) return;
+          if (id(tile_actions)[tile_index].empty()) return;
+      - http_request.post:
+          url: "\${astinus_url}/api/kiosk/action"
+          headers:
+            Authorization: !secret astinus_kiosk_bearer
+            Content-Type: "application/json"
+          body: !lambda 'return id(tile_actions)[tile_index];'
+          on_response:
+            then:
+              - script.execute: poll_astinus_snapshot
+`;
+}

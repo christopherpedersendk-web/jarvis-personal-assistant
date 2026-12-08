@@ -975,6 +975,106 @@ test('v7.7.0 Unified Encrypted Web Config Center encrypts secrets on disk (AES-2
   assert.equal(deletedRule.deleted, true);
 });
 
+test('v7.8.0 ESP32 4-inch Kiosk API, live configurable layout updates, scoped token isolation, and ESPHome YAML work end-to-end', { timeout: 15_000 }, async t => {
+  const f = await fixture(t);
+
+  // Owner registers a 4" ESP32 display with tasks scope ONLY (no smarthome scope)
+  const created = (await f.api('POST', '/api/config/center/kiosk/devices', {
+    name: 'Køkken 4"',
+    scopes: ['read:snapshot', 'act:tasks'],
+  }, 201)).data;
+  assert.equal(created.ok, true);
+  assert.match(created.token, /^astk_/);
+  assert.equal(created.device.name, 'Køkken 4"');
+
+  // Verify token is encrypted on disk (zero plaintext in encrypted-config.json)
+  const rawVault = await readFile(join(f.dir, 'encrypted-config.json'), 'utf8');
+  assert.equal(rawVault.includes(created.token), false);
+
+  // Kiosk token MUST be rejected (401) on owner endpoints!
+  for (const forbiddenPath of ['/api/config/center', '/api/state', '/api/email/status']) {
+    const res = await fetch(`${f.base}${forbiddenPath}`, {
+      headers: { Authorization: `Bearer ${created.token}` },
+    });
+    assert.equal(res.status, 401, `kiosk token must not access ${forbiddenPath}`);
+  }
+
+  // Kiosk token fetches compact snapshot (< 6 KB)
+  const snap1Res = await fetch(`${f.base}/api/kiosk/snapshot`, {
+    headers: { Authorization: `Bearer ${created.token}` },
+  });
+  assert.equal(snap1Res.status, 200);
+  const snap1 = await snap1Res.json();
+  assert.equal(snap1.v, 1);
+  assert.equal(snap1.device.name, 'Køkken 4"');
+  assert.equal(snap1.layout.columns, 2);
+  assert.ok(Buffer.byteLength(JSON.stringify(snap1), 'utf8') < 6144);
+
+  // Owner updates configurable layout to 3-column custom layout -> ESP32 sees new layout immediately!
+  const updatedLayout = (await f.api('POST', '/api/config/center/kiosk/layout', {
+    layout: {
+      preset: 'custom',
+      theme: 'midnight',
+      columns: 3,
+      refreshSeconds: 20,
+      nightMode: { enabled: true, startHour: 22, endHour: 7, brightness: 10 },
+      headerWidgets: ['clock', 'alerts'],
+      pages: [
+        {
+          id: 'custom-main',
+          title: 'Mit Kiosk',
+          widgets: [
+            { id: 'c1', type: 'dinner_today', title: 'Aftensmad' },
+            { id: 'c2', type: 'tasks_top', title: 'Opgaver' },
+            { id: 'c3', type: 'quick_capture_btn', title: 'Køb kaffe', config: { text: 'Tilføj kaffe på indkøbslisten' } },
+          ],
+        },
+      ],
+    },
+  })).data;
+  assert.equal(updatedLayout.ok, true);
+  assert.equal(updatedLayout.layout.columns, 3);
+
+  const snap2 = await (await fetch(`${f.base}/api/kiosk/snapshot`, {
+    headers: { Authorization: `Bearer ${created.token}` },
+  })).json();
+  assert.equal(snap2.layout.theme, 'midnight');
+  assert.equal(snap2.layout.columns, 3);
+  assert.equal(snap2.layout.pages.length, 1);
+  assert.equal(snap2.layout.pages[0].title, 'Mit Kiosk');
+  assert.equal(snap2.layout.pages[0].tiles[2].title, 'Køb kaffe');
+
+  // Kiosk action: quick_capture succeeds (act:tasks granted), hue_scene returns 403 (act:smarthome denied)
+  const capRes = await fetch(`${f.base}/api/kiosk/action`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${created.token}` },
+    body: JSON.stringify({ type: 'quick_capture', text: 'Tilføj kaffe på indkøbslisten' }),
+  });
+  assert.equal(capRes.status, 200);
+  const capBody = await capRes.json();
+  assert.equal(capBody.ok, true);
+
+  const hueDenied = await fetch(`${f.base}/api/kiosk/action`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${created.token}` },
+    body: JSON.stringify({ type: 'hue_scene', sceneId: 'scene-1' }),
+  });
+  assert.equal(hueDenied.status, 403);
+
+  // ESPHome YAML endpoint returns tailored 3-column LVGL YAML without leaking token
+  const espYaml = (await f.api('GET', `/api/config/center/kiosk/esphome?deviceId=${created.device.id}`)).data;
+  assert.equal(espYaml.ok, true);
+  assert.match(espYaml.yaml, /grid_columns: "3"/);
+  assert.equal(espYaml.yaml.includes(created.token), false);
+
+  // Revoke device immediately invalidates kiosk token
+  await f.api('DELETE', `/api/config/center/kiosk/devices/${created.device.id}`);
+  const afterRevoke = await fetch(`${f.base}/api/kiosk/snapshot`, {
+    headers: { Authorization: `Bearer ${created.token}` },
+  });
+  assert.equal(afterRevoke.status, 401);
+});
+
 
 
 
