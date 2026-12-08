@@ -770,18 +770,195 @@ export async function executeKioskAction({
   }
 }
 
+export const KIOSK_BOARD_PROFILES = Object.freeze([
+  { id: 'guition-4848s040', label: 'Guition 4848S040', summary: 'ESP32-S3 4" 480×480 RGB (ST7701S + GT911 + EU-86 vægboks)' },
+  { id: 'waveshare-4inch-s3', label: 'Waveshare 4" S3', summary: 'Waveshare ESP32-S3-Touch-LCD-4 (ST7701S + TCA9554 + GT911)' },
+  { id: 'sunton-4848s040', label: 'Sunton 4" RGB', summary: 'Sunton / JC4848W540 4" 480×480 RGB (ST7701S + GT911)' },
+  { id: 'generic-480x480', label: 'Generisk 480×480', summary: 'Skabelon til egne GPIO-pins' },
+]);
+
+function boardHardwareYaml(boardId) {
+  switch (boardId) {
+    case 'waveshare-4inch-s3':
+      return `output:
+  - platform: ledc
+    pin: GPIO4
+    id: backlight_pwm
+
+light:
+  - platform: monochromatic
+    output: backlight_pwm
+    name: "Skærm lysstyrke"
+    id: screen_backlight
+    restore_mode: ALWAYS_ON
+
+i2c:
+  sda: GPIO15
+  scl: GPIO7
+  scan: false
+
+tca9554:
+  - id: io_expander
+    address: 0x20
+
+spi:
+  id: lcd_spi
+  clk_pin: GPIO2
+  mosi_pin: GPIO1
+
+touchscreen:
+  platform: gt911
+  id: touch_panel
+  interrupt_pin: GPIO16
+  reset_pin:
+    tca9554: io_expander
+    number: 1
+
+display:
+  - platform: mipi_rgb
+    id: main_display
+    model: CUSTOM
+    dimensions: { width: 480, height: 480 }
+    color_order: RGB
+    pclk_frequency: 12MHz
+    cs_pin: { tca9554: io_expander, number: 2 }
+    reset_pin: { tca9554: io_expander, number: 0 }
+    de_pin: GPIO40
+    hsync_pin: GPIO38
+    vsync_pin: GPIO39
+    pclk_pin: GPIO41
+    data_pins:
+      red:   [GPIO46, GPIO3, GPIO8, GPIO18, GPIO17]
+      green: [GPIO14, GPIO13, GPIO12, GPIO11, GPIO10, GPIO9]
+      blue:  [GPIO5, GPIO45, GPIO48, GPIO47, GPIO21]`;
+    case 'sunton-4848s040':
+      return `output:
+  - platform: ledc
+    pin: GPIO38
+    id: backlight_pwm
+
+light:
+  - platform: monochromatic
+    output: backlight_pwm
+    name: "Skærm lysstyrke"
+    id: screen_backlight
+    restore_mode: ALWAYS_ON
+
+i2c:
+  sda: GPIO19
+  scl: GPIO45
+  scan: false
+
+spi:
+  id: lcd_spi
+  clk_pin: GPIO48
+  mosi_pin: GPIO47
+
+touchscreen:
+  platform: gt911
+  id: touch_panel
+
+display:
+  - platform: mipi_rgb
+    id: main_display
+    model: CUSTOM
+    dimensions: { width: 480, height: 480 }
+    color_order: RGB
+    pclk_frequency: 12MHz
+    cs_pin: GPIO39
+    de_pin: GPIO18
+    hsync_pin: GPIO16
+    vsync_pin: GPIO17
+    pclk_pin: GPIO21
+    data_pins:
+      red:   [GPIO11, GPIO12, GPIO13, GPIO14, GPIO0]
+      green: [GPIO8, GPIO20, GPIO3, GPIO46, GPIO9, GPIO10]
+      blue:  [GPIO4, GPIO5, GPIO6, GPIO7, GPIO15]`;
+    case 'generic-480x480':
+      return `output:
+  - platform: ledc
+    pin: GPIO38
+    id: backlight_pwm
+
+light:
+  - platform: monochromatic
+    output: backlight_pwm
+    name: "Skærm lysstyrke"
+    id: screen_backlight
+    restore_mode: ALWAYS_ON
+
+i2c:
+  sda: GPIO19
+  scl: GPIO45
+  scan: false
+
+touchscreen:
+  platform: gt911
+  id: touch_panel
+
+# Indsæt dit boards mipi_rgb / st7701s display-sektion her`;
+    case 'guition-4848s040':
+    default:
+      return `output:
+  - platform: ledc
+    pin: GPIO38
+    id: backlight_pwm
+
+light:
+  - platform: monochromatic
+    output: backlight_pwm
+    name: "Skærm lysstyrke"
+    id: screen_backlight
+    restore_mode: ALWAYS_ON
+
+i2c:
+  sda: GPIO19
+  scl: GPIO45
+  scan: false
+
+spi:
+  id: lcd_spi
+  clk_pin: GPIO48
+  mosi_pin: GPIO47
+
+touchscreen:
+  platform: gt911
+  id: touch_panel
+  transform:
+    mirror_x: false
+    mirror_y: false
+
+display:
+  - platform: mipi_rgb
+    id: main_display
+    model: GUITION-4848S040
+    dimensions: { width: 480, height: 480 }
+    cs_pin: GPIO39
+    de_pin: GPIO18
+    hsync_pin: GPIO16
+    vsync_pin: GPIO17
+    pclk_pin: GPIO21
+    data_pins:
+      red:   [GPIO11, GPIO12, GPIO13, GPIO14, GPIO0]
+      green: [GPIO8, GPIO20, GPIO3, GPIO46, GPIO9, GPIO10]
+      blue:  [GPIO4, GPIO5, GPIO6, GPIO7, GPIO15]`;
+  }
+}
+
 export function renderEspHomeYaml({
   deviceName = 'astinus-kiosk-4inch',
   friendlyName = 'ASTINUS 4" Display',
-  serverUrl = 'http://192.168.1.10:3000',
+  serverUrl = 'http://192.168.1.10:8788',
   layout = null,
+  board = 'guition-4848s040',
 } = {}) {
   const safeSlug = cleanStr(deviceName, 32)
     .toLowerCase()
     .replace(/[^a-z0-9-]+/g, '-')
     .replace(/^-+|-+$/g, '') || 'astinus-kiosk-4inch';
   const safeFriendly = cleanStr(friendlyName, 40) || 'ASTINUS 4" Display';
-  const safeOrigin = cleanStr(serverUrl, 160).replace(/\/+$/, '') || 'http://192.168.1.10:3000';
+  const safeOrigin = cleanStr(serverUrl, 160).replace(/\/+$/, '') || 'http://192.168.1.10:8788';
+  const boardProfile = KIOSK_BOARD_PROFILES.find(b => b.id === board) || KIOSK_BOARD_PROFILES[0];
   const effective = normalizeKioskLayout(layout);
   const bgHex = effective.theme === 'light' ? '0xF4F6F8' : effective.theme === 'midnight' ? '0x05070E' : '0x0F172A';
   const cardHex = effective.theme === 'light' ? '0xFFFFFF' : effective.theme === 'midnight' ? '0x0E1424' : '0x1E293B';
@@ -803,9 +980,10 @@ export function renderEspHomeYaml({
   const valIds = Array.from({ length: tileSlots }, (_, i) => `id(tile_${i}_val)`).join(', ');
   const subIds = Array.from({ length: tileSlots }, (_, i) => `id(tile_${i}_sub)`).join(', ');
 
-  return `# ASTINUS v7.8.0 — ESP32-S3 4" 480x480 Touchscreen Controller (ESPHome + LVGL)
-# Hardware target: Guition ESP32-S3-4848S040 / Waveshare / Sunton 4" 480x480 RGB (ST7701S + GT911)
+  return `# ASTINUS v8.0.0 — ESP32-S3 4" 480x480 Touchscreen Controller (ESPHome + LVGL)
+# Board profile: ${boardProfile.label} (${boardProfile.summary})
 # Put wifi_ssid, wifi_password, and astinus_kiosk_bearer ("Bearer astk_...") in secrets.yaml!
+# Tip: Point astinus_url at your Home Server's dedicated LAN Kiosk port (ASTINUS_KIOSK_LAN_PORT=8788)!
 # Display layout is server-driven via GET ${safeOrigin}/api/kiosk/snapshot — edit layout in ASTINUS Web UI without reflashing!
 
 substitutions:
@@ -840,37 +1018,11 @@ wifi:
     ssid: "\${device_name}-setup"
 
 http_request:
-  useragent: "ASTINUS-ESP32-Kiosk/7.8"
+  useragent: "ASTINUS-ESP32-Kiosk/8.0"
   timeout: 8s
   verify_ssl: false
 
-output:
-  - platform: ledc
-    pin: GPIO38
-    id: backlight_pwm
-
-light:
-  - platform: monochromatic
-    output: backlight_pwm
-    name: "Skærm lysstyrke"
-    id: screen_backlight
-    restore_mode: ALWAYS_ON
-
-i2c:
-  sda: GPIO19
-  scl: GPIO45
-  scan: false
-
-touchscreen:
-  platform: gt911
-  id: touch_panel
-  transform:
-    mirror_x: false
-    mirror_y: false
-
-# Configure your board's ST7701S 480x480 RGB panel pins here (Guition ESP32-S3-4848S040 defaults)
-# display:
-#   - platform: rpi_dpi_rgb ...
+${boardHardwareYaml(boardProfile.id)}
 
 lvgl:
   buffer_size: 25%

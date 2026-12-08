@@ -1,0 +1,51 @@
+# ASTINUS v8.0.0 — Home Server Docker Compose (Mini-PC Intel N100 / Raspberry Pi 5)
+# Core binds strictly to 127.0.0.1:8787 (expose privately via Tailscale Serve).
+# Optional LAN Kiosk port (8788) exposes ONLY /api/kiosk/* + /health for local ESP32-S3 4" touchscreens!
+#
+# Run core only:
+#   docker compose -f deploy/compose.yaml up -d
+# Run core + local Ollama fallback:
+#   docker compose -f deploy/compose.yaml --profile local-ai up -d
+
+services:
+  astinus:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    container_name: astinus-core
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,noexec,nosuid
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    env_file:
+      - ../.env
+    environment:
+      JARVIS_HOST: 0.0.0.0
+      JARVIS_PORT: 8787
+      JARVIS_DATA_DIR: /data
+      ASTINUS_KIOSK_LAN_HOST: 0.0.0.0
+      ASTINUS_KIOSK_LAN_PORT: 8788
+    ports:
+      # Main owner UI/API strictly on host loopback (expose via: tailscale serve --bg http://127.0.0.1:8787)
+      - "127.0.0.1:8787:8787"
+      # Scoped LAN Kiosk listener ONLY (/api/kiosk/snapshot, /api/kiosk/action, /health — zero owner routes!)
+      - "8788:8788"
+    volumes:
+      - ../data:/data
+
+  ollama:
+    image: ollama/ollama:latest
+    container_name: astinus-ollama
+    profiles: ["local-ai"]
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:11434:11434"
+    volumes:
+      - ollama_models:/root/.ollama
+
+volumes:
+  ollama_models:

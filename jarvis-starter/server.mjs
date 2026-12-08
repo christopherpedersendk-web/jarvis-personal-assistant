@@ -8,14 +8,17 @@ import { LlmRouter, parseProviderModel } from './llm-router.mjs';
 import { summarizeProviderCosts } from './cost-analytics.mjs';
 import { PlaybookDraftsService } from './playbook-drafts.mjs';
 import { SubagentWorkerService } from './subagent-worker.mjs';
-import { buildKioskSnapshot, executeKioskAction, renderEspHomeYaml } from './kiosk-controller.mjs';
+import { buildKioskSnapshot, renderEspHomeYaml } from './kiosk-controller.mjs';
 import { EncryptedBackupService } from './encrypted-backup.mjs';
 import { SecurityAuditLog, runSecurityPostureAudit } from './security-audit.mjs';
+import { createHttpSecurity } from './http-security.mjs';
 import {configuredCodexBridge} from './codex-bridge-config.mjs';
 import { createCommerceRoutes } from './routes/commerce.mjs';
 import { createSelfDevelopmentRoutes } from './routes/self-development.mjs';
 import { createMealsRoutes } from './routes/meals.mjs';
 import { createSettingsAndIntegrationsRoutes } from './routes/settings-and-integrations.mjs';
+import { createSecurityRoutes } from './routes/security.mjs';
+import { createKioskAndSiriHandler } from './routes/kiosk-and-siri.mjs';
 import { createAssistantRoutes } from './routes/assistant.mjs';
 import { createLanAgentClient } from './lan-agent-client.mjs';
 import { buildHomeNetworkHealth } from './home-network-health.mjs';
@@ -355,155 +358,27 @@ const openClawSkillPolicy = new OpenClawSkillPolicy({ state, save, transact: mut
 const commerceBrowser=process.env.JARVIS_OPENCLAW_CONTAINER==='yes'?createContainedOpenClawBrowser({control:providerControl,skillPolicy:openClawSkillPolicy}):createOpenClawBrowserReader({control:providerControl});
 await commerce.recover();
 
-const browserSessions = new Map();
-const SESSION_COOKIE_NAME = 'jarvis_session';
-const SESSION_TTL_MS = 12 * 60 * 60_000;
-
-function readCookie(req, name) {
-  const prefix = `${name}=`;
-  const pair = String(req.headers.cookie || '').split(';').map(v => v.trim()).find(v => v.startsWith(prefix));
-  return pair ? pair.slice(prefix.length) : '';
-}
-
-function activeBrowserSession(req) {
-  const sid = readCookie(req, SESSION_COOKIE_NAME);
-  if (!sid) return null;
-  const session = browserSessions.get(sid);
-  if (!session || session.expiresAt <= Date.now()) {
-    browserSessions.delete(sid);
-    return null;
-  }
-  session.lastSeenAt = Date.now();
-  return { sid, ...session };
-}
-
-function listActiveSessions() {
-  const now = Date.now();
-  const out = [];
-  for (const [sid, session] of browserSessions) {
-    if (session.expiresAt <= now) {
-      browserSessions.delete(sid);
-      continue;
-    }
-    out.push({
-      idHint: `${sid.slice(0, 6)}…${sid.slice(-4)}`,
-      createdAt: session.createdAt || null,
-      lastSeenAt: session.lastSeenAt ? new Date(session.lastSeenAt).toISOString() : null,
-      expiresAt: new Date(session.expiresAt).toISOString(),
-      ip: session.ip || 'local',
-      ua: session.ua || '',
-    });
-  }
-  return out;
-}
-
-function revokeAllSessions() {
-  const count = browserSessions.size;
-  browserSessions.clear();
-  return count;
-}
-
-function isLoopbackPeer(req) {
-  const addr = String(req.socket?.remoteAddress || '');
-  return addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
-}
-
-function isSecureRequest(req) {
-  if (req.socket?.encrypted) return true;
-  if (process.env.JARVIS_TRUST_PROXY === 'yes' || isLoopbackPeer(req)) {
-    return String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim() === 'https';
-  }
-  return false;
-}
-
-function sessionCookieHeader(req, sid, maxAgeSeconds = Math.floor(SESSION_TTL_MS / 1000)) {
-  const secure = isSecureRequest(req) ? '; Secure' : '';
-  return `${SESSION_COOKIE_NAME}=${sid}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAgeSeconds}${secure}`;
-}
-
-function validMasterToken(presented) {
-  if (typeof presented !== 'string' || !presented) return false;
-  const digest = createHash('sha256').update(presented).digest();
-  return timingSafeEqual(tokenDigest, digest);
-}
-
-function authenticated(req) {
-  if (activeBrowserSession(req)) return true;
-  const presented = req.headers.authorization?.match(/^Bearer (.+)$/)?.[1];
-  return validMasterToken(presented);
-}
-
-// Defense-in-depth CSRF Origin verification on cookie-authenticated mutations.
-function sameOriginMutationAllowed(req) {
-  if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method || '')) return true;
-  const origin = String(req.headers.origin || '').trim();
-  if (!origin) return true;
-  // Bearer token API callers are immune to ambient browser cookie CSRF.
-  if (req.headers.authorization?.startsWith('Bearer ')) return true;
-  if (!activeBrowserSession(req)) return true;
-  const reqHost = String(req.headers['x-forwarded-host'] && process.env.JARVIS_TRUST_PROXY === 'yes'
-    ? req.headers['x-forwarded-host']
-    : req.headers.host || '').split(',')[0].trim().toLowerCase();
-  if (!reqHost) return false;
-  try {
-    const parsedOrigin = new URL(origin);
-    return parsedOrigin.host.toLowerCase() === reqHost;
-  } catch {
-    return false;
-  }
-}
-
-const rateLimitBuckets = new Map();
-
-function clientIpKey(req) {
-  // Never trust spoofable X-Forwarded-For unless explicitly opted in behind a trusted reverse proxy.
-  if (process.env.JARVIS_TRUST_PROXY === 'yes') {
-    const fwd = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
-    if (fwd) return fwd;
-  }
-  return req.socket?.remoteAddress || 'local';
-}
-
-function checkRateLimit(bucketName, key, limit, windowMs) {
-  const now = Date.now();
-  const composite = `${bucketName}:${key}`;
-  if (rateLimitBuckets.size > 512) {
-    for (const [k, entries] of rateLimitBuckets) {
-      const fresh = entries.filter(ts => now - ts < windowMs);
-      if (fresh.length) rateLimitBuckets.set(k, fresh);
-      else rateLimitBuckets.delete(k);
-    }
-  }
-  const entries = (rateLimitBuckets.get(composite) || []).filter(ts => now - ts < windowMs);
-  if (entries.length >= limit) {
-    rateLimitBuckets.set(composite, entries);
-    const retryAfterSec = Math.max(1, Math.ceil((windowMs - (now - entries[0])) / 1000));
-    return { allowed: false, retryAfterSec };
-  }
-  return { allowed: true, record: () => { entries.push(now); rateLimitBuckets.set(composite, entries); }, clear: () => rateLimitBuckets.delete(composite) };
-}
-
-function headers(extra = {}, req = null) {
-  const hsts = req && isSecureRequest(req) ? { 'Strict-Transport-Security': 'max-age=31536000; includeSubDomains' } : {};
-  return {
-    'Cache-Control': 'no-store',
-    'X-Content-Type-Options': 'nosniff',
-    'Referrer-Policy': 'no-referrer',
-    'X-Frame-Options': 'DENY',
-    'Cross-Origin-Opener-Policy': 'same-origin',
-    'Cross-Origin-Resource-Policy': 'same-origin',
-    'X-Permitted-Cross-Domain-Policies': 'none',
-    'Permissions-Policy': 'camera=(), geolocation=(), payment=(), usb=(), microphone=(self)',
-    'Content-Security-Policy': "default-src 'self'; connect-src 'self' https://api.openai.com; img-src 'self' data:; style-src 'self'; font-src 'self'; script-src 'self'; media-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
-    ...hsts,
-    ...extra,
-  };
-}
-
-function json(res, status, payload, extraHeaders = {}) {
-  res.writeHead(status, headers({ 'Content-Type': 'application/json; charset=utf-8', ...extraHeaders }));
-  res.end(JSON.stringify(redactSecrets(payload, knownSecrets())));
-}
+const {
+  readCookie,
+  activeBrowserSession,
+  createBrowserSession,
+  deleteBrowserSession,
+  listActiveSessions,
+  revokeAllSessions,
+  isSecureRequest,
+  sessionCookieHeader,
+  validMasterToken,
+  authenticated,
+  sameOriginMutationAllowed,
+  clientIpKey,
+  checkRateLimit,
+  headers,
+  json,
+} = createHttpSecurity({
+  tokenDigest,
+  redactSecrets,
+  knownSecrets,
+});
 
 function knownSecrets() {
   return [accessToken, apiKey, process.env.ASTINUS_SECRETS_KEY, process.env.ASTINUS_SECRETS_PREVIOUS_KEY, process.env.ASTINUS_BACKUP_KEY,
@@ -2108,6 +1983,12 @@ const apiRouteHandlers = [
     buildLiveKioskSnapshot: (opts = {}) => buildLiveKioskSnapshot(opts),
     renderEspHomeYaml,
     securityAudit,
+  }),
+  createSecurityRoutes({
+    json,
+    bodyJson,
+    headers,
+    securityAudit,
     encryptedBackup,
     getSecurityPosture: () => runSecurityPostureAudit({
       host,
@@ -2121,7 +2002,6 @@ const apiRouteHandlers = [
     }),
     listActiveSessions,
     revokeAllSessions,
-    headers,
   }),
   createAssistantRoutes({
     json,
@@ -2252,31 +2132,34 @@ async function buildLiveKioskSnapshot({ device = null, layout = null } = {}) {
   });
 }
 
-function authenticateKioskRequest(req) {
-  const authHeader = String(req.headers.authorization || '');
-  const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
-  const presented = bearer || String(req.headers['x-astinus-kiosk-token'] || '').trim();
-  if (presented) {
-    const device = configVault.authenticateKioskToken(presented);
-    if (device) return { ok: true, mode: 'device', device };
-  }
-  if (authenticated(req)) {
-    const reqUrl = new URL(req.url, 'http://localhost');
-    const deviceId = reqUrl.searchParams.get('deviceId') || '';
-    const device = deviceId ? configVault.getKioskDeviceInternal(deviceId) : null;
-    return {
-      ok: true,
-      mode: 'owner',
-      device: device || {
-        id: 'owner-preview',
-        name: 'Ejer-forhåndsvisning',
-        scopes: ['read:snapshot', 'act:smarthome', 'act:tasks', 'act:playbooks'],
-        layoutOverride: null,
-      },
-    };
-  }
-  return { ok: false, mode: null, device: null };
-}
+const kioskAndSiri = createKioskAndSiriHandler({
+  json,
+  headers,
+  bodyJson,
+  redactSecrets,
+  knownSecrets,
+  authenticated,
+  clientIpKey,
+  checkRateLimit,
+  configVault,
+  securityAudit,
+  providerControl,
+  buildLiveKioskSnapshot,
+  invokeToolWithJournal,
+  handleHomeTool,
+  lanAgentClient,
+  mutateV5,
+  personalTasks,
+  quickCapture,
+  isQuickCaptureRequest,
+  isLlmConfigured,
+  playbookDrafts,
+  processTextMessage,
+  secretary,
+  addMessage,
+  logError,
+  packageVersion,
+});
 
 async function route(req, res) {
   const path = new URL(req.url, 'http://localhost').pathname;
@@ -2341,141 +2224,7 @@ async function route(req, res) {
     }
   }
 
-  // Hands-free Siri / iOS Shortcut endpoint (iPhone, Apple Watch, CarPlay).
-  // Authenticates via dedicated ASTINUS_SIRI_TOKEN (constant-time SHA-256) or standard owner auth.
-  if (req.method === 'POST' && path === '/api/siri') {
-    const siriLimit = checkRateLimit('siri', clientIpKey(req), 30, 60 * 1000);
-    if (!siriLimit.allowed) {
-      return json(res, 429, { error: 'For mange Siri-kald. Prøv igen om et øjeblik.' }, { 'Retry-After': String(siriLimit.retryAfterSec) });
-    }
-    siriLimit.record();
-    const authHeader = String(req.headers.authorization || '');
-    const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
-    const presented = bearer || String(req.headers['x-astinus-siri-token'] || '').trim();
-    const configuredSiri = String(process.env.ASTINUS_SIRI_TOKEN || '').trim();
-    const validDedicated = configuredSiri.length >= 16 && presented.length > 0 && timingSafeEqual(
-      createHash('sha256').update(configuredSiri).digest(),
-      createHash('sha256').update(presented).digest(),
-    );
-    if (!validDedicated && !authenticated(req)) {
-      return json(res, 401, { error: 'Uautoriseret Siri-anmodning.' });
-    }
-    try {
-      const payload = await bodyJson(req, 4_000, true);
-      const rawPrompt = String(payload?.prompt ?? payload?.text ?? payload?.query ?? '').trim().slice(0, 1000);
-      if (!rawPrompt) {
-        return json(res, 400, { error: 'Angiv en besked i prompt/text.' });
-      }
-      const toSpoken = text => String(text || '')
-        .replace(/```[\s\S]*?```/g, ' ')
-        .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
-        .replace(/[*_`#>~]+/g, ' ')
-        .replace(/^\s*[-•]\s+/gm, '')
-        .replace(/\s+/g, ' ')
-        .trim()
-        .slice(0, 480);
-
-      let reply = '';
-      let quickCaptured = false;
-      if (typeof isQuickCaptureRequest === 'function' && isQuickCaptureRequest(rawPrompt) && quickCapture) {
-        const captured = await quickCapture.capture(rawPrompt, { sourceChannel: 'siri' });
-        reply = `Fanget ${captured.count} punkt(er): ${captured.summary}`;
-        quickCaptured = true;
-        await addMessage('user', `🎙️ ${rawPrompt}`, 'siri');
-        await addMessage('assistant', reply, 'siri');
-      } else {
-        if (!isLlmConfigured()) {
-          return json(res, 503, { error: 'Ingen AI-udbyder er konfigureret til Siri-svar.' });
-        }
-        reply = await processTextMessage(rawPrompt, 'siri', 'owner');
-      }
-      const spokenText = toSpoken(reply) || 'Det er noteret.';
-      if (String(req.headers.accept || '').toLowerCase().includes('text/plain')) {
-        res.writeHead(200, headers({ 'Content-Type': 'text/plain; charset=utf-8' }));
-        return res.end(redactSecrets(spokenText, knownSecrets()));
-      }
-      return json(res, 200, { ok: true, spokenText, reply, quickCaptured, channel: 'siri' });
-    } catch (error) {
-      logError('Siri-kald:', error);
-      return json(res, error.code === 'ASSISTANT_STOPPED' ? 409 : (error.status || 400), { error: error.message, code: error.code });
-    }
-  }
-
-  // ESP32-S3 4" 480x480 Home Controller endpoints (v7.8.0).
-  // Authenticates via least-privilege scoped kiosk device token (encrypted in vault) or owner session.
-  // Kiosk tokens NEVER authenticate to owner routes (/api/config/center, /api/chat, /api/email/*, /api/approvals/*).
-  if (req.method === 'GET' && path === '/api/kiosk/snapshot') {
-    const kioskReadLimit = checkRateLimit('kiosk-read', clientIpKey(req), 60, 60 * 1000);
-    if (!kioskReadLimit.allowed) {
-      return json(res, 429, { error: 'For mange skærmopdateringer. Prøv igen om lidt.' }, { 'Retry-After': String(kioskReadLimit.retryAfterSec) });
-    }
-    kioskReadLimit.record();
-    const auth = authenticateKioskRequest(req);
-    if (!auth.ok) return json(res, 401, { error: 'Uautoriseret kiosk-anmodning.' });
-    try {
-      const snapshot = await buildLiveKioskSnapshot({ device: auth.device });
-      return json(res, 200, snapshot);
-    } catch (error) {
-      logError('Kiosk snapshot:', error);
-      return json(res, error.status || 500, { error: error.message });
-    }
-  }
-
-  if (req.method === 'POST' && path === '/api/kiosk/action') {
-    const kioskActLimit = checkRateLimit('kiosk-action', clientIpKey(req), 30, 60 * 1000);
-    if (!kioskActLimit.allowed) {
-      return json(res, 429, { error: 'For mange skærmhandlinger. Vent et øjeblik.' }, { 'Retry-After': String(kioskActLimit.retryAfterSec) });
-    }
-    kioskActLimit.record();
-    const auth = authenticateKioskRequest(req);
-    if (!auth.ok) {
-      securityAudit.record('kiosk_auth_failed', { path }, { severity: 'warn', ip: clientIpKey(req) });
-      return json(res, 401, { error: 'Uautoriseret kiosk-anmodning.' });
-    }
-    try {
-      const payload = await bodyJson(req, 4_000, true);
-      const outcome = await executeKioskAction({
-        device: auth.device,
-        action: payload || {},
-        stopped: providerControl.isStopped(),
-        handlers: {
-          activateHueScene: sceneId => invokeToolWithJournal(
-            { name: 'activate_hue_scene', call_id: req.headers['x-jarvis-action-id'] || randomUUID() },
-            { id: sceneId },
-            handleHomeTool,
-            'kiosk',
-          ),
-          setHueLight: args => invokeToolWithJournal(
-            { name: 'set_hue_light', call_id: req.headers['x-jarvis-action-id'] || randomUUID() },
-            args,
-            handleHomeTool,
-            'kiosk',
-          ),
-          homeAssistantAction: args => lanAgentClient.homeAction(args),
-          completeTask: taskId => mutateV5(['personalTasks'], () => personalTasks.complete(taskId)),
-          quickCapture: text => quickCapture.capture(text, { sourceChannel: 'kiosk' }),
-          runPlaybook: async playbookId => {
-            if (!isLlmConfigured()) {
-              throw Object.assign(new Error('Ingen AI-udbyder er konfigureret til playbooks.'), { status: 503 });
-            }
-            const { playbook, prompt } = await playbookDrafts.prepareExecution(playbookId);
-            const reply = await processTextMessage(prompt, 'kiosk', 'owner');
-            if (secretary?.addInbox) {
-              await secretary.addInbox({ title: `Kiosk Playbook · ${playbook.title}`, kind: 'playbook', text: String(reply || '').slice(0, 1800) }).catch(() => {});
-            }
-            return { playbook, reply };
-          },
-        },
-      });
-      return json(res, 200, outcome);
-    } catch (error) {
-      if (error.code === 'KIOSK_SCOPE_DENIED' || error.code === 'KIOSK_ACTION_FORBIDDEN') {
-        securityAudit.record('kiosk_scope_denied', { device: auth.device?.name || 'unknown', code: error.code }, { severity: 'warn', ip: clientIpKey(req) });
-      }
-      logError('Kiosk handling:', error);
-      return json(res, error.code === 'ASSISTANT_STOPPED' ? 409 : (error.status || 400), { error: error.message, ...(error.code ? { code: error.code } : {}) });
-    }
-  }
+  if (await kioskAndSiri.handleMainEdgeRoutes(req, res, path)) return;
 
   // Browser HttpOnly session endpoints: the master token is verified once and
   // exchanged for an opaque HttpOnly; SameSite=Strict session cookie.
@@ -2494,23 +2243,11 @@ async function route(req, res) {
         return json(res, 401, { error: 'Forkert adgangskode.' });
       }
       loginLimit.clear();
-      const sid = randomUUID() + randomUUID().replaceAll('-', '');
-      const sessionEpoch = randomUUID();
-      if (browserSessions.size > 64) {
-        const now = Date.now();
-        for (const [key, value] of browserSessions) if (value.expiresAt <= now) browserSessions.delete(key);
-        if (browserSessions.size > 64) browserSessions.clear();
-      }
-      const nowMs = Date.now();
-      browserSessions.set(sid, {
-        sessionEpoch,
-        createdAt: new Date(nowMs).toISOString(),
-        lastSeenAt: nowMs,
-        expiresAt: nowMs + SESSION_TTL_MS,
+      const { sid, sessionEpoch, activeCount } = createBrowserSession({
         ip,
         ua: String(req.headers['user-agent'] || '').slice(0, 80),
       });
-      securityAudit.record('login_success', { activeSessions: browserSessions.size }, { severity: 'info', ip });
+      securityAudit.record('login_success', { activeSessions: activeCount }, { severity: 'info', ip });
       res.setHeader('Set-Cookie', sessionCookieHeader(req, sid));
       return json(res, 200, { ok: true, sessionEpoch });
     } catch (error) {
@@ -2522,8 +2259,7 @@ async function route(req, res) {
       securityAudit.record('csrf_origin_blocked', { path }, { severity: 'high', ip: clientIpKey(req) });
       return json(res, 403, { error: 'Ugyldig afsender-origin.' });
     }
-    const sid = readCookie(req, SESSION_COOKIE_NAME);
-    if (sid) browserSessions.delete(sid);
+    deleteBrowserSession(req);
     securityAudit.record('logout', {}, { severity: 'info', ip: clientIpKey(req) });
     res.setHeader('Set-Cookie', sessionCookieHeader(req, '', 0));
     return json(res, 200, { ok: true });
@@ -2631,6 +2367,16 @@ const server = http.createServer((req, res) => {
   });
 });
 
+let lanKioskServer = null;
+const kioskLanPort = Number(process.env.ASTINUS_KIOSK_LAN_PORT || 0);
+const kioskLanHost = String(process.env.ASTINUS_KIOSK_LAN_HOST || '0.0.0.0').trim() || '0.0.0.0';
+if (Number.isInteger(kioskLanPort) && kioskLanPort >= 1024 && kioskLanPort <= 65535 && kioskLanPort !== port) {
+  lanKioskServer = kioskAndSiri.createLanKioskServer();
+  lanKioskServer.listen(kioskLanPort, kioskLanHost, () => {
+    console.log(`ASTINUS LAN Kiosk-port lytter på http://${kioskLanHost}:${kioskLanPort} (kun /api/kiosk/* + /health)`);
+  });
+}
+
 server.listen(port, host, () => {
   console.log(`ASTINUS kører på http://${host}:${port}`);
   console.log(validApiKey ? 'API-nøgle: konfigureret' : 'API-nøgle: mangler (se .env)');
@@ -2656,6 +2402,7 @@ for (const signal of ['SIGTERM', 'SIGINT']) {
       Promise.resolve().then(() => mcpRegistry.close()),
       Promise.resolve().then(() => conversationArchive.close()),
       Promise.resolve().then(() => documentVault.close()),
+      Promise.resolve().then(() => lanKioskServer?.close?.()),
       stateStore.tail.catch(() => {}),
     ]).finally(() => {
       discord.stop();
