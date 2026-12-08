@@ -1075,6 +1075,98 @@ test('v7.8.0 ESP32 4-inch Kiosk API, live configurable layout updates, scoped to
   assert.equal(afterRevoke.status, 401);
 });
 
+test('v7.9.0 Security Hardening HTTP: COOP/CORP headers, CSRF Origin block, XFF anti-spoofing, encrypted backup lifecycle, audit log, and revoke-all sessions', { timeout: 15_000 }, async t => {
+  const f = await fixture(t);
+
+  // 1. Isolation headers present on responses
+  const healthRes = await fetch(`${f.base}/health`);
+  assert.equal(healthRes.headers.get('cross-origin-opener-policy'), 'same-origin');
+  assert.equal(healthRes.headers.get('cross-origin-resource-policy'), 'same-origin');
+  assert.equal(healthRes.headers.get('x-permitted-cross-domain-policies'), 'none');
+
+  // 2. Establish HttpOnly browser session cookie
+  const loginRes = await fetch(`${f.base}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token }),
+  });
+  assert.equal(loginRes.status, 200);
+  const cookie = (loginRes.headers.get('set-cookie') || '').split(';')[0];
+  assert.match(cookie, /^jarvis_session=/);
+
+  // 3. Cross-origin cookie-authenticated mutation MUST be blocked with 403 (CSRF defense-in-depth)
+  const csrfBlocked = await fetch(`${f.base}/api/security/backups`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Cookie: cookie,
+      Origin: 'https://evil-attacker.example',
+    },
+    body: JSON.stringify({ label: 'csrf' }),
+  });
+  assert.equal(csrfBlocked.status, 403);
+
+  // 4. Same-origin cookie mutation creates AES-256-GCM encrypted backup, verifies, downloads, and deletes
+  const createdBak = await fetch(`${f.base}/api/security/backups`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Cookie: cookie,
+      Origin: f.base,
+    },
+    body: JSON.stringify({ label: 'hardening-check' }),
+  });
+  assert.equal(createdBak.status, 201);
+  const bakBody = await createdBak.json();
+  assert.equal(bakBody.ok, true);
+  assert.equal(bakBody.backup.alg, 'aes-256-gcm');
+
+  const verified = (await f.api('POST', `/api/security/backups/${encodeURIComponent(bakBody.backup.filename)}/verify`, {})).data;
+  assert.equal(verified.ok, true);
+  assert.ok(verified.fileCount >= 1);
+
+  const dlRes = await fetch(`${f.base}/api/security/backups/${encodeURIComponent(bakBody.backup.filename)}/download`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  assert.equal(dlRes.status, 200);
+  assert.match(dlRes.headers.get('content-security-policy') || '', /default-src 'none'; sandbox/);
+  const dlJson = JSON.parse(await dlRes.text());
+  assert.equal(dlJson.encrypted, true);
+  assert.equal(dlJson.alg, 'aes-256-gcm');
+
+  // 5. Security Audit & Posture API returns score, events, sessions, and backups
+  const audit = (await f.api('GET', '/api/security/audit')).data;
+  assert.equal(audit.ok, true);
+  assert.ok(audit.posture.score >= 85);
+  assert.ok(audit.events.some(e => e.event === 'csrf_origin_blocked'));
+  assert.ok(audit.events.some(e => e.event === 'backup_verified'));
+  assert.ok(audit.sessions.length >= 1);
+
+  // 6. Revoke-all sessions immediately invalidates the active browser cookie (401)
+  const revoked = (await f.api('POST', '/api/security/sessions/revoke-all', {})).data;
+  assert.equal(revoked.ok, true);
+  assert.ok(revoked.revokedCount >= 1);
+  const afterSessionRevoke = await fetch(`${f.base}/api/state`, { headers: { Cookie: cookie } });
+  assert.equal(afterSessionRevoke.status, 401);
+
+  // 7. X-Forwarded-For anti-spoofing: rotating fake XFF headers still hits 429 login rate limit
+  let got429 = false;
+  for (let i = 1; i <= 12; i++) {
+    const r = await fetch(`${f.base}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': `203.0.113.${i}` },
+      body: JSON.stringify({ token: 'wrong-password-attempt' }),
+    });
+    if (r.status === 429) {
+      got429 = true;
+      break;
+    }
+  }
+  assert.equal(got429, true, 'rotating spoofed X-Forwarded-For headers must NOT bypass login rate limit');
+
+  await f.api('DELETE', `/api/security/backups/${encodeURIComponent(bakBody.backup.filename)}`);
+});
+
 
 
 

@@ -2221,9 +2221,169 @@
       }
     });
 
+    function renderSecurityHardening(data) {
+      if (!data) return;
+      const pill = byId('security-posture-pill');
+      const posture = data.posture;
+      if (pill && posture) {
+        pill.textContent = `${posture.score}/100`;
+        pill.className = `pill ${posture.overall === 'green' ? 'pill-green' : posture.overall === 'red' ? 'pill-red' : 'pill-yellow'}`;
+      }
+
+      const checksHost = byId('security-posture-checks');
+      if (checksHost && posture?.checks) {
+        checksHost.replaceChildren();
+        for (const c of posture.checks) {
+          checksHost.append(el('div', { className: 'list-row' },
+            el('div', { className: 'stack-sm' },
+              el('strong', { text: c.label }),
+              el('span', { className: 'muted small-text', text: c.detail }),
+            ),
+            el('span', {
+              className: `pill ${c.level === 'green' ? 'pill-green' : c.level === 'red' ? 'pill-red' : 'pill-yellow'}`,
+              text: `${c.points}/${c.weight}`,
+            }),
+          ));
+        }
+      }
+
+      const backupsHost = byId('security-backups-list');
+      if (backupsHost) {
+        const backups = Array.isArray(data.backups) ? data.backups : [];
+        backupsHost.replaceChildren();
+        if (!backups.length) {
+          backupsHost.append(el('span', { className: 'muted small-text', text: 'Ingen krypterede backups endnu. Kører automatisk kl. 03:00 eller klik "Tag backup nu".' }));
+        } else {
+          for (const b of backups) {
+            const kb = Math.max(1, Math.round((Number(b.archiveBytes) || 0) / 1024));
+            const when = b.createdAt ? new Date(b.createdAt).toLocaleString('da-DK', { dateStyle: 'short', timeStyle: 'short' }) : '';
+            backupsHost.append(el('div', { className: 'list-row' },
+              el('div', { className: 'stack-sm' },
+                el('strong', { text: `${b.label} · ${when}` }),
+                el('span', { className: 'muted small-text', text: `${b.fileCount} filer · ${kb} KB · AES-256-GCM (${b.mode || '0600'})` }),
+              ),
+              el('div', { className: 'row-actions' },
+                el('button', {
+                  type: 'button',
+                  className: 'secondary compact-btn',
+                  text: 'Verificér',
+                  onClick: async () => {
+                    try {
+                      const res = await api(`/api/security/backups/${encodeURIComponent(b.filename)}/verify`, { method: 'POST', body: '{}' });
+                      toast(`Backup OK: ${res.fileCount} filer verificeret med SHA-256.`);
+                      refreshSecurityHardening();
+                    } catch (error) { toast(error.message); }
+                  },
+                }),
+                el('button', {
+                  type: 'button',
+                  className: 'secondary compact-btn',
+                  text: 'Hent',
+                  onClick: async () => {
+                    try {
+                      const tok = getToken();
+                      const reqHeaders = tok && tok !== '__cookie__' ? { Authorization: `Bearer ${tok}` } : {};
+                      const resp = await fetch(`/api/security/backups/${encodeURIComponent(b.filename)}/download`, {
+                        credentials: 'same-origin',
+                        headers: reqHeaders,
+                      });
+                      if (!resp.ok) throw new Error('Kunne ikke hente backup.');
+                      const blob = await resp.blob();
+                      const url = URL.createObjectURL(blob);
+                      const a = el('a', { href: url, download: b.filename });
+                      document.body.append(a);
+                      a.click();
+                      a.remove();
+                      setTimeout(() => URL.revokeObjectURL(url), 5000);
+                    } catch (error) { toast(error.message); }
+                  },
+                }),
+                el('button', {
+                  type: 'button',
+                  className: 'ghost compact-btn',
+                  text: 'Slet',
+                  onClick: async () => {
+                    try {
+                      await api(`/api/security/backups/${encodeURIComponent(b.filename)}`, { method: 'DELETE' });
+                      toast(`Backup slettet: ${b.filename}`);
+                      refreshSecurityHardening();
+                    } catch (error) { toast(error.message); }
+                  },
+                }),
+              ),
+            ));
+          }
+        }
+      }
+
+      const eventsHost = byId('security-audit-events');
+      if (eventsHost) {
+        const events = Array.isArray(data.events) ? data.events.slice(0, 12) : [];
+        eventsHost.replaceChildren();
+        if (!events.length) {
+          eventsHost.append(el('span', { className: 'muted small-text', text: 'Ingen sikkerhedshændelser registreret endnu.' }));
+        } else {
+          for (const ev of events) {
+            const when = ev.ts ? new Date(ev.ts).toLocaleString('da-DK', { dateStyle: 'short', timeStyle: 'short' }) : '';
+            const detailStr = ev.detail && Object.keys(ev.detail).length
+              ? Object.entries(ev.detail).map(([k, v]) => `${k}=${v}`).join(' · ')
+              : '';
+            eventsHost.append(el('div', { className: 'list-row' },
+              el('div', { className: 'stack-sm' },
+                el('strong', { text: `${ev.event} · ${when}` }),
+                el('span', { className: 'muted small-text', text: `${ev.ip ? `${ev.ip}${detailStr ? ' · ' : ''}` : ''}${detailStr}` }),
+              ),
+              el('span', {
+                className: `pill ${ev.severity === 'high' ? 'pill-red' : ev.severity === 'warn' ? 'pill-yellow' : 'pill-neutral'}`,
+                text: ev.severity || 'info',
+              }),
+            ));
+          }
+        }
+      }
+    }
+
+    async function refreshSecurityHardening() {
+      if (!getToken()) return;
+      const secData = await api('/api/security/audit?limit=15').catch(() => null);
+      if (secData) renderSecurityHardening(secData);
+    }
+
+    byId('security-backup-now-btn')?.addEventListener('click', async () => {
+      const btn = byId('security-backup-now-btn');
+      if (btn) btn.disabled = true;
+      try {
+        const res = await api('/api/security/backups', { method: 'POST', body: JSON.stringify({ label: 'manual' }) });
+        toast(`Krypteret backup oprettet (${res.backup?.fileCount || 0} filer · AES-256-GCM).`);
+        await refreshSecurityHardening();
+      } catch (error) {
+        toast(error.message);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
+
+    byId('security-revoke-sessions-btn')?.addEventListener('click', async () => {
+      const btn = byId('security-revoke-sessions-btn');
+      if (btn) btn.disabled = true;
+      try {
+        const res = await api('/api/security/sessions/revoke-all', { method: 'POST', body: '{}' });
+        toast(`Alle ${res.revokedCount || 0} browser-sessioner er logget ud.`);
+        await refreshSecurityHardening();
+      } catch (error) {
+        toast(error.message);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
+
+    byId('security-audit-refresh-btn')?.addEventListener('click', () => {
+      refreshSecurityHardening().then(() => toast('Sikkerhedsstatus opdateret.')).catch(error => toast(error.message));
+    });
+
     async function refreshTier2AndArchivePanels(controlRes) {
       if (!getToken()) return;
-      const [llmData, playbooksData, subagentsData, automationsData, archiveStats, emailData, calData, pushData, configCenter, kioskData] = await Promise.all([
+      const [llmData, playbooksData, subagentsData, automationsData, archiveStats, emailData, calData, pushData, configCenter, kioskData, secData] = await Promise.all([
         api('/api/llm/providers').catch(() => null),
         api('/api/playbooks').catch(() => null),
         api('/api/subagents').catch(() => null),
@@ -2234,6 +2394,7 @@
         api('/api/web-push/status').catch(() => null),
         api('/api/config/center').catch(() => null),
         api('/api/config/center/kiosk').catch(() => null),
+        api('/api/security/audit?limit=15').catch(() => null),
       ]);
       renderLlmProviders(llmData, controlRes);
       renderPlaybooks(playbooksData?.playbooks);
@@ -2245,6 +2406,7 @@
       renderWebPush(pushData);
       renderConfigCenter(configCenter);
       if (kioskData?.kiosk) renderKioskController(kioskData.kiosk, kioskData.preview);
+      if (secData) renderSecurityHardening(secData);
     }
 
     byId('cfg-llm-form')?.addEventListener('submit', async event => {
