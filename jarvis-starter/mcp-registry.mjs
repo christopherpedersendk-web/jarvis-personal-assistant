@@ -71,6 +71,13 @@ function validateHttpEndpoint(rawUrl) {
   return parsed.toString();
 }
 
+const FORBIDDEN_SHELL_BINS = new Set([
+  'sh', 'bash', 'zsh', 'dash', 'fish', 'csh', 'tcsh', 'ksh', 'ash',
+  'cmd', 'cmd.exe', 'powershell', 'powershell.exe', 'pwsh',
+]);
+
+const FORBIDDEN_INTERNAL_ENV_RE = /^(?:JARVIS_ACCESS_TOKEN|ASTINUS_SECRETS_.*|ASTINUS_BACKUP_KEY|ASTINUS_SIRI_TOKEN|OPENAI_API_KEY|ANTHROPIC_API_KEY|GEMINI_API_KEY|OPENROUTER_API_KEY|GROQ_API_KEY|LOCAL_STT_API_KEY|VAPID_PRIVATE_KEY|DISCORD_BOT_TOKEN|GOOGLE_OAUTH_CLIENT_SECRET|SONOS_CLIENT_SECRET|PUSHOVER_.*|JARVIS_LAN_.*|.*(?:IMAP|SMTP)_PASSWORD)$/i;
+
 function validateStdioCommand(command, args = []) {
   const cmd = String(command || '').trim();
   if (!cmd || cmd.length > 260 || /[\x00-\x1f\x7f;&|`$<>]/.test(cmd)) {
@@ -78,6 +85,10 @@ function validateStdioCommand(command, args = []) {
   }
   if (!isAbsolute(cmd) && !SAFE_BIN_NAME.test(cmd)) {
     throw new Error('Stdio-kommando skal være et enkelt binærnavn eller en absolut sti.');
+  }
+  const baseBin = cmd.split(/[\\/]/).pop().toLowerCase();
+  if (FORBIDDEN_SHELL_BINS.has(baseBin)) {
+    throw new Error(`Direkte shell-kommando ('${baseBin}') er blokeret for MCP stdio-servere.`);
   }
   const cleanArgs = Array.isArray(args)
     ? args.slice(0, 20).map(a => {
@@ -94,6 +105,9 @@ function validateEnvVarName(value) {
   const name = String(value).trim();
   if (!SAFE_ENV_NAME.test(name)) {
     throw new Error('Miljøvariabelnavn skal bestå af store bogstaver, tal og underscore (fx HA_MCP_TOKEN).');
+  }
+  if (FORBIDDEN_INTERNAL_ENV_RE.test(name)) {
+    throw new Error(`Intern ASTINUS-hemmelighed '${name}' må ikke videregives til eksterne MCP-servere.`);
   }
   return name;
 }
@@ -139,11 +153,11 @@ class StdioMcpConnection {
     };
     const allowedVars = Array.isArray(this.server.allowedEnvVars) ? this.server.allowedEnvVars : [];
     for (const key of allowedVars) {
-      if (SAFE_ENV_NAME.test(key) && this.env[key] !== undefined) {
+      if (SAFE_ENV_NAME.test(key) && !FORBIDDEN_INTERNAL_ENV_RE.test(key) && this.env[key] !== undefined) {
         out[key] = this.env[key];
       }
     }
-    if (this.server.authEnvVar && this.env[this.server.authEnvVar] !== undefined) {
+    if (this.server.authEnvVar && !FORBIDDEN_INTERNAL_ENV_RE.test(this.server.authEnvVar) && this.env[this.server.authEnvVar] !== undefined) {
       out[this.server.authEnvVar] = this.env[this.server.authEnvVar];
     }
     return out;
@@ -158,6 +172,7 @@ class StdioMcpConnection {
       env: this.#buildChildEnv(),
     });
     this.child = child;
+    child.stderr?.resume();
     const rl = createInterface({ input: child.stdout, crlfDelay: Infinity });
     rl.on('line', line => {
       if (!line || line.length > MAX_RESPONSE_BYTES) return;

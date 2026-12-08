@@ -9,6 +9,8 @@ import { summarizeProviderCosts } from './cost-analytics.mjs';
 import { PlaybookDraftsService } from './playbook-drafts.mjs';
 import { SubagentWorkerService } from './subagent-worker.mjs';
 import { buildKioskSnapshot, executeKioskAction, renderEspHomeYaml } from './kiosk-controller.mjs';
+import { EncryptedBackupService } from './encrypted-backup.mjs';
+import { SecurityAuditLog, runSecurityPostureAudit } from './security-audit.mjs';
 import {configuredCodexBridge} from './codex-bridge-config.mjs';
 import { createCommerceRoutes } from './routes/commerce.mjs';
 import { createSelfDevelopmentRoutes } from './routes/self-development.mjs';
@@ -183,6 +185,24 @@ const configVault = new EncryptedConfigVault({
   keySource: process.env.ASTINUS_SECRETS_KEY ? 'ASTINUS_SECRETS_KEY' : 'JARVIS_ACCESS_TOKEN',
 });
 await configVault.load();
+const securityAudit = new SecurityAuditLog({
+  filePath: join(dirname(dataPath), 'security-audit.jsonl'),
+});
+await securityAudit.load();
+const encryptedBackup = new EncryptedBackupService({
+  dataDir: dirname(dataPath),
+  getKeys: () => [
+    process.env.ASTINUS_BACKUP_KEY,
+    process.env.ASTINUS_SECRETS_KEY,
+    process.env.ASTINUS_SECRETS_PREVIOUS_KEY,
+    accessToken,
+  ].filter(Boolean),
+  keepLast: Number(process.env.ASTINUS_BACKUP_KEEP || 7),
+  scheduleHour: process.env.ASTINUS_BACKUP_HOUR !== undefined && process.env.ASTINUS_BACKUP_HOUR !== ''
+    ? Number(process.env.ASTINUS_BACKUP_HOUR)
+    : 3,
+  onAudit: (event, detail) => securityAudit.record(event, detail, { severity: event === 'backup_failed' ? 'warn' : 'info' }),
+});
 let googleCalendarRef = null;
 function applyVaultEnv() {
   const overrides = configVault.toEnvOverrides();
@@ -353,11 +373,47 @@ function activeBrowserSession(req) {
     browserSessions.delete(sid);
     return null;
   }
+  session.lastSeenAt = Date.now();
   return { sid, ...session };
 }
 
+function listActiveSessions() {
+  const now = Date.now();
+  const out = [];
+  for (const [sid, session] of browserSessions) {
+    if (session.expiresAt <= now) {
+      browserSessions.delete(sid);
+      continue;
+    }
+    out.push({
+      idHint: `${sid.slice(0, 6)}…${sid.slice(-4)}`,
+      createdAt: session.createdAt || null,
+      lastSeenAt: session.lastSeenAt ? new Date(session.lastSeenAt).toISOString() : null,
+      expiresAt: new Date(session.expiresAt).toISOString(),
+      ip: session.ip || 'local',
+      ua: session.ua || '',
+    });
+  }
+  return out;
+}
+
+function revokeAllSessions() {
+  const count = browserSessions.size;
+  browserSessions.clear();
+  return count;
+}
+
+function isLoopbackPeer(req) {
+  const addr = String(req.socket?.remoteAddress || '');
+  return addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
+}
+
 function isSecureRequest(req) {
-  return Boolean(req.socket?.encrypted || String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim() === 'https');
+  if (req.socket?.encrypted) return true;
+  if (process.env.JARVIS_TRUST_PROXY === 'yes' || isLoopbackPeer(req)) {
+    return String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim() === 'https';
+  }
+  return false;
 }
 
 function sessionCookieHeader(req, sid, maxAgeSeconds = Math.floor(SESSION_TTL_MS / 1000)) {
@@ -377,11 +433,35 @@ function authenticated(req) {
   return validMasterToken(presented);
 }
 
+// Defense-in-depth CSRF Origin verification on cookie-authenticated mutations.
+function sameOriginMutationAllowed(req) {
+  if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method || '')) return true;
+  const origin = String(req.headers.origin || '').trim();
+  if (!origin) return true;
+  // Bearer token API callers are immune to ambient browser cookie CSRF.
+  if (req.headers.authorization?.startsWith('Bearer ')) return true;
+  if (!activeBrowserSession(req)) return true;
+  const reqHost = String(req.headers['x-forwarded-host'] && process.env.JARVIS_TRUST_PROXY === 'yes'
+    ? req.headers['x-forwarded-host']
+    : req.headers.host || '').split(',')[0].trim().toLowerCase();
+  if (!reqHost) return false;
+  try {
+    const parsedOrigin = new URL(origin);
+    return parsedOrigin.host.toLowerCase() === reqHost;
+  } catch {
+    return false;
+  }
+}
+
 const rateLimitBuckets = new Map();
 
 function clientIpKey(req) {
-  const fwd = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
-  return fwd || req.socket?.remoteAddress || 'local';
+  // Never trust spoofable X-Forwarded-For unless explicitly opted in behind a trusted reverse proxy.
+  if (process.env.JARVIS_TRUST_PROXY === 'yes') {
+    const fwd = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+    if (fwd) return fwd;
+  }
+  return req.socket?.remoteAddress || 'local';
 }
 
 function checkRateLimit(bucketName, key, limit, windowMs) {
@@ -410,6 +490,9 @@ function headers(extra = {}, req = null) {
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'no-referrer',
     'X-Frame-Options': 'DENY',
+    'Cross-Origin-Opener-Policy': 'same-origin',
+    'Cross-Origin-Resource-Policy': 'same-origin',
+    'X-Permitted-Cross-Domain-Policies': 'none',
     'Permissions-Policy': 'camera=(), geolocation=(), payment=(), usb=(), microphone=(self)',
     'Content-Security-Policy': "default-src 'self'; connect-src 'self' https://api.openai.com; img-src 'self' data:; style-src 'self'; font-src 'self'; script-src 'self'; media-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
     ...hsts,
@@ -423,7 +506,7 @@ function json(res, status, payload, extraHeaders = {}) {
 }
 
 function knownSecrets() {
-  return [accessToken, apiKey, process.env.ASTINUS_SECRETS_KEY, process.env.ASTINUS_SECRETS_PREVIOUS_KEY,
+  return [accessToken, apiKey, process.env.ASTINUS_SECRETS_KEY, process.env.ASTINUS_SECRETS_PREVIOUS_KEY, process.env.ASTINUS_BACKUP_KEY,
     process.env.ANTHROPIC_API_KEY, process.env.GEMINI_API_KEY, process.env.OPENROUTER_API_KEY,
     process.env.GROQ_API_KEY, process.env.LOCAL_STT_API_KEY, process.env.ASTINUS_SIRI_TOKEN,
     discordConfig.token, homeConfig.sonosToken, homeConfig.sonosRefreshToken, process.env.SONOS_CLIENT_SECRET, hueConfig.applicationKey,
@@ -2024,6 +2107,21 @@ const apiRouteHandlers = [
     baseProcessEnv,
     buildLiveKioskSnapshot: (opts = {}) => buildLiveKioskSnapshot(opts),
     renderEspHomeYaml,
+    securityAudit,
+    encryptedBackup,
+    getSecurityPosture: () => runSecurityPostureAudit({
+      host,
+      accessToken,
+      dataDir: dirname(dataPath),
+      configVault,
+      backupService: encryptedBackup,
+      mcpRegistry,
+      activeSessionCount: listActiveSessions().length,
+      env: process.env,
+    }),
+    listActiveSessions,
+    revokeAllSessions,
+    headers,
   }),
   createAssistantRoutes({
     json,
@@ -2330,7 +2428,10 @@ async function route(req, res) {
     }
     kioskActLimit.record();
     const auth = authenticateKioskRequest(req);
-    if (!auth.ok) return json(res, 401, { error: 'Uautoriseret kiosk-anmodning.' });
+    if (!auth.ok) {
+      securityAudit.record('kiosk_auth_failed', { path }, { severity: 'warn', ip: clientIpKey(req) });
+      return json(res, 401, { error: 'Uautoriseret kiosk-anmodning.' });
+    }
     try {
       const payload = await bodyJson(req, 4_000, true);
       const outcome = await executeKioskAction({
@@ -2368,6 +2469,9 @@ async function route(req, res) {
       });
       return json(res, 200, outcome);
     } catch (error) {
+      if (error.code === 'KIOSK_SCOPE_DENIED' || error.code === 'KIOSK_ACTION_FORBIDDEN') {
+        securityAudit.record('kiosk_scope_denied', { device: auth.device?.name || 'unknown', code: error.code }, { severity: 'warn', ip: clientIpKey(req) });
+      }
       logError('Kiosk handling:', error);
       return json(res, error.code === 'ASSISTANT_STOPPED' ? 409 : (error.status || 400), { error: error.message, ...(error.code ? { code: error.code } : {}) });
     }
@@ -2376,14 +2480,17 @@ async function route(req, res) {
   // Browser HttpOnly session endpoints: the master token is verified once and
   // exchanged for an opaque HttpOnly; SameSite=Strict session cookie.
   if (req.method === 'POST' && path === '/api/auth/login') {
-    const loginLimit = checkRateLimit('login', clientIpKey(req), 10, 15 * 60 * 1000);
+    const ip = clientIpKey(req);
+    const loginLimit = checkRateLimit('login', ip, 10, 15 * 60 * 1000);
     if (!loginLimit.allowed) {
+      securityAudit.record('login_rate_limited', { retryAfterSec: loginLimit.retryAfterSec }, { severity: 'high', ip });
       return json(res, 429, { error: 'For mange loginforsøg. Prøv igen senere.' }, { 'Retry-After': String(loginLimit.retryAfterSec) });
     }
     try {
       const input = await bodyJson(req);
       if (!validMasterToken(input?.token)) {
         loginLimit.record();
+        securityAudit.record('login_failed', {}, { severity: 'warn', ip });
         return json(res, 401, { error: 'Forkert adgangskode.' });
       }
       loginLimit.clear();
@@ -2394,7 +2501,16 @@ async function route(req, res) {
         for (const [key, value] of browserSessions) if (value.expiresAt <= now) browserSessions.delete(key);
         if (browserSessions.size > 64) browserSessions.clear();
       }
-      browserSessions.set(sid, { sessionEpoch, expiresAt: Date.now() + SESSION_TTL_MS });
+      const nowMs = Date.now();
+      browserSessions.set(sid, {
+        sessionEpoch,
+        createdAt: new Date(nowMs).toISOString(),
+        lastSeenAt: nowMs,
+        expiresAt: nowMs + SESSION_TTL_MS,
+        ip,
+        ua: String(req.headers['user-agent'] || '').slice(0, 80),
+      });
+      securityAudit.record('login_success', { activeSessions: browserSessions.size }, { severity: 'info', ip });
       res.setHeader('Set-Cookie', sessionCookieHeader(req, sid));
       return json(res, 200, { ok: true, sessionEpoch });
     } catch (error) {
@@ -2402,8 +2518,13 @@ async function route(req, res) {
     }
   }
   if (req.method === 'POST' && path === '/api/auth/logout') {
+    if (!sameOriginMutationAllowed(req)) {
+      securityAudit.record('csrf_origin_blocked', { path }, { severity: 'high', ip: clientIpKey(req) });
+      return json(res, 403, { error: 'Ugyldig afsender-origin.' });
+    }
     const sid = readCookie(req, SESSION_COOKIE_NAME);
     if (sid) browserSessions.delete(sid);
+    securityAudit.record('logout', {}, { severity: 'info', ip: clientIpKey(req) });
     res.setHeader('Set-Cookie', sessionCookieHeader(req, '', 0));
     return json(res, 200, { ok: true });
   }
@@ -2415,6 +2536,10 @@ async function route(req, res) {
 
   if (path.startsWith('/api/')) {
     if (!authenticated(req)) return json(res, 401, { error: 'Forkert adgangskode.' });
+    if (!sameOriginMutationAllowed(req)) {
+      securityAudit.record('csrf_origin_blocked', { path, method: req.method }, { severity: 'high', ip: clientIpKey(req) });
+      return json(res, 403, { error: 'Cross-origin anmodning afvist af sikkerhedshensyn.' });
+    }
     if (req.method === 'POST' && path === '/api/chat') {
       const chatLimit = checkRateLimit('chat', clientIpKey(req), 30, 60 * 1000);
       if (!chatLimit.allowed) {
@@ -2587,6 +2712,12 @@ const emailAssistantTimer = setInterval(() => {
   }).catch(error => logError('E-mailassistent:', error));
 }, 60_000);
 emailAssistantTimer.unref?.();
+
+const encryptedBackupTimer = setInterval(() => {
+  if (providerControl.isStopped()) return;
+  encryptedBackup.tick().catch(error => logError('Krypteret backup:', error));
+}, 30 * 60_000);
+encryptedBackupTimer.unref?.();
 
 async function runPulseCheckIn() {
   const snap = pulseEngine.snapshot();
