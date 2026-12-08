@@ -25,6 +25,7 @@ export function createAgentHubRoutes({
   bodyJson,
   configVault = null,
   agentHub = null,
+  githubHub = null,
   securityAudit = null,
   checkRateLimit = null,
   clientIpKey = () => 'unknown',
@@ -203,9 +204,104 @@ export function createAgentHubRoutes({
           title: input?.title || input?.goal,
           goal: input?.goal,
           steps: input?.steps,
+          repo: input?.repo || '',
           createdBy: 'owner',
         });
         json(res, 201, { ...out, hub: agentHub.snapshot({ baseUrl }) });
+      } catch (error) {
+        json(res, error.status || 400, { error: error.message });
+      }
+      return true;
+    }
+
+    if (req.method === 'POST' && path === '/api/agent-hub/github/config') {
+      try {
+        const input = await bodyJson(req, 12_000);
+        const githubHubPublic = await configVault.updateGithubHub(input || {});
+        securityAudit?.record?.('github_hub_config_updated', {
+          enabled: githubHubPublic.enabled,
+          hasToken: githubHubPublic.hasToken,
+          allowedRepos: githubHubPublic.allowedRepos.length,
+        });
+        json(res, 200, { ok: true, githubHub: githubHubPublic, hub: agentHub.snapshot({ baseUrl }) });
+      } catch (error) {
+        json(res, error.status || 400, { error: error.message });
+      }
+      return true;
+    }
+
+    if (req.method === 'POST' && path === '/api/agent-hub/github/test') {
+      if (!githubHub) {
+        json(res, 503, { error: 'GitHub Projekt-Broker er ikke tilgængelig.' });
+        return true;
+      }
+      try {
+        const result = await githubHub.testConnection();
+        json(res, 200, { ...result, hub: agentHub.snapshot({ baseUrl }) });
+      } catch (error) {
+        json(res, error.status || 502, { error: error.message });
+      }
+      return true;
+    }
+
+    if (req.method === 'GET' && path === '/api/agent-hub/github/repos') {
+      if (!githubHub) {
+        json(res, 503, { error: 'GitHub Projekt-Broker er ikke tilgængelig.' });
+        return true;
+      }
+      try {
+        const out = await githubHub.listRepos();
+        json(res, 200, { ok: true, ...out });
+      } catch (error) {
+        json(res, error.status || 400, { error: error.message });
+      }
+      return true;
+    }
+
+    if (req.method === 'POST' && path === '/api/agent-hub/github/inspect') {
+      if (!githubHub) {
+        json(res, 503, { error: 'GitHub Projekt-Broker er ikke tilgængelig.' });
+        return true;
+      }
+      try {
+        const input = await bodyJson(req, 8_000);
+        const action = String(input?.action || 'issues').toLowerCase();
+        let data;
+        if (action === 'issues') {
+          data = await githubHub.listIssues({ repo: input?.repo, state: input?.state || 'open', limit: input?.limit || 15 });
+        } else if (action === 'prs') {
+          data = await githubHub.listPullRequests({ repo: input?.repo, state: input?.state || 'open', limit: input?.limit || 15 });
+        } else if (action === 'commits') {
+          data = await githubHub.listCommits({ repo: input?.repo, ref: input?.ref || '', limit: input?.limit || 10 });
+        } else if (action === 'file') {
+          data = await githubHub.readFile({ repo: input?.repo, path: input?.path || '', ref: input?.ref || '' });
+        } else if (action === 'dir') {
+          data = await githubHub.listDirectory({ repo: input?.repo, path: input?.path || '', ref: input?.ref || '' });
+        } else {
+          throw Object.assign(new Error('Ukendt inspect-handling (brug issues, prs, commits, file eller dir).'), { status: 400 });
+        }
+        json(res, 200, { ok: true, action, data });
+      } catch (error) {
+        json(res, error.status || 400, { error: error.message });
+      }
+      return true;
+    }
+
+    if (req.method === 'POST' && path === '/api/agent-hub/github/propose') {
+      try {
+        const input = await bodyJson(req, 16_000);
+        const task = await agentHub.proposeGithubAction({
+          kind: input?.kind,
+          repo: input?.repo,
+          title: input?.title || '',
+          body: input?.body || '',
+          labels: input?.labels || [],
+          issueNumber: input?.issueNumber || null,
+          head: input?.head || '',
+          base: input?.base || 'main',
+          createdBy: 'owner',
+        });
+        json(res, 201, { ok: true, task, hub: agentHub.snapshot({ baseUrl }) });
       } catch (error) {
         json(res, error.status || 400, { error: error.message });
       }

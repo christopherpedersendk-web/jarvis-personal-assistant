@@ -141,7 +141,7 @@ test('Domain-grouped selectChatTools narrows single-domain read-only turns and f
     ['Hvad er elprisen i dag?', 'pilot_energy_weather_read', 3],
     ['Hvad dækker min rejseforsikring?', 'pilot_documents_receipts_read', 4],
     ['Hvad er ugens tilbud i REMA?', 'pilot_grocery_offers_read', 3],
-    ['Vis mine automatiseringer', 'pilot_automations_mcp_read', 6],
+    ['Vis mine automatiseringer', 'pilot_automations_mcp_read', 7],
     ['Hvad er der i min kalender i dag?', 'pilot_calendar_briefing_read', 5],
   ];
   for (const [message, expectedIntent, expectedCount] of cases) {
