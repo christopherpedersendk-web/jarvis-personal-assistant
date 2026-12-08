@@ -45,6 +45,12 @@ import { SubscriptionTrackerService } from './subscription-tracker.mjs';
 import { EmailTriageService } from './email-triage.mjs';
 import { EmailAssistantService } from './email-client.mjs';
 import { EmailPrivacyFirewall } from './email-privacy-firewall.mjs';
+import {
+  evaluateChatPrivacy,
+  runLocalPrivateChat,
+  screenDocumentMatches,
+  screenReceiptMatches,
+} from './local-privacy-router.mjs';
 import { WebPushService } from './web-push.mjs';
 import { createOllamaClient } from './ollama-client.mjs';
 import { QuickCaptureService, isQuickCaptureRequest } from './quick-capture.mjs';
@@ -998,7 +1004,10 @@ async function handleLiveTool(name, args, { scope = 'owner' } = {}) {
     case 'save_receipt':
       return { receipt: await receiptVault.add({ ...args, sourceChannel: 'assistant' }) };
     case 'search_receipts':
-      return { receipts: receiptVault.list({ query: args.query, expiringWithinDays: args.expiringWithinDays }) };
+      return screenReceiptMatches(
+        { receipts: receiptVault.list({ query: args.query, expiringWithinDays: args.expiringWithinDays }) },
+        { extraSecrets: knownSecrets() },
+      );
     case 'remove_receipt':
       return await receiptVault.remove(args.id);
     case 'list_grocery_offers':
@@ -1129,7 +1138,15 @@ async function handleLiveTool(name, args, { scope = 'owner' } = {}) {
       if (scope !== 'owner') {
         throw Object.assign(new Error('Husstandsdokumenter kan kun læses i ejerens private kanal.'), { noActionTaken: true });
       }
-      return documentVault.search(args.query, { category: args.category || null, limit: args.limit });
+      return await screenDocumentMatches(
+        documentVault.search(args.query, { category: args.category || null, limit: args.limit }),
+        {
+          mode: emailPrivacyFirewall.mode(),
+          ollamaClient,
+          extraSecrets: knownSecrets(),
+          onAudit: (ev, detail) => securityAudit.record(ev, detail),
+        },
+      );
     case 'list_household_documents':
       if (scope !== 'owner') {
         throw Object.assign(new Error('Husstandsdokumenter kan kun vises i ejerens private kanal.'), { noActionTaken: true });
@@ -1896,7 +1913,7 @@ async function textReply(message, channel = 'text', progress = {}, scope = chann
   throw Object.assign(new Error('For mange trin til at færdiggøre listeændringen.'), { code: 'CHAT_STEP_LIMIT' });
 }
 
-function processTextMessage(message, channel = 'text', conversationScope = channel === 'text' ? 'owner' : channel, { onProgress = null } = {}) {
+function processTextMessage(message, channel = 'text', conversationScope = channel === 'text' ? 'owner' : channel, { onProgress = null, privateLocal = false } = {}) {
   // Explicit owner input only, before any model call. Public page text/results
   // never enter general assistant history, tools or personal memory.
   if (/^!web(?:\s|$)/iu.test(message)) return browserResearch.command(message).catch(error => {
@@ -1906,18 +1923,72 @@ function processTextMessage(message, channel = 'text', conversationScope = chann
   const progress = { effectsPossible: false };
   const scope = providerControl.current();
   try {
+    const privacyEval = typeof evaluateChatPrivacy === 'function'
+      ? evaluateChatPrivacy(message, {
+        explicitPrivate: Boolean(privateLocal),
+        ollamaClient: typeof ollamaClient !== 'undefined' ? ollamaClient : null,
+        extraSecrets: typeof knownSecrets === 'function' ? knownSecrets() : [],
+      })
+      : { shouldRouteLocal: false, autoDetectedSensitive: false, cleanPrompt: message, redactedPrompt: message };
+    if (privacyEval.shouldRouteLocal) {
+      return chatWorkQueue.enqueue(`Privat lokal · ${channel}`, () => providerControl.run(async () => {
+        try {
+          const localOut = await runLocalPrivateChat({
+            message: privacyEval.cleanPrompt,
+            history: conversationHistory(state.history, conversationScope),
+            ollamaClient,
+            knowledge,
+            documentVault,
+            receiptVault,
+            knownSecrets,
+            onProgress,
+            onAudit: (ev, detail) => securityAudit.record(ev, detail),
+          });
+          progress.effectsPossible = true;
+          await mutateV5(['history'], async () => {
+            const at = new Date().toISOString();
+            const userEntry = { role: 'user', text: localOut.redactedUserMessage.slice(0, 6000), channel, conversationScope, at };
+            const assistantEntry = { role: 'assistant', text: localOut.answer.slice(0, 6000), channel, conversationScope, at };
+            state.history.push(userEntry, assistantEntry);
+            await save();
+            if (typeof conversationArchive !== 'undefined' && conversationArchive) {
+              try {
+                conversationArchive.archiveTurn(userEntry);
+                conversationArchive.archiveTurn(assistantEntry);
+              } catch (error) { logError('Samtalearkiv:', error); }
+            }
+          });
+          return localOut.answer;
+        } catch (error) {
+          if (!error.chatFailure) {
+            error.chatFailure = {
+              code: error.code || 'LOCAL_PRIVACY_UNAVAILABLE',
+              message: error.message || 'Lokal privat samtale fejlede.',
+              outcome: 'no_actions',
+            };
+          }
+          throw error;
+        }
+      }, scope)).promise.catch(error => {
+        if (error?.chatFailure) throw error;
+        throw classifyChatFailure(error, progress.effectsPossible);
+      });
+    }
+
     const fastModel = (process.env.OPENAI_FAST_MODEL || 'gpt-4.1-mini').trim();
     const primaryModel = (process.env.OPENAI_TEXT_MODEL || 'gpt-6.1-sol').trim();
     const anyChatModelConfigured = validApiKey
       || (typeof llmRouter !== 'undefined' && llmRouter && (llmRouter.isModelConfigured(fastModel) || llmRouter.isModelConfigured(primaryModel)));
     if (!anyChatModelConfigured) throw Object.assign(new Error('Ingen LLM-udbyder er konfigureret på serveren.'), { code: 'CHAT_NOT_CONFIGURED' });
+    // Defense in depth: if sensitive PII was detected while Ollama is offline, scrub PII before cloud routing.
+    const safeCloudMessage = privacyEval.autoDetectedSensitive ? privacyEval.redactedPrompt : message;
     return chatWorkQueue.enqueue(`Assistent · ${channel}`, () => providerControl.run(async () => {
       try {
-        const answer = await textReply(message, channel, progress, conversationScope, onProgress);
+        const answer = await textReply(safeCloudMessage, channel, progress, conversationScope, onProgress);
         progress.effectsPossible = true; // A failed history save may already be published.
         await mutateV5(['history'], async () => {
           const at = new Date().toISOString();
-          const userEntry = { role: 'user', text: message.slice(0, 6000), channel, conversationScope, at };
+          const userEntry = { role: 'user', text: safeCloudMessage.slice(0, 6000), channel, conversationScope, at };
           const assistantEntry = {
             role: 'assistant',
             text: answer.slice(0, 6000),

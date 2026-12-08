@@ -188,7 +188,7 @@
       } catch (error) {
         if (!current()) return;
         busy = false;
-        if (error.outcome === 'no_actions' && /^CHAT_[A-Z_]+$/.test(error.code || '')) {
+        if (error.outcome === 'no_actions' && /^(?:CHAT|LOCAL_PRIVACY)_[A-Z_]+$/.test(error.code || '')) {
           persist();
           message(`${error.message} Din kladde er bevaret; der er ikke genforsøgt.`);
         } else if (error.outcome !== 'unknown' && [400, 401, 403, 413, 422].includes(error.status)) {

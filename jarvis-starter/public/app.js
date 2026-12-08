@@ -209,11 +209,12 @@
   });
 
   async function streamMessage(outgoing, onStep) {
+    const privateLocal = Boolean(commandView.isPrivateLocal?.());
     const response = await fetch('/api/message/stream', {
       method: 'POST',
       credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
-      body: JSON.stringify({ message: outgoing }),
+      body: JSON.stringify({ message: outgoing, ...(privateLocal ? { privateLocal: true } : {}) }),
       cache: 'no-store',
     });
     if (!response.ok) {
@@ -278,7 +279,7 @@
     getToken,
     getContext: () => chatContext,
     setContext: next => { chatContext = next; },
-    canSend: () => aiReady,
+    canSend: () => aiReady || Boolean(commandView.isPrivateLocal?.()),
     streamMessage,
   });
 
