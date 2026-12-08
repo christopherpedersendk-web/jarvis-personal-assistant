@@ -1,15 +1,36 @@
-# ASTINUS v8.0.0 — Home Server Deployment Guide (Mini-PC / Raspberry Pi 5)
+# ASTINUS v8.8.0 — Home Server Deployment Guide (Mini-PC / Raspberry Pi 5)
 
 This guide covers the recommended **Topology A (Home Server)** setup: running ASTINUS Core on a local **Intel N100 Mini-PC** or **Raspberry Pi 5 (8 GB)** on your home LAN, with:
-- **Zero open router ports** — private HTTPS via **Tailscale Serve** for mobile PWA, Web Push (VAPID), Siri Shortcuts, and Google Calendar OAuth.
+- **Zero open router ports** — HTTPS via **Tailscale Funnel** (for ChatGPT Web/Mobile Custom MCP Connector via OAuth 2.1 + PKCE, PWA, Web Push, Siri) or **Tailscale Serve** (private tailnet only).
+- **Local Ollama Privacy Firewall (`v8.5.0` / `v8.6.0`)** — 100% local email screening, document/receipt redaction, and `Privat (Lokal)` chat with zero cloud leakage.
 - **Dedicated LAN-Only Kiosk Port (`8788`)** — local sub-5ms access for **ESP32-S3 4" 480×480** Wi-Fi touchscreens (exposes **only** `/api/kiosk/snapshot`, `/api/kiosk/action`, and `/health` with scoped device tokens; zero owner routes exposed on LAN!).
-- **Optional local AI sidecars** — `ollama` and `whisper.cpp` on loopback `127.0.0.1` for zero-cost local fallback and local speech-to-text.
+
+---
+
+## Quickstart (Turnkey 1-Command Linux Bootstrap — `v8.8.0`)
+
+On a fresh Ubuntu 24.04 / Debian 12+ home server with Node.js >= 22.6 cloned to `/opt/astinus/current`:
+
+```bash
+sudo bash /opt/astinus/current/jarvis-starter/deploy/bootstrap-local-server.sh
+```
+
+Or generate a hardened `0600` `.env` locally first (never overwrites an existing `.env`):
+
+```bash
+cd jarvis-starter
+npm run provision
+npm run doctor
+```
+
+The bootstrap script automatically creates the non-root `astinus` user, `0700` data directory, `0600` `.env` with 3 separated high-entropy keys + `JARVIS_TRUST_PROXY=yes`, installs `astinus.service` + weekly `astinus-doctor.timer`, pulls your local Ollama model (`llama3.2:3b`), enables `tailscale funnel --bg 8787`, configures UFW for LAN kiosk port `8788`, and runs the extended `npm run doctor`.
 
 ---
 
 ## 1. Prerequisites
 - Ubuntu 24.04 / Debian 12+ (x86_64 or arm64) with **Node.js >= 22.6.0**
 - **Tailscale** installed and joined to your private tailnet
+- **Ollama** installed locally (`https://ollama.com`) for Privacy Firewall & Private Local Chat
 - **UFW** firewall enabled (`ufw default deny incoming`)
 
 ---

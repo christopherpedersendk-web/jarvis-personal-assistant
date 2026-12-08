@@ -1,7 +1,9 @@
 #!/usr/bin/env node
-// ASTINUS v8.0.0 — Production Deployment Doctor (`npm run doctor`).
+// ASTINUS v8.8.0 — Production Deployment Doctor (`npm run doctor` / `npm run doctor -- --json`).
 // Checks Node version, key separation, 0600 file permissions, AES-256-GCM vault decryption,
-// latest encrypted backup SHA-256 verification + isolated restore dry-run, and live /health.
+// latest encrypted backup SHA-256 verification + isolated restore dry-run, live /health,
+// and the full v8 stack: local Ollama model availability, Privacy Firewall mode,
+// GitHub Project Broker, Agent Hub OAuth 2.1 + PKCE discovery, and Offsite Backup readiness.
 
 import { lstat, mkdtemp, rm } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
@@ -24,11 +26,21 @@ async function checkFileMode(filePath) {
   }
 }
 
+function modelMatchesTag(configuredModel, tagName) {
+  const want = String(configuredModel || '').trim().toLowerCase();
+  const have = String(tagName || '').trim().toLowerCase();
+  if (!want || !have) return false;
+  return have === want || have === `${want}:latest` || want === `${have}:latest` || have.startsWith(`${want}:`);
+}
+
 export async function runDoctor({
   env = process.env,
   dataDir = null,
   envFilePath = null,
   probeLiveHealth = true,
+  probeV8Stack = probeLiveHealth,
+  liveBaseUrl = null,
+  fetchImpl = globalThis.fetch,
 } = {}) {
   const resolvedDataDir = dataDir || resolve(appRoot, env.JARVIS_DATA_DIR || 'data');
   const resolvedEnvPath = envFilePath || join(appRoot, '.env');
@@ -60,8 +72,15 @@ export async function runDoctor({
       : 'Tip: Sæt særskilte ASTINUS_SECRETS_KEY og ASTINUS_BACKUP_KEY i .env for fuld nøgleadskillelse',
   );
 
-  // 3. Data file permissions
-  const dataFiles = ['state.json', 'private-settings.json', 'encrypted-config.json', 'security-audit.jsonl'];
+  // 3. Data file permissions (including v8 Agent Hub & OAuth 2.1 client registry)
+  const dataFiles = [
+    'state.json',
+    'private-settings.json',
+    'encrypted-config.json',
+    'security-audit.jsonl',
+    'agent-hub.json',
+    'oauth-clients.json',
+  ];
   const badPerms = [];
   for (const name of dataFiles) {
     const m = await checkFileMode(join(resolvedDataDir, name));
@@ -71,6 +90,7 @@ export async function runDoctor({
 
   // 4. Encrypted vault readability
   const primaryVaultKey = secretsKey || accessToken;
+  let loadedVault = null;
   if (primaryVaultKey.length >= 16) {
     try {
       const vault = new EncryptedConfigVault({
@@ -79,6 +99,7 @@ export async function runDoctor({
         fallbackKeys: [env.ASTINUS_SECRETS_PREVIOUS_KEY, accessToken].filter(Boolean),
       });
       await vault.load();
+      loadedVault = vault;
       push('encrypted_vault', 'green', vault.existsOnDisk ? 'encrypted-config.json dekrypteret og verificeret (AES-256-GCM)' : 'Vault klar (oprettes ved første gem i Web UI)');
     } catch (error) {
       push('encrypted_vault', 'red', `Vault dekrypteringsfejl: ${error.message}`);
@@ -122,14 +143,127 @@ export async function runDoctor({
     `Core: ${host}:${port}${kioskLanPort ? ` · Dedikeret LAN Kiosk-port: ${kioskLanPort} (kun /api/kiosk/*)` : ' · LAN Kiosk-port: deaktiveret'}`,
   );
 
+  const targetBaseUrl = liveBaseUrl || `http://127.0.0.1:${port}`;
+  let liveRunning = false;
+
   // 7. Optional live /health probe
   if (probeLiveHealth) {
     try {
-      const res = await fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(1500) });
+      const res = await fetchImpl(`${targetBaseUrl}/health`, { signal: AbortSignal.timeout(1500) });
       const data = await res.json().catch(() => ({}));
+      liveRunning = res.ok;
       push('live_health', res.ok ? 'green' : 'yellow', res.ok ? `Kører live (v${data.version || '?'})` : `HTTP ${res.status}`);
     } catch {
-      push('live_health', 'yellow', `Ingen kørende instans på 127.0.0.1:${port} lige nu`);
+      push('live_health', 'yellow', `Ingen kørende instans på ${targetBaseUrl} lige nu`);
+    }
+  }
+
+  // 8. Extended v8 stack checks (Ollama Privacy Firewall, GitHub Broker, OAuth 2.1 MCP Connector, Offsite Backup)
+  if (probeV8Stack) {
+    const vaultEnv = loadedVault?.toEnvOverrides?.() || {};
+    const effectiveEnv = { ...env, ...vaultEnv };
+    const ollamaUrl = String(effectiveEnv.OLLAMA_BASE_URL || '').trim().replace(/\/+$/, '');
+    const ollamaModel = String(effectiveEnv.OLLAMA_MODEL || 'llama3.2:3b').trim();
+    const privacyMode = String(effectiveEnv.ASTINUS_EMAIL_PRIVACY_MODE || 'local_screened').trim();
+
+    let ollamaReachable = false;
+    let ollamaModelPresent = false;
+    if (!ollamaUrl) {
+      push(
+        'ollama_local',
+        privacyMode === 'local_only' ? 'red' : 'yellow',
+        privacyMode === 'local_only'
+          ? 'OLLAMA_BASE_URL mangler mens ASTINUS_EMAIL_PRIVACY_MODE=local_only (fail-closed vil blokere e-mail/dokumenter)'
+          : 'Lokal Ollama ikke konfigureret endnu (sæt OLLAMA_BASE_URL i .env eller Integrationer)',
+      );
+    } else {
+      try {
+        const res = await fetchImpl(`${ollamaUrl}/api/tags`, { signal: AbortSignal.timeout(2000) });
+        if (res.ok) {
+          const data = await res.json().catch(() => ({}));
+          const models = Array.isArray(data?.models) ? data.models.map(m => String(m?.name || '')) : [];
+          ollamaReachable = true;
+          ollamaModelPresent = models.some(name => modelMatchesTag(ollamaModel, name));
+          push(
+            'ollama_local',
+            ollamaModelPresent ? 'green' : 'yellow',
+            ollamaModelPresent
+              ? `Ollama aktiv (${ollamaUrl}) · model ${ollamaModel} klar (${models.length} installeret)`
+              : `Ollama aktiv (${ollamaUrl}), men modellen "${ollamaModel}" er ikke hentet endnu — kør: ollama pull ${ollamaModel}`,
+          );
+        } else {
+          push('ollama_local', privacyMode === 'local_only' ? 'red' : 'yellow', `Ollama svarede HTTP ${res.status} på ${ollamaUrl}`);
+        }
+      } catch {
+        push(
+          'ollama_local',
+          privacyMode === 'local_only' ? 'red' : 'yellow',
+          `Kan ikke nå Ollama på ${ollamaUrl} (start Ollama for lokal privat chat & e-mail-firewall)`,
+        );
+      }
+    }
+
+    const privacyLevel = privacyMode === 'local_only'
+      ? (ollamaReachable && ollamaModelPresent ? 'green' : 'red')
+      : privacyMode === 'local_screened'
+        ? (ollamaReachable ? 'green' : 'yellow')
+        : 'yellow';
+    push(
+      'privacy_firewall',
+      privacyLevel,
+      `Privatlivstilstand: ${privacyMode}${ollamaReachable ? ' · lokal Ollama-screening aktiv' : ' · kører kun mønster-redaktion indtil Ollama starter'}`,
+    );
+
+    const gh = loadedVault?.githubHubPublic?.() || null;
+    if (gh?.ready) {
+      push('github_broker', 'green', `GitHub Projekt-Broker aktiv (${gh.allowedRepos.length} allowlistede repos)`);
+    } else if (gh?.hasToken) {
+      push('github_broker', 'yellow', `GitHub PAT gemt krypteret, men ${gh.enabled ? 'mangler allowlistede repos' : 'Broker er deaktiveret'}`);
+    } else {
+      push('github_broker', 'yellow', 'GitHub Projekt-Broker ikke konfigureret endnu (kan tilføjes under Agenter → Agent Hub)');
+    }
+
+    const trustProxy = String(effectiveEnv.JARVIS_TRUST_PROXY || '').toLowerCase() === 'yes';
+    const peersCount = loadedVault?.listAgentPeers?.()?.length || 0;
+    if (liveRunning || liveBaseUrl) {
+      try {
+        const [prmRes, asmRes] = await Promise.all([
+          fetchImpl(`${targetBaseUrl}/.well-known/oauth-protected-resource`, { signal: AbortSignal.timeout(1500) }),
+          fetchImpl(`${targetBaseUrl}/.well-known/oauth-authorization-server`, { signal: AbortSignal.timeout(1500) }),
+        ]);
+        const asm = asmRes.ok ? await asmRes.json().catch(() => ({})) : {};
+        const pkceOk = Array.isArray(asm?.code_challenge_methods_supported) && asm.code_challenge_methods_supported.includes('S256');
+        const oauthOk = prmRes.ok && asmRes.ok && pkceOk;
+        push(
+          'agent_hub_oauth',
+          oauthOk && trustProxy ? 'green' : 'yellow',
+          oauthOk
+            ? `OAuth 2.1 + PKCE S256 live (${peersCount} peers) · JARVIS_TRUST_PROXY=${trustProxy ? 'yes (Tailscale Funnel klar)' : 'no (sæt yes bag HTTPS-tunnel)'}`
+            : `OAuth 2.1 discovery svarede uventet (PRM=${prmRes.status}, ASM=${asmRes.status})`,
+        );
+      } catch {
+        push('agent_hub_oauth', 'yellow', `Agent Hub (${peersCount} peers) · OAuth 2.1 discovery ikke verificeret live`);
+      }
+    } else {
+      push(
+        'agent_hub_oauth',
+        trustProxy ? 'green' : 'yellow',
+        `Agent Hub (${peersCount} peers) · JARVIS_TRUST_PROXY=${trustProxy ? 'yes (klar til Tailscale Funnel + ChatGPT OAuth 2.1)' : 'no (sæt yes før Tailscale Funnel)'}`,
+      );
+    }
+
+    const offsite = loadedVault?.offsiteBackupPublic?.() || null;
+    if (offsite?.enabled && offsite?.configured) {
+      const okSync = !offsite.lastError;
+      push(
+        'offsite_backup',
+        okSync ? 'green' : 'yellow',
+        okSync
+          ? `Offsite WebDAV backup aktiv${offsite.lastSyncedAt ? ` (senest: ${offsite.lastSyncedAt})` : ''}`
+          : `Offsite WebDAV backup har advarsel: ${offsite.lastError}`,
+      );
+    } else {
+      push('offsite_backup', 'yellow', 'Offsite backup ikke aktiveret endnu (lokale krypterede .astbak kører stadig)');
     }
   }
 
@@ -143,11 +277,16 @@ export async function runDoctor({
 }
 
 if (resolve(process.argv[1] || '') === fileURLToPath(import.meta.url)) {
+  const asJson = process.argv.includes('--json');
   const result = await runDoctor();
-  const icon = level => level === 'green' ? 'PASS' : level === 'yellow' ? 'WARN' : 'FAIL';
-  console.log(`ASTINUS Deployment Doctor — status: ${result.overall.toUpperCase()}`);
-  for (const c of result.checks) {
-    console.log(`  [${icon(c.level)}] ${c.id}: ${c.detail}`);
+  if (asJson) {
+    console.log(JSON.stringify(result, null, 2));
+  } else {
+    const icon = level => level === 'green' ? 'PASS' : level === 'yellow' ? 'WARN' : 'FAIL';
+    console.log(`ASTINUS Deployment Doctor — status: ${result.overall.toUpperCase()}`);
+    for (const c of result.checks) {
+      console.log(`  [${icon(c.level)}] ${c.id}: ${c.detail}`);
+    }
   }
   process.exit(result.ok ? 0 : 1);
 }
