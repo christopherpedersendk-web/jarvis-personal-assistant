@@ -608,6 +608,19 @@
               </div>
             </div>
             <div id="email-accounts-status" class="row-actions"></div>
+            <div class="stack-sm">
+              <div class="row-actions">
+                <strong>Lokal E-mail Privatlivsfirewall (Ollama)</strong>
+                <span id="email-privacy-pill" class="pill pill-neutral">Lokal screenet</span>
+              </div>
+              <span id="email-privacy-status-line" class="muted small-text"></span>
+              <div class="row-actions">
+                <button id="email-privacy-mode-local-only" type="button" class="secondary compact-btn">Kun lokal LLM (Strict)</button>
+                <button id="email-privacy-mode-screened" type="button" class="secondary compact-btn">Lokal screenet (Anbefalet)</button>
+                <button id="email-privacy-mode-redact" type="button" class="ghost compact-btn">Kun PII-maskering</button>
+                <button id="email-privacy-test-btn" type="button" class="ghost compact-btn">Test screening</button>
+              </div>
+            </div>
             <form id="email-draft-form" class="inline-form">
               <label class="sr-only" for="email-draft-to">Modtager-e-mail</label>
               <input id="email-draft-to" type="email" maxlength="200" placeholder="Til (fx modtager@eksempel.dk)" required>

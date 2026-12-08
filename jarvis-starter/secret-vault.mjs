@@ -25,6 +25,7 @@ import {
   validateAgentEndpointUrl,
 } from './agent-hub.mjs';
 import { normalizeGithubHubConfig } from './github-hub.mjs';
+import { EMAIL_PRIVACY_MODES, normalizeEmailPrivacyMode } from './email-privacy-firewall.mjs';
 
 const ENVELOPE_AAD = Buffer.from('astinus-encrypted-config-v1', 'utf8');
 const SCRYPT_PARAMS = { N: 16384, r: 8, p: 1 };
@@ -192,6 +193,10 @@ export function emptyVaultConfig() {
         morningDigestTo: '',
       },
       customSortRules: [],
+      privacy: {
+        mode: '',
+        localSort: null,
+      },
     },
     voice: {
       sttProvider: '',
@@ -393,6 +398,12 @@ function normalizeVaultConfig(raw) {
         morningDigestTo: cleanStr(assistant.morningDigestTo, 180),
       },
       customSortRules: rules,
+      privacy: {
+        mode: EMAIL_PRIVACY_MODES.includes(String(email.privacy?.mode || '').toLowerCase())
+          ? String(email.privacy.mode).toLowerCase()
+          : '',
+        localSort: typeof email.privacy?.localSort === 'boolean' ? email.privacy.localSort : null,
+      },
     },
     voice: {
       sttProvider: VALID_STT_PROVIDERS.has(String(voice.sttProvider || '').toLowerCase()) ? String(voice.sttProvider).toLowerCase() : '',
@@ -1069,6 +1080,28 @@ export class EncryptedConfigVault {
     return this.githubHubPublic();
   }
 
+  async updateEmailPrivacy({ mode, localSort } = {}) {
+    const next = structuredClone(this.config);
+    next.email ||= emptyVaultConfig().email;
+    next.email.privacy ||= { mode: '', localSort: null };
+    if (mode !== undefined) {
+      const m = String(mode || '').trim().toLowerCase();
+      if (!EMAIL_PRIVACY_MODES.includes(m)) {
+        throw Object.assign(new Error('Ugyldig e-mail privatlivstilstand (brug local_only, local_screened eller redact_only).'), { status: 400 });
+      }
+      next.email.privacy.mode = m;
+    }
+    if (localSort !== undefined) {
+      next.email.privacy.localSort = Boolean(localSort);
+    }
+    next.updatedAt = this.now().toISOString();
+    await this.#persist(normalizeVaultConfig(next));
+    return {
+      mode: normalizeEmailPrivacyMode(this.config.email?.privacy?.mode, 'local_screened'),
+      localSort: this.config.email?.privacy?.localSort !== false,
+    };
+  }
+
   secretValues() {
     const c = this.config;
     const kioskTokens = (c.kiosk?.devices || []).map(d => d.token).filter(Boolean);
@@ -1147,6 +1180,10 @@ export class EncryptedConfigVault {
     setIf('ASTINUS_MAIL_AUTO_RECIPIENTS', c.email.assistant.autoRecipients);
     setIf('ASTINUS_MAIL_POLL_MINUTES', c.email.assistant.pollMinutes);
     setIf('ASTINUS_MAIL_MORNING_DIGEST_TO', c.email.assistant.morningDigestTo);
+    setIf('ASTINUS_EMAIL_PRIVACY_MODE', c.email.privacy?.mode);
+    if (typeof c.email.privacy?.localSort === 'boolean') {
+      out.ASTINUS_EMAIL_LOCAL_SORT = c.email.privacy.localSort ? 'yes' : 'no';
+    }
 
     setIf('ASTINUS_STT_PROVIDER', c.voice.sttProvider);
     setIf('GROQ_API_KEY', c.voice.groqApiKey);
@@ -1246,6 +1283,10 @@ export class EncryptedConfigVault {
           morningDigestTo: String(eff.ASTINUS_MAIL_MORNING_DIGEST_TO || ''),
         },
         customSortRules: this.customSortRules(),
+        privacy: {
+          mode: normalizeEmailPrivacyMode(eff.ASTINUS_EMAIL_PRIVACY_MODE, 'local_screened'),
+          localSort: eff.ASTINUS_EMAIL_LOCAL_SORT !== 'no',
+        },
       },
       voice: {
         sttProvider: String(eff.ASTINUS_STT_PROVIDER || 'auto'),
