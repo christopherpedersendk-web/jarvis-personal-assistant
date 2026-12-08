@@ -1556,8 +1556,8 @@
       const vaultPill = byId('config-vault-pill');
       if (vaultPill && cfg.encryption) {
         vaultPill.textContent = cfg.encryption.persistedEncrypted
-          ? `AES-256-GCM · Krypteret (${cfg.encryption.keySource})`
-          : `AES-256-GCM · Klar (${cfg.encryption.keySource})`;
+          ? 'AES-256-GCM · Krypteret'
+          : 'AES-256-GCM · Klar';
         vaultPill.className = 'pill pill-green';
       }
       const badges = byId('config-center-badges');

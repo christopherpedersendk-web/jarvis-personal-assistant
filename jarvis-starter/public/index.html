@@ -453,24 +453,22 @@
 
         <section id="config-center-card" class="card stack-md">
           <div class="card-head">
-            <h2>Krypteret Konfigurationscenter (LLM, E-mail, Stemme &amp; Kalender)</h2>
+            <h2>Krypteret Konfigurationscenter</h2>
             <span id="config-vault-pill" class="pill pill-green">AES-256-GCM</span>
           </div>
           <div id="config-center-badges" class="row-actions"></div>
 
           <form id="cfg-llm-form" class="stack-sm">
             <h3>AI-udbydere &amp; Modelrouting</h3>
-            <div class="inline-form">
+            <div class="fields-grid">
               <label class="sr-only" for="cfg-openai-key">OpenAI API-nøgle</label>
-              <input id="cfg-openai-key" type="password" autocomplete="off" placeholder="OpenAI API-nøgle (tom bevarer gemt)">
+              <input id="cfg-openai-key" type="password" autocomplete="off" placeholder="OpenAI API-nøgle (tom bevarer)">
               <label class="sr-only" for="cfg-anthropic-key">Anthropic API-nøgle</label>
-              <input id="cfg-anthropic-key" type="password" autocomplete="off" placeholder="Anthropic Claude nøgle (tom bevarer gemt)">
+              <input id="cfg-anthropic-key" type="password" autocomplete="off" placeholder="Anthropic Claude nøgle (tom bevarer)">
               <label class="sr-only" for="cfg-gemini-key">Gemini API-nøgle</label>
-              <input id="cfg-gemini-key" type="password" autocomplete="off" placeholder="Google Gemini nøgle (tom bevarer gemt)">
+              <input id="cfg-gemini-key" type="password" autocomplete="off" placeholder="Google Gemini nøgle (tom bevarer)">
               <label class="sr-only" for="cfg-openrouter-key">OpenRouter API-nøgle</label>
-              <input id="cfg-openrouter-key" type="password" autocomplete="off" placeholder="OpenRouter nøgle (tom bevarer gemt)">
-            </div>
-            <div class="inline-form">
+              <input id="cfg-openrouter-key" type="password" autocomplete="off" placeholder="OpenRouter nøgle (tom bevarer)">
               <label class="sr-only" for="cfg-ollama-url">Ollama URL</label>
               <input id="cfg-ollama-url" type="url" placeholder="Ollama URL (fx http://127.0.0.1:11434)">
               <label class="sr-only" for="cfg-ollama-model">Ollama model</label>
@@ -479,21 +477,21 @@
               <input id="cfg-fast-model" type="text" placeholder="Fast model (fx gemini:gemini-2.5-flash)">
               <label class="sr-only" for="cfg-text-model">Primær model</label>
               <input id="cfg-text-model" type="text" placeholder="Primær model (fx gpt-6.1-sol)">
-            </div>
-            <div class="inline-form">
               <label class="sr-only" for="cfg-escalation-model">Eskaleringsmodel</label>
               <input id="cfg-escalation-model" type="text" placeholder="!stor model (fx anthropic:claude-sonnet-4-6)">
               <label class="sr-only" for="cfg-vision-model">Vision model</label>
               <input id="cfg-vision-model" type="text" placeholder="Vision model (fx gemini:gemini-2.5-flash)">
               <label class="sr-only" for="cfg-usd-dkk">USD til DKK kurs</label>
               <input id="cfg-usd-dkk" type="number" step="0.1" min="1" max="50" placeholder="USD→DKK (fx 7.0)">
+            </div>
+            <div class="row-actions">
               <button id="cfg-llm-submit" type="submit" class="primary compact-btn">Gem LLM-opsætning</button>
             </div>
           </form>
 
           <form id="cfg-email-form" class="stack-sm">
             <h3>E-mailkonti (Personlig &amp; ASTINUS Mailboks)</h3>
-            <div class="inline-form">
+            <div class="fields-grid">
               <label class="sr-only" for="cfg-p-imap-host">Personlig IMAP host</label>
               <input id="cfg-p-imap-host" type="text" placeholder="Personlig IMAP host (fx imap.gmail.com)">
               <label class="sr-only" for="cfg-p-imap-user">Personlig e-mail</label>
@@ -504,15 +502,10 @@
               <input id="cfg-p-smtp-host" type="text" placeholder="Personlig SMTP host (fx smtp.gmail.com)">
               <label class="sr-only" for="cfg-p-smtp-pass">Personlig SMTP kodeord</label>
               <input id="cfg-p-smtp-pass" type="password" autocomplete="off" placeholder="Personlig SMTP kode (tom bevarer)">
-            </div>
-            <div class="inline-form">
               <label class="sr-only" for="cfg-p-from">Personlig afsenderadresse</label>
               <input id="cfg-p-from" type="email" placeholder="Personlig afsender (From)">
-              <label class="checkbox-row"><input id="cfg-p-allow-sort" type="checkbox"> Tillad batch-sortering i mapper</label>
               <label class="sr-only" for="cfg-p-sort-hour">Daglig sort-time</label>
               <input id="cfg-p-sort-hour" type="number" min="0" max="23" placeholder="Daglig sort-time 0–23 (tom = manuel)">
-            </div>
-            <div class="inline-form">
               <label class="sr-only" for="cfg-a-imap-host">ASTINUS IMAP host</label>
               <input id="cfg-a-imap-host" type="text" placeholder="ASTINUS IMAP host">
               <label class="sr-only" for="cfg-a-imap-user">ASTINUS e-mail</label>
@@ -523,65 +516,64 @@
               <input id="cfg-a-smtp-host" type="text" placeholder="ASTINUS SMTP host">
               <label class="sr-only" for="cfg-a-smtp-pass">ASTINUS SMTP kodeord</label>
               <input id="cfg-a-smtp-pass" type="password" autocomplete="off" placeholder="ASTINUS SMTP kode (tom bevarer)">
-            </div>
-            <div class="inline-form">
               <label class="sr-only" for="cfg-a-from">ASTINUS afsender</label>
               <input id="cfg-a-from" type="email" placeholder="ASTINUS From-adresse">
               <label class="sr-only" for="cfg-a-trusted">Betroede afsendere</label>
               <input id="cfg-a-trusted" type="text" placeholder="Betroede afsendere (komma-separeret)">
               <label class="sr-only" for="cfg-a-auto-recip">Auto-modtagere</label>
               <input id="cfg-a-auto-recip" type="text" placeholder="Auto-tilladte husstandsmodtagere (komma)">
-            </div>
-            <div class="inline-form">
               <label class="sr-only" for="cfg-a-poll-min">ASTINUS poll-minutter</label>
               <input id="cfg-a-poll-min" type="number" min="0" max="1440" placeholder="Poll-interval min (10; 0 = fra)">
               <label class="sr-only" for="cfg-a-digest-to">Morgenbriefing e-mail modtager</label>
               <input id="cfg-a-digest-to" type="email" placeholder="Morgenbriefing e-mail modtager (valgfri)">
+            </div>
+            <div class="row-actions">
+              <label class="checkbox-row"><input id="cfg-p-allow-sort" type="checkbox"> Tillad batch-sortering</label>
               <button id="cfg-email-submit" type="submit" class="primary compact-btn">Gem e-mailkonti</button>
             </div>
           </form>
 
-          <form id="cfg-email-rule-form" class="inline-form">
-            <label class="sr-only" for="cfg-rule-match">Afsender eller emneord</label>
-            <input id="cfg-rule-match" type="text" maxlength="120" placeholder="Egen sorteringsregel: afsender/emne (fx @skole.dk)" required>
-            <label class="sr-only" for="cfg-rule-folder">Målmappe</label>
-            <input id="cfg-rule-folder" type="text" maxlength="40" placeholder="Mappe (fx Skole — aldrig Trash)" required>
-            <label class="sr-only" for="cfg-rule-label">Beskrivelse</label>
-            <input id="cfg-rule-label" type="text" maxlength="80" placeholder="Etiket (fx Skole & Aula)">
-            <button id="cfg-rule-submit" type="submit" class="secondary compact-btn">+ Sorteringsregel</button>
+          <form id="cfg-email-rule-form" class="stack-sm">
+            <div class="fields-grid">
+              <label class="sr-only" for="cfg-rule-match">Afsender eller emneord</label>
+              <input id="cfg-rule-match" type="text" maxlength="120" placeholder="Regel: afsender/emne (fx @skole.dk)" required>
+              <label class="sr-only" for="cfg-rule-folder">Målmappe</label>
+              <input id="cfg-rule-folder" type="text" maxlength="40" placeholder="Mappe (fx Skole — aldrig Trash)" required>
+              <label class="sr-only" for="cfg-rule-label">Beskrivelse</label>
+              <input id="cfg-rule-label" type="text" maxlength="80" placeholder="Etiket (fx Skole & Aula)">
+            </div>
+            <div class="row-actions">
+              <button id="cfg-rule-submit" type="submit" class="secondary compact-btn">+ Sorteringsregel</button>
+            </div>
           </form>
           <div id="cfg-email-rules-list" class="stack-sm"></div>
 
           <form id="cfg-voice-cal-form" class="stack-sm">
-            <h3>Stemme (STT), Siri Genvej, Kalender &amp; Tjenester</h3>
-            <div class="inline-form">
+            <h3>Stemme (STT), Siri, Kalender &amp; Tjenester</h3>
+            <div class="fields-grid">
               <label class="sr-only" for="cfg-stt-provider">STT-udbyder</label>
-              <input id="cfg-stt-provider" type="text" placeholder="STT: auto, openai, groq, gemini eller local">
+              <input id="cfg-stt-provider" type="text" placeholder="STT: auto, openai, groq, gemini, local">
               <label class="sr-only" for="cfg-groq-key">Groq API-nøgle</label>
               <input id="cfg-groq-key" type="password" autocomplete="off" placeholder="Groq Whisper API-nøgle (tom bevarer)">
               <label class="sr-only" for="cfg-local-stt-url">Lokal Whisper URL</label>
-              <input id="cfg-local-stt-url" type="url" placeholder="Lokal Whisper URL (fx http://127.0.0.1:8080/v1/audio/transcriptions)">
-            </div>
-            <div class="inline-form">
+              <input id="cfg-local-stt-url" type="url" placeholder="Lokal Whisper URL (http://127.0.0.1:8080/...)">
               <label class="sr-only" for="cfg-gcal-client-id">Google OAuth Client ID</label>
               <input id="cfg-gcal-client-id" type="text" placeholder="Google OAuth Client ID">
               <label class="sr-only" for="cfg-gcal-client-secret">Google OAuth Client Secret</label>
               <input id="cfg-gcal-client-secret" type="password" autocomplete="off" placeholder="Google OAuth Secret (tom bevarer)">
               <label class="sr-only" for="cfg-gcal-redirect-uri">Google Redirect URI</label>
               <input id="cfg-gcal-redirect-uri" type="url" placeholder="https://.../api/google/calendar/callback">
-            </div>
-            <div class="inline-form">
-              <label class="checkbox-row"><input id="cfg-gcal-write" type="checkbox"> Tillad godkendte Google Kalender-forslag</label>
               <label class="sr-only" for="cfg-vapid-subject">VAPID kontakt e-mail</label>
-              <input id="cfg-vapid-subject" type="text" placeholder="VAPID kontakt (fx mailto:dig@eksempel.dk)">
+              <input id="cfg-vapid-subject" type="text" placeholder="VAPID kontakt (mailto:dig@eksempel.dk)">
               <label class="sr-only" for="cfg-rejseplanen-key">Rejseplanen API-nøgle</label>
               <input id="cfg-rejseplanen-key" type="password" autocomplete="off" placeholder="Rejseplanen API-nøgle (tom bevarer)">
+            </div>
+            <div class="row-actions">
+              <label class="checkbox-row"><input id="cfg-gcal-write" type="checkbox"> Tillad kalenderforslag</label>
               <button id="cfg-voice-cal-submit" type="submit" class="primary compact-btn">Gem stemme &amp; kalender</button>
+              <button id="cfg-siri-rotate-btn" type="button" class="secondary compact-btn">Generér Siri-token</button>
             </div>
           </form>
-          <div class="row-actions">
-            <button id="cfg-siri-rotate-btn" type="button" class="secondary compact-btn">Generér / rotér Siri-token</button>
-          </div>
           <div id="cfg-siri-token-notice" class="stack-sm"></div>
         </section>
 
