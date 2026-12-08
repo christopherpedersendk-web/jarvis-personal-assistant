@@ -1928,6 +1928,13 @@ test('v8.7.0 Hosted ChatGPT MCP Connector HTTP: OAuth 2.1 discovery, DCR, owner 
     body: JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/list' }),
   });
   assert.equal(revokedMcp.status, 401);
+
+  // 10. v8.8.0 Extended Deployment Doctor HTTP endpoint returns v8 stack checks
+  const doc = (await f.api('GET', '/api/security/doctor')).data;
+  assert.equal(doc.ok, true);
+  assert.ok(Array.isArray(doc.doctor?.checks));
+  assert.ok(doc.doctor.checks.some(c => c.id === 'ollama_local'));
+  assert.ok(doc.doctor.checks.some(c => c.id === 'agent_hub_oauth'));
 });
 
 

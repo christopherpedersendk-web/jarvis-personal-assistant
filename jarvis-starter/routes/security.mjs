@@ -13,8 +13,23 @@ export function createSecurityRoutes({
   getSecurityPosture = null,
   listActiveSessions = null,
   revokeAllSessions = null,
+  runDeploymentDoctor = null,
 }) {
   return async function handleSecurityRoutes(req, res, path) {
+    if (req.method === 'GET' && path === '/api/security/doctor') {
+      if (typeof runDeploymentDoctor !== 'function') {
+        json(res, 503, { error: 'Deployment Doctor er ikke tilgængelig.' });
+        return true;
+      }
+      try {
+        const report = await runDeploymentDoctor();
+        json(res, 200, { ok: true, doctor: report });
+      } catch (error) {
+        json(res, error.status || 500, { error: error.message });
+      }
+      return true;
+    }
+
     if (req.method === 'GET' && path === '/api/security/audit') {
       try {
         const limit = Number(new URL(req.url, 'http://localhost').searchParams.get('limit') || 30);

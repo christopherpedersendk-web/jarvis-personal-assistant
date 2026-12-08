@@ -20,6 +20,7 @@ import { createSelfDevelopmentRoutes } from './routes/self-development.mjs';
 import { createMealsRoutes } from './routes/meals.mjs';
 import { createSettingsAndIntegrationsRoutes } from './routes/settings-and-integrations.mjs';
 import { createSecurityRoutes } from './routes/security.mjs';
+import { runDoctor } from './scripts/doctor.mjs';
 import { createKioskAndSiriHandler } from './routes/kiosk-and-siri.mjs';
 import { AgentHubService } from './agent-hub.mjs';
 import { AgentLearningBridge } from './agent-learning.mjs';
@@ -2333,6 +2334,13 @@ const apiRouteHandlers = [
     }),
     listActiveSessions,
     revokeAllSessions,
+    runDeploymentDoctor: () => runDoctor({
+      env: process.env,
+      dataDir: dirname(dataPath),
+      envFilePath: join(root, '.env'),
+      probeLiveHealth: false,
+      probeV8Stack: true,
+    }),
   }),
   createAssistantRoutes({
     json,

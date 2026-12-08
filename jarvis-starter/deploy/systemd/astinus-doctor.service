@@ -1,0 +1,27 @@
+# ASTINUS v8.8.0 — Hardened Non-Root Weekly Deployment Doctor Oneshot Service
+[Unit]
+Description=ASTINUS Deployment Doctor (v8.8.0)
+After=astinus.service
+
+[Service]
+Type=oneshot
+User=astinus
+Group=astinus
+WorkingDirectory=/opt/astinus/current/jarvis-starter
+ExecStart=/usr/bin/node --env-file-if-exists=/opt/astinus/shared/.env scripts/doctor.mjs
+
+# Filesystem & Privilege Hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+UMask=0077
+ReadOnlyPaths=/opt/astinus/shared

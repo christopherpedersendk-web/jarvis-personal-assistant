@@ -1,0 +1,11 @@
+# ASTINUS v8.8.0 — Weekly Automated Deployment Doctor Timer
+[Unit]
+Description=Run ASTINUS Deployment Doctor weekly (Sundays 04:15)
+
+[Timer]
+OnCalendar=Sun *-*-* 04:15:00
+RandomizedDelaySec=15m
+Persistent=true
+
+[Install]
+WantedBy=timers.target
