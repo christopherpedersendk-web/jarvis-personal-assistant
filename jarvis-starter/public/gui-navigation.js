@@ -3,7 +3,7 @@
 (() => {
   const mainViews = ['home', 'food', 'home-network', 'agents'];
   const foodTabs = ['meals', 'watches', 'receipts'];
-  const agentsTabs = ['overview', 'integrations', 'kiosk', 'security', 'settings'];
+  const agentsTabs = ['overview', 'hub', 'integrations', 'kiosk', 'security', 'settings'];
 
   const names = {
     home: 'I dag',
@@ -17,6 +17,7 @@
     watches: 'Overvågninger, Gaver & Abonnementer',
     receipts: 'Kvitteringer & Garanti',
     overview: 'Agenter',
+    hub: 'Agent Hub',
     integrations: 'Mail & Tjenester',
     kiosk: '4" Display',
     security: 'Sikkerhed & Backup',

@@ -20,7 +20,7 @@ test('Danish 4-view UI contract: zero duplicate IDs, zero legacy forms/dropdowns
   for (const tab of ['meals', 'watches', 'receipts']) {
     assert.ok(ids.includes(`food-tab-${tab}`), `missing food sub-tab panel food-tab-${tab}`);
   }
-  for (const tab of ['overview', 'integrations', 'kiosk', 'security', 'settings']) {
+  for (const tab of ['overview', 'hub', 'integrations', 'kiosk', 'security', 'settings']) {
     assert.ok(ids.includes(`agents-tab-${tab}`), `missing agents sub-tab panel agents-tab-${tab}`);
   }
 

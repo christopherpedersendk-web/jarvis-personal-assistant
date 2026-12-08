@@ -130,8 +130,8 @@ test('GUI-T07 a resolved watches destination stays on food/watches after reloadi
 });
 
 test('v8.1.1 Agents & Settings sub-screens roundtrip cleanly via ?view=agents&tab=<name> without altering default null tab', () => {
-  assert.deepEqual(plain(navigation.agentsTabs), ['overview', 'integrations', 'kiosk', 'security', 'settings']);
-  for (const tab of ['overview', 'integrations', 'kiosk', 'security', 'settings']) {
+  assert.deepEqual(plain(navigation.agentsTabs), ['overview', 'hub', 'integrations', 'kiosk', 'security', 'settings']);
+  for (const tab of ['overview', 'hub', 'integrations', 'kiosk', 'security', 'settings']) {
     const route = navigation.fromURL(`https://synthetic.invalid/?view=agents&tab=${tab}`);
     assert.equal(route.view, 'agents');
     assert.equal(route.tab, tab);

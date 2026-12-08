@@ -14,6 +14,7 @@ const BACKUP_TARGETS = Object.freeze([
   'state.json',
   'encrypted-config.json',
   'private-settings.json',
+  'agent-hub.json',
   'conversation-archive.sqlite',
   'document-vault.sqlite',
 ]);
