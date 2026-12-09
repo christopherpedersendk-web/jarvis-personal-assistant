@@ -33,6 +33,23 @@ function modelMatchesTag(configuredModel, tagName) {
   return have === want || have === `${want}:latest` || want === `${have}:latest` || have.startsWith(`${want}:`);
 }
 
+const CHECK_LABELS = Object.freeze({
+  node_version: 'Node.js-runtime',
+  env_permissions: '.env filrettigheder',
+  master_token: 'Ejer-adgangskode',
+  key_separation: 'Nøgleadskillelse (vault & backup)',
+  data_permissions: 'Datafiler (0600-rettigheder)',
+  encrypted_vault: 'Krypteret konfigurationsboks (AES-256-GCM)',
+  encrypted_backup: 'Krypteret backup & restore-test',
+  network_topology: 'Netværkstopologi & LAN Kiosk',
+  live_health: 'ASTINUS Core live-status',
+  ollama_local: 'Lokal Ollama & hentet model',
+  privacy_firewall: 'Privatlivs-firewall (e-mail, dokumenter & chat)',
+  github_broker: 'GitHub Projekt-Broker',
+  agent_hub_oauth: 'Agent Hub & OAuth 2.1 (ChatGPT Connector)',
+  offsite_backup: 'Offsite backup-synk (WebDAV/NAS)',
+});
+
 export async function runDoctor({
   env = process.env,
   dataDir = null,
@@ -40,12 +57,13 @@ export async function runDoctor({
   probeLiveHealth = true,
   probeV8Stack = probeLiveHealth,
   liveBaseUrl = null,
+  liveSelfInfo = null,
   fetchImpl = globalThis.fetch,
 } = {}) {
   const resolvedDataDir = dataDir || resolve(appRoot, env.JARVIS_DATA_DIR || 'data');
   const resolvedEnvPath = envFilePath || join(appRoot, '.env');
   const checks = [];
-  const push = (id, level, detail) => checks.push({ id, level, detail });
+  const push = (id, level, detail) => checks.push({ id, label: CHECK_LABELS[id] || id, level, detail });
 
   // 1. Node runtime
   const [maj, min] = process.versions.node.split('.').map(Number);
@@ -146,8 +164,11 @@ export async function runDoctor({
   const targetBaseUrl = liveBaseUrl || `http://127.0.0.1:${port}`;
   let liveRunning = false;
 
-  // 7. Optional live /health probe
-  if (probeLiveHealth) {
+  // 7. Optional live /health probe (or in-process liveSelfInfo)
+  if (liveSelfInfo && typeof liveSelfInfo === 'object') {
+    liveRunning = true;
+    push('live_health', 'green', `Kører live (v${liveSelfInfo.version || '?'})`);
+  } else if (probeLiveHealth) {
     try {
       const res = await fetchImpl(`${targetBaseUrl}/health`, { signal: AbortSignal.timeout(1500) });
       const data = await res.json().catch(() => ({}));
@@ -225,7 +246,17 @@ export async function runDoctor({
 
     const trustProxy = String(effectiveEnv.JARVIS_TRUST_PROXY || '').toLowerCase() === 'yes';
     const peersCount = loadedVault?.listAgentPeers?.()?.length || 0;
-    if (liveRunning || liveBaseUrl) {
+    if (liveSelfInfo && typeof liveSelfInfo === 'object') {
+      const oauthOk = Boolean(liveSelfInfo.oauthEnabled);
+      const clientsCount = Number(liveSelfInfo.registeredClientsCount || 0);
+      push(
+        'agent_hub_oauth',
+        oauthOk && trustProxy ? 'green' : 'yellow',
+        oauthOk
+          ? `OAuth 2.1 + PKCE S256 live (${peersCount} peers · ${clientsCount} OAuth-klienter) · JARVIS_TRUST_PROXY=${trustProxy ? 'yes (Tailscale Funnel klar)' : 'no (sæt yes bag HTTPS-tunnel)'}`
+          : `Agent Hub (${peersCount} peers) · OAuth 2.1 deaktiveret`,
+      );
+    } else if (liveRunning || liveBaseUrl) {
       try {
         const [prmRes, asmRes] = await Promise.all([
           fetchImpl(`${targetBaseUrl}/.well-known/oauth-protected-resource`, { signal: AbortSignal.timeout(1500) }),

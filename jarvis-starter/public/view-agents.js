@@ -2560,10 +2560,50 @@
       }
     }
 
+    function renderDeploymentDoctor(doctor) {
+      if (!doctor) return;
+      const checks = Array.isArray(doctor.checks) ? doctor.checks : [];
+      const greenCount = checks.filter(c => c.level === 'green').length;
+      const pill = byId('security-doctor-pill');
+      if (pill) {
+        const statusText = doctor.overall === 'green' ? 'Klar' : doctor.overall === 'red' ? 'Kræver handling' : 'Advarsler';
+        pill.textContent = `${statusText} · ${greenCount}/${checks.length} OK`;
+        pill.className = `pill ${doctor.overall === 'green' ? 'pill-green' : doctor.overall === 'red' ? 'pill-red' : 'pill-yellow'}`;
+      }
+      const host = byId('security-doctor-checks');
+      if (host) {
+        host.replaceChildren();
+        for (const c of checks) {
+          const badge = c.level === 'green' ? 'OK' : c.level === 'red' ? 'FEJL' : 'OBS';
+          host.append(el('div', { className: 'list-row' },
+            el('div', { className: 'stack-sm' },
+              el('strong', { text: c.label || c.id }),
+              el('span', { className: 'muted small-text', text: c.detail || '' }),
+            ),
+            el('span', {
+              className: `pill ${c.level === 'green' ? 'pill-green' : c.level === 'red' ? 'pill-red' : 'pill-yellow'}`,
+              text: badge,
+            }),
+          ));
+        }
+      }
+    }
+
+    async function refreshDeploymentDoctor() {
+      if (!getToken()) return null;
+      const res = await api('/api/security/doctor').catch(() => null);
+      if (res?.doctor) renderDeploymentDoctor(res.doctor);
+      return res?.doctor || null;
+    }
+
     async function refreshSecurityHardening() {
       if (!getToken()) return;
-      const secData = await api('/api/security/audit?limit=15').catch(() => null);
+      const [secData, docRes] = await Promise.all([
+        api('/api/security/audit?limit=15').catch(() => null),
+        api('/api/security/doctor').catch(() => null),
+      ]);
       if (secData) renderSecurityHardening(secData);
+      if (docRes?.doctor) renderDeploymentDoctor(docRes.doctor);
     }
 
     byId('passkey-register-form')?.addEventListener('submit', async event => {
@@ -2685,6 +2725,19 @@
         const res = await api('/api/security/sessions/revoke-all', { method: 'POST', body: '{}' });
         toast(`Alle ${res.revokedCount || 0} browser-sessioner er logget ud.`);
         await refreshSecurityHardening();
+      } catch (error) {
+        toast(error.message);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
+
+    byId('security-doctor-refresh-btn')?.addEventListener('click', async () => {
+      const btn = byId('security-doctor-refresh-btn');
+      if (btn) btn.disabled = true;
+      try {
+        const doc = await refreshDeploymentDoctor();
+        toast(doc ? `Server-diagnose opdateret (${doc.overall.toUpperCase()}).` : 'Kunne ikke hente server-diagnose.');
       } catch (error) {
         toast(error.message);
       } finally {
