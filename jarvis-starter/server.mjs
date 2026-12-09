@@ -2344,6 +2344,11 @@ const apiRouteHandlers = [
       envFilePath: join(root, '.env'),
       probeLiveHealth: false,
       probeV8Stack: true,
+      liveSelfInfo: {
+        version: packageVersion,
+        oauthEnabled: Boolean(mcpOAuth),
+        registeredClientsCount: mcpOAuth ? mcpOAuth.listClients().length : 0,
+      },
     }),
   }),
   createAssistantRoutes({

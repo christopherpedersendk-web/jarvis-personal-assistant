@@ -767,6 +767,17 @@
 
         <!-- Agents Sub-screen 4: Security, Passkeys, Offsite & Encrypted Backups, Session -->
         <div id="agents-tab-security" class="agents-tab-panel stack-lg hidden" data-agents-tab-panel="security" role="tabpanel" aria-labelledby="tab-btn-agents-security">
+          <section id="security-doctor-card" class="card stack-md">
+            <div class="card-head">
+              <h2>Live Server-diagnose &amp; Pre-flight (v8 Stack)</h2>
+              <span id="security-doctor-pill" class="pill pill-neutral">Tjekker…</span>
+            </div>
+            <div id="security-doctor-checks" class="stack-sm"></div>
+            <div class="row-actions">
+              <button id="security-doctor-refresh-btn" type="button" class="primary compact-btn">Kør server-tjek nu</button>
+            </div>
+          </section>
+
           <section id="security-hardening-card" class="card stack-md">
             <div class="card-head">
               <h2>Sikkerhed, Audit &amp; Krypterede Backups</h2>
