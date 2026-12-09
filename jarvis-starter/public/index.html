@@ -310,6 +310,34 @@
           </section>
         </div>
 
+        <section id="home-lan-bridge-card" class="card stack-md">
+          <div class="card-head">
+            <h2>Lokal LAN-agent · Enheder &amp; Skub fra ASTINUS</h2>
+            <span id="home-lan-bridge-pill" class="pill pill-neutral">Tjekker…</span>
+          </div>
+          <form id="home-lan-push-form" class="inline-form">
+            <label class="sr-only" for="home-lan-push-title">Titel på element til LAN-agent</label>
+            <input id="home-lan-push-title" type="text" maxlength="120" placeholder="Skub element til lokal LAN-agent (fx note, opgave eller påmindelse)" required>
+            <label class="sr-only" for="home-lan-push-body">Detalje</label>
+            <input id="home-lan-push-body" type="text" maxlength="600" placeholder="Valgfri beskrivelse">
+            <button id="home-lan-push-submit" type="submit" class="primary compact-btn">Skub til LAN</button>
+          </form>
+          <form id="home-lan-block-form" class="inline-form">
+            <label class="sr-only" for="home-lan-block-domain">Domæne til Pi-hole blokering</label>
+            <input id="home-lan-block-domain" type="text" maxlength="253" placeholder="Blokér domæne via lokal LAN-agent / Pi-hole (fx ads.example.com)" required>
+            <button id="home-lan-block-submit" type="submit" class="secondary compact-btn">Blokér domæne</button>
+          </form>
+          <form id="home-lan-label-form" class="inline-form">
+            <label class="sr-only" for="home-lan-label-mac">MAC-adresse</label>
+            <input id="home-lan-label-mac" type="text" maxlength="20" placeholder="MAC-adresse (aa:bb:cc:dd:ee:ff)" required>
+            <label class="sr-only" for="home-lan-label-name">Enhedsnavn</label>
+            <input id="home-lan-label-name" type="text" maxlength="60" placeholder="Navn (fx Stue TV eller iPhone)" required>
+            <button id="home-lan-label-submit" type="submit" class="secondary compact-btn">Gem kendt enhed</button>
+          </form>
+          <div id="home-lan-pushed-list" class="stack-sm"></div>
+          <div id="home-lan-devices-list" class="stack-sm"></div>
+        </section>
+
         <section class="card stack-md">
           <div class="card-head">
             <h2>Husstandens Dokumentboks</h2>

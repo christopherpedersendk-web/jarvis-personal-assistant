@@ -388,6 +388,87 @@ export function createSettingsAndIntegrationsRoutes({
       return true;
     }
 
+    if (req.method === 'GET' && path === '/api/home-network/lan') {
+      const lanStatus = lanAgentClient?.status?.() || { configured: false, writeConfigured: false, endpoint: null };
+      if (!lanStatus.configured) {
+        json(res, 200, { ok: true, status: lanStatus, devices: { total: 0, unknownCount: 0, devices: [] }, pushed: { items: [], blockedDomains: [] } });
+        return true;
+      }
+      const [devices, pushed] = await Promise.all([
+        lanAgentClient.lanDevices().catch(() => ({ total: 0, unknownCount: 0, devices: [] })),
+        lanAgentClient.listPushedItems().catch(() => ({ items: [], blockedDomains: [] })),
+      ]);
+      json(res, 200, { ok: true, status: lanStatus, devices, pushed });
+      return true;
+    }
+
+    if (req.method === 'POST' && path === '/api/home-network/devices/label') {
+      try {
+        const input = await bodyJson(req, 4_000);
+        const out = await lanAgentClient.labelDevice({
+          mac: input?.mac,
+          label: input?.label,
+          trust: input?.trust || 'trusted',
+        });
+        securityAudit?.record?.('lan_agent_device_labeled', { mac: out.mac, label: out.label, trust: out.trust });
+        json(res, 200, out);
+      } catch (error) {
+        json(res, error.status || 400, { error: error.message });
+      }
+      return true;
+    }
+
+    if (req.method === 'POST' && path === '/api/home-network/pihole/block') {
+      try {
+        const input = await bodyJson(req, 4_000);
+        const out = await lanAgentClient.blockPiholeDomain(input?.domain);
+        securityAudit?.record?.('lan_agent_pihole_block', { domain: out.queuedDomain, pushedToPihole: Boolean(out.pushedToPihole) });
+        json(res, 200, out);
+      } catch (error) {
+        json(res, error.status || 400, { error: error.message });
+      }
+      return true;
+    }
+
+    if (req.method === 'POST' && path === '/api/home-network/push') {
+      try {
+        const input = await bodyJson(req, 8_000);
+        const out = await lanAgentClient.pushItem({
+          kind: input?.kind || 'note',
+          title: input?.title,
+          body: input?.body || '',
+          target: input?.target || '',
+        });
+        securityAudit?.record?.('lan_agent_item_pushed', { kind: out.item?.kind, id: out.item?.id });
+        json(res, 201, out);
+      } catch (error) {
+        json(res, error.status || 400, { error: error.message });
+      }
+      return true;
+    }
+
+    const lanAckMatch = path.match(/^\/api\/home-network\/pushed\/([^/]+)\/ack$/);
+    if (req.method === 'POST' && lanAckMatch) {
+      try {
+        const out = await lanAgentClient.ackPushedItem(decodeURIComponent(lanAckMatch[1]));
+        json(res, 200, out);
+      } catch (error) {
+        json(res, error.status || 400, { error: error.message });
+      }
+      return true;
+    }
+
+    const lanDelMatch = path.match(/^\/api\/home-network\/pushed\/([^/]+)$/);
+    if (req.method === 'DELETE' && lanDelMatch) {
+      try {
+        const out = await lanAgentClient.deletePushedItem(decodeURIComponent(lanDelMatch[1]));
+        json(res, 200, out);
+      } catch (error) {
+        json(res, error.status || 400, { error: error.message });
+      }
+      return true;
+    }
+
     if (req.method === 'GET' && path === '/api/transit/status') {
       json(res, 200, rejseplanenClient?.status?.() || { configured: false, apiVersion: '2.0' });
       return true;

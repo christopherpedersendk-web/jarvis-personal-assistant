@@ -1,9 +1,10 @@
 import http from 'node:http';
 import os from 'node:os';
-import { readFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { createHash, timingSafeEqual } from 'node:crypto';
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import {
   analyzeLanSecurity,
@@ -23,6 +24,11 @@ const ALLOWED_HA_WRITE_SERVICES = Object.freeze({
   tts: new Set(['speak', 'google_translate_say']),
 });
 const DOMAIN_PATTERN = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i;
+const MAC_PATTERN = /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/i;
+const ALLOWED_TRUST_LEVELS = new Set(['trusted', 'guest', 'iot', 'blocked']);
+const ALLOWED_PUSH_KINDS = new Set(['note', 'alert', 'task', 'pihole_block', 'device_label', 'home_action']);
+const MAX_PUSHED_ITEMS = 50;
+const MAX_BLOCKED_DOMAINS = 200;
 
 function digest(value) {
   return createHash('sha256').update(String(value || '')).digest();
@@ -31,6 +37,19 @@ function digest(value) {
 function tokenMatches(presented, expected) {
   if (!expected || expected.length < 32 || typeof presented !== 'string' || !presented) return false;
   return timingSafeEqual(digest(presented), digest(expected));
+}
+
+function cleanText(raw, max = 160) {
+  return String(raw ?? '').replace(/[\r\n\x00-\x1f\x7f]+/g, ' ').trim().slice(0, max);
+}
+
+async function writeAtomicJson(filePath, data) {
+  if (!filePath) return;
+  await mkdir(dirname(filePath), { recursive: true, mode: 0o700 });
+  const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+  await writeFile(tmp, JSON.stringify(data, null, 2), { mode: 0o600 });
+  await chmod(tmp, 0o600).catch(() => {});
+  await rename(tmp, filePath);
 }
 
 export function parseIpNeigh(output) {
@@ -131,6 +150,10 @@ export function createLanAgentServer({
   homeAssistantUrl = '',
   homeAssistantToken = '',
   knownDevices = {},
+  dataDir = '',
+  knownDevicesFile = '',
+  pushedItemsFile = '',
+  initialPushed = null,
   readNeighbors = defaultReadNeighbors,
   readHostSecurity = async () => ({ fail2banBans: 0, sshLogins: [], offlineServices: [] }),
   fetcher = fetch,
@@ -139,6 +162,24 @@ export function createLanAgentServer({
     throw new Error('JARVIS_LAN_READ_TOKEN skal være mindst 32 tegn.');
   }
   const entityAllowlist = new Set(allowedEntityIds);
+  const resolvedKnownFile = knownDevicesFile || (dataDir ? join(dataDir, 'known-devices.json') : '');
+  const resolvedPushedFile = pushedItemsFile || (dataDir ? join(dataDir, 'lan-pushed.json') : '');
+
+  const liveKnownDevices = Object.fromEntries(
+    Object.entries(knownDevices || {}).map(([mac, meta]) => [mac.toLowerCase(), { ...meta }]),
+  );
+  const pushedState = {
+    items: Array.isArray(initialPushed?.items) ? initialPushed.items.slice(0, MAX_PUSHED_ITEMS) : [],
+    blockedDomains: Array.isArray(initialPushed?.blockedDomains) ? initialPushed.blockedDomains.slice(0, MAX_BLOCKED_DOMAINS) : [],
+  };
+
+  async function persistKnownDevices() {
+    if (resolvedKnownFile) await writeAtomicJson(resolvedKnownFile, liveKnownDevices);
+  }
+
+  async function persistPushedState() {
+    if (resolvedPushedFile) await writeAtomicJson(resolvedPushedFile, pushedState);
+  }
 
   async function fetchPiholeSummary() {
     if (!piholeApiUrl) return null;
@@ -154,6 +195,25 @@ export function createLanAgentServer({
     };
   }
 
+  async function pushDomainToPihole(domain) {
+    if (!piholeApiUrl || !piholeApiToken) return { pushedToPihole: false };
+    try {
+      const origin = new URL(piholeApiUrl).origin;
+      const resp = await fetcher(new URL('/api/domains/deny/exact', origin), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-FTL-SID': piholeApiToken,
+        },
+        body: JSON.stringify({ domain, comment: 'Blokeret fra ASTINUS' }),
+        signal: AbortSignal.timeout(5000),
+      });
+      return { pushedToPihole: resp.ok, piholeStatus: resp.status };
+    } catch {
+      return { pushedToPihole: false };
+    }
+  }
+
   return http.createServer(async (req, res) => {
     const parsedUrl = new URL(req.url, 'http://localhost');
     const path = parsedUrl.pathname;
@@ -165,7 +225,7 @@ export function createLanAgentServer({
     if (req.method === 'GET' && !isReadAuthorized) {
       return sendJson(res, 401, { error: 'Unauthorized' });
     }
-    if (req.method === 'POST' && !isWriteAuthorized) {
+    if ((req.method === 'POST' || req.method === 'DELETE') && !isWriteAuthorized) {
       return sendJson(res, 401, { error: 'Write token required' });
     }
 
@@ -186,7 +246,10 @@ export function createLanAgentServer({
             homeAssistantConfigured: Boolean(homeAssistantUrl && homeAssistantToken),
             homeWritesEnabled: Boolean(allowHomeWrites && writeToken),
             piholeWritesEnabled: Boolean(allowPiholeWrites && writeToken),
+            pushQueueEnabled: Boolean(writeToken),
           },
+          pushedCount: pushedState.items.filter(i => !i.acked).length,
+          knownDevicesCount: Object.keys(liveKnownDevices).length,
         });
       }
 
@@ -194,19 +257,103 @@ export function createLanAgentServer({
         const observed = await readNeighbors();
         return sendJson(res, 200, {
           observedAt: new Date().toISOString(),
-          ...classifyLanDevices(observed, knownDevices),
+          ...classifyLanDevices(observed, liveKnownDevices),
         });
+      }
+
+      if (req.method === 'POST' && path === '/lan/devices/known') {
+        const input = await readBodyJson(req);
+        const mac = String(input?.mac || '').trim().toLowerCase();
+        const label = cleanText(input?.label || '', 60);
+        const trustRaw = String(input?.trust || 'trusted').trim().toLowerCase();
+        const trust = ALLOWED_TRUST_LEVELS.has(trustRaw) ? trustRaw : 'trusted';
+        if (!MAC_PATTERN.test(mac)) {
+          return sendJson(res, 400, { error: 'Angiv en gyldig MAC-adresse (fx aa:bb:cc:dd:ee:ff).' });
+        }
+        if (!label) {
+          return sendJson(res, 400, { error: 'Angiv et navn til enheden.' });
+        }
+        liveKnownDevices[mac] = { label, trust, updatedAt: new Date().toISOString() };
+        await persistKnownDevices();
+        return sendJson(res, 200, { ok: true, mac, label, trust });
+      }
+
+      const deleteMacMatch = path.match(/^\/lan\/devices\/known\/([^/]+)$/);
+      if (req.method === 'DELETE' && deleteMacMatch) {
+        const mac = decodeURIComponent(deleteMacMatch[1]).trim().toLowerCase();
+        if (!MAC_PATTERN.test(mac)) {
+          return sendJson(res, 400, { error: 'Ugyldig MAC-adresse.' });
+        }
+        const existed = Object.hasOwn(liveKnownDevices, mac);
+        delete liveKnownDevices[mac];
+        await persistKnownDevices();
+        return sendJson(res, 200, { ok: true, deleted: existed, mac });
+      }
+
+      if (req.method === 'GET' && path === '/lan/pushed') {
+        return sendJson(res, 200, {
+          ok: true,
+          items: pushedState.items.slice(0, 30),
+          blockedDomains: pushedState.blockedDomains.slice(0, 50),
+        });
+      }
+
+      if (req.method === 'POST' && path === '/lan/push') {
+        const input = await readBodyJson(req);
+        const kindRaw = String(input?.kind || 'note').trim().toLowerCase();
+        const kind = ALLOWED_PUSH_KINDS.has(kindRaw) ? kindRaw : 'note';
+        const title = cleanText(input?.title || '', 120);
+        const body = cleanText(input?.body || '', 600);
+        const target = cleanText(input?.target || '', 120);
+        if (!title) {
+          return sendJson(res, 400, { error: 'Angiv en titel til elementet der skubbes til LAN-agenten.' });
+        }
+        const item = {
+          id: randomUUID(),
+          kind,
+          title,
+          body,
+          target,
+          acked: false,
+          pushedAt: new Date().toISOString(),
+          ackedAt: null,
+        };
+        pushedState.items = [item, ...pushedState.items].slice(0, MAX_PUSHED_ITEMS);
+        await persistPushedState();
+        return sendJson(res, 201, { ok: true, item });
+      }
+
+      const ackMatch = path.match(/^\/lan\/pushed\/([^/]+)\/ack$/);
+      if (req.method === 'POST' && ackMatch) {
+        const id = decodeURIComponent(ackMatch[1]);
+        const item = pushedState.items.find(i => i.id === id);
+        if (!item) return sendJson(res, 404, { error: 'Element blev ikke fundet.' });
+        item.acked = true;
+        item.ackedAt = new Date().toISOString();
+        await persistPushedState();
+        return sendJson(res, 200, { ok: true, item });
+      }
+
+      const delPushMatch = path.match(/^\/lan\/pushed\/([^/]+)$/);
+      if (req.method === 'DELETE' && delPushMatch) {
+        const id = decodeURIComponent(delPushMatch[1]);
+        const before = pushedState.items.length;
+        pushedState.items = pushedState.items.filter(i => i.id !== id);
+        if (pushedState.items.length === before) return sendJson(res, 404, { error: 'Element blev ikke fundet.' });
+        await persistPushedState();
+        return sendJson(res, 200, { ok: true, deleted: true, id });
       }
 
       if (req.method === 'GET' && path === '/security/pihole') {
         if (!piholeApiUrl) {
-          return sendJson(res, 200, { configured: false, summary: null });
+          return sendJson(res, 200, { configured: false, summary: null, blockedDomains: pushedState.blockedDomains.slice(0, 50) });
         }
         const summary = await fetchPiholeSummary();
         return sendJson(res, 200, {
           configured: true,
           observedAt: new Date().toISOString(),
           summary,
+          blockedDomains: pushedState.blockedDomains.slice(0, 50),
         });
       }
 
@@ -219,7 +366,7 @@ export function createLanAgentServer({
           fetchPiholeSummary().catch(() => null),
         ]);
         const alerts = [
-          ...analyzeLanSecurity({ observedDevices, knownDevices, gatewayIp, expectedGatewayMac }),
+          ...analyzeLanSecurity({ observedDevices, knownDevices: liveKnownDevices, gatewayIp, expectedGatewayMac }),
           ...analyzePiholeAnomalies({ summary: piholeSummary, baselineQueries: piholeBaselineQueries }),
           ...analyzeHostSecurity({ ...hostInfo, cpuTempC }),
         ];
@@ -267,7 +414,7 @@ export function createLanAgentServer({
 
       if (req.method === 'POST' && path === '/home/action') {
         if (!allowHomeWrites || !homeAssistantUrl || !homeAssistantToken) {
-          return sendJson(res, 403, { error: 'Home Automation writes er deaktiveret på Raspberry Pi-agenten.' });
+          return sendJson(res, 403, { error: 'Home Automation writes er deaktiveret på den lokale LAN-agent.' });
         }
         const input = await readBodyJson(req);
         const domain = String(input.domain || '');
@@ -317,15 +464,38 @@ export function createLanAgentServer({
       }
 
       if (req.method === 'POST' && path === '/security/pihole/block') {
-        if (!allowPiholeWrites || !piholeApiUrl) {
-          return sendJson(res, 403, { error: 'Pi-hole writes er deaktiveret på Raspberry Pi-agenten.' });
+        if (!allowPiholeWrites) {
+          return sendJson(res, 403, { error: 'Pi-hole writes er deaktiveret på den lokale LAN-agent.' });
         }
         const input = await readBodyJson(req);
         const domain = String(input.domain || '').trim().toLowerCase();
         if (!DOMAIN_PATTERN.test(domain) || domain.length > 253) {
           return sendJson(res, 400, { error: 'Angiv et gyldigt domænenavn.' });
         }
-        return sendJson(res, 200, { ok: true, queuedDomain: domain, note: 'Domæne valideret til Pi-hole blokering.' });
+        const piholePush = await pushDomainToPihole(domain);
+        if (!pushedState.blockedDomains.includes(domain)) {
+          pushedState.blockedDomains = [domain, ...pushedState.blockedDomains].slice(0, MAX_BLOCKED_DOMAINS);
+        }
+        const item = {
+          id: randomUUID(),
+          kind: 'pihole_block',
+          title: `Blokér domæne: ${domain}`,
+          body: piholePush.pushedToPihole ? 'Skubbet direkte til Pi-hole deny-list.' : 'Gemt i lokal LAN-agent blokeringsliste.',
+          target: domain,
+          acked: Boolean(piholePush.pushedToPihole),
+          pushedAt: new Date().toISOString(),
+          ackedAt: piholePush.pushedToPihole ? new Date().toISOString() : null,
+        };
+        pushedState.items = [item, ...pushedState.items].slice(0, MAX_PUSHED_ITEMS);
+        await persistPushedState();
+        return sendJson(res, 200, {
+          ok: true,
+          queuedDomain: domain,
+          pushedToPihole: Boolean(piholePush.pushedToPihole),
+          note: piholePush.pushedToPihole
+            ? 'Domæne blokeret i Pi-hole.'
+            : 'Domæne valideret og gemt i lokal LAN-agent blokeringsliste.',
+        });
       }
 
       return sendJson(res, 404, { error: 'Ukendt LAN-agent rute.' });
@@ -339,13 +509,22 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const host = process.env.JARVIS_LAN_HOST || '127.0.0.1';
   const port = Number(process.env.JARVIS_LAN_PORT || 8790);
   if (host === '0.0.0.0' && process.env.JARVIS_LAN_ALLOW_WILDCARD !== 'yes') {
-    console.error('Refusing to bind 0.0.0.0. Set JARVIS_LAN_HOST to your Tailscale IP (100.x.y.z).');
+    console.error('Refusing to bind 0.0.0.0. Set JARVIS_LAN_HOST to 127.0.0.1 or your Tailscale IP (100.x.y.z).');
     process.exit(1);
   }
+  const dataDir = process.env.JARVIS_LAN_DATA_DIR || '';
+  const knownDevicesFile = process.env.JARVIS_LAN_KNOWN_DEVICES || (dataDir ? join(dataDir, 'known-devices.json') : '');
+  const pushedItemsFile = dataDir ? join(dataDir, 'lan-pushed.json') : '';
   let knownDevices = {};
-  if (process.env.JARVIS_LAN_KNOWN_DEVICES) {
+  if (knownDevicesFile) {
     try {
-      knownDevices = JSON.parse(await readFile(process.env.JARVIS_LAN_KNOWN_DEVICES, 'utf8'));
+      knownDevices = JSON.parse(await readFile(knownDevicesFile, 'utf8'));
+    } catch { /* optional file */ }
+  }
+  let initialPushed = null;
+  if (pushedItemsFile) {
+    try {
+      initialPushed = JSON.parse(await readFile(pushedItemsFile, 'utf8'));
     } catch { /* optional file */ }
   }
   const server = createLanAgentServer({
@@ -359,6 +538,10 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     homeAssistantUrl: process.env.HOME_ASSISTANT_URL || '',
     homeAssistantToken: process.env.HOME_ASSISTANT_TOKEN || '',
     knownDevices,
+    dataDir,
+    knownDevicesFile,
+    pushedItemsFile,
+    initialPushed,
   });
   server.listen(port, host, () => {
     console.log(`jarvis-lan-agent listening on http://${host}:${port}`);

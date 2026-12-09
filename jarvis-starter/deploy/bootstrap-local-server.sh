@@ -31,20 +31,24 @@ mkdir -p "${SHARED_DIR}" "${DATA_DIR}"
 chown -R astinus:astinus /opt/astinus
 chmod 700 "${SHARED_DIR}" "${DATA_DIR}"
 
-echo "[3/7] Klargør hærdet 0600 .env med adskilte nøgler (overskriver ikke eksisterende) ..."
+echo "[3/7] Klargør hærdet 0600 .env + lokal LAN-agent nøgler (overskriver ikke eksisterende) ..."
 sudo -u astinus node "${INSTALL_DIR}/jarvis-starter/scripts/provision-local-server.mjs" \
   --env-out "${ENV_FILE}" \
+  --lan-env-out "${SHARED_DIR}/lan-agent.env" \
   --data-dir "${DATA_DIR}" \
   --ollama-model "${OLLAMA_MODEL}"
-chmod 600 "${ENV_FILE}"
-chown astinus:astinus "${ENV_FILE}"
+chmod 600 "${ENV_FILE}" "${SHARED_DIR}/lan-agent.env"
+chown astinus:astinus "${ENV_FILE}" "${SHARED_DIR}/lan-agent.env"
 
-echo "[4/7] Installerer hærdede systemd-tjenester (astinus.service + ugentlig astinus-doctor.timer) ..."
+echo "[4/7] Installerer hærdede systemd-tjenester (astinus + lokal LAN-agent + ugentlig doctor-timer) ..."
 cp "${INSTALL_DIR}/jarvis-starter/deploy/systemd/astinus.service" /etc/systemd/system/astinus.service
+cp "${INSTALL_DIR}/jarvis-starter/deploy/systemd/astinus-lan-agent.service" /etc/systemd/system/astinus-lan-agent.service
 cp "${INSTALL_DIR}/jarvis-starter/deploy/systemd/astinus-doctor.service" /etc/systemd/system/astinus-doctor.service
 cp "${INSTALL_DIR}/jarvis-starter/deploy/systemd/astinus-doctor.timer" /etc/systemd/system/astinus-doctor.timer
 systemctl daemon-reload
+systemctl enable --now astinus-lan-agent.service
 systemctl enable --now astinus.service
+systemctl restart astinus.service || true
 systemctl enable --now astinus-doctor.timer
 
 echo "[5/7] Tjekker lokal Ollama Privacy Firewall (${OLLAMA_MODEL}) ..."
