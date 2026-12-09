@@ -175,7 +175,7 @@
           const fallback = [
             { id: 'pihole', label: 'Pi-hole DNS', status: 'unknown', detail: 'Ikke forbundet' },
             { id: 'security', label: 'ARP · Fail2Ban · SSH', status: 'unknown', detail: 'Ikke forbundet' },
-            { id: 'pi-host', label: 'Raspberry Pi LAN Agent', status: 'unknown', detail: 'Konfigurér JARVIS_LAN_AGENT_URL i .env' },
+            { id: 'pi-host', label: 'Lokal LAN-agent', status: 'unknown', detail: 'Kør bootstrap-local-server.sh eller sæt JARVIS_LAN_AGENT_URL' },
           ];
           for (const ind of fallback) netGrid.append(indicatorCard(ind));
         }
@@ -183,7 +183,7 @@
 
       renderQuickControls(smartHome);
       renderEvents(smartHome?.events || []);
-      await refreshDocuments();
+      await Promise.all([refreshLanBridge(), refreshDocuments()]);
     }
 
     function renderDocuments(documents) {
@@ -350,6 +350,175 @@
         toast(error.message);
       } finally {
         btn.disabled = false;
+      }
+    });
+
+    function renderLanBridge(data) {
+      const status = data?.status || { configured: false, writeConfigured: false };
+      const pillEl = byId('home-lan-bridge-pill');
+      if (pillEl) {
+        pillEl.textContent = status.configured
+          ? (status.writeConfigured ? 'Forbundet · Skub aktiv' : 'Forbundet · Kun læsning')
+          : 'Ikke forbundet';
+        pillEl.className = `pill ${status.configured ? (status.writeConfigured ? 'pill-green' : 'pill-yellow') : 'pill-neutral'}`;
+      }
+
+      const pushedHost = byId('home-lan-pushed-list');
+      if (pushedHost) {
+        pushedHost.replaceChildren();
+        const items = Array.isArray(data?.pushed?.items) ? data.pushed.items : [];
+        if (items.length) {
+          for (const item of items.slice(0, 10)) {
+            pushedHost.append(el('div', { className: 'list-row' },
+              el('div', { className: 'stack-sm' },
+                el('div', { className: 'row-actions' },
+                  el('strong', { text: item.title || 'Element' }),
+                  pill(item.acked ? 'green' : 'yellow', item.acked ? 'Kvitteret' : (item.kind || 'note')),
+                ),
+                item.body ? el('span', { className: 'muted small-text', text: item.body }) : null,
+              ),
+              el('div', { className: 'row-actions' },
+                !item.acked ? el('button', {
+                  type: 'button',
+                  className: 'secondary compact-btn',
+                  text: 'Kvittér',
+                  onClick: async () => {
+                    try {
+                      await api(`/api/home-network/pushed/${encodeURIComponent(item.id)}/ack`, { method: 'POST', body: '{}' });
+                      await refreshLanBridge();
+                    } catch (error) { toast(error.message); }
+                  },
+                }) : null,
+                el('button', {
+                  type: 'button',
+                  className: 'ghost compact-btn',
+                  text: 'Fjern',
+                  onClick: async () => {
+                    try {
+                      await api(`/api/home-network/pushed/${encodeURIComponent(item.id)}`, { method: 'DELETE' });
+                      await refreshLanBridge();
+                    } catch (error) { toast(error.message); }
+                  },
+                }),
+              ),
+            ));
+          }
+        }
+      }
+
+      const devHost = byId('home-lan-devices-list');
+      if (devHost) {
+        devHost.replaceChildren();
+        const devs = Array.isArray(data?.devices?.devices) ? data.devices.devices : [];
+        if (!status.configured) {
+          devHost.append(el('span', { className: 'muted small-text', text: 'Kør bootstrap-local-server.sh på din lokale server for at aktivere den lokale LAN-agent.' }));
+        } else if (!devs.length) {
+          devHost.append(el('span', { className: 'muted small-text', text: 'Ingen LAN-enheder observeret i ARP-tabellen endnu.' }));
+        } else {
+          for (const d of devs.slice(0, 15)) {
+            devHost.append(el('div', { className: 'list-row' },
+              el('div', { className: 'stack-sm' },
+                el('div', { className: 'row-actions' },
+                  el('strong', { text: d.label || d.ip || d.mac }),
+                  pill(d.known ? 'green' : 'yellow', d.known ? (d.trust || 'kendt') : 'Ukendt'),
+                ),
+                el('span', { className: 'muted small-text mono-data', text: `${d.ip} · ${d.mac} · ${d.state || ''}` }),
+              ),
+              !d.known ? el('button', {
+                type: 'button',
+                className: 'ghost compact-btn',
+                text: 'Navngiv',
+                onClick: () => {
+                  const macInput = byId('home-lan-label-mac');
+                  const nameInput = byId('home-lan-label-name');
+                  if (macInput) macInput.value = d.mac;
+                  if (nameInput) nameInput.focus();
+                },
+              }) : null,
+            ));
+          }
+        }
+      }
+    }
+
+    async function refreshLanBridge() {
+      if (!getToken()) return;
+      try {
+        const res = await api('/api/home-network/lan');
+        renderLanBridge(res);
+      } catch {
+        // Keep view resilient if LAN bridge endpoint is unavailable
+      }
+    }
+
+    byId('home-lan-push-form')?.addEventListener('submit', async event => {
+      event.preventDefault();
+      const titleInput = byId('home-lan-push-title');
+      const bodyInput = byId('home-lan-push-body');
+      const btn = byId('home-lan-push-submit');
+      const title = titleInput?.value?.trim() || '';
+      if (!title) return;
+      if (btn) btn.disabled = true;
+      try {
+        await api('/api/home-network/push', {
+          method: 'POST',
+          body: JSON.stringify({ kind: 'note', title, body: bodyInput?.value?.trim() || '' }),
+        });
+        if (titleInput) titleInput.value = '';
+        if (bodyInput) bodyInput.value = '';
+        await refreshLanBridge();
+        toast('Element skubbet til lokal LAN-agent.');
+      } catch (error) {
+        toast(error.message);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
+
+    byId('home-lan-block-form')?.addEventListener('submit', async event => {
+      event.preventDefault();
+      const domainInput = byId('home-lan-block-domain');
+      const btn = byId('home-lan-block-submit');
+      const domain = domainInput?.value?.trim() || '';
+      if (!domain) return;
+      if (btn) btn.disabled = true;
+      try {
+        const res = await api('/api/home-network/pihole/block', {
+          method: 'POST',
+          body: JSON.stringify({ domain }),
+        });
+        if (domainInput) domainInput.value = '';
+        await refreshLanBridge();
+        toast(res.note || `Domæne blokeret: ${domain}`);
+      } catch (error) {
+        toast(error.message);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
+
+    byId('home-lan-label-form')?.addEventListener('submit', async event => {
+      event.preventDefault();
+      const macInput = byId('home-lan-label-mac');
+      const nameInput = byId('home-lan-label-name');
+      const btn = byId('home-lan-label-submit');
+      const mac = macInput?.value?.trim() || '';
+      const label = nameInput?.value?.trim() || '';
+      if (!mac || !label) return;
+      if (btn) btn.disabled = true;
+      try {
+        await api('/api/home-network/devices/label', {
+          method: 'POST',
+          body: JSON.stringify({ mac, label, trust: 'trusted' }),
+        });
+        if (macInput) macInput.value = '';
+        if (nameInput) nameInput.value = '';
+        await refreshLanBridge();
+        toast(`Kendt enhed gemt på lokal LAN-agent: ${label}`);
+      } catch (error) {
+        toast(error.message);
+      } finally {
+        if (btn) btn.disabled = false;
       }
     });
 

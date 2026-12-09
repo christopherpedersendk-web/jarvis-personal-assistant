@@ -47,6 +47,7 @@ const CHECK_LABELS = Object.freeze({
   privacy_firewall: 'Privatlivs-firewall (e-mail, dokumenter & chat)',
   github_broker: 'GitHub Projekt-Broker',
   agent_hub_oauth: 'Agent Hub & OAuth 2.1 (ChatGPT Connector)',
+  lan_agent: 'Lokal LAN-agent (netværk, Pi-hole & Smart Home)',
   offsite_backup: 'Offsite backup-synk (WebDAV/NAS)',
 });
 
@@ -281,6 +282,29 @@ export async function runDoctor({
         trustProxy ? 'green' : 'yellow',
         `Agent Hub (${peersCount} peers) · JARVIS_TRUST_PROXY=${trustProxy ? 'yes (klar til Tailscale Funnel + ChatGPT OAuth 2.1)' : 'no (sæt yes før Tailscale Funnel)'}`,
       );
+    }
+
+    const lanUrl = String(effectiveEnv.JARVIS_LAN_AGENT_URL || '').trim().replace(/\/+$/, '');
+    const lanReadToken = String(effectiveEnv.JARVIS_LAN_READ_TOKEN || '').trim();
+    const lanWriteToken = String(effectiveEnv.JARVIS_LAN_WRITE_TOKEN || '').trim();
+    if (!lanUrl || lanReadToken.length < 32) {
+      push('lan_agent', 'yellow', 'Lokal LAN-agent ikke konfigureret endnu (kør bootstrap-local-server.sh for co-located LAN-agent på 127.0.0.1:8790)');
+    } else {
+      try {
+        const res = await fetchImpl(`${lanUrl}/health`, {
+          headers: { Authorization: `Bearer ${lanReadToken}` },
+          signal: AbortSignal.timeout(1500),
+        });
+        if (res.ok) {
+          const data = await res.json().catch(() => ({}));
+          const writeStatus = lanWriteToken.length >= 32 ? 'skub/skriv aktiv' : 'kun læsning';
+          push('lan_agent', 'green', `Aktiv på ${lanUrl} (${data.hostname || 'lokal'}) · ${writeStatus} · ${data.knownDevicesCount ?? 0} kendte enheder`);
+        } else {
+          push('lan_agent', 'yellow', `LAN-agent svarede HTTP ${res.status} på ${lanUrl}`);
+        }
+      } catch {
+        push('lan_agent', 'yellow', `Kan ikke nå LAN-agent på ${lanUrl} (tjek: sudo systemctl status astinus-lan-agent)`);
+      }
     }
 
     const offsite = loadedVault?.offsiteBackupPublic?.() || null;

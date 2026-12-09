@@ -1,0 +1,43 @@
+# ASTINUS v8.11.0 — Hardened Co-Located Local LAN Agent Service (runs on astinus-local 127.0.0.1:8790)
+# Replaces the separate Raspberry Pi agent by running locally on the same home server.
+# Install:
+#   sudo cp deploy/systemd/astinus-lan-agent.service /etc/systemd/system/astinus-lan-agent.service
+#   sudo systemctl daemon-reload && sudo systemctl enable --now astinus-lan-agent.service
+
+[Unit]
+Description=ASTINUS Local LAN Agent (Network, Pi-hole & Smart Home Bridge v8.11.0)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=astinus
+Group=astinus
+WorkingDirectory=/opt/astinus/current/jarvis-lan-agent
+ExecStart=/usr/bin/node --env-file-if-exists=/opt/astinus/shared/lan-agent.env server.mjs
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=10
+
+# Filesystem & Privilege Hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+UMask=0077
+ReadWritePaths=/opt/astinus/shared/data
+
+# Resource Guardrails
+MemoryMax=256M
+TasksMax=64
+
+[Install]
+WantedBy=multi-user.target

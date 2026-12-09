@@ -28,20 +28,27 @@ export function createLanAgentClient({
   control,
   fetcher = fetch,
 } = {}) {
-  const rawUrl = env.JARVIS_LAN_AGENT_URL || '';
-  const readToken = env.JARVIS_LAN_READ_TOKEN || '';
-  const writeToken = env.JARVIS_LAN_WRITE_TOKEN || '';
-  const configured = Boolean(rawUrl && readToken.length >= 32);
-  const origin = configured ? validateLanAgentUrl(rawUrl) : null;
+  function readConfig() {
+    const rawUrl = String(env.JARVIS_LAN_AGENT_URL || '').trim();
+    const readToken = String(env.JARVIS_LAN_READ_TOKEN || '').trim();
+    const writeToken = String(env.JARVIS_LAN_WRITE_TOKEN || '').trim();
+    const configured = Boolean(rawUrl && readToken.length >= 32);
+    const origin = configured ? validateLanAgentUrl(rawUrl) : null;
+    return { configured, origin, readToken, writeToken };
+  }
+
+  // Validate immediately if configured at construction time (preserves fail-fast contract)
+  readConfig();
 
   async function request(path, { method = 'GET', body, write = false } = {}) {
-    if (!configured) throw new Error('Raspberry Pi LAN-agenten er ikke konfigureret.');
-    const token = write ? writeToken : readToken;
+    const cfg = readConfig();
+    if (!cfg.configured) throw new Error('Den lokale LAN-agent er ikke konfigureret.');
+    const token = write ? cfg.writeToken : cfg.readToken;
     if (write && token.length < 32) {
       throw new Error('LAN-agentens særskilte write-token er ikke konfigureret.');
     }
     return control.controlled(async signal => {
-      const response = await fetcher(new URL(path, origin), {
+      const response = await fetcher(new URL(path, cfg.origin), {
         method,
         headers: {
           Authorization: `Bearer ${token}`,
@@ -62,20 +69,35 @@ export function createLanAgentClient({
         throw new Error(`Ugyldigt svar fra LAN-agenten (HTTP ${response.status}).`);
       }
       if (!response.ok) {
-        throw new Error(redactSecrets(payload?.error || `LAN-agent fejl (${response.status})`, [readToken, writeToken]));
+        throw new Error(redactSecrets(payload?.error || `LAN-agent fejl (${response.status})`, [cfg.readToken, cfg.writeToken]));
       }
-      return redactSecrets(payload, [readToken, writeToken]);
+      return redactSecrets(payload, [cfg.readToken, cfg.writeToken]);
     });
   }
 
   return {
-    status: () => ({
-      configured,
-      writeConfigured: Boolean(configured && writeToken.length >= 32),
-      endpoint: origin,
-    }),
+    status: () => {
+      try {
+        const cfg = readConfig();
+        return {
+          configured: cfg.configured,
+          writeConfigured: Boolean(cfg.configured && cfg.writeToken.length >= 32),
+          endpoint: cfg.origin,
+        };
+      } catch {
+        return { configured: false, writeConfigured: false, endpoint: null };
+      }
+    },
     health: () => request('/health'),
     lanDevices: () => request('/lan/devices'),
+    labelDevice: ({ mac, label, trust = 'trusted' }) =>
+      request('/lan/devices/known', { method: 'POST', body: { mac, label, trust }, write: true }),
+    removeDeviceLabel: mac =>
+      request(`/lan/devices/known/${encodeURIComponent(mac)}`, { method: 'DELETE', write: true }),
+    listPushedItems: () => request('/lan/pushed'),
+    pushItem: item => request('/lan/push', { method: 'POST', body: item, write: true }),
+    ackPushedItem: id => request(`/lan/pushed/${encodeURIComponent(id)}/ack`, { method: 'POST', body: {}, write: true }),
+    deletePushedItem: id => request(`/lan/pushed/${encodeURIComponent(id)}`, { method: 'DELETE', write: true }),
     piholeSummary: () => request('/security/pihole'),
     securityAlerts: ({ quietHours = false } = {}) =>
       request(`/security/alerts${quietHours ? '?quiet=1' : ''}`),
