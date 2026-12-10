@@ -323,7 +323,7 @@ export function createPasswordSentinelRoutes({
     if (req.method === 'POST' && path === '/api/sentinel/rotations/propose') {
       try {
         const input = await bodyJson(req, 8_000);
-        const job = await rotationService.proposeRotation({
+        const job = input?.findingId ? await sentinelAgent.proposeReviewedFinding(input.findingId, input.entryId) : await rotationService.proposeRotation({
           entryId: input?.entryId,
           reason: input?.reason || 'manual_rotation',
           findingId: input?.findingId || null,
