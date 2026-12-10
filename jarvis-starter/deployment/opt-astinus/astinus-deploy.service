@@ -1,0 +1,17 @@
+[Unit]
+Description=Install an approved and tested Astinus release
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /usr/local/libexec/astinus-approved-deploy.py
+StateDirectory=astinus-deploy
+StateDirectoryMode=0700
+UMask=0077
+PrivateTmp=true
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/opt/astinus/current
+TimeoutStartSec=30min
