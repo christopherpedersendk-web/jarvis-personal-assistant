@@ -298,7 +298,9 @@ export async function runDoctor({
         if (res.ok) {
           const data = await res.json().catch(() => ({}));
           const writeStatus = lanWriteToken.length >= 32 ? 'skub/skriv aktiv' : 'kun læsning';
-          push('lan_agent', 'green', `Aktiv på ${lanUrl} (${data.hostname || 'lokal'}) · ${writeStatus} · ${data.knownDevicesCount ?? 0} kendte enheder`);
+          const haStatus = data.capabilities?.homeAssistantConfigured ? 'HA aktiv' : 'HA ikke opsat';
+          const piStatus = data.capabilities?.piholeConfigured ? 'Pi-hole aktiv' : 'Pi-hole ikke opsat';
+          push('lan_agent', 'green', `Aktiv på ${lanUrl} (${data.hostname || 'lokal'}) · ${writeStatus} · ${haStatus} · ${piStatus} · ${data.knownDevicesCount ?? 0} kendte enheder`);
         } else {
           push('lan_agent', 'yellow', `LAN-agent svarede HTTP ${res.status} på ${lanUrl}`);
         }

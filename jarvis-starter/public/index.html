@@ -312,9 +312,31 @@
 
         <section id="home-lan-bridge-card" class="card stack-md">
           <div class="card-head">
-            <h2>Lokal LAN-agent · Enheder &amp; Skub fra ASTINUS</h2>
+            <h2>Lokal LAN-agent · Home Assistant, Pi-hole &amp; Enheder</h2>
             <span id="home-lan-bridge-pill" class="pill pill-neutral">Tjekker…</span>
           </div>
+          <form id="home-lan-config-form" class="stack-sm">
+            <div class="fields-grid">
+              <label class="sr-only" for="home-ha-url">Home Assistant URL</label>
+              <input id="home-ha-url" type="url" maxlength="260" placeholder="Home Assistant URL (fx http://127.0.0.1:8123)">
+              <label class="sr-only" for="home-ha-token">Home Assistant Long-Lived Token</label>
+              <input id="home-ha-token" type="password" maxlength="600" autocomplete="off" placeholder="Home Assistant Token (tom bevarer gemt)">
+              <label class="sr-only" for="home-ha-entities">Tilladte HA-enheder (valgfri allowlist)</label>
+              <input id="home-ha-entities" type="text" maxlength="600" placeholder="Valgfri HA allowlist (fx light.stue, scene.aften — tom = alle tilladte)">
+              <label class="sr-only" for="home-pihole-url">Pi-hole API URL</label>
+              <input id="home-pihole-url" type="url" maxlength="260" placeholder="Pi-hole API URL (fx http://127.0.0.1:8088/api/stats/summary)">
+              <label class="sr-only" for="home-pihole-token">Pi-hole API-kodeord</label>
+              <input id="home-pihole-token" type="password" maxlength="400" autocomplete="off" placeholder="Pi-hole kodeord / API-token (tom bevarer gemt)">
+            </div>
+            <div class="row-actions">
+              <label class="checkbox-row"><input id="home-ha-writes" type="checkbox" checked> Tillad styring af Home Assistant</label>
+              <label class="checkbox-row"><input id="home-pihole-writes" type="checkbox" checked> Tillad Pi-hole domæneblokering</label>
+              <button id="home-lan-cfg-save" type="submit" class="primary compact-btn">Gem HA &amp; Pi-hole</button>
+              <button id="home-lan-cfg-test" type="button" class="secondary compact-btn">Test forbindelse</button>
+            </div>
+          </form>
+          <span id="home-lan-config-status" class="muted small-text"></span>
+          <div id="home-ha-entities-list" class="stack-sm"></div>
           <form id="home-lan-push-form" class="inline-form">
             <label class="sr-only" for="home-lan-push-title">Titel på element til LAN-agent</label>
             <input id="home-lan-push-title" type="text" maxlength="120" placeholder="Skub element til lokal LAN-agent (fx note, opgave eller påmindelse)" required>

@@ -104,5 +104,8 @@ export function createLanAgentClient({
     homeState: () => request('/home/state'),
     homeAction: action => request('/home/action', { method: 'POST', body: action, write: true }),
     blockPiholeDomain: domain => request('/security/pihole/block', { method: 'POST', body: { domain }, write: true }),
+    getConfig: () => request('/config'),
+    updateConfig: cfg => request('/config', { method: 'POST', body: cfg, write: true }),
+    testIntegrations: () => request('/config/test', { method: 'POST', body: {}, write: true }),
   };
 }

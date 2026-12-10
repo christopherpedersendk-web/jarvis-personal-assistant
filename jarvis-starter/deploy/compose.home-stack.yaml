@@ -1,0 +1,41 @@
+# ASTINUS v8.12.0 — Local Home Automation (Home Assistant) & Pi-hole v6 Docker Stack
+# Designed to run alongside astinus.service + astinus-lan-agent.service + ollama on an 8 GB RAM Ubuntu Server.
+#
+# Ports (LAN-only via UFW):
+#   - Pi-hole DNS:        53 (UDP/TCP)
+#   - Pi-hole Web / API:  8088 (TCP) -> zero conflict with ASTINUS (8787/8788/8790) or Home Assistant (8123)
+#   - Home Assistant UI:  8123 (TCP) -> host network enables mDNS / Hue / Sonos / IKEA discovery
+
+services:
+  homeassistant:
+    image: ghcr.io/home-assistant/home-assistant:stable
+    container_name: astinus-homeassistant
+    restart: unless-stopped
+    network_mode: host
+    mem_limit: 1536m
+    environment:
+      TZ: Europe/Copenhagen
+    volumes:
+      - /opt/astinus/shared/homeassistant/config:/config
+      - /etc/localtime:/etc/localtime:ro
+
+  pihole:
+    image: pihole/pihole:latest
+    container_name: astinus-pihole
+    restart: unless-stopped
+    network_mode: host
+    mem_limit: 512m
+    env_file:
+      - /opt/astinus/shared/home-stack.env
+    environment:
+      TZ: Europe/Copenhagen
+      FTLCONF_webserver_port: "8088"
+      FTLCONF_dns_listeningMode: "local"
+      FTLCONF_dns_upstreams: "1.1.1.1;9.9.9.9"
+    volumes:
+      - /opt/astinus/shared/pihole/etc-pihole:/etc/pihole
+      - /opt/astinus/shared/pihole/etc-dnsmasq.d:/etc/dnsmasq.d
+    cap_add:
+      - NET_ADMIN
+      - SYS_TIME
+      - SYS_NICE
