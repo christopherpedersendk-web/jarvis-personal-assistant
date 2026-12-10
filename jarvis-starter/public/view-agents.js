@@ -2783,11 +2783,31 @@
         if (!open.length) {
           findingsHost.append(el('span', { className: 'muted small-text', text: 'Ingen åbne læk- eller sikkerhedsfund.' }));
         } else {
-          for (const f of open.slice(0, 20)) {
+          for (const f of open) {
+            const review = el('details', {}, el('summary', { text: 'Gennemgå fund' }),
+              el('p', { text: f.email || f.siteName }),
+              el('p', { text: f.dataClasses?.length ? f.dataClasses.join(', ') : 'Kilden oplyser ikke, hvilke data der er lækket.' }));
+            const candidates = (data.entries || []).filter(entry =>
+              (!f.domain || entry.domain === f.domain) &&
+              (f.email ? [entry.email, entry.username].some(v => v?.toLowerCase() === f.email.toLowerCase()) : entry.id === f.entryId));
+            if (f.status === 'open' && candidates.length) {
+              const select = el('select', { 'aria-label': 'Vælg berørt login' },
+                el('option', { value: '', text: 'Vælg det berørte login' }),
+                candidates.map(e => el('option', { value: e.id, text: e.domain + ' · ' + (e.username || e.email) })));
+              review.append(select, el('button', { type: 'button', text: 'Foreslå kodeordsskift', onclick: async () => {
+                if (!select.value) return toast('Vælg først det berørte login.');
+                try {
+                  await api('/api/sentinel/rotations/propose', { method: 'POST', body: JSON.stringify({ findingId: f.id, entryId: select.value }) });
+                  await refreshPasswordSentinel();
+                } catch (error) { toast(error.message); }
+              }}));
+            } else {
+              review.append(el('p', { text: f.proposalId ? 'Se det tilknyttede rotationsforslag.' : 'Lås boksen op og gem det berørte login for at foreslå et skift.' }));
+            }
             findingsHost.append(el('div', { className: 'list-row' },
               el('div', { className: 'stack-xs' },
                 el('strong', { text: `[${String(f.severity || 'info').toUpperCase()}] ${f.siteName || f.domain}` }),
-                el('span', { className: 'muted small-text', text: `${f.summary} (${f.source})` })
+                el('span', { className: 'muted small-text', text: `${f.summary} (${f.source})` }), review
               ),
               el('div', { className: 'row-actions' },
                 el('button', {
