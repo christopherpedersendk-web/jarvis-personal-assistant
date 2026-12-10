@@ -828,6 +828,97 @@
             </div>
           </section>
 
+          <section id="sentinel-vault-card" class="card stack-md">
+            <div class="card-head">
+              <h2>Password Sentinel · Krypteret Boks &amp; Lækovervågning</h2>
+              <span id="sentinel-vault-pill" class="pill pill-neutral">Låst</span>
+            </div>
+            <span id="sentinel-summary-line" class="muted small-text"></span>
+
+            <form id="sentinel-vault-auth-form" class="stack-sm">
+              <div class="fields-grid">
+                <label class="sr-only" for="sentinel-master-passphrase">Master-adgangskode</label>
+                <input id="sentinel-master-passphrase" type="password" minlength="12" maxlength="256" autocomplete="off" placeholder="Master-adgangskode til adgangskodeboksen (min. 12 tegn)">
+              </div>
+              <div class="row-actions">
+                <button id="sentinel-vault-unlock-btn" type="submit" class="primary compact-btn">Lås op / Opret boks</button>
+                <button id="sentinel-vault-lock-btn" type="button" class="secondary compact-btn">Lås boks</button>
+                <button id="sentinel-scan-now-btn" type="button" class="secondary compact-btn">Kør læk- &amp; sikkerhedsscan</button>
+              </div>
+            </form>
+
+            <div class="stack-sm">
+              <h3>Overvågede e-mails &amp; HIBP-nøgle</h3>
+              <form id="sentinel-email-form" class="inline-form">
+                <label class="sr-only" for="sentinel-email-input">Overvåget e-mail</label>
+                <input id="sentinel-email-input" type="email" maxlength="200" placeholder="Tilføj e-mail til HIBP / XposedOrNot-overvågning">
+                <button id="sentinel-email-add-btn" type="submit" class="secondary compact-btn">+ Overvåg</button>
+              </form>
+              <form id="sentinel-hibp-form" class="inline-form">
+                <label class="sr-only" for="sentinel-hibp-key-input">HIBP API-nøgle</label>
+                <input id="sentinel-hibp-key-input" type="password" maxlength="200" autocomplete="off" placeholder="HIBP API v3-nøgle (valgfri · gemmes krypteret)">
+                <button id="sentinel-hibp-save-btn" type="submit" class="secondary compact-btn">Gem nøgle</button>
+              </form>
+              <div id="sentinel-emails-list" class="stack-sm"></div>
+            </div>
+
+            <div class="stack-sm">
+              <h3>Mit adgangskode-regelsæt &amp; generator</h3>
+              <form id="sentinel-ruleset-form" class="stack-sm">
+                <div class="fields-grid">
+                  <label class="sr-only" for="sentinel-rule-minlen">Min. længde</label>
+                  <input id="sentinel-rule-minlen" type="number" min="8" max="128" value="20" placeholder="Min. længde (fx 20)">
+                  <label class="sr-only" for="sentinel-rule-maxlen">Maks. længde</label>
+                  <input id="sentinel-rule-maxlen" type="number" min="8" max="128" value="24" placeholder="Maks. længde (fx 24)">
+                  <label class="sr-only" for="sentinel-rule-symbols">Tilladte symboler</label>
+                  <input id="sentinel-rule-symbols" type="text" maxlength="40" value="!@#$%^&amp;*()-_=+[]{}" placeholder="Tilladte symboler">
+                  <label class="sr-only" for="sentinel-rule-maxage">Maks. alder (dage)</label>
+                  <input id="sentinel-rule-maxage" type="number" min="0" max="3650" value="180" placeholder="Rotationsalder i dage (fx 180)">
+                </div>
+                <div class="row-actions">
+                  <label class="checkbox-row"><input id="sentinel-rule-upper" type="checkbox" checked> Store</label>
+                  <label class="checkbox-row"><input id="sentinel-rule-lower" type="checkbox" checked> Små</label>
+                  <label class="checkbox-row"><input id="sentinel-rule-digits" type="checkbox" checked> Tal</label>
+                  <label class="checkbox-row"><input id="sentinel-rule-reqsym" type="checkbox" checked> Symboler</label>
+                  <label class="checkbox-row"><input id="sentinel-rule-ambig" type="checkbox" checked> Undgå 0/O/1/l</label>
+                  <button id="sentinel-rule-save-btn" type="submit" class="secondary compact-btn">Gem regelsæt</button>
+                  <button id="sentinel-rule-gen-btn" type="button" class="ghost compact-btn">Generér prøve</button>
+                </div>
+              </form>
+              <span id="sentinel-generated-preview" class="muted small-text"></span>
+            </div>
+
+            <div class="stack-sm">
+              <h3>Gemte konti i krypteret boks</h3>
+              <form id="sentinel-entry-form" class="stack-sm">
+                <div class="fields-grid">
+                  <label class="sr-only" for="sentinel-entry-site">Tjeneste</label>
+                  <input id="sentinel-entry-site" type="text" maxlength="120" placeholder="Tjeneste (fx GitHub)">
+                  <label class="sr-only" for="sentinel-entry-domain">Domæne</label>
+                  <input id="sentinel-entry-domain" type="text" maxlength="190" placeholder="Domæne (fx github.com)">
+                  <label class="sr-only" for="sentinel-entry-user">Brugernavn / e-mail</label>
+                  <input id="sentinel-entry-user" type="text" maxlength="190" autocomplete="off" placeholder="Brugernavn eller e-mail">
+                  <label class="sr-only" for="sentinel-entry-pass">Adgangskode (tom = autogenerér)</label>
+                  <input id="sentinel-entry-pass" type="password" maxlength="512" autocomplete="off" placeholder="Adgangskode (lad stå tom for autogenerering)">
+                </div>
+                <div class="row-actions">
+                  <button id="sentinel-entry-add-btn" type="submit" class="primary compact-btn">+ Gem i boks</button>
+                </div>
+              </form>
+              <div id="sentinel-entries-list" class="stack-sm"></div>
+            </div>
+
+            <div class="stack-sm">
+              <h3>Aktive sikkerhedsfund &amp; overvågning</h3>
+              <div id="sentinel-findings-list" class="stack-sm"></div>
+            </div>
+
+            <div class="stack-sm">
+              <h3>Kodeordsskift &amp; Guidet overdragelse</h3>
+              <div id="sentinel-rotations-list" class="stack-sm"></div>
+            </div>
+          </section>
+
           <section id="security-hardening-card" class="card stack-md">
             <div class="card-head">
               <h2>Sikkerhed, Audit &amp; Krypterede Backups</h2>

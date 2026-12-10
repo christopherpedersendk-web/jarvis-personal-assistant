@@ -304,6 +304,78 @@ export function classifyFolderSuggestion(msg, customRules = []) {
   return null;
 }
 
+/** Command verb for diagnostics (never includes LOGIN credentials). */
+function imapCommandVerb(cmd) {
+  const m = String(cmd || '').match(/^(UID\s+\w+|\w+)/i);
+  return m ? m[1].toUpperCase().replace(/\s+/g, ' ') : 'UKENDT';
+}
+
+function describeImapRejection(cmd, match) {
+  const verb = imapCommandVerb(cmd);
+  const status = match?.[1] || 'ERR';
+  if (verb === 'LOGIN') return `IMAP kommando afvist (${status}): LOGIN – tjek brugernavn/adgangskode.`;
+  const quoted = String(cmd || '').match(/"((?:\\.|[^"\\])*)"/g) || [];
+  const folder = quoted.length ? quoted[quoted.length - 1].slice(1, -1) : '';
+  const uid = String(cmd || '').match(/^UID\s+\w+\s+(\d{1,12})/i)?.[1];
+  const detail = String(match?.[2] || '').replace(/\[[^\]]*\]/g, '').trim().slice(0, 120);
+  return `IMAP kommando afvist (${status}): ${verb}${uid ? ` UID ${uid}` : ''}${folder ? ` → mappe "${folder}"` : ''}${detail ? ` – serveren svarede: ${detail}` : ''}.`;
+}
+
+/** Parse `* LIST` responses into { name, delimiter, flags }. */
+export function parseImapList(output) {
+  const out = [];
+  for (const line of String(output || '').split(/\r?\n/)) {
+    const m = line.match(/^\* LIST \(([^)]*)\) (NIL|"(?:\\.|[^"\\])*") (.+)$/i);
+    if (!m) continue;
+    const unq = v => { const t = v.trim(); return t.startsWith('"') ? t.slice(1, -1).replace(/\\(.)/g, '$1') : t; };
+    out.push({
+      flags: m[1].split(/\s+/).filter(Boolean),
+      delimiter: m[2].toUpperCase() === 'NIL' ? '' : unq(m[2]),
+      name: unq(m[3]),
+    });
+  }
+  return out;
+}
+
+/** Detect delimiter + personal-namespace prefix (e.g. "INBOX." on Dovecot/Courier, "" on Gmail). */
+export function detectMailboxLayout(listed, namespaceOutput = '') {
+  const delimiter = listed.find(f => f.delimiter)?.delimiter || '/';
+  let prefix = null;
+  const ns = String(namespaceOutput).match(/^\* NAMESPACE \(\("((?:\\.|[^"\\])*)" (?:NIL|"[^"]*")/im);
+  if (ns) prefix = ns[1];
+  if (prefix === null) {
+    const hasInboxChildren = listed.some(f => f.name.toUpperCase().startsWith(`INBOX${delimiter}`));
+    prefix = hasInboxChildren || delimiter === '.' ? `INBOX${delimiter}` : '';
+  }
+  return { delimiter, prefix, existing: new Set(listed.map(f => f.name)) };
+}
+
+/** Map a logical folder ("ASTINUS/Behandlet") to the server's real path. */
+export function resolveMailboxPath(logical, layout) {
+  const parts = String(logical).split('/').map(x => x.trim()).filter(Boolean);
+  const direct = parts.join(layout.delimiter);
+  const candidates = [layout.prefix + direct, direct, String(logical)];
+  const hit = candidates.find(c => layout.existing.has(c));
+  return { path: hit || layout.prefix + direct, exists: Boolean(hit) };
+}
+
+async function discoverMailboxLayout(sendCmd) {
+  const list = await sendCmd('LIST "" "*"', { allowNo: true });
+  const listed = parseImapList(list.output);
+  const ns = await sendCmd('NAMESPACE', { allowNo: true }).catch(() => ({ output: '' }));
+  return detectMailboxLayout(listed, ns.output);
+}
+
+/** Read-only: which logical folders are missing on the server (for approval-card preview). */
+export async function previewImapsFolders({ host, port = 993, user, password, folders = [], timeoutMs = 12_000 }) {
+  return runImapsSession({ host, port, user, password, timeoutMs }, async sendCmd => {
+    const layout = await discoverMailboxLayout(sendCmd);
+    const result = {};
+    for (const f of folders) result[f] = resolveMailboxPath(f, layout);
+    return result;
+  });
+}
+
 function runImapsSession({ host, port = 993, user, password, timeoutMs = 18_000, maxBufferBytes = 3_000_000 }, task) {
   if (!host || !user || !password) {
     throw new Error('IMAP-indstillinger mangler for den valgte mailkonto.');
@@ -364,7 +436,10 @@ function runImapsSession({ host, port = 993, user, password, timeoutMs = 18_000,
       const output = await waitFor(buf => (doneRe.test(buf) ? buf : null));
       const match = output.match(doneRe);
       if (!match || (match[1] !== 'OK' && !(allowNo && match[1] === 'NO'))) {
-        throw new Error(`IMAP kommando afvist (${match?.[1] || 'ERR'}).`);
+        throw Object.assign(new Error(describeImapRejection(cmd, match)), {
+          imapStatus: match?.[1] || 'ERR',
+          imapCommand: imapCommandVerb(cmd),
+        });
       }
       return { status: match[1], output };
     }
@@ -461,7 +536,8 @@ export async function applyImapsBatchSort({
   const extraSet = new Set(Array.isArray(extraAllowedFolders) ? extraAllowedFolders.map(f => String(f || '').trim()) : []);
   return runImapsSession({ host, port, user, password, timeoutMs }, async sendCmd => {
     await sendCmd(`SELECT ${JSON.stringify(cleanMailbox)}`);
-    const ensured = new Set();
+    const layout = await discoverMailboxLayout(sendCmd);
+    const resolved = new Map();
     const results = [];
     let moved = 0;
 
@@ -472,20 +548,32 @@ export async function applyImapsBatchSort({
         results.push({ uid, folder, ok: false, error: 'Ugyldigt UID eller mappe.' });
         continue;
       }
-      if (!ensured.has(folder)) {
-        await sendCmd(`CREATE ${JSON.stringify(folder)}`, { allowNo: true });
-        ensured.add(folder);
+      if (!resolved.has(folder)) {
+        const r = resolveMailboxPath(folder, layout);
+        if (!r.exists) {
+          // Create each missing level (e.g. INBOX.ASTINUS then INBOX.ASTINUS.Behandlet), then subscribe.
+          const parts = r.path.split(layout.delimiter);
+          for (let n = 1; n <= parts.length; n += 1) {
+            const sub = parts.slice(0, n).join(layout.delimiter);
+            if (layout.existing.has(sub)) continue;
+            await sendCmd(`CREATE ${JSON.stringify(sub)}`, { allowNo: true });
+            layout.existing.add(sub);
+          }
+        }
+        await sendCmd(`SUBSCRIBE ${JSON.stringify(r.path)}`, { allowNo: true });
+        resolved.set(folder, { path: r.path, created: !r.exists });
       }
+      const target = resolved.get(folder).path;
       // Prefer RFC 6851 UID MOVE (never uses EXPUNGE); fall back to UID COPY + \Seen if server lacks MOVE.
-      const moveRes = await sendCmd(`UID MOVE ${uid} ${JSON.stringify(folder)}`, { allowNo: true });
+      const moveRes = await sendCmd(`UID MOVE ${uid} ${JSON.stringify(target)}`, { allowNo: true });
       if (moveRes.status === 'OK') {
         moved += 1;
-        results.push({ uid, folder, ok: true, method: 'move' });
+        results.push({ uid, folder, path: target, ok: true, method: 'move', created: resolved.get(folder).created });
       } else {
-        await sendCmd(`UID COPY ${uid} ${JSON.stringify(folder)}`);
+        await sendCmd(`UID COPY ${uid} ${JSON.stringify(target)}`);
         await sendCmd(`UID STORE ${uid} +FLAGS (\\Seen)`, { allowNo: true });
         moved += 1;
-        results.push({ uid, folder, ok: true, method: 'copy' });
+        results.push({ uid, folder, path: target, ok: true, method: 'copy', created: resolved.get(folder).created });
       }
     }
     return { moved, results };
@@ -621,6 +709,7 @@ function normalizeEmailAssistantState(raw) {
     sortBatches: Array.isArray(s.sortBatches) ? s.sortBatches.slice(-MAX_BATCHES) : [],
     recentSent: Array.isArray(s.recentSent) ? s.recentSent.slice(-MAX_SENT) : [],
     processedAssistantUids: Array.isArray(s.processedAssistantUids) ? s.processedAssistantUids.slice(-200) : [],
+    localCategories: s.localCategories && typeof s.localCategories === 'object' && !Array.isArray(s.localCategories) ? s.localCategories : {},
     lastIntakeAt: s.lastIntakeAt || null,
     lastDailySortDate: typeof s.lastDailySortDate === 'string' ? s.lastDailySortDate : null,
   };
@@ -638,6 +727,7 @@ export class EmailAssistantService {
     env = process.env,
     fetchMessages = fetchImapsMessages,
     applySort = applyImapsBatchSort,
+    previewFolders = previewImapsFolders,
     sendMail = sendSmtpsMail,
     receiptVault = null,
     documentVault = null,
@@ -654,6 +744,7 @@ export class EmailAssistantService {
     this.env = env;
     this.fetchMessages = fetchMessages;
     this.applySort = applySort;
+    this.previewFolders = previewFolders;
     this.sendMail = sendMail;
     this.receiptVault = receiptVault;
     this.documentVault = documentVault;
@@ -888,11 +979,22 @@ export class EmailAssistantService {
     if (!moves.length) {
       return { status: 'empty', batch: null, message: 'Ingen e-mails i de seneste beskeder matchede en sorteringskategori.' };
     }
+    // Read-only preview of which target folders will be auto-created (never blocks the proposal).
+    const newFolders = [];
+    if (cfg.sortAllowed) {
+      try {
+        const wanted = [...new Set(moves.map(m => m.folder))];
+        const info = await this.previewFolders({ host: cfg.imapHost, port: cfg.imapPort, user: cfg.imapUser, password: cfg.imapPassword, folders: wanted });
+        for (const [f, v] of Object.entries(info || {})) if (v && v.exists === false) newFolders.push(f);
+      } catch { /* preview is best-effort */ }
+    }
+    for (const m of moves) m.willCreate = newFolders.includes(m.folder);
     const ts = this.now().toISOString();
     const expiresAt = new Date(this.now().getTime() + APPROVAL_TTL_MS).toISOString();
     const batch = await this.#commit(data => {
       const record = {
         id: randomUUID(),
+        executionMode: cfg.sortAllowed ? 'imap_move' : 'local_only',
         account: cfg.account,
         status: 'pending',
         moves,
@@ -924,13 +1026,27 @@ export class EmailAssistantService {
       }
       const cfg = this.#accountConfig(item.account);
       if (!cfg.sortAllowed) {
-        throw Object.assign(new Error('IMAP-sortering er deaktiveret. Aktivér batch-sortering i Web Konfigurationscenter (eller JARVIS_IMAP_ALLOW_SORT=yes).'), { status: 409 });
+        // Kun visning: persist categories locally only – zero IMAP traffic.
+        data.localCategories = data.localCategories && typeof data.localCategories === 'object' ? data.localCategories : {};
+        for (const m of item.moves) data.localCategories[`${item.account}:${m.uid}`] = { category: m.folder, subject: m.subject, at: ts };
+        const keys = Object.keys(data.localCategories);
+        if (keys.length > 500) for (const k of keys.slice(0, keys.length - 500)) delete data.localCategories[k];
+        item.status = 'completed';
+        item.executionMode = 'local_only';
+        item.decidedAt = ts;
+        item.movedCount = 0;
+        item.localCount = item.moves.length;
+        return { ...structuredClone(item), __localOnly: true };
       }
       item.status = 'executing';
       item.decidedAt = ts;
       return structuredClone(item);
     });
 
+    if (target.__localOnly) {
+      delete target.__localOnly;
+      return { ok: true, batch: target, outcome: { moved: 0, localOnly: true, local: target.localCount } };
+    }
     const cfg = this.#accountConfig(target.account);
     const customFolders = (this.getCustomSortRules() || []).map(r => String(r?.folder || '').trim()).filter(Boolean);
     try {

@@ -20,6 +20,11 @@ import { createSelfDevelopmentRoutes } from './routes/self-development.mjs';
 import { createMealsRoutes } from './routes/meals.mjs';
 import { createSettingsAndIntegrationsRoutes } from './routes/settings-and-integrations.mjs';
 import { createSecurityRoutes } from './routes/security.mjs';
+import { PasswordVaultService } from './password-vault.mjs';
+import { BreachMonitorService, extractVerificationCodeFromEmail } from './breach-monitor.mjs';
+import { PasswordRotationService } from './password-rotation-browser.mjs';
+import { PasswordSentinelAgent } from './password-sentinel-agent.mjs';
+import { createPasswordSentinelRoutes } from './routes/password-sentinel.mjs';
 import { runDoctor } from './scripts/doctor.mjs';
 import { createKioskAndSiriHandler } from './routes/kiosk-and-siri.mjs';
 import { AgentHubService, handleAgentCommand } from './agent-hub.mjs';
@@ -196,6 +201,7 @@ const VAULT_MANAGED_ENV_KEYS = [
   'JARVIS_API_CALLS_PER_DAY', 'JARVIS_API_OUTPUT_TOKENS_PER_DAY', 'JARVIS_API_OUTPUT_TOKENS_PER_CALL',
   'JARVIS_API_INPUT_BYTES', 'VAPID_SUBJECT', 'REJSEPLANEN_API_KEY',
   'JARVIS_LAN_AGENT_URL', 'JARVIS_LAN_READ_TOKEN', 'JARVIS_LAN_WRITE_TOKEN',
+  'HIBP_API_KEY', 'ASTINUS_SENTINEL_XPOSEDORNOT',
 ];
 const configVault = new EncryptedConfigVault({
   filePath: encryptedConfigPath,
@@ -658,6 +664,64 @@ const homeHealthMonitor = new HomeHealthMonitor({
     await notifyDiscord(title, text);
   },
 });
+
+const passwordVault = new PasswordVaultService({
+  dataDir: dirname(dataPath),
+  autoLockMinutes: Number(process.env.ASTINUS_VAULT_AUTOLOCK_MINUTES || 15),
+  onAudit: (ev, detail, opts) => securityAudit.record(ev, detail, opts),
+});
+await passwordVault.load();
+
+const breachMonitor = new BreachMonitorService({
+  getHibpApiKey: () => process.env.HIBP_API_KEY || '',
+  isXposedOrNotEnabled: () => process.env.ASTINUS_SENTINEL_XPOSEDORNOT !== 'no',
+});
+
+let passwordSentinelAgentRef = null;
+const passwordRotation = new PasswordRotationService({
+  vault: passwordVault,
+  breachMonitor,
+  fetchEmailOtp: async domain => {
+    if (!emailAssistant?.status?.()?.personal?.imapConfigured) return null;
+    const searchRes = await emailAssistant.searchEmails({ account: 'personal', limit: 10 }).catch(() => null);
+    const messages = Array.isArray(searchRes?.messages) ? searchRes.messages : [];
+    return extractVerificationCodeFromEmail(messages, domain);
+  },
+  onStateChange: () => passwordSentinelAgentRef?.save?.(),
+  onRotationCompleted: job => passwordSentinelAgentRef?.registerPostRotationWatch?.(job),
+  onAudit: (ev, detail, opts) => securityAudit.record(ev, detail, opts),
+});
+
+const passwordSentinelAgent = new PasswordSentinelAgent({
+  dataDir: dirname(dataPath),
+  vault: passwordVault,
+  breachMonitor,
+  rotationService: passwordRotation,
+  fetchRecentEmails: async () => {
+    if (!emailAssistant?.status?.()?.personal?.imapConfigured) return [];
+    const searchRes = await emailAssistant.searchEmails({ account: 'personal', limit: 25 }).catch(() => null);
+    return Array.isArray(searchRes?.messages) ? searchRes.messages : [];
+  },
+  getDefaultEmails: () => [
+    process.env.JARVIS_IMAP_USER,
+    process.env.JARVIS_SMTP_FROM,
+  ].filter(Boolean),
+  control: providerControl,
+  notify: async ({ title, body, channels = {}, url }) => {
+    if (channels.web !== false) {
+      await secretary.addInbox({ title, kind: 'password-sentinel', text: body });
+    }
+    if (channels.discord !== false) {
+      await notifyDiscord(title, body, { url });
+    }
+    if (channels.push !== false) {
+      notifyApprovalPush(title, body, url || '/?view=agents&tab=security#sentinel-vault-card');
+    }
+  },
+  onAudit: (ev, detail, opts) => securityAudit.record(ev, detail, opts),
+});
+passwordSentinelAgentRef = passwordSentinelAgent;
+await passwordSentinelAgent.load();
 const proactive = new ProactivePlanner({
   state,
   organizer,
@@ -2351,6 +2415,16 @@ const apiRouteHandlers = [
       },
     }),
   }),
+  createPasswordSentinelRoutes({
+    json,
+    bodyJson,
+    vault: passwordVault,
+    breachMonitor,
+    rotationService: passwordRotation,
+    sentinelAgent: passwordSentinelAgent,
+    configVault,
+    applyVaultEnv,
+  }),
   createAssistantRoutes({
     json,
     headers,
@@ -2871,6 +2945,12 @@ const encryptedBackupTimer = setInterval(() => {
   }).catch(error => logError('Krypteret backup:', error));
 }, 30 * 60_000);
 encryptedBackupTimer.unref?.();
+
+const passwordSentinelTimer = setInterval(() => {
+  if (providerControl.isStopped()) return;
+  passwordSentinelAgent.tick().catch(error => logError('Password Sentinel:', error));
+}, 15 * 60_000);
+passwordSentinelTimer.unref?.();
 
 async function runPulseCheckIn() {
   const snap = pulseEngine.snapshot();

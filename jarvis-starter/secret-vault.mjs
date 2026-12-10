@@ -233,6 +233,10 @@ export function emptyVaultConfig() {
     backupOffsite: normalizeOffsiteBackupConfig({}),
     agentPeers: [],
     githubHub: normalizeGithubHubConfig({}),
+    sentinel: {
+      hibpApiKey: '',
+      xposedOrNotEnabled: true,
+    },
     updatedAt: null,
   };
 }
@@ -440,6 +444,10 @@ function normalizeVaultConfig(raw) {
     backupOffsite,
     agentPeers,
     githubHub: normalizeGithubHubConfig(raw.githubHub),
+    sentinel: {
+      hibpApiKey: cleanSecret(raw.sentinel?.hibpApiKey),
+      xposedOrNotEnabled: raw.sentinel?.xposedOrNotEnabled !== undefined ? Boolean(raw.sentinel.xposedOrNotEnabled) : true,
+    },
     updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : null,
   };
 }
@@ -605,6 +613,15 @@ export class EncryptedConfigVault {
       mergeSecret(next.limits, 'rejseplanenApiKey', 'limits.rejseplanenApiKey', src.rejseplanenApiKey);
       mergeSecret(next.limits, 'lanReadToken', 'limits.lanReadToken', src.lanReadToken);
       mergeSecret(next.limits, 'lanWriteToken', 'limits.lanWriteToken', src.lanWriteToken);
+    }
+
+    if (patch.sentinel && typeof patch.sentinel === 'object') {
+      const src = patch.sentinel;
+      next.sentinel ||= emptyVaultConfig().sentinel;
+      mergeSecret(next.sentinel, 'hibpApiKey', 'sentinel.hibpApiKey', src.hibpApiKey);
+      if (Object.hasOwn(src, 'xposedOrNotEnabled')) {
+        next.sentinel.xposedOrNotEnabled = Boolean(src.xposedOrNotEnabled);
+      }
     }
 
     next.updatedAt = this.now().toISOString();
@@ -1125,6 +1142,7 @@ export class EncryptedConfigVault {
       c.backupOffsite?.password,
       c.backupOffsite?.bearerToken,
       c.githubHub?.token,
+      c.sentinel?.hibpApiKey,
       ...kioskTokens,
       ...agentTokens,
     ].filter(Boolean);
@@ -1210,6 +1228,10 @@ export class EncryptedConfigVault {
     setIf('JARVIS_LAN_AGENT_URL', c.limits.lanAgentUrl);
     setIf('JARVIS_LAN_READ_TOKEN', c.limits.lanReadToken);
     setIf('JARVIS_LAN_WRITE_TOKEN', c.limits.lanWriteToken);
+    setIf('HIBP_API_KEY', c.sentinel?.hibpApiKey);
+    if (typeof c.sentinel?.xposedOrNotEnabled === 'boolean') {
+      out.ASTINUS_SENTINEL_XPOSEDORNOT = c.sentinel.xposedOrNotEnabled ? 'yes' : 'no';
+    }
 
     return out;
   }
@@ -1314,6 +1336,10 @@ export class EncryptedConfigVault {
         lanAgentUrl: String(eff.JARVIS_LAN_AGENT_URL || ''),
         hasLanReadToken: Boolean(eff.JARVIS_LAN_READ_TOKEN),
         hasLanWriteToken: Boolean(eff.JARVIS_LAN_WRITE_TOKEN),
+      },
+      sentinel: {
+        hasHibpApiKey: hasValidKey(eff.HIBP_API_KEY),
+        xposedOrNotEnabled: eff.ASTINUS_SENTINEL_XPOSEDORNOT !== 'no',
       },
       kiosk: this.kioskPublicSnapshot(),
     };

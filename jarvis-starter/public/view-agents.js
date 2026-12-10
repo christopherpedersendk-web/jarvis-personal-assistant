@@ -584,7 +584,7 @@
       const stageBtn = byId('update-stage');
       const approveBtn = byId('update-approve');
       if (statusEl) statusEl.textContent = p.text;
-      if (checkBtn) checkBtn.disabled = updateBusy || !p.canCheck;
+      if (checkBtn) checkBtn.disabled = updateBusy;
       if (stageBtn) {
         stageBtn.disabled = updateBusy || !p.canStage;
         stageBtn.textContent = p.availableVersion ? `Hent og test ${p.availableVersion}` : 'Hent og test';
@@ -597,7 +597,11 @@
     }
 
     async function runUpdateAction(action) {
-      if (updateBusy || !getToken()) return;
+      if (updateBusy) return;
+      if (!getToken()) { toast('Log ind med din adgangsnøgle før du søger efter opdateringer.'); return; }
+      if (!latestUpdates) {
+        try { renderUpdatesUI(await api('/api/updates')); } catch (error) { toast(`Opdateringsstatus kunne ikke hentes: ${error.message}`); return; }
+      }
       const p = JarvisHealth.updatePresentation(latestUpdates);
       let body = { action };
       if (action === 'stage') {
@@ -609,6 +613,7 @@
           && !globalThis.confirm(`Godkend testet opdatering ${p.target.version} (${p.target.sha})?`)) return;
         body = { action, version: p.target.version, expectedSha: p.target.sha, expectedTestedAt: p.target.testedAt };
       } else if (action === 'check' && !p.canCheck) {
+        toast(`Kan ikke søge nu: ${p.text}`);
         return;
       }
       updateBusy = true;
@@ -1430,11 +1435,34 @@
         batchesHost.replaceChildren();
         const pendingBatches = (data?.sortBatches || []).filter(b => b.status === 'pending' && !b.expired);
         for (const batch of pendingBatches) {
-          const preview = (batch.moves || []).slice(0, 4).map(m => `${m.folder}: ${m.subject || m.from}`).join(' · ');
+          const moves = batch.moves || [];
+          const localOnly = batch.executionMode ? batch.executionMode === 'local_only' : !batch.sortAllowed;
+          const groups = new Map();
+          for (const m of moves) {
+            if (!groups.has(m.folder)) groups.set(m.folder, { items: [], willCreate: false });
+            const g = groups.get(m.folder);
+            g.items.push(m);
+            if (m.willCreate) g.willCreate = true;
+          }
+          const actionText = localOnly
+            ? 'Handling: Gemmer kun lokale kategorier i ASTINUS (ingen ændringer på mailserveren)'
+            : `Handling: Flytter/mærker ${moves.length} mails i IMAP-mapper på serveren (opretter manglende mapper automatisk)`;
+          const groupNodes = [...groups.entries()].map(([folder, g]) => el('div', { className: 'stack-sm' },
+            el('div', { className: 'row-actions' },
+              el('strong', { text: folder }),
+              g.willCreate && !localOnly ? el('span', { className: 'muted small-text', text: '(ny mappe)' }) : null,
+              pill('neutral', `${g.items.length} ${g.items.length === 1 ? 'mail' : 'mails'}`),
+            ),
+            el('ul', { className: 'muted small-text' },
+              ...g.items.slice(0, 6).map(m => el('li', { text: m.subject || m.from || '(uden emne)' })),
+              g.items.length > 6 ? el('li', { text: `… og ${g.items.length - 6} flere` }) : null,
+            ),
+          ));
           batchesHost.append(el('div', { className: 'list-row' },
             el('div', { className: 'stack-sm' },
-              el('strong', { text: `Batch-sortering (${(batch.moves || []).length} mails · ${batch.account})` }),
-              el('span', { className: 'muted small-text', text: preview }),
+              el('strong', { text: `Batch-sortering (${moves.length} mails · ${batch.account})` }),
+              el('span', { className: `pill ${localOnly ? 'pill-neutral' : 'pill-yellow'} sort-action-banner`, text: actionText }),
+              ...groupNodes,
             ),
             el('div', { className: 'row-actions' },
               el('button', {
@@ -1445,7 +1473,9 @@
                   try {
                     const res = await api(`/api/email/sort/${encodeURIComponent(batch.id)}/approve`, { method: 'POST', body: '{}' });
                     renderEmailAssistant(res.email);
-                    toast(`Batch-sortering udført (${res.batch?.movedCount || 0} mails flyttet).`);
+                    toast(localOnly
+                      ? `Kategorier gemt lokalt (${res.batch?.localCount || moves.length} mails, ingen serverændringer).`
+                      : `Batch-sortering udført (${res.batch?.movedCount || 0} mails flyttet).`);
                   } catch (error) { toast(error.message); }
                 },
               }),
@@ -2596,14 +2626,427 @@
       return res?.doctor || null;
     }
 
+    let latestSentinelState = null;
+
+    function renderPasswordSentinel(data) {
+      if (!data) return;
+      latestSentinelState = data;
+      const st = data.status || {};
+      const vault = st.vault || {};
+
+      const pill = byId('sentinel-vault-pill');
+      if (pill) {
+        if (!vault.initialized) {
+          pill.textContent = 'Ikke oprettet';
+          pill.className = 'pill pill-neutral';
+        } else if (vault.unlocked) {
+          pill.textContent = `Åben (${vault.entryCount || 0} konti)`;
+          pill.className = 'pill pill-green';
+        } else {
+          pill.textContent = `Låst (${vault.entryCount || 0} konti)`;
+          pill.className = 'pill pill-warn';
+        }
+      }
+
+      const unlockBtn = byId('sentinel-vault-unlock-btn');
+      if (unlockBtn) {
+        unlockBtn.textContent = vault.initialized ? 'Lås boks op' : 'Opret krypteret boks';
+      }
+
+      const summaryLine = byId('sentinel-summary-line');
+      if (summaryLine) {
+        const providers = (st.providers || []).filter(p => p.configured).map(p => p.name).join(', ') || 'k-anonymitet + lokal IMAP';
+        summaryLine.textContent = `Overvågede e-mails: ${(st.monitoredEmails || []).length} · Åbne fund: ${st.openFindingsCount || 0} (${st.criticalFindingsCount || 0} kritiske) · Aktive skift: ${st.activeRotationsCount || 0} · Post-rotation vagt: ${st.activePostRotationWatches || 0} · Udbydere: ${providers}`;
+      }
+
+      // Sync default ruleset form values
+      const defRule = (data.rulesets || []).find(r => r.id === 'default');
+      if (defRule) {
+        const setVal = (id, v) => { const n = byId(id); if (n && document.activeElement !== n) n.value = String(v ?? ''); };
+        const setChk = (id, v) => { const n = byId(id); if (n) n.checked = Boolean(v); };
+        setVal('sentinel-rule-minlen', defRule.minLength);
+        setVal('sentinel-rule-maxlen', defRule.maxLength);
+        setVal('sentinel-rule-symbols', defRule.allowedSymbols);
+        setVal('sentinel-rule-maxage', defRule.maxAgeDays);
+        setChk('sentinel-rule-upper', defRule.requireUppercase);
+        setChk('sentinel-rule-lower', defRule.requireLowercase);
+        setChk('sentinel-rule-digits', defRule.requireDigits);
+        setChk('sentinel-rule-reqsym', defRule.requireSymbols);
+        setChk('sentinel-rule-ambig', defRule.excludeAmbiguous);
+      }
+
+      // Monitored emails list
+      const emailsHost = byId('sentinel-emails-list');
+      if (emailsHost) {
+        emailsHost.replaceChildren();
+        const emails = st.monitoredEmails || [];
+        if (!emails.length) {
+          emailsHost.append(el('span', { className: 'muted small-text', text: 'Ingen e-mails overvåges endnu. Tilføj din e-mail ovenfor.' }));
+        } else {
+          for (const email of emails) {
+            emailsHost.append(el('div', { className: 'list-row' },
+              el('span', { text: email }),
+              el('button', {
+                type: 'button',
+                className: 'ghost compact-btn',
+                text: 'Fjern',
+                onclick: async () => {
+                  try {
+                    await api(`/api/sentinel/emails/${encodeURIComponent(email)}`, { method: 'DELETE' });
+                    toast(`Fjernede ${email} fra overvågning.`);
+                    await refreshPasswordSentinel();
+                  } catch (error) { toast(error.message); }
+                },
+              })
+            ));
+          }
+        }
+      }
+
+      // Vault entries list
+      const entriesHost = byId('sentinel-entries-list');
+      if (entriesHost) {
+        entriesHost.replaceChildren();
+        const entries = Array.isArray(data.entries) ? data.entries : [];
+        if (!entries.length) {
+          entriesHost.append(el('span', { className: 'muted small-text', text: vault.initialized ? 'Ingen gemte konti endnu.' : 'Opret din krypterede adgangskodeboks ovenfor for at gemme konti.' }));
+        } else {
+          for (const entry of entries) {
+            const badge = entry.breachStatus === 'breached' || entry.breachStatus === 'pwned'
+              ? 'LÆKKET'
+              : entry.hasPendingPassword
+                ? 'AFVENTER SKIFT'
+                : entry.riskTier === 'critical'
+                  ? 'TIER-0'
+                  : 'OK';
+            const actions = el('div', { className: 'row-actions' },
+              el('button', {
+                type: 'button',
+                className: 'ghost compact-btn',
+                text: 'Kopiér kode',
+                onclick: async () => {
+                  try {
+                    const res = await api(`/api/sentinel/vault/entries/${encodeURIComponent(entry.id)}/reveal`, { method: 'POST', body: '{}' });
+                    if (navigator.clipboard?.writeText && res?.entry?.password) {
+                      await navigator.clipboard.writeText(res.entry.password);
+                      toast(`Adgangskode til ${entry.siteName} kopieret${res.entry.totp ? ` · TOTP: ${res.entry.totp.code}` : ''}.`);
+                    } else {
+                      toast(`Kode hentet for ${entry.siteName} (udklipsholder ikke tilgængelig).`);
+                    }
+                  } catch (error) { toast(error.message); }
+                },
+              }),
+              el('button', {
+                type: 'button',
+                className: 'secondary compact-btn',
+                text: 'Skift kode',
+                onclick: async () => {
+                  try {
+                    await api('/api/sentinel/rotations/propose', {
+                      method: 'POST',
+                      body: JSON.stringify({ entryId: entry.id, reason: 'manual_ui_rotation' }),
+                    });
+                    toast(`Rotationsforslag oprettet for ${entry.siteName}.`);
+                    await refreshPasswordSentinel();
+                  } catch (error) { toast(error.message); }
+                },
+              }),
+              el('button', {
+                type: 'button',
+                className: 'ghost compact-btn',
+                text: 'Slet',
+                onclick: async () => {
+                  try {
+                    await api(`/api/sentinel/vault/entries/${encodeURIComponent(entry.id)}`, { method: 'DELETE' });
+                    toast(`${entry.siteName} slettet fra boksen.`);
+                    await refreshPasswordSentinel();
+                  } catch (error) { toast(error.message); }
+                },
+              })
+            );
+            entriesHost.append(el('div', { className: 'list-row' },
+              el('div', { className: 'stack-xs' },
+                el('strong', { text: `${entry.siteName} (${entry.domain}) · ${badge}` }),
+                el('span', { className: 'muted small-text', text: `${entry.username || entry.email || '—'} · Niveau: ${entry.riskTier}${entry.hasTotp ? ' · TOTP' : ''}` })
+              ),
+              actions
+            ));
+          }
+        }
+      }
+
+      // Active findings list
+      const findingsHost = byId('sentinel-findings-list');
+      if (findingsHost) {
+        findingsHost.replaceChildren();
+        const open = (data.findings || []).filter(f => f.status === 'open' || f.status === 'proposal_created');
+        if (!open.length) {
+          findingsHost.append(el('span', { className: 'muted small-text', text: 'Ingen åbne læk- eller sikkerhedsfund.' }));
+        } else {
+          for (const f of open.slice(0, 20)) {
+            findingsHost.append(el('div', { className: 'list-row' },
+              el('div', { className: 'stack-xs' },
+                el('strong', { text: `[${String(f.severity || 'info').toUpperCase()}] ${f.siteName || f.domain}` }),
+                el('span', { className: 'muted small-text', text: `${f.summary} (${f.source})` })
+              ),
+              el('div', { className: 'row-actions' },
+                el('button', {
+                  type: 'button',
+                  className: 'ghost compact-btn',
+                  text: 'Afvis',
+                  onclick: async () => {
+                    try {
+                      await api(`/api/sentinel/findings/${encodeURIComponent(f.id)}/dismiss`, { method: 'POST', body: '{}' });
+                      await refreshPasswordSentinel();
+                    } catch (error) { toast(error.message); }
+                  },
+                })
+              )
+            ));
+          }
+        }
+      }
+
+      // Rotations & Guided Handoff list
+      const rotHost = byId('sentinel-rotations-list');
+      if (rotHost) {
+        rotHost.replaceChildren();
+        const jobs = (data.rotations || []).slice(0, 15);
+        if (!jobs.length) {
+          rotHost.append(el('span', { className: 'muted small-text', text: 'Ingen aktive eller nylige kodeordsskift.' }));
+        } else {
+          for (const job of jobs) {
+            const buttons = [];
+            if (job.status === 'proposed') {
+              buttons.push(el('button', {
+                type: 'button',
+                className: 'primary compact-btn',
+                text: 'Godkend & kør browser',
+                onclick: async () => {
+                  try {
+                    const res = await api(`/api/sentinel/rotations/${encodeURIComponent(job.id)}/approve`, {
+                      method: 'POST',
+                      body: JSON.stringify({ approvalHash: job.approvalHash }),
+                    });
+                    toast(res?.job?.lastMessage || 'Rotation kørt.');
+                    await refreshPasswordSentinel();
+                  } catch (error) { toast(error.message); }
+                },
+              }));
+            }
+            if (job.status === 'awaiting_human' || job.status === 'needs_manual_check') {
+              const safeChangeUrl = globalThis.JarvisApi?.safeUrl?.(job.handoff?.changePasswordUrl || job.changePasswordUrl);
+              if (safeChangeUrl) {
+                buttons.push(el('a', {
+                  className: 'secondary compact-btn',
+                  href: safeChangeUrl,
+                  target: '_blank',
+                  rel: 'noopener noreferrer',
+                  text: 'Åbn skift-side',
+                }));
+              }
+              buttons.push(el('button', {
+                type: 'button',
+                className: 'secondary compact-btn',
+                text: 'Kopiér ny kode',
+                onclick: async () => {
+                  try {
+                    const res = await api(`/api/sentinel/vault/entries/${encodeURIComponent(job.entryId)}/reveal`, { method: 'POST', body: '{}' });
+                    if (navigator.clipboard?.writeText && res?.entry?.pendingPassword) {
+                      await navigator.clipboard.writeText(res.entry.pendingPassword);
+                      toast('Ny afventende adgangskode kopieret.');
+                    } else {
+                      toast('Ingen afventende kode fundet (lås boksen op først).');
+                    }
+                  } catch (error) { toast(error.message); }
+                },
+              }));
+              buttons.push(el('button', {
+                type: 'button',
+                className: 'primary compact-btn',
+                text: 'Bekræft skiftet',
+                onclick: async () => {
+                  try {
+                    await api(`/api/sentinel/rotations/${encodeURIComponent(job.id)}/complete-manual`, { method: 'POST', body: '{}' });
+                    toast(`Kodeordsskift bekræftet for ${job.siteName}. 7-dages efter-overvågning aktiv.`);
+                    await refreshPasswordSentinel();
+                  } catch (error) { toast(error.message); }
+                },
+              }));
+            }
+            if (['proposed', 'awaiting_human', 'needs_manual_check'].includes(job.status)) {
+              buttons.push(el('button', {
+                type: 'button',
+                className: 'ghost compact-btn',
+                text: 'Annullér',
+                onclick: async () => {
+                  try {
+                    await api(`/api/sentinel/rotations/${encodeURIComponent(job.id)}/abort`, { method: 'POST', body: '{}' });
+                    await refreshPasswordSentinel();
+                  } catch (error) { toast(error.message); }
+                },
+              }));
+            }
+            rotHost.append(el('div', { className: 'list-row' },
+              el('div', { className: 'stack-xs' },
+                el('strong', { text: `${job.siteName} (${job.domain}) · ${job.status}` }),
+                el('span', { className: 'muted small-text', text: job.lastMessage || job.reason })
+              ),
+              el('div', { className: 'row-actions' }, ...buttons)
+            ));
+          }
+        }
+      }
+    }
+
+    async function refreshPasswordSentinel() {
+      if (!getToken()) return null;
+      const res = await api('/api/sentinel/status').catch(() => null);
+      if (res) renderPasswordSentinel(res);
+      return res;
+    }
+
+    byId('sentinel-vault-auth-form')?.addEventListener('submit', async event => {
+      event.preventDefault();
+      const input = byId('sentinel-master-passphrase');
+      const passphrase = input?.value || '';
+      if (passphrase.length < 12) {
+        toast('Master-adgangskoden skal være mindst 12 tegn.');
+        return;
+      }
+      const isInit = Boolean(latestSentinelState?.status?.vault?.initialized);
+      try {
+        await api(isInit ? '/api/sentinel/vault/unlock' : '/api/sentinel/vault/init', {
+          method: 'POST',
+          body: JSON.stringify({ passphrase }),
+        });
+        if (input) input.value = '';
+        toast(isInit ? 'Adgangskodeboksen er låst op.' : 'Krypteret adgangskodeboks oprettet og låst op.');
+        await refreshPasswordSentinel();
+      } catch (error) { toast(error.message); }
+    });
+
+    byId('sentinel-vault-lock-btn')?.addEventListener('click', async () => {
+      try {
+        await api('/api/sentinel/vault/lock', { method: 'POST', body: '{}' });
+        toast('Adgangskodeboksen er låst og nøglen nulstillet i hukommelsen.');
+        await refreshPasswordSentinel();
+      } catch (error) { toast(error.message); }
+    });
+
+    byId('sentinel-scan-now-btn')?.addEventListener('click', async () => {
+      const btn = byId('sentinel-scan-now-btn');
+      if (btn) btn.disabled = true;
+      try {
+        const res = await api('/api/sentinel/scan', { method: 'POST', body: '{}' });
+        toast(`Scan fuldført: ${res?.report?.newFindingsCount || 0} nye fund, ${res?.report?.createdProposalsCount || 0} rotationsforslag.`);
+        await refreshPasswordSentinel();
+      } catch (error) { toast(error.message); }
+      finally { if (btn) btn.disabled = false; }
+    });
+
+    byId('sentinel-email-form')?.addEventListener('submit', async event => {
+      event.preventDefault();
+      const input = byId('sentinel-email-input');
+      const email = input?.value?.trim() || '';
+      if (!email) return;
+      try {
+        await api('/api/sentinel/emails', { method: 'POST', body: JSON.stringify({ email }) });
+        if (input) input.value = '';
+        toast(`Overvåger nu ${email}.`);
+        await refreshPasswordSentinel();
+      } catch (error) { toast(error.message); }
+    });
+
+    byId('sentinel-hibp-form')?.addEventListener('submit', async event => {
+      event.preventDefault();
+      const input = byId('sentinel-hibp-key-input');
+      const hibpApiKey = input?.value?.trim() || '';
+      try {
+        await api('/api/sentinel/config', { method: 'PUT', body: JSON.stringify({ hibpApiKey }) });
+        if (input) input.value = '';
+        toast(hibpApiKey ? 'HIBP API-nøgle gemt krypteret.' : 'HIBP API-nøgle ryddet.');
+        await refreshPasswordSentinel();
+      } catch (error) { toast(error.message); }
+    });
+
+    byId('sentinel-ruleset-form')?.addEventListener('submit', async event => {
+      event.preventDefault();
+      const payload = {
+        id: 'default',
+        name: 'Mit standard-regelsæt',
+        mode: 'random',
+        minLength: Number(byId('sentinel-rule-minlen')?.value || 20),
+        maxLength: Number(byId('sentinel-rule-maxlen')?.value || 24),
+        allowedSymbols: byId('sentinel-rule-symbols')?.value || '!@#$%^&*()-_=+[]{}',
+        maxAgeDays: Number(byId('sentinel-rule-maxage')?.value || 180),
+        requireUppercase: Boolean(byId('sentinel-rule-upper')?.checked),
+        requireLowercase: Boolean(byId('sentinel-rule-lower')?.checked),
+        requireDigits: Boolean(byId('sentinel-rule-digits')?.checked),
+        requireSymbols: Boolean(byId('sentinel-rule-reqsym')?.checked),
+        excludeAmbiguous: Boolean(byId('sentinel-rule-ambig')?.checked),
+      };
+      try {
+        await api('/api/sentinel/rulesets/default', { method: 'PUT', body: JSON.stringify(payload) });
+        toast('Dit adgangskode-regelsæt er gemt.');
+        await refreshPasswordSentinel();
+      } catch (error) { toast(error.message); }
+    });
+
+    byId('sentinel-rule-gen-btn')?.addEventListener('click', async () => {
+      try {
+        const res = await api('/api/sentinel/rulesets/generate', {
+          method: 'POST',
+          body: JSON.stringify({ rulesetId: 'default' }),
+        });
+        const preview = byId('sentinel-generated-preview');
+        if (preview) {
+          preview.textContent = `Prøve: ${res.password} (score ${res.evaluation?.score || 0}/100 · ${res.evaluation?.entropyBits || 0} bits)`;
+        }
+      } catch (error) { toast(error.message); }
+    });
+
+    byId('sentinel-entry-form')?.addEventListener('submit', async event => {
+      event.preventDefault();
+      const siteName = byId('sentinel-entry-site')?.value?.trim() || '';
+      const domain = byId('sentinel-entry-domain')?.value?.trim() || '';
+      const username = byId('sentinel-entry-user')?.value?.trim() || '';
+      const password = byId('sentinel-entry-pass')?.value || '';
+      if (!domain) {
+        toast('Angiv et domæne (fx github.com).');
+        return;
+      }
+      try {
+        await api('/api/sentinel/vault/entries', {
+          method: 'POST',
+          body: JSON.stringify({
+            siteName: siteName || domain,
+            domain,
+            username,
+            email: username.includes('@') ? username : '',
+            password,
+            generatePassword: !password,
+          }),
+        });
+        for (const id of ['sentinel-entry-site', 'sentinel-entry-domain', 'sentinel-entry-user', 'sentinel-entry-pass']) {
+          const elInput = byId(id);
+          if (elInput) elInput.value = '';
+        }
+        toast(`Gemte ${siteName || domain} krypteret i boksen.`);
+        await refreshPasswordSentinel();
+      } catch (error) { toast(error.message); }
+    });
+
     async function refreshSecurityHardening() {
       if (!getToken()) return;
-      const [secData, docRes] = await Promise.all([
+      const [secData, docRes, sentinelRes] = await Promise.all([
         api('/api/security/audit?limit=15').catch(() => null),
         api('/api/security/doctor').catch(() => null),
+        api('/api/sentinel/status').catch(() => null),
       ]);
       if (secData) renderSecurityHardening(secData);
       if (docRes?.doctor) renderDeploymentDoctor(docRes.doctor);
+      if (sentinelRes) renderPasswordSentinel(sentinelRes);
     }
 
     byId('passkey-register-form')?.addEventListener('submit', async event => {

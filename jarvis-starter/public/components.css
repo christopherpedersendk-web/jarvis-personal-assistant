@@ -767,3 +767,9 @@ textarea::placeholder {
   max-width: 100%;
 }
 
+
+.sort-action-banner {
+  white-space: normal;
+  border-radius: var(--radius-md, 8px);
+  align-self: flex-start;
+}
