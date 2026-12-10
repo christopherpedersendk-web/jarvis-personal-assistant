@@ -391,14 +391,102 @@ export function createSettingsAndIntegrationsRoutes({
     if (req.method === 'GET' && path === '/api/home-network/lan') {
       const lanStatus = lanAgentClient?.status?.() || { configured: false, writeConfigured: false, endpoint: null };
       if (!lanStatus.configured) {
-        json(res, 200, { ok: true, status: lanStatus, devices: { total: 0, unknownCount: 0, devices: [] }, pushed: { items: [], blockedDomains: [] } });
+        json(res, 200, {
+          ok: true,
+          status: lanStatus,
+          config: null,
+          devices: { total: 0, unknownCount: 0, devices: [] },
+          pushed: { items: [], blockedDomains: [] },
+          homeState: { configured: false, entities: [] },
+          pihole: { configured: false, summary: null, blockedDomains: [] },
+        });
         return true;
       }
-      const [devices, pushed] = await Promise.all([
+      const [devices, pushed, cfgRes, homeState, pihole] = await Promise.all([
         lanAgentClient.lanDevices().catch(() => ({ total: 0, unknownCount: 0, devices: [] })),
         lanAgentClient.listPushedItems().catch(() => ({ items: [], blockedDomains: [] })),
+        lanAgentClient.getConfig().catch(() => null),
+        lanAgentClient.homeState().catch(() => ({ configured: false, entities: [] })),
+        lanAgentClient.piholeSummary().catch(() => ({ configured: false, summary: null, blockedDomains: [] })),
       ]);
-      json(res, 200, { ok: true, status: lanStatus, devices, pushed });
+      json(res, 200, {
+        ok: true,
+        status: lanStatus,
+        config: cfgRes?.config || null,
+        devices,
+        pushed,
+        homeState,
+        pihole,
+      });
+      return true;
+    }
+
+    if (req.method === 'GET' && path === '/api/home-network/config') {
+      const lanStatus = lanAgentClient?.status?.() || { configured: false, writeConfigured: false, endpoint: null };
+      if (!lanStatus.configured) {
+        json(res, 200, { ok: true, status: lanStatus, config: null });
+        return true;
+      }
+      try {
+        const out = await lanAgentClient.getConfig();
+        json(res, 200, { ok: true, status: lanStatus, config: out?.config || null });
+      } catch (error) {
+        json(res, error.status || 502, { error: error.message });
+      }
+      return true;
+    }
+
+    if (req.method === 'POST' && path === '/api/home-network/config') {
+      try {
+        const input = await bodyJson(req, 12_000);
+        const out = await lanAgentClient.updateConfig({
+          ...(Object.hasOwn(input || {}, 'homeAssistantUrl') ? { homeAssistantUrl: input.homeAssistantUrl } : {}),
+          ...(Object.hasOwn(input || {}, 'homeAssistantToken') ? { homeAssistantToken: input.homeAssistantToken } : {}),
+          ...(Object.hasOwn(input || {}, 'piholeApiUrl') ? { piholeApiUrl: input.piholeApiUrl } : {}),
+          ...(Object.hasOwn(input || {}, 'piholeApiToken') ? { piholeApiToken: input.piholeApiToken } : {}),
+          ...(typeof input?.allowHomeWrites === 'boolean' ? { allowHomeWrites: input.allowHomeWrites } : {}),
+          ...(typeof input?.allowPiholeWrites === 'boolean' ? { allowPiholeWrites: input.allowPiholeWrites } : {}),
+          ...(Object.hasOwn(input || {}, 'allowedEntityIds') ? { allowedEntityIds: input.allowedEntityIds } : {}),
+        });
+        securityAudit?.record?.('lan_agent_config_updated', {
+          homeAssistantConfigured: Boolean(out?.config?.homeAssistantConfigured),
+          piholeConfigured: Boolean(out?.config?.piholeConfigured),
+          allowHomeWrites: Boolean(out?.config?.allowHomeWrites),
+          allowPiholeWrites: Boolean(out?.config?.allowPiholeWrites),
+        });
+        json(res, 200, out);
+      } catch (error) {
+        json(res, error.status || 400, { error: error.message });
+      }
+      return true;
+    }
+
+    if (req.method === 'POST' && path === '/api/home-network/config/test') {
+      try {
+        const out = await lanAgentClient.testIntegrations();
+        json(res, 200, out);
+      } catch (error) {
+        json(res, error.status || 502, { error: error.message });
+      }
+      return true;
+    }
+
+    if (req.method === 'POST' && path === '/api/home-network/action') {
+      try {
+        const input = await bodyJson(req, 4_000);
+        const out = await lanAgentClient.homeAction({
+          domain: input?.domain,
+          service: input?.service,
+          entityId: input?.entityId,
+          ...(input?.temperature !== undefined ? { temperature: input.temperature } : {}),
+          ...(input?.volumeLevel !== undefined ? { volumeLevel: input.volumeLevel } : {}),
+          ...(input?.message !== undefined ? { message: input.message } : {}),
+        });
+        securityAudit?.record?.('lan_agent_home_action', { domain: out.domain, service: out.service, entityId: out.entityId });
+        json(res, 200, out);
+      } catch (error) {
+        json(res, error.status || 400, { error: error.message });
+      }
       return true;
     }
 

@@ -355,12 +355,79 @@
 
     function renderLanBridge(data) {
       const status = data?.status || { configured: false, writeConfigured: false };
+      const cfg = data?.config || null;
       const pillEl = byId('home-lan-bridge-pill');
       if (pillEl) {
         pillEl.textContent = status.configured
           ? (status.writeConfigured ? 'Forbundet · Skub aktiv' : 'Forbundet · Kun læsning')
           : 'Ikke forbundet';
         pillEl.className = `pill ${status.configured ? (status.writeConfigured ? 'pill-green' : 'pill-yellow') : 'pill-neutral'}`;
+      }
+
+      if (cfg) {
+        const haUrlEl = byId('home-ha-url');
+        const haEntEl = byId('home-ha-entities');
+        const piUrlEl = byId('home-pihole-url');
+        const haWritesEl = byId('home-ha-writes');
+        const piWritesEl = byId('home-pihole-writes');
+        if (haUrlEl && document.activeElement !== haUrlEl) haUrlEl.value = cfg.homeAssistantUrl || '';
+        if (haEntEl && document.activeElement !== haEntEl) haEntEl.value = Array.isArray(cfg.allowedEntityIds) ? cfg.allowedEntityIds.join(', ') : '';
+        if (piUrlEl && document.activeElement !== piUrlEl) piUrlEl.value = cfg.piholeApiUrl || '';
+        if (haWritesEl) haWritesEl.checked = cfg.allowHomeWrites !== false;
+        if (piWritesEl) piWritesEl.checked = cfg.allowPiholeWrites !== false;
+      }
+
+      const statusLine = byId('home-lan-config-status');
+      if (statusLine) {
+        const piSum = data?.pihole?.summary;
+        const piTxt = data?.pihole?.configured && piSum
+          ? `Pi-hole: ${piSum.queries ?? 0} forespørgsler · ${piSum.blocked ?? 0} blokeret (${piSum.percentBlocked ?? 0}%)`
+          : (cfg?.piholeConfigured ? 'Pi-hole URL gemt (afventer forbindelse)' : 'Pi-hole ikke opsat');
+        const haEntCount = Array.isArray(data?.homeState?.entities) ? data.homeState.entities.length : 0;
+        const haTxt = data?.homeState?.configured
+          ? `Home Assistant: forbundet (${haEntCount} enheder)`
+          : (cfg?.hasHomeAssistantToken ? 'Home Assistant gemt' : 'Home Assistant mangler token');
+        statusLine.textContent = `${haTxt} · ${piTxt}`;
+      }
+
+      const haHost = byId('home-ha-entities-list');
+      if (haHost) {
+        haHost.replaceChildren();
+        const entities = Array.isArray(data?.homeState?.entities) ? data.homeState.entities : [];
+        const controllable = entities.filter(e => ['light', 'switch', 'scene', 'media_player'].includes(e.domain || String(e.entityId || '').split('.')[0]));
+        for (const ent of controllable.slice(0, 12)) {
+          const domain = ent.domain || String(ent.entityId || '').split('.')[0];
+          const isOn = ent.state === 'on' || ent.state === 'playing';
+          const actionBtn = domain === 'scene'
+            ? { label: 'Aktivér', service: 'turn_on' }
+            : domain === 'media_player'
+              ? { label: isOn ? 'Pause' : 'Afspil', service: isOn ? 'media_pause' : 'media_play' }
+              : { label: isOn ? 'Sluk' : 'Tænd', service: isOn ? 'turn_off' : 'turn_on' };
+          haHost.append(el('div', { className: 'list-row' },
+            el('div', { className: 'stack-sm' },
+              el('div', { className: 'row-actions' },
+                el('strong', { text: ent.friendlyName || ent.entityId }),
+                pill(isOn ? 'green' : 'neutral', `${ent.state || '?'}${ent.unit ? ` ${ent.unit}` : ''}`),
+              ),
+              el('span', { className: 'muted small-text mono-data', text: ent.entityId }),
+            ),
+            el('button', {
+              type: 'button',
+              className: 'secondary compact-btn',
+              text: actionBtn.label,
+              onClick: async () => {
+                try {
+                  await api('/api/home-network/action', {
+                    method: 'POST',
+                    body: JSON.stringify({ domain, service: actionBtn.service, entityId: ent.entityId }),
+                  });
+                  toast(`${ent.friendlyName || ent.entityId}: ${actionBtn.label} udført.`);
+                  await refreshLanBridge();
+                } catch (error) { toast(error.message); }
+              },
+            }),
+          ));
+        }
       }
 
       const pushedHost = byId('home-lan-pushed-list');
@@ -450,6 +517,50 @@
         // Keep view resilient if LAN bridge endpoint is unavailable
       }
     }
+
+    byId('home-lan-config-form')?.addEventListener('submit', async event => {
+      event.preventDefault();
+      const btn = byId('home-lan-cfg-save');
+      if (btn) btn.disabled = true;
+      try {
+        const payload = {
+          homeAssistantUrl: byId('home-ha-url')?.value?.trim() || '',
+          homeAssistantToken: byId('home-ha-token')?.value?.trim() || '',
+          allowedEntityIds: byId('home-ha-entities')?.value?.trim() || '',
+          piholeApiUrl: byId('home-pihole-url')?.value?.trim() || '',
+          piholeApiToken: byId('home-pihole-token')?.value?.trim() || '',
+          allowHomeWrites: Boolean(byId('home-ha-writes')?.checked),
+          allowPiholeWrites: Boolean(byId('home-pihole-writes')?.checked),
+        };
+        await api('/api/home-network/config', { method: 'POST', body: JSON.stringify(payload) });
+        const haTok = byId('home-ha-token');
+        const piTok = byId('home-pihole-token');
+        if (haTok) haTok.value = '';
+        if (piTok) piTok.value = '';
+        await refresh();
+        toast('Home Assistant & Pi-hole opsætning gemt live på lokal LAN-agent (uden genstart).');
+      } catch (error) {
+        toast(error.message);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
+
+    byId('home-lan-cfg-test')?.addEventListener('click', async () => {
+      const btn = byId('home-lan-cfg-test');
+      if (btn) btn.disabled = true;
+      try {
+        const res = await api('/api/home-network/config/test', { method: 'POST', body: '{}' });
+        const ha = res?.result?.homeAssistant;
+        const pi = res?.result?.pihole;
+        toast(`HA: ${ha?.detail || '?'} · Pi-hole: ${pi?.detail || '?'}`);
+        await refresh();
+      } catch (error) {
+        toast(error.message);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
 
     byId('home-lan-push-form')?.addEventListener('submit', async event => {
       event.preventDefault();
