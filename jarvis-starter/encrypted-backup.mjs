@@ -17,6 +17,9 @@ const BACKUP_TARGETS = Object.freeze([
   'agent-hub.json',
   'conversation-archive.sqlite',
   'document-vault.sqlite',
+  'password-vault.enc.json',
+  'password-vault-index.json',
+  'password-sentinel-state.json',
 ]);
 const ALLOWED_RESTORE_NAMES = new Set(BACKUP_TARGETS);
 const MAX_SINGLE_FILE_BYTES = 25 * 1024 * 1024; // 25 MB safety cap
