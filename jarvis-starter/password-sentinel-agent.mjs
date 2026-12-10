@@ -119,6 +119,14 @@ export class PasswordSentinelAgent {
       // Fresh state
     }
 
+    for (const finding of this._state.findings) {
+      if (finding.source === 'xposedornot') {
+        finding.passwordExposed = false;
+        finding.dataClasses = [];
+        finding.severity = 'medium';
+      }
+    }
+
     // Seed default personal email if none monitored yet
     if (!this._state.monitoredEmails.length) {
       const defaults = (this.getDefaultEmails?.() || []).filter(Boolean);
@@ -251,13 +259,37 @@ export class PasswordSentinelAgent {
     });
     // Mark any open breach findings for this domain/entry as resolved
     for (const f of this._state.findings) {
-      if ((f.entryId === job.entryId || (f.domain && f.domain === domain)) && (f.status === 'open' || f.status === 'proposal_created')) {
+      if ((f.entryId === job.entryId || f.id === job.findingId) && (f.status === 'open' || f.status === 'proposal_created')) {
         f.status = 'resolved';
         f.resolvedAt = nowDate.toISOString();
         f.resolutionNote = `Løst ved kodeordsskift (${job.id})`;
       }
     }
     await this.save();
+  }
+
+  async proposeReviewedFinding(id, entryId) {
+    const finding = this._state.findings.find(item => item.id === id);
+    const entry = this.vault.getEntrySafe(entryId);
+    if (!finding || finding.status !== 'open' || !entry || !this.vault.isUnlocked())
+      throw new Error('Åbn fundet og lås boksen op.');
+    const matchesEmail = finding.email && [entry.email, entry.username].some(
+      value => value?.toLowerCase() === finding.email.toLowerCase());
+    if (finding.email ? !matchesEmail : finding.entryId !== entry.id)
+      throw new Error('Login matcher ikke fundet.');
+    if (finding.domain && finding.domain !== entry.domain)
+      throw new Error('Domænet matcher ikke fundet.');
+    if (this.rotationService.hasActiveJobForDomain(entry.domain))
+      throw new Error('Der findes allerede et aktivt forslag.');
+    const job = await this.rotationService.proposeRotation({
+      entryId, findingId: id, reason: 'owner_reviewed_finding',
+      mode: finding.domain && !isTier0CriticalDomain(entry.domain) && entry.riskTier !== 'critical' ? 'browser' : 'guided',
+    });
+    finding.entryId = entryId;
+    finding.proposalId = job.id;
+    finding.status = 'proposal_created';
+    await this.save();
+    return job;
   }
 
   async updateFindingStatus(id, nextStatus) {
@@ -334,7 +366,7 @@ export class PasswordSentinelAgent {
           const result = await this.breachMonitor.checkEmail(email);
           providerReports.push({ email, providers: result.providerReports });
           for (const rawFinding of result.findings) {
-            const matchedEntries = rawFinding.domain ? this.vault.findEntriesByDomain(rawFinding.domain) : [];
+            const matchedEntries = rawFinding.domain ? this.vault.findEntriesByDomain(rawFinding.domain).filter(entry => rawFinding.email && [entry.email, entry.username].some(value => value?.toLowerCase() === rawFinding.email.toLowerCase())) : [];
             if (matchedEntries.length) {
               for (const entry of matchedEntries) {
                 const { finding, isNew } = this._recordFinding({
