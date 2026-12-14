@@ -2081,7 +2081,13 @@ export class EmailAssistantService {
         const data = this.#read();
         const hasPendingPersonal = data.sortBatches.some(b => b.account === 'personal' && b.status === 'pending' && Date.parse(b.expiresAt || 0) > nowMs);
         if (cph.hour === sortHour && data.lastDailySortDate !== cph.dateKey && !hasPendingPersonal) {
-          const proposal = await this.proposeBatchSort({ account: 'personal', limit: 20 }).catch(() => null);
+          let proposal;
+          try {
+            proposal = await this.proposeBatchSort({ account: 'personal', limit: 20 });
+          } catch (error) {
+            console.error('[ASTINUS] Daglig batch-sortering fejlede (prøver igen ved næste tick):', error?.message || error);
+            return summary;
+          }
           await this.#commit(next => {
             next.lastDailySortDate = cph.dateKey;
           });

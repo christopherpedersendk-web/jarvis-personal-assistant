@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { conversationHistory } from '../conversation-context.mjs';
@@ -12,6 +12,8 @@ import { WebPushService, validatePushEndpoint } from '../web-push.mjs';
 import { OffsiteBackupSyncService } from '../offsite-backup.mjs';
 import { EncryptedConfigVault } from '../secret-vault.mjs';
 import { PasswordVaultService } from '../password-vault.mjs';
+import { AgentHubService, computeNextRunAt } from '../agent-hub.mjs';
+import { ProviderControl } from '../provider-control.mjs';
 
 test('P0-1: conversationHistory excludes privateLocal turns by default and includes them only when includePrivate is true', () => {
   const history = [
@@ -260,4 +262,101 @@ test('P0-3: PasswordVaultService._persist() snapshots payload & passphrase so im
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test('P1-1: computeNextRunAt schedules in Europe/Copenhagen across CET (winter) and CEST (summer)', () => {
+  // Winter CET (UTC+1): 2026-01-15 06:30 UTC is 07:30 Copenhagen -> 08:00 Copenhagen is 07:00 UTC
+  const winterNow = Date.parse('2026-01-15T06:30:00.000Z');
+  const winterNext = computeNextRunAt({ cadence: 'daily', time: '08:00' }, winterNow);
+  assert.equal(winterNext, '2026-01-15T07:00:00.000Z');
+
+  // Summer CEST (UTC+2): 2026-07-15 05:30 UTC is 07:30 Copenhagen -> 08:00 Copenhagen is 06:00 UTC
+  const summerNow = Date.parse('2026-07-15T05:30:00.000Z');
+  const summerNext = computeNextRunAt({ cadence: 'daily', time: '08:00' }, summerNow);
+  assert.equal(summerNext, '2026-07-15T06:00:00.000Z');
+});
+
+test('P1-1: AgentHubService.load() recovers interrupted running tasks to failed and persists once', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'astinus-p11-hub-'));
+  try {
+    await writeFile(join(dir, 'agent-hub.json'), JSON.stringify({
+      version: 1,
+      tasks: [
+        { id: 't-running', title: 'Stuck', status: 'running', createdAt: '2026-12-14T10:00:00.000Z' },
+        { id: 't-done', title: 'Done', status: 'completed', createdAt: '2026-12-14T09:00:00.000Z' },
+      ],
+      playbooks: [],
+    }));
+    const hub = new AgentHubService({ dataDir: dir });
+    await hub.load();
+    await hub.flush();
+
+    const recovered = hub.store.tasks.find(t => t.id === 't-running');
+    assert.equal(recovered.status, 'failed');
+    assert.equal(recovered.error, 'Afbrudt ved servergenstart.');
+    assert.equal(hub.store.tasks.find(t => t.id === 't-done').status, 'completed');
+
+    const persisted = JSON.parse(await readFile(join(dir, 'agent-hub.json'), 'utf8'));
+    assert.equal(persisted.tasks.find(t => t.id === 't-running').status, 'failed');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('P1-1: ProviderControl.reloadLimits() hot-reloads limits from updated env', async () => {
+  const store = new DurableState({ initial: {}, write: async () => {} });
+  await store.initialize();
+  const env = { JARVIS_API_CALLS_PER_DAY: '50', JARVIS_API_OUTPUT_TOKENS_PER_DAY: '100000' };
+  const ctrl = new ProviderControl({
+    state: store.state,
+    transact: (...a) => store.transact(...a),
+    save: () => store.save(),
+    env,
+  });
+  assert.equal(ctrl.limits.callsPerDay, 50);
+  assert.equal(ctrl.limits.outputTokensPerDay, 100000);
+
+  env.JARVIS_API_CALLS_PER_DAY = '250';
+  env.JARVIS_API_OUTPUT_TOKENS_PER_DAY = '500000';
+  ctrl.reloadLimits(env);
+  assert.equal(ctrl.limits.callsPerDay, 250);
+  assert.equal(ctrl.limits.outputTokensPerDay, 500000);
+});
+
+test('P1-1: EmailAssistantService.tick() does not mark lastDailySortDate when proposeBatchSort fails so next tick retries', async () => {
+  const store = new DurableState({ initial: {}, write: async () => {} });
+  await store.initialize();
+  let attempts = 0;
+  // 2026-01-15 07:05 UTC == 08:05 Europe/Copenhagen
+  const fixedNow = () => new Date('2026-01-15T07:05:00.000Z');
+  const svc = new EmailAssistantService({
+    state: store.state,
+    save: () => store.save(),
+    transact: (...a) => store.transact(...a),
+    now: fixedNow,
+    env: {
+      JARVIS_IMAP_HOST: 'imap.example.dk',
+      JARVIS_IMAP_USER: 'owner@example.dk',
+      JARVIS_IMAP_PASSWORD: 'pw',
+      JARVIS_IMAP_ALLOW_SORT: 'yes',
+      JARVIS_EMAIL_DAILY_SORT_HOUR: '8',
+    },
+    fetchMessages: async () => {
+      attempts += 1;
+      if (attempts === 1) throw new Error('Transient IMAP timeout');
+      return [{ uid: '99', from: 'PostNord <info@postnord.dk>', subject: 'Din pakke er klar', body: 'Pakkenummer 12345' }];
+    },
+    previewFolders: async ({ folders }) => Object.fromEntries(folders.map(f => [f, { path: f, exists: true }])),
+  });
+
+  // Tick 1 fails -> must NOT set lastDailySortDate
+  const r1 = await svc.tick();
+  assert.equal(r1.dailySortBatch, null);
+  assert.equal(attempts, 1);
+
+  // Tick 2 succeeds -> retries and proposes batch
+  const r2 = await svc.tick();
+  assert.equal(attempts, 2);
+  assert.ok(r2.dailySortBatch);
+  assert.equal(r2.dailySortBatch.moves.length, 1);
 });

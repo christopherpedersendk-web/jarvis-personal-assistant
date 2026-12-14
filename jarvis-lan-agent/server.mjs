@@ -80,13 +80,22 @@ export function validateLocalServiceUrl(rawUrl, label = 'Tjeneste-URL') {
   return parsed.toString().replace(/\/+$/, '');
 }
 
+const atomicWriteQueues = new Map();
+
 async function writeAtomicJson(filePath, data) {
   if (!filePath) return;
-  await mkdir(dirname(filePath), { recursive: true, mode: 0o700 });
-  const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-  await writeFile(tmp, JSON.stringify(data, null, 2), { mode: 0o600 });
-  await chmod(tmp, 0o600).catch(() => {});
-  await rename(tmp, filePath);
+  const payload = JSON.stringify(data, null, 2);
+  const prev = atomicWriteQueues.get(filePath) || Promise.resolve();
+  const run = async () => {
+    await mkdir(dirname(filePath), { recursive: true, mode: 0o700 });
+    const tmp = `${filePath}.${process.pid}.${randomUUID()}.tmp`;
+    await writeFile(tmp, payload, { mode: 0o600 });
+    await chmod(tmp, 0o600).catch(() => {});
+    await rename(tmp, filePath);
+  };
+  const next = prev.then(run, run);
+  atomicWriteQueues.set(filePath, next.catch(() => {}));
+  return next;
 }
 
 export function parseIpNeigh(output) {

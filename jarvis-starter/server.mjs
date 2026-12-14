@@ -235,6 +235,7 @@ const offsiteBackup = new OffsiteBackupSyncService({
 });
 const webAuthnPasskeys = new WebAuthnPasskeyService();
 let googleCalendarRef = null;
+let providerControlRef = null;
 function applyVaultEnv() {
   const overrides = configVault.toEnvOverrides();
   for (const key of VAULT_MANAGED_ENV_KEYS) {
@@ -254,6 +255,9 @@ function applyVaultEnv() {
     googleCalendarRef.redirectUri = process.env.GOOGLE_OAUTH_REDIRECT_URI || '';
     googleCalendarRef.allowWrite = process.env.GOOGLE_CALENDAR_WRITE === 'yes';
     googleCalendarRef.checkCacheConfiguration?.();
+  }
+  if (providerControlRef) {
+    try { providerControlRef.reloadLimits(process.env); } catch (error) { console.error('Kunne ikke genindlæse API-grænser:', error?.message || error); }
   }
 }
 applyVaultEnv();
@@ -321,6 +325,7 @@ const actionJournal = new ActionJournal({ state, save, transact: mutateV5 });
 const recentEventIds = new Set();
 const providerControl = new ProviderControl({ state, transact: mutateV5, save, env: process.env,
   isTransactionActive: () => Boolean(stateStore.context.getStore()) });
+providerControlRef = providerControl;
 const browserWorkspace = new BrowserWorkspace({ state, transact: mutateV5, save, control: providerControl,
   owner: tokenDigest.toString('hex'), secrets: knownSecrets, renderDynamic: createIsolatedBrowser() });
 

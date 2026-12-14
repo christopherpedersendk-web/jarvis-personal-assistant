@@ -3,7 +3,7 @@
 // Custom Connectors over HTTPS / Tailscale Funnel.
 // Every issued Bearer token is a real, encrypted, revocable `asta_...` Agent Hub peer token.
 
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { AGENT_SCOPES } from './agent-hub.mjs';
@@ -264,6 +264,8 @@ export function renderConsentHtml({
 }
 
 export class McpOAuthService {
+  #writeQueue = Promise.resolve();
+
   constructor({
     filePath = '',
     now = () => Date.now(),
@@ -279,6 +281,10 @@ export class McpOAuthService {
     this.clients = new Map();
     this.consents = new Map();
     this.codes = new Map();
+  }
+
+  async flush() {
+    await this.#writeQueue;
   }
 
   async load() {
@@ -307,12 +313,17 @@ export class McpOAuthService {
 
   async #persistClients() {
     if (!this.filePath) return;
-    await mkdir(dirname(this.filePath), { recursive: true });
-    const tmp = `${this.filePath}.${process.pid}.${Date.now()}.tmp`;
     const payload = JSON.stringify({ version: 1, clients: [...this.clients.values()] }, null, 2);
-    await writeFile(tmp, payload, { mode: 0o600 });
-    await chmod(tmp, 0o600).catch(() => {});
-    await rename(tmp, this.filePath);
+    const run = async () => {
+      await mkdir(dirname(this.filePath), { recursive: true });
+      const tmp = `${this.filePath}.${process.pid}.${randomUUID()}.tmp`;
+      await writeFile(tmp, payload, { mode: 0o600 });
+      await chmod(tmp, 0o600).catch(() => {});
+      await rename(tmp, this.filePath);
+    };
+    const next = this.#writeQueue.then(run, run);
+    this.#writeQueue = next.catch(() => {});
+    return next;
   }
 
   #pruneExpired() {
