@@ -81,6 +81,11 @@ export function createSelfDevelopmentRoutes({
           });
           return true;
         }
+        if (input.action === 'stage' && input.sync !== true && typeof updates.startStageAsync === 'function') {
+          const accepted = updates.startStageAsync(input.version, input.expectedSha);
+          json(res, 202, accepted);
+          return true;
+        }
         const result = input.action === 'check'
           ? await updates.check()
           : input.action === 'stage'

@@ -771,11 +771,28 @@ export async function executeKioskAction({
 }
 
 export const KIOSK_BOARD_PROFILES = Object.freeze([
-  { id: 'guition-4848s040', label: 'Guition 4848S040', summary: 'ESP32-S3 4" 480×480 RGB (ST7701S + GT911 + EU-86 vægboks)' },
-  { id: 'waveshare-4inch-s3', label: 'Waveshare 4" S3', summary: 'Waveshare ESP32-S3-Touch-LCD-4 (ST7701S + TCA9554 + GT911)' },
-  { id: 'sunton-4848s040', label: 'Sunton 4" RGB', summary: 'Sunton / JC4848W540 4" 480×480 RGB (ST7701S + GT911)' },
-  { id: 'generic-480x480', label: 'Generisk 480×480', summary: 'Skabelon til egne GPIO-pins' },
+  { id: 'guition-4848s040', label: 'Guition 4848S040', width: 480, height: 480, summary: 'ESP32-S3 4" 480×480 RGB (ST7701S + GT911 + EU-86 vægboks)' },
+  { id: 'waveshare-4inch-s3', label: 'Waveshare 4" S3', width: 480, height: 480, summary: 'Waveshare ESP32-S3-Touch-LCD-4 (ST7701S + TCA9554 + GT911)' },
+  { id: 'sunton-4848s040', label: 'Sunton 4" RGB', width: 480, height: 480, summary: 'Sunton / JC4848W540 4" 480×480 RGB (ST7701S + GT911)' },
+  { id: 'generic-400x320', label: '4" 400×320 Landskab', width: 400, height: 320, summary: '4" 400×320 landskabsskærm (omregnet LVGL-layout, kompakte fliser)' },
+  { id: 'generic-480x480', label: 'Generisk 480×480', width: 480, height: 480, summary: 'Skabelon til egne GPIO-pins' },
 ]);
+
+/** Compute exact pixel-safe LVGL header/grid/footer geometry for any display resolution (e.g. 400x320 or 480x480). */
+export function computeKioskDisplayGeometry(width = 480, height = 480) {
+  const w = Math.max(240, Math.min(1280, Math.round(Number(width) || 480)));
+  const h = Math.max(200, Math.min(1280, Math.round(Number(height) || 480)));
+  const compact = h <= 340 || w <= 420;
+  const headerHeight = compact ? 36 : 54;
+  const topGap = compact ? 4 : 8;
+  const footerHeight = compact ? 36 : 50;
+  const bottomGap = compact ? 2 : 4;
+  const gridY = headerHeight + topGap;
+  const gridHeight = Math.max(120, h - headerHeight - topGap - footerHeight - bottomGap);
+  const footerY = h - footerHeight;
+  const gridPad = compact ? 6 : 10;
+  return { width: w, height: h, compact, headerHeight, gridY, gridHeight, gridPad, footerY, footerHeight };
+}
 
 function boardHardwareYaml(boardId) {
   switch (boardId) {
@@ -874,6 +891,25 @@ display:
       red:   [GPIO11, GPIO12, GPIO13, GPIO14, GPIO0]
       green: [GPIO8, GPIO20, GPIO3, GPIO46, GPIO9, GPIO10]
       blue:  [GPIO4, GPIO5, GPIO6, GPIO7, GPIO15]`;
+    case 'generic-400x320':
+      return `# Generisk 4" 400x320 landskabsskærm (omregnet LVGL-layout)
+output:
+  - platform: ledc
+    pin: GPIO38
+    id: backlight_pwm
+
+light:
+  - platform: monochromatic
+    output: backlight_pwm
+    id: screen_backlight
+    name: "Skærm baggrundslys"
+    restore_mode: ALWAYS_ON
+
+i2c:
+  sda: GPIO19
+  scl: GPIO45
+
+# Indsæt din skærms display-driver med dimensions: { width: 400, height: 320 } her`;
     case 'generic-480x480':
       return `output:
   - platform: ledc
@@ -980,7 +1016,9 @@ export function renderEspHomeYaml({
   const valIds = Array.from({ length: tileSlots }, (_, i) => `id(tile_${i}_val)`).join(', ');
   const subIds = Array.from({ length: tileSlots }, (_, i) => `id(tile_${i}_sub)`).join(', ');
 
-  return `# ASTINUS v8.0.0 — ESP32-S3 4" 480x480 Touchscreen Controller (ESPHome + LVGL)
+  const geo = computeKioskDisplayGeometry(boardProfile.width || 480, boardProfile.height || 480);
+
+  return `# ASTINUS v8.18.0 — ESP32-S3 4" ${geo.width}x${geo.height} Touchscreen Controller (ESPHome + LVGL)
 # Board profile: ${boardProfile.label} (${boardProfile.summary})
 # Put wifi_ssid, wifi_password, and astinus_kiosk_bearer ("Bearer astk_...") in secrets.yaml!
 # Tip: Point astinus_url at your Home Server's dedicated LAN Kiosk port (ASTINUS_KIOSK_LAN_PORT=8788)!
@@ -992,6 +1030,8 @@ substitutions:
   astinus_url: "${safeOrigin}"
   poll_interval: "${effective.refreshSeconds}s"
   grid_columns: "${effective.columns}"
+  display_width: "${geo.width}"
+  display_height: "${geo.height}"
 
 esphome:
   name: \${device_name}
@@ -1018,7 +1058,7 @@ wifi:
     ssid: "\${device_name}-setup"
 
 http_request:
-  useragent: "ASTINUS-ESP32-Kiosk/8.0"
+  useragent: "ASTINUS-ESP32-Kiosk/8.18"
   timeout: 8s
   verify_ssl: false
 
@@ -1036,8 +1076,8 @@ lvgl:
       widgets:
         - obj:
             id: header_bar
-            width: 480
-            height: 54
+            width: ${geo.width}
+            height: ${geo.headerHeight}
             bg_color: ${cardHex}
             border_width: 0
             layout:
@@ -1058,12 +1098,12 @@ lvgl:
                   text: "-- kr"
         - obj:
             id: tile_grid
-            y: 62
-            width: 480
-            height: 364
+            y: ${geo.gridY}
+            width: ${geo.width}
+            height: ${geo.gridHeight}
             bg_opa: TRANSP
             border_width: 0
-            pad_all: 10
+            pad_all: ${geo.gridPad}
             layout:
               type: GRID
               grid_columns: [${Array.from({ length: effective.columns }, () => 'FR(1)').join(', ')}]
@@ -1072,9 +1112,9 @@ lvgl:
 ${tileWidgetBlocks}
         - obj:
             id: footer_nav
-            y: 430
-            width: 480
-            height: 50
+            y: ${geo.footerY}
+            width: ${geo.width}
+            height: ${geo.footerHeight}
             bg_color: ${cardHex}
             layout:
               type: FLEX
