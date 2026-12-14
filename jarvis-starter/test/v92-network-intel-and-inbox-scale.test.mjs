@@ -200,3 +200,48 @@ test('v8.17.0 Auth failure watcher & unified Weekly Security + Inbox Digest', ()
   assert.match(digest.text, /35 konti/);
   assert.match(digest.text, /4 afmeldte nyhedsbreve/);
 });
+
+test('v8.17.0 Persistent HttpOnly login sessions survive server reboot without storing raw cookie on disk', async () => {
+  const { mkdtemp, readFile, rm } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { createHttpSecurity, SESSION_COOKIE_NAME } = await import('../http-security.mjs');
+  const dir = await mkdtemp(join(tmpdir(), 'astinus-sess-'));
+  try {
+    const sessionsFile = join(dir, 'browser-sessions.json');
+    const sec1 = createHttpSecurity({
+      tokenDigest: () => null,
+      redactSecrets: s => s,
+      knownSecrets: () => [],
+      sessionsFile,
+    });
+    const { sid, sessionEpoch } = sec1.createBrowserSession({ ip: '192.168.1.20', ua: 'Safari' });
+
+    // Raw sid MUST NOT be written to disk (only SHA-256 hash)
+    const rawDisk = await readFile(sessionsFile, 'utf8');
+    assert.ok(!rawDisk.includes(sid));
+
+    // Simulate server reboot -> new createHttpSecurity instance reloads persisted hashed sessions
+    const sec2 = createHttpSecurity({
+      tokenDigest: () => null,
+      redactSecrets: s => s,
+      knownSecrets: () => [],
+      sessionsFile,
+    });
+    const active = sec2.activeBrowserSession({ headers: { cookie: `${SESSION_COOKIE_NAME}=${sid}` } });
+    assert.ok(active);
+    assert.equal(active.sessionEpoch, sessionEpoch);
+
+    // Revoke wipes from memory and disk
+    sec2.revokeAllSessions();
+    const sec3 = createHttpSecurity({
+      tokenDigest: () => null,
+      redactSecrets: s => s,
+      knownSecrets: () => [],
+      sessionsFile,
+    });
+    assert.equal(sec3.activeBrowserSession({ headers: { cookie: `${SESSION_COOKIE_NAME}=${sid}` } }), null);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

@@ -406,6 +406,7 @@ const {
   tokenDigest,
   redactSecrets,
   knownSecrets,
+  sessionsFile: join(dirname(dataPath), 'browser-sessions.json'),
 });
 
 function knownSecrets() {
