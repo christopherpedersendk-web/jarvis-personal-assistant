@@ -3,9 +3,19 @@ import assert from 'node:assert/strict';
 import { DurableState } from '../durable-state.mjs';
 import { EmailAssistantService, classifyFolderSuggestion } from '../email-client.mjs';
 import {
+  BUILTIN_ROTATION_PLAYBOOKS,
+  TWO_FA_SUPPORTED_DOMAINS,
+  resolvePlaybookForEntry,
+} from '../rotation-playbooks.mjs';
+import {
   lookupMacVendor,
   analyzeLanSecurity,
   analyzePiholeAnomalies,
+  isPrivateLanIp,
+  auditLocalPorts,
+  analyzeOpenPorts,
+  analyzeAuthFailures,
+  buildWeeklySecurityInboxDigest,
 } from '../../jarvis-lan-agent/security-monitor.mjs';
 import { classifyLanDevices } from '../../jarvis-lan-agent/server.mjs';
 
@@ -129,4 +139,64 @@ test('Email Sorter v8.16: proposeAgedCleanup creates approval batch moving >30d 
   await s.approveSortBatch(prop.batch.id);
   assert.equal(applyCalls.length, 1);
   assert.equal(applyCalls[0].mailbox, 'INBOX.Nyhedsbreve');
+});
+
+test('v8.17.0 Playbook catalog includes Danish/EU & major international sites + 2FA nudges', () => {
+  assert.ok(BUILTIN_ROTATION_PLAYBOOKS.length >= 20);
+  assert.equal(resolvePlaybookForEntry({ domain: 'coolshop.dk' }).playbookId, 'coolshop');
+  assert.equal(resolvePlaybookForEntry({ domain: 'nemlig.com' }).playbookId, 'nemlig');
+  assert.equal(resolvePlaybookForEntry({ domain: 'facebook.com' }).playbookId, 'facebook');
+  assert.equal(resolvePlaybookForEntry({ domain: 'cloudflare.com' }).playbookId, 'cloudflare');
+  assert.equal(TWO_FA_SUPPORTED_DOMAINS.has('github.com'), true);
+  assert.equal(TWO_FA_SUPPORTED_DOMAINS.has('hetzner.com'), true);
+});
+
+test('v8.17.0 LAN port audit blocks public IPs, probes RFC1918, and flags risky open ports', async () => {
+  assert.equal(isPrivateLanIp('192.168.1.10'), true);
+  assert.equal(isPrivateLanIp('8.8.8.8'), false);
+  await assert.rejects(() => auditLocalPorts({ ip: '8.8.8.8' }), /kun tilladt på lokale/);
+
+  const res = await auditLocalPorts({
+    ip: '192.168.1.50',
+    ports: [23, 445, 2375],
+    probeFn: async (_ip, port) => port === 2375 || port === 445,
+  });
+  assert.deepEqual(res.openPorts, [445, 2375]);
+
+  const alerts = analyzeOpenPorts(
+    [{ ip: '192.168.1.50', label: 'NAS', openPorts: res.openPorts }],
+    { allowedByIp: { '192.168.1.50': [445] } },
+  );
+  assert.equal(alerts.length, 1);
+  assert.equal(alerts[0].code, 'RISKY_LAN_PORT_OPEN');
+  assert.equal(alerts[0].severity, 'critical');
+  assert.equal(alerts[0].port, 2375);
+});
+
+test('v8.17.0 Auth failure watcher & unified Weekly Security + Inbox Digest', () => {
+  const nowMs = Date.parse('2026-12-14T12:00:00.000Z');
+  const events = [
+    { ip: '192.168.1.99', source: 'ssh', at: '2026-12-14T11:55:00.000Z' },
+    { ip: '192.168.1.99', source: 'ssh', at: '2026-12-14T11:56:00.000Z' },
+    { ip: '192.168.1.99', source: 'ssh', at: '2026-12-14T11:57:00.000Z' },
+    { ip: '192.168.1.99', source: 'http', at: '2026-12-14T11:58:00.000Z' },
+    { ip: '192.168.1.99', source: 'http', at: '2026-12-14T11:59:00.000Z' },
+    { ip: '192.168.1.5', source: 'ssh', at: '2026-12-14T10:00:00.000Z' }, // outside 15m window
+  ];
+  const authAlerts = analyzeAuthFailures(events, { nowMs, threshold: 5 });
+  assert.equal(authAlerts.length, 1);
+  assert.equal(authAlerts[0].code, 'AUTH_BRUTE_FORCE_SUSPECTED');
+  assert.equal(authAlerts[0].count, 5);
+
+  const digest = buildWeeklySecurityInboxDigest({
+    lan: { total: 14, unknownCount: 0 },
+    pihole: { queries: 9200, blocked: 2100, percentBlocked: 22.8 },
+    sentinel: { entryCount: 35, openFindingsCount: 2, criticalFindingsCount: 1 },
+    email: { pendingBatches: 1, unsubscribedCount: 4 },
+    alerts: authAlerts,
+  });
+  assert.equal(digest.criticalCount, 1);
+  assert.match(digest.text, /14 enheder/);
+  assert.match(digest.text, /35 konti/);
+  assert.match(digest.text, /4 afmeldte nyhedsbreve/);
 });

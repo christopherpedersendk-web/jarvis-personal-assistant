@@ -3190,6 +3190,17 @@
       finally { if (btn) btn.disabled = false; }
     });
 
+    byId('sentinel-batch-rotate-btn')?.addEventListener('click', async () => {
+      const btn = byId('sentinel-batch-rotate-btn');
+      if (btn) btn.disabled = true;
+      try {
+        const res = await api('/api/sentinel/rotations/propose-batch', { method: 'POST', body: '{}' });
+        toast(`Oprettede ${(res.proposed || []).length} rotationsforslag (${(res.skipped || []).length} sprunget over). Godkend nedenfor.`);
+        await refreshPasswordSentinel();
+      } catch (error) { toast(error.message); }
+      finally { if (btn) btn.disabled = false; }
+    });
+
     byId('sentinel-email-form')?.addEventListener('submit', async event => {
       event.preventDefault();
       const input = byId('sentinel-email-input');

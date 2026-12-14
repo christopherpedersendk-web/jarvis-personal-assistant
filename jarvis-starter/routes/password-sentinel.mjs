@@ -377,6 +377,33 @@ export function createPasswordSentinelRoutes({
       return true;
     }
 
+    if (req.method === 'POST' && path === '/api/sentinel/rotations/propose-batch') {
+      try {
+        const input = await bodyJson(req, 8_000, true);
+        let entryIds = Array.isArray(input?.entryIds) ? input.entryIds : [];
+        if (!entryIds.length) {
+          const openReused = new Set(
+            sentinelAgent.listFindings({ status: 'open' })
+              .filter(f => f.kind === 'password_reused' || f.passwordExposed)
+              .map(f => f.entryId)
+              .filter(Boolean),
+          );
+          entryIds = vault.listEntriesSafe()
+            .filter(e => e.breachStatus === 'breached' || e.breachStatus === 'pwned' || openReused.has(e.id))
+            .map(e => e.id);
+        }
+        const result = await rotationService.proposeBatchRotation({
+          entryIds,
+          reason: input?.reason || 'batch_breach_rotation',
+          mode: input?.mode === 'guided' ? 'guided' : 'browser',
+        });
+        json(res, 201, { ok: true, ...result, rotations: rotationService.listJobs() });
+      } catch (error) {
+        json(res, error.status || 400, { error: error.message });
+      }
+      return true;
+    }
+
     const rotApproveMatch = path.match(/^\/api\/sentinel\/rotations\/([^/]+)\/approve$/);
     if (req.method === 'POST' && rotApproveMatch) {
       try {

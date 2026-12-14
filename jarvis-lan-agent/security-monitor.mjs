@@ -295,3 +295,134 @@ export function routeSecurityAlerts(alerts, { quietHours = false } = {}) {
     briefingOnly,
   };
 }
+
+export const RISKY_LAN_PORTS = Object.freeze({
+  21: 'FTP (ukrypteret)',
+  23: 'Telnet (ukrypteret)',
+  445: 'SMB / Windows fildeling',
+  2375: 'Docker Daemon (ukrypteret TCP!)',
+  3389: 'RDP (Remote Desktop)',
+  5900: 'VNC (skærmdeling)',
+  6379: 'Redis (ofte uden adgangskode)',
+  27017: 'MongoDB (ofte uden adgangskode)',
+});
+
+/** Strict RFC 1918 / loopback check so local port audits NEVER probe public Internet IPs. */
+export function isPrivateLanIp(ip) {
+  const s = String(ip || '').trim();
+  return /^(?:127\.\d{1,3}\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3})$/.test(s);
+}
+
+/** Pure-Node bounded TCP port probe restricted strictly to private LAN IPs. */
+export async function auditLocalPorts({
+  ip,
+  ports = Object.keys(RISKY_LAN_PORTS).map(Number),
+  timeoutMs = 600,
+  probeFn = null,
+} = {}) {
+  if (!isPrivateLanIp(ip)) {
+    throw new Error(`Port-audit er kun tilladt på lokale RFC 1918/loopback-IP'er (afviste "${ip}").`);
+  }
+  const cleanPorts = [...new Set((Array.isArray(ports) ? ports : []).map(Number).filter(p => Number.isInteger(p) && p >= 1 && p <= 65535))].slice(0, 20);
+  const openPorts = [];
+  const net = probeFn ? null : await import('node:net');
+
+  for (const port of cleanPorts) {
+    const isOpen = probeFn
+      ? Boolean(await probeFn(ip, port))
+      : await new Promise(resolve => {
+        const sock = net.createConnection({ host: ip, port });
+        let done = false;
+        const finish = val => { if (!done) { done = true; try { sock.destroy(); } catch {} resolve(val); } };
+        sock.setTimeout(timeoutMs);
+        sock.once('connect', () => finish(true));
+        sock.once('timeout', () => finish(false));
+        sock.once('error', () => finish(false));
+      });
+    if (isOpen) openPorts.push(port);
+  }
+  return { ip, checked: cleanPorts.length, openPorts };
+}
+
+/** Generate security alerts for unexpected open risky ports on local LAN hosts. */
+export function analyzeOpenPorts(hostAudits = [], { allowedByIp = {} } = {}) {
+  const alerts = [];
+  for (const audit of Array.isArray(hostAudits) ? hostAudits : []) {
+    const ip = String(audit?.ip || '');
+    const label = audit?.label || ip;
+    const allowed = new Set((allowedByIp[ip] || []).map(Number));
+    for (const port of Array.isArray(audit?.openPorts) ? audit.openPorts : []) {
+      if (allowed.has(Number(port))) continue;
+      const desc = RISKY_LAN_PORTS[port] || `Port ${port}`;
+      alerts.push({
+        code: 'RISKY_LAN_PORT_OPEN',
+        severity: port === 23 || port === 2375 ? 'critical' : 'warning',
+        title: `Åben risikoport på ${label}: ${port} (${desc})`,
+        detail: `${label} (${ip}) eksponerer port ${port} (${desc}) på lokalnetværket.`,
+        ip,
+        port,
+      });
+    }
+  }
+  return alerts;
+}
+
+/** Detect SSH / ASTINUS HTTP failed-login brute-force bursts per source IP within a rolling window. */
+export function analyzeAuthFailures(events = [], {
+  nowMs = Date.now(),
+  windowMs = 15 * 60_000,
+  threshold = 5,
+} = {}) {
+  const byIp = new Map();
+  for (const ev of Array.isArray(events) ? events : []) {
+    const ip = String(ev?.ip || '').trim();
+    if (!ip) continue;
+    const atMs = ev?.at ? Date.parse(ev.at) : nowMs;
+    if (Number.isFinite(atMs) && (nowMs - atMs) > windowMs) continue;
+    if (!byIp.has(ip)) byIp.set(ip, { count: 0, sources: new Set() });
+    const entry = byIp.get(ip);
+    entry.count += 1;
+    if (ev?.source) entry.sources.add(String(ev.source));
+  }
+  const alerts = [];
+  for (const [ip, info] of byIp.entries()) {
+    if (info.count >= threshold) {
+      const src = [...info.sources].join(', ') || 'auth';
+      alerts.push({
+        code: 'AUTH_BRUTE_FORCE_SUSPECTED',
+        severity: 'critical',
+        title: `Gentagne fejl-logins fra ${ip} (${info.count} forsøg)`,
+        detail: `${info.count} mislykkede login-forsøg (${src}) inden for ${Math.round(windowMs / 60_000)} min. Overvej UFW-blokering.`,
+        ip,
+        count: info.count,
+        sources: [...info.sources],
+      });
+    }
+  }
+  return alerts;
+}
+
+/** Build a unified Danish weekly digest covering Network, Pi-hole, Password Sentinel, and Email Sorter. */
+export function buildWeeklySecurityInboxDigest({
+  lan = {},
+  pihole = {},
+  sentinel = {},
+  email = {},
+  alerts = [],
+} = {}) {
+  const criticalCount = alerts.filter(a => a.severity === 'critical').length;
+  const warningCount = alerts.filter(a => a.severity === 'warning').length;
+  const lines = [
+    'ASTINUS Ugentlig Sikkerheds- & Indbakke-status',
+    `• Netværk: ${lan.total ?? 0} enheder (${lan.unknownCount ?? 0} ukendte) · Alarmer: ${criticalCount} kritiske, ${warningCount} advarsler`,
+    `• Pi-hole DNS: ${pihole.queries ?? 0} opslag (${pihole.blocked ?? 0} blokeret / ${Number(pihole.percentBlocked || 0).toFixed(1)}%)`,
+    `• Password Sentinel: ${sentinel.entryCount ?? 0} konti i boks · ${sentinel.openFindingsCount ?? 0} åbne fund (${sentinel.criticalFindingsCount ?? 0} kritiske)`,
+    `• E-mail & Nyhedsbreve: ${email.pendingBatches ?? 0} afventende sortering(er) · ${email.unsubscribedCount ?? 0} afmeldte nyhedsbreve`,
+  ];
+  return {
+    title: 'ASTINUS Ugentlig Sikkerheds- & Indbakke-status',
+    criticalCount,
+    warningCount,
+    text: lines.join('\n'),
+  };
+}
