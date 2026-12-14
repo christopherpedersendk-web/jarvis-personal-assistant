@@ -281,11 +281,29 @@ function isSafeSortFolder(folder, extraAllowed = null) {
 
 export function classifyFolderSuggestion(msg, customRules = []) {
   if (Array.isArray(customRules) && customRules.length) {
-    const headerHay = `${msg.from || ''}\n${msg.subject || ''}`.toLowerCase();
+    const fromLower = String(msg.from || '').toLowerCase();
+    const subjectLower = String(msg.subject || '').toLowerCase();
+    const fromAddr = extractEmailAddress(msg.from || '').toLowerCase();
+    const domainLower = fromAddr.includes('@') ? fromAddr.split('@')[1] : '';
+    const anyLower = `${fromLower}\n${subjectLower}`;
     for (const rule of customRules) {
       const pattern = String(rule?.match || '').trim().toLowerCase();
+      if (pattern.length < 2) continue;
+      const field = rule?.field || 'any';
+      const hay = field === 'from'
+        ? fromLower
+        : field === 'subject'
+          ? subjectLower
+          : field === 'domain'
+            ? (domainLower || fromLower)
+            : anyLower;
+      const normalizedPattern = field === 'domain' ? pattern.replace(/^@/, '') : pattern;
+      if (!hay.includes(normalizedPattern)) continue;
+      if (rule?.action === 'ignore') {
+        return { ignore: true, folder: null, reason: `Ignoreret: ${rule.label || pattern}` };
+      }
       const folder = String(rule?.folder || '').trim();
-      if (pattern.length >= 2 && isSafeSortFolder(folder, new Set([folder])) && headerHay.includes(pattern)) {
+      if (isSafeSortFolder(folder, new Set([folder]))) {
         return { folder, reason: `Regel: ${rule.label || pattern}` };
       }
     }
@@ -294,12 +312,20 @@ export function classifyFolderSuggestion(msg, customRules = []) {
   if (triage?.kind === 'parcel') return { folder: 'Pakker', reason: `Pakke (${triage.carrier})` };
   if (triage?.kind === 'bill') return { folder: 'Regninger', reason: 'Faktura / betaling' };
   if (triage?.kind === 'receipt') return { folder: 'Kvitteringer', reason: `Kvittering (${triage.merchant})` };
+  if (msg.listUnsubscribe || /\b(bulk|list)\b/i.test(String(msg.precedence || ''))) {
+    return { folder: 'Nyhedsbreve', reason: 'Nyhedsbrev (List-Unsubscribe)' };
+  }
   const combined = `${msg.from || ''}\n${msg.subject || ''}\n${msg.body || ''}`;
   if (/\b(afmeld|unsubscribe|nyhedsbrev|newsletter|ugens\s+tilbud|kampagne|rabatkode)\b/i.test(combined)) {
     return { folder: 'Nyhedsbreve', reason: 'Nyhedsbrev / kampagne' };
   }
-  if (/\b(svar\s+udbedes|kan\s+du|vil\s+du|bekræft\s+venligst|spørgsmål|\?)\b/i.test(`${msg.subject || ''}\n${(msg.body || '').slice(0, 600)}`)) {
-    return { folder: 'Afventer svar', reason: 'Kræver evt. opfølgning' };
+  const fromAddr = String(msg.from || '').toLowerCase();
+  const isAutomatedSender = /\b(no-?reply|do-?not-?reply|mailer-daemon|postmaster|notifications?@|bounce)\b/i.test(fromAddr);
+  if (!isAutomatedSender) {
+    const cleanReplyText = `${msg.subject || ''}\n${(msg.body || '').slice(0, 600)}`.replace(/https?:\/\/\S+/gi, '');
+    if (/\b(svar\s+udbedes|kan\s+du|vil\s+du|bekræft\s+venligst|spørgsmål|\?)\b/i.test(cleanReplyText)) {
+      return { folder: 'Afventer svar', reason: 'Kræver evt. opfølgning' };
+    }
   }
   return null;
 }
@@ -483,10 +509,10 @@ export async function fetchImapsMessages({
       const start = Math.max(1, total - Math.min(safeLimit, 10) + 1);
       raw = (await sendCmd(`FETCH ${start}:${total} (UID BODY.PEEK[]<0.8388608>)`)).output;
     } else if (uid && /^\d{1,12}$/.test(String(uid))) {
-      raw = (await sendCmd(`UID FETCH ${uid} (UID BODY.PEEK[HEADER.FIELDS (FROM TO SUBJECT DATE MESSAGE-ID)] BODY.PEEK[TEXT]<0.16384>)`)).output;
+      raw = (await sendCmd(`UID FETCH ${uid} (UID BODY.PEEK[HEADER.FIELDS (FROM TO SUBJECT DATE MESSAGE-ID LIST-UNSUBSCRIBE PRECEDENCE)] BODY.PEEK[TEXT]<0.16384>)`)).output;
     } else {
       const start = Math.max(1, total - safeLimit + 1);
-      raw = (await sendCmd(`FETCH ${start}:${total} (UID BODY.PEEK[HEADER.FIELDS (FROM TO SUBJECT DATE MESSAGE-ID)] BODY.PEEK[TEXT]<0.6144>)`)).output;
+      raw = (await sendCmd(`FETCH ${start}:${total} (UID BODY.PEEK[HEADER.FIELDS (FROM TO SUBJECT DATE MESSAGE-ID LIST-UNSUBSCRIBE PRECEDENCE)] BODY.PEEK[TEXT]<0.6144>)`)).output;
     }
 
     const messages = [];
@@ -498,6 +524,8 @@ export async function fetchImapsMessages({
       const subject = stripHeader(chunk.match(/^Subject:\s*(.+)$/im)?.[1] || '', 220);
       const date = stripHeader(chunk.match(/^Date:\s*(.+)$/im)?.[1] || '', 80);
       const messageId = stripHeader(chunk.match(/^Message-ID:\s*(.+)$/im)?.[1] || '', 200);
+      const listUnsubscribe = stripHeader(chunk.match(/^List-Unsubscribe:\s*(.+)$/im)?.[1] || '', 200);
+      const precedence = stripHeader(chunk.match(/^Precedence:\s*(.+)$/im)?.[1] || '', 60);
 
       let body = '';
       let attachments = [];
@@ -511,7 +539,7 @@ export async function fetchImapsMessages({
         const bodyIdx = chunk.indexOf('\r\n\r\n');
         body = bodyIdx !== -1 ? chunk.slice(bodyIdx + 4, bodyIdx + 16384).replace(/\r\n\)\r\n[\s\S]*$/, '').trim() : '';
       }
-      messages.push({ id: `imap:${msgUid || randomUUID()}`, uid: msgUid, from, to, subject, date, messageId, body, attachments });
+      messages.push({ id: `imap:${msgUid || randomUUID()}`, uid: msgUid, from, to, subject, date, messageId, listUnsubscribe, precedence, body, attachments });
     }
     const q = String(query || '').trim().toLowerCase();
     const filtered = q
@@ -531,7 +559,7 @@ export async function applyImapsBatchSort({
   extraAllowedFolders = [],
   timeoutMs = 20_000,
 }) {
-  if (!Array.isArray(moves) || !moves.length) return { moved: 0, results: [] };
+  if (!Array.isArray(moves) || !moves.length) return { moved: 0, failed: 0, results: [] };
   const cleanMailbox = stripHeader(mailbox, 80) || 'INBOX';
   const extraSet = new Set(Array.isArray(extraAllowedFolders) ? extraAllowedFolders.map(f => String(f || '').trim()) : []);
   return runImapsSession({ host, port, user, password, timeoutMs }, async sendCmd => {
@@ -540,43 +568,106 @@ export async function applyImapsBatchSort({
     const resolved = new Map();
     const results = [];
     let moved = 0;
+    let failed = 0;
 
     for (const move of moves.slice(0, 30)) {
       const uid = String(move?.uid || '').trim();
       const folder = String(move?.folder || '').trim();
       if (!/^\d{1,12}$/.test(uid) || !isSafeSortFolder(folder, extraSet)) {
+        failed += 1;
         results.push({ uid, folder, ok: false, error: 'Ugyldigt UID eller mappe.' });
         continue;
       }
-      if (!resolved.has(folder)) {
-        const r = resolveMailboxPath(folder, layout);
-        if (!r.exists) {
-          // Create each missing level (e.g. INBOX.ASTINUS then INBOX.ASTINUS.Behandlet), then subscribe.
-          const parts = r.path.split(layout.delimiter);
-          for (let n = 1; n <= parts.length; n += 1) {
-            const sub = parts.slice(0, n).join(layout.delimiter);
-            if (layout.existing.has(sub)) continue;
-            await sendCmd(`CREATE ${JSON.stringify(sub)}`, { allowNo: true });
-            layout.existing.add(sub);
+      try {
+        if (!resolved.has(folder)) {
+          const r = resolveMailboxPath(folder, layout);
+          if (!r.exists) {
+            // Create each missing level (e.g. INBOX.ASTINUS then INBOX.ASTINUS.Behandlet), then subscribe.
+            const parts = r.path.split(layout.delimiter);
+            for (let n = 1; n <= parts.length; n += 1) {
+              const sub = parts.slice(0, n).join(layout.delimiter);
+              if (layout.existing.has(sub)) continue;
+              await sendCmd(`CREATE ${JSON.stringify(sub)}`, { allowNo: true });
+              layout.existing.add(sub);
+            }
           }
+          await sendCmd(`SUBSCRIBE ${JSON.stringify(r.path)}`, { allowNo: true });
+          resolved.set(folder, { path: r.path, created: !r.exists });
         }
-        await sendCmd(`SUBSCRIBE ${JSON.stringify(r.path)}`, { allowNo: true });
-        resolved.set(folder, { path: r.path, created: !r.exists });
-      }
-      const target = resolved.get(folder).path;
-      // Prefer RFC 6851 UID MOVE (never uses EXPUNGE); fall back to UID COPY + \Seen if server lacks MOVE.
-      const moveRes = await sendCmd(`UID MOVE ${uid} ${JSON.stringify(target)}`, { allowNo: true });
-      if (moveRes.status === 'OK') {
-        moved += 1;
-        results.push({ uid, folder, path: target, ok: true, method: 'move', created: resolved.get(folder).created });
-      } else {
-        await sendCmd(`UID COPY ${uid} ${JSON.stringify(target)}`);
-        await sendCmd(`UID STORE ${uid} +FLAGS (\\Seen)`, { allowNo: true });
-        moved += 1;
-        results.push({ uid, folder, path: target, ok: true, method: 'copy', created: resolved.get(folder).created });
+        const target = resolved.get(folder).path;
+        // Prefer RFC 6851 UID MOVE (never uses EXPUNGE); fall back to UID COPY + \Seen if server lacks MOVE.
+        const parseCopyUid = out => String(out || '').match(/\[COPYUID\s+\d+\s+\d+\s+(\d+)\]/i)?.[1] || null;
+        const moveRes = await sendCmd(`UID MOVE ${uid} ${JSON.stringify(target)}`, { allowNo: true });
+        if (moveRes.status === 'OK') {
+          moved += 1;
+          results.push({ uid, newUid: parseCopyUid(moveRes.output), folder, path: target, ok: true, method: 'move', created: resolved.get(folder).created });
+        } else {
+          const copyRes = await sendCmd(`UID COPY ${uid} ${JSON.stringify(target)}`);
+          await sendCmd(`UID STORE ${uid} +FLAGS (\\Seen)`, { allowNo: true });
+          moved += 1;
+          results.push({ uid, newUid: parseCopyUid(copyRes.output), folder, path: target, ok: true, method: 'copy', created: resolved.get(folder).created });
+        }
+      } catch (err) {
+        failed += 1;
+        results.push({ uid, folder, ok: false, error: String(err?.message || 'IMAP-fejl').slice(0, 220) });
       }
     }
-    return { moved, results };
+    return { moved, failed, results };
+  });
+}
+
+/** Move previously sorted messages back to INBOX (never uses EXPUNGE). */
+export async function undoImapsBatchSort({
+  host,
+  port = 993,
+  user,
+  password,
+  targetMailbox = 'INBOX',
+  moves = [],
+  timeoutMs = 20_000,
+}) {
+  if (!Array.isArray(moves) || !moves.length) return { restored: 0, failed: 0, results: [] };
+  const cleanTarget = stripHeader(targetMailbox, 80) || 'INBOX';
+  return runImapsSession({ host, port, user, password, timeoutMs }, async sendCmd => {
+    const byFolder = new Map();
+    for (const m of moves.slice(0, 30)) {
+      const srcFolder = String(m?.path || m?.folder || '').trim();
+      const targetUid = String(m?.newUid || m?.uid || '').trim();
+      if (!srcFolder || !/^\d{1,12}$/.test(targetUid)) continue;
+      if (!byFolder.has(srcFolder)) byFolder.set(srcFolder, []);
+      byFolder.get(srcFolder).push({ ...m, targetUid });
+    }
+    let restored = 0;
+    let failed = 0;
+    const results = [];
+    for (const [srcFolder, items] of byFolder.entries()) {
+      try {
+        await sendCmd(`SELECT ${JSON.stringify(srcFolder)}`);
+      } catch (err) {
+        for (const it of items) {
+          failed += 1;
+          results.push({ uid: it.targetUid, folder: srcFolder, ok: false, error: String(err?.message || 'IMAP SELECT fejlede').slice(0, 220) });
+        }
+        continue;
+      }
+      for (const it of items) {
+        try {
+          const moveRes = await sendCmd(`UID MOVE ${it.targetUid} ${JSON.stringify(cleanTarget)}`, { allowNo: true });
+          if (moveRes.status === 'OK') {
+            restored += 1;
+            results.push({ uid: it.targetUid, folder: srcFolder, ok: true, method: 'move' });
+          } else {
+            await sendCmd(`UID COPY ${it.targetUid} ${JSON.stringify(cleanTarget)}`);
+            restored += 1;
+            results.push({ uid: it.targetUid, folder: srcFolder, ok: true, method: 'copy' });
+          }
+        } catch (err) {
+          failed += 1;
+          results.push({ uid: it.targetUid, folder: srcFolder, ok: false, error: String(err?.message || 'IMAP-fejl').slice(0, 220) });
+        }
+      }
+    }
+    return { restored, failed, results };
   });
 }
 
@@ -727,6 +818,7 @@ export class EmailAssistantService {
     env = process.env,
     fetchMessages = fetchImapsMessages,
     applySort = applyImapsBatchSort,
+    undoSort = undoImapsBatchSort,
     previewFolders = previewImapsFolders,
     sendMail = sendSmtpsMail,
     receiptVault = null,
@@ -744,6 +836,7 @@ export class EmailAssistantService {
     this.env = env;
     this.fetchMessages = fetchMessages;
     this.applySort = applySort;
+    this.undoSort = undoSort;
     this.previewFolders = previewFolders;
     this.sendMail = sendMail;
     this.receiptVault = receiptVault;
@@ -864,6 +957,19 @@ export class EmailAssistantService {
         customSortRulesCount: (this.getCustomSortRules() || []).length,
       },
       privacy: this.privacyFirewall.status(),
+      customSortRules: this.getCustomSortRules() || [],
+      allowedFolders: [...ALLOWED_SORT_FOLDERS, ...(this.getCustomSortRules() || []).filter(r => r?.action !== 'ignore').map(r => String(r?.folder || '').trim()).filter(Boolean)],
+      localCategories: Object.entries(data.localCategories || {})
+        .map(([key, val]) => {
+          const [acct, uid] = key.split(':');
+          return { key, account: acct || 'personal', uid: uid || '', category: val?.category || '', subject: val?.subject || '', from: val?.from || '', at: val?.at || null };
+        })
+        .sort((x, y) => String(y.at || '').localeCompare(String(x.at || ''))),
+      localCategoriesByFolder: Object.values(data.localCategories || {}).reduce((acc, val) => {
+        const cat = String(val?.category || '').trim();
+        if (cat) acc[cat] = (acc[cat] || 0) + 1;
+        return acc;
+      }, {}),
       drafts: data.drafts.map(decorate).reverse(),
       sortBatches: data.sortBatches.map(decorate).reverse(),
       recentSent: structuredClone(data.recentSent).reverse(),
@@ -943,7 +1049,31 @@ export class EmailAssistantService {
     };
   }
 
-  async proposeBatchSort({ account = 'personal', limit = 20 } = {}) {
+  async clearLocalCategories({ account = 'personal', uid = null } = {}) {
+    const cleanAccount = account === 'assistant' ? 'assistant' : 'personal';
+    const cleanUid = uid ? String(uid).trim() : null;
+    return this.#commit(data => {
+      data.localCategories = data.localCategories && typeof data.localCategories === 'object' ? data.localCategories : {};
+      let removed = 0;
+      if (cleanUid) {
+        const key = `${cleanAccount}:${cleanUid}`;
+        if (Object.prototype.hasOwnProperty.call(data.localCategories, key)) {
+          delete data.localCategories[key];
+          removed = 1;
+        }
+      } else {
+        for (const key of Object.keys(data.localCategories)) {
+          if (key.startsWith(`${cleanAccount}:`)) {
+            delete data.localCategories[key];
+            removed += 1;
+          }
+        }
+      }
+      return { removed };
+    });
+  }
+
+  async proposeBatchSort({ account = 'personal', limit = 20, includeCategorized = false } = {}) {
     if (this.control?.isStopped?.()) throw Object.assign(new Error('ASTINUS er stoppet.'), { code: 'ASSISTANT_STOPPED' });
     const cfg = this.#accountConfig(account);
     if (!cfg.imapHost || !cfg.imapUser || !cfg.imapPassword) {
@@ -959,10 +1089,15 @@ export class EmailAssistantService {
     const customRules = this.getCustomSortRules() || [];
     const customFolders = new Set(customRules.map(r => String(r?.folder || '').trim()).filter(Boolean));
     const allAllowedFolders = [...ALLOWED_SORT_FOLDERS, ...customFolders];
+    const existingLocal = this.#read().localCategories || {};
     const moves = [];
     for (const msg of messages) {
       if (!/^\d{1,12}$/.test(String(msg.uid || ''))) continue;
+      if (!includeCategorized && Object.prototype.hasOwnProperty.call(existingLocal, `${cfg.account}:${msg.uid}`)) {
+        continue;
+      }
       let suggestion = classifyFolderSuggestion(msg, customRules);
+      if (suggestion?.ignore) continue;
       if (!suggestion) {
         suggestion = await this.privacyFirewall.classifyFolderLocally(msg, allAllowedFolders);
       }
@@ -977,7 +1112,7 @@ export class EmailAssistantService {
       }
     }
     if (!moves.length) {
-      return { status: 'empty', batch: null, message: 'Ingen e-mails i de seneste beskeder matchede en sorteringskategori.' };
+      return { status: 'empty', batch: null, message: 'Ingen nye e-mails i de seneste beskeder matchede en sorteringskategori.' };
     }
     // Read-only preview of which target folders will be auto-created (never blocks the proposal).
     const newFolders = [];
@@ -1003,6 +1138,7 @@ export class EmailAssistantService {
         expiresAt,
         decidedAt: null,
         movedCount: 0,
+        failedCount: 0,
         error: null,
       };
       data.sortBatches.push(record);
@@ -1012,9 +1148,14 @@ export class EmailAssistantService {
     return { status: 'pending_approval', batch };
   }
 
-  async approveSortBatch(batchId) {
+  async approveSortBatch(batchId, { excludedUids = [], overrides = {} } = {}) {
     if (this.control?.isStopped?.()) throw Object.assign(new Error('ASTINUS er stoppet.'), { code: 'ASSISTANT_STOPPED' });
     const ts = this.now().toISOString();
+    const excludedSet = new Set(Array.isArray(excludedUids) ? excludedUids.map(u => String(u || '').trim()).filter(Boolean) : []);
+    const overrideMap = overrides && typeof overrides === 'object' ? overrides : {};
+    const customFolders = (this.getCustomSortRules() || []).filter(r => r?.action !== 'ignore').map(r => String(r?.folder || '').trim()).filter(Boolean);
+    const customSet = new Set(customFolders);
+
     const target = await this.#commit(data => {
       const item = data.sortBatches.find(b => b.id === batchId);
       if (!item) throw Object.assign(new Error('Sorteringsbatchen blev ikke fundet.'), { status: 404 });
@@ -1024,18 +1165,40 @@ export class EmailAssistantService {
         item.decidedAt = ts;
         throw Object.assign(new Error('Sorteringsbatchen er udløbet. Opret en ny skanning.'), { status: 409 });
       }
+      const selectedMoves = [];
+      for (const m of item.moves) {
+        if (excludedSet.has(String(m.uid))) continue;
+        const overridden = Object.prototype.hasOwnProperty.call(overrideMap, m.uid)
+          ? String(overrideMap[m.uid] || '').trim()
+          : '';
+        if (overridden) {
+          if (!isSafeSortFolder(overridden, customSet)) {
+            throw Object.assign(new Error(`Ugyldig målmappe "${overridden}" for UID ${m.uid}.`), { status: 400 });
+          }
+          selectedMoves.push({ ...m, folder: overridden });
+        } else {
+          selectedMoves.push({ ...m });
+        }
+      }
+      if (!selectedMoves.length) {
+        throw Object.assign(new Error('Vælg mindst én e-mail at sortere.'), { status: 400 });
+      }
+      item.moves = selectedMoves;
       const cfg = this.#accountConfig(item.account);
       if (!cfg.sortAllowed) {
         // Kun visning: persist categories locally only – zero IMAP traffic.
         data.localCategories = data.localCategories && typeof data.localCategories === 'object' ? data.localCategories : {};
-        for (const m of item.moves) data.localCategories[`${item.account}:${m.uid}`] = { category: m.folder, subject: m.subject, at: ts };
+        for (const m of selectedMoves) {
+          data.localCategories[`${item.account}:${m.uid}`] = { category: m.folder, subject: m.subject, from: m.from, at: ts };
+        }
         const keys = Object.keys(data.localCategories);
         if (keys.length > 500) for (const k of keys.slice(0, keys.length - 500)) delete data.localCategories[k];
         item.status = 'completed';
         item.executionMode = 'local_only';
         item.decidedAt = ts;
         item.movedCount = 0;
-        item.localCount = item.moves.length;
+        item.failedCount = 0;
+        item.localCount = selectedMoves.length;
         return { ...structuredClone(item), __localOnly: true };
       }
       item.status = 'executing';
@@ -1045,10 +1208,9 @@ export class EmailAssistantService {
 
     if (target.__localOnly) {
       delete target.__localOnly;
-      return { ok: true, batch: target, outcome: { moved: 0, localOnly: true, local: target.localCount } };
+      return { ok: true, batch: target, outcome: { moved: 0, failed: 0, localOnly: true, local: target.localCount } };
     }
     const cfg = this.#accountConfig(target.account);
-    const customFolders = (this.getCustomSortRules() || []).map(r => String(r?.folder || '').trim()).filter(Boolean);
     try {
       const outcome = await this.applySort({
         host: cfg.imapHost,
@@ -1058,11 +1220,20 @@ export class EmailAssistantService {
         moves: target.moves,
         extraAllowedFolders: customFolders,
       });
+      const movedCount = outcome.moved || 0;
+      const failedCount = outcome.failed || (outcome.results || []).filter(r => !r.ok).length;
+      const firstErr = (outcome.results || []).find(r => !r.ok)?.error || null;
+      if (movedCount === 0 && failedCount > 0) {
+        throw new Error(firstErr || 'Alle e-mailflytninger fejlede på IMAP-serveren.');
+      }
       const done = await this.#commit(data => {
         const item = data.sortBatches.find(b => b.id === batchId);
         if (item) {
-          item.status = 'completed';
-          item.movedCount = outcome.moved || 0;
+          item.status = failedCount > 0 ? 'completed_partial' : 'completed';
+          item.movedCount = movedCount;
+          item.failedCount = failedCount;
+          item.results = Array.isArray(outcome.results) ? outcome.results.slice(0, 30) : [];
+          item.error = failedCount > 0 ? `${failedCount} mail(s) fejlede: ${firstErr || 'ukendt IMAP-fejl'}`.slice(0, 300) : null;
         }
         return structuredClone(item);
       });
@@ -1077,6 +1248,65 @@ export class EmailAssistantService {
       });
       throw error;
     }
+  }
+
+  async undoSortBatch(batchId) {
+    if (this.control?.isStopped?.()) throw Object.assign(new Error('ASTINUS er stoppet.'), { code: 'ASSISTANT_STOPPED' });
+    const ts = this.now().toISOString();
+    const target = await this.#commit(data => {
+      const item = data.sortBatches.find(b => b.id === batchId);
+      if (!item) throw Object.assign(new Error('Sorteringsbatchen blev ikke fundet.'), { status: 404 });
+      if (!['completed', 'completed_partial'].includes(item.status)) {
+        throw Object.assign(new Error('Kun gennemførte sorteringer kan fortrydes.'), { status: 409 });
+      }
+      const localOnly = item.executionMode === 'local_only' || (!item.movedCount && item.localCount > 0);
+      if (localOnly) {
+        data.localCategories = data.localCategories && typeof data.localCategories === 'object' ? data.localCategories : {};
+        let restored = 0;
+        for (const m of item.moves || []) {
+          const key = `${item.account}:${m.uid}`;
+          if (Object.prototype.hasOwnProperty.call(data.localCategories, key)) {
+            delete data.localCategories[key];
+            restored += 1;
+          }
+        }
+        item.status = 'undone';
+        item.undoneAt = ts;
+        item.restoredCount = restored;
+        return { ...structuredClone(item), __localOnly: true };
+      }
+      return structuredClone(item);
+    });
+
+    if (target.__localOnly) {
+      delete target.__localOnly;
+      return { ok: true, batch: target, outcome: { restored: target.restoredCount || 0, failed: 0, localOnly: true } };
+    }
+
+    const cfg = this.#accountConfig(target.account);
+    const movedItems = (target.results || []).filter(r => r && r.ok);
+    const fallbackItems = movedItems.length ? movedItems : (target.moves || []).map(m => ({ uid: m.uid, folder: m.folder, path: m.folder, ok: true }));
+    const outcome = await this.undoSort({
+      host: cfg.imapHost,
+      port: cfg.imapPort,
+      user: cfg.imapUser,
+      password: cfg.imapPassword,
+      targetMailbox: 'INBOX',
+      moves: fallbackItems,
+    });
+    const done = await this.#commit(data => {
+      const item = data.sortBatches.find(b => b.id === batchId);
+      if (item) {
+        item.status = 'undone';
+        item.undoneAt = ts;
+        item.restoredCount = outcome.restored || 0;
+        if (outcome.failed > 0) {
+          item.error = `Fortryd delvist udført (${outcome.restored || 0} tilbage, ${outcome.failed} fejlede).`;
+        }
+      }
+      return structuredClone(item);
+    });
+    return { ok: true, batch: done, outcome };
   }
 
   async rejectSortBatch(batchId) {

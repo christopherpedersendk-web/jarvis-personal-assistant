@@ -88,14 +88,28 @@ export function createPasswordSentinelRoutes({
         if (!password && input?.generatePassword) {
           const ruleset = vault.getRuleset(input?.policyOverrideId || 'default');
           const existingHashes = vault.getAllPasswordHashesInternal();
+          const basePassword = ruleset.mode === 'site_template' ? vault.getSiteTemplateBasePasswordInternal() : '';
           const generated = await generateCompliantPassword(ruleset, {
             existingHashes,
             forbiddenExtras: extractForbiddenContextTokens(input || {}),
+            domain: input?.domain || input?.siteName || '',
+            basePassword,
           });
           password = generated.password;
         }
         const entry = await vault.addEntry({ ...input, password });
         json(res, 201, { ok: true, entry });
+      } catch (error) {
+        json(res, error.status || 400, { error: error.message });
+      }
+      return true;
+    }
+
+    if (req.method === 'PUT' && path === '/api/sentinel/vault/base-password') {
+      try {
+        const input = await bodyJson(req, 4_000);
+        const status = await vault.setSiteTemplateBasePassword(input?.basePassword ?? '');
+        json(res, 200, { ok: true, vault: status });
       } catch (error) {
         json(res, error.status || 400, { error: error.message });
       }
@@ -157,9 +171,15 @@ export function createPasswordSentinelRoutes({
         const input = await bodyJson(req, 8_000, true);
         const ruleset = input?.ruleset || vault.getRuleset(input?.rulesetId || 'default');
         const existingHashes = vault.isUnlocked() ? vault.getAllPasswordHashesInternal() : new Set();
+        let basePassword = typeof input?.basePassword === 'string' && input.basePassword ? input.basePassword : '';
+        if (!basePassword && ruleset?.mode === 'site_template') {
+          basePassword = vault.getSiteTemplateBasePasswordInternal();
+        }
         const generated = await generateCompliantPassword(ruleset, {
           existingHashes,
           forbiddenExtras: extractForbiddenContextTokens(input || {}),
+          domain: input?.domain || input?.siteName || '',
+          basePassword,
           checkPwned: input?.checkPwned && breachMonitor
             ? pwd => breachMonitor.checkPasswordKAnon(pwd)
             : null,
@@ -189,8 +209,12 @@ export function createPasswordSentinelRoutes({
     if (req.method === 'PUT' && rulesetMatch) {
       try {
         const input = await bodyJson(req, 8_000);
-        const saved = await vault.upsertRuleset({ ...input, id: decodeURIComponent(rulesetMatch[1]) });
-        json(res, 200, { ok: true, ruleset: saved, rulesets: vault.listRulesets() });
+        const { basePassword, ...rulesetInput } = input || {};
+        if (typeof basePassword === 'string' && basePassword.length > 0) {
+          await vault.setSiteTemplateBasePassword(basePassword);
+        }
+        const saved = await vault.upsertRuleset({ ...rulesetInput, id: decodeURIComponent(rulesetMatch[1]) });
+        json(res, 200, { ok: true, ruleset: saved, rulesets: vault.listRulesets(), vault: vault.status() });
       } catch (error) {
         json(res, error.status || 400, { error: error.message });
       }

@@ -1433,10 +1433,21 @@
       }
       if (batchesHost) {
         batchesHost.replaceChildren();
+        const allowedFolders = (data?.allowedFolders || ['Pakker', 'Regninger', 'Kvitteringer', 'Nyhedsbreve', 'Afventer svar'])
+          .filter(f => f !== 'ASTINUS/Behandlet');
         const pendingBatches = (data?.sortBatches || []).filter(b => b.status === 'pending' && !b.expired);
         for (const batch of pendingBatches) {
           const moves = batch.moves || [];
           const localOnly = batch.executionMode ? batch.executionMode === 'local_only' : !batch.sortAllowed;
+          const excluded = new Set();
+          const overrides = {};
+          const formatActionText = count => (localOnly
+            ? `Handling: Gemmer kun lokale kategorier i ASTINUS (${count}/${moves.length} mails · ingen ændringer på mailserveren)`
+            : `Handling: Flytter/mærker ${count}/${moves.length} mails i IMAP-mapper på serveren (opretter manglende mapper automatisk)`);
+          const bannerEl = el('span', {
+            className: `pill ${localOnly ? 'pill-neutral' : 'pill-yellow'} sort-action-banner`,
+            text: formatActionText(moves.length),
+          });
           const groups = new Map();
           for (const m of moves) {
             if (!groups.has(m.folder)) groups.set(m.folder, { items: [], willCreate: false });
@@ -1444,24 +1455,94 @@
             g.items.push(m);
             if (m.willCreate) g.willCreate = true;
           }
-          const actionText = localOnly
-            ? 'Handling: Gemmer kun lokale kategorier i ASTINUS (ingen ændringer på mailserveren)'
-            : `Handling: Flytter/mærker ${moves.length} mails i IMAP-mapper på serveren (opretter manglende mapper automatisk)`;
           const groupNodes = [...groups.entries()].map(([folder, g]) => el('div', { className: 'stack-sm' },
             el('div', { className: 'row-actions' },
               el('strong', { text: folder }),
               g.willCreate && !localOnly ? el('span', { className: 'muted small-text', text: '(ny mappe)' }) : null,
               pill('neutral', `${g.items.length} ${g.items.length === 1 ? 'mail' : 'mails'}`),
             ),
-            el('ul', { className: 'muted small-text' },
-              ...g.items.slice(0, 6).map(m => el('li', { text: m.subject || m.from || '(uden emne)' })),
-              g.items.length > 6 ? el('li', { text: `… og ${g.items.length - 6} flere` }) : null,
+            el('div', { className: 'stack-sm' },
+              ...g.items.map(m => {
+                const overrideBadge = el('span', { className: 'muted small-text', text: '' });
+                const chk = el('input', { type: 'checkbox', checked: true });
+                chk.addEventListener('change', () => {
+                  if (chk.checked) excluded.delete(String(m.uid));
+                  else excluded.add(String(m.uid));
+                  bannerEl.textContent = formatActionText(moves.length - excluded.size);
+                });
+                const cycleBtn = el('button', {
+                  type: 'button',
+                  className: 'ghost compact-btn',
+                  text: 'Skift mappe',
+                  onClick: () => {
+                    const current = overrides[m.uid] || m.folder;
+                    const idx = allowedFolders.indexOf(current);
+                    const next = allowedFolders[(idx + 1) % allowedFolders.length] || m.folder;
+                    if (next === m.folder) {
+                      delete overrides[m.uid];
+                      overrideBadge.textContent = '';
+                    } else {
+                      overrides[m.uid] = next;
+                      overrideBadge.textContent = `→ ${next}`;
+                    }
+                  },
+                });
+                const extractSenderDomain = rawFrom => {
+                  const m = String(rawFrom || '').match(/@([a-z0-9.-]+\.[a-z]{2,})/i);
+                  return m ? m[1].toLowerCase() : String(rawFrom || '').trim().toLowerCase().slice(0, 60);
+                };
+                const makeRuleBtn = el('button', {
+                  type: 'button',
+                  className: 'ghost compact-btn',
+                  text: 'Lav regel',
+                  onClick: async () => {
+                    const match = extractSenderDomain(m.from);
+                    if (match.length < 2) { toast('Kunne ikke udtrække afsenderdomæne.'); return; }
+                    const targetFolder = overrides[m.uid] || m.folder;
+                    try {
+                      const res = await api('/api/email/rules', {
+                        method: 'POST',
+                        body: JSON.stringify({ match, field: 'domain', action: 'folder', folder: targetFolder, label: `${match} → ${targetFolder}` }),
+                      });
+                      renderEmailAssistant(res.email);
+                      toast(`Regel gemt: ${match} → ${targetFolder}.`);
+                    } catch (error) { toast(error.message); }
+                  },
+                });
+                const ignoreBtn = el('button', {
+                  type: 'button',
+                  className: 'ghost compact-btn',
+                  text: 'Ignorér',
+                  onClick: async () => {
+                    const match = extractSenderDomain(m.from);
+                    if (match.length < 2) { toast('Kunne ikke udtrække afsenderdomæne.'); return; }
+                    try {
+                      const res = await api('/api/email/rules', {
+                        method: 'POST',
+                        body: JSON.stringify({ match, field: 'domain', action: 'ignore', label: `Ignorér ${match}` }),
+                      });
+                      excluded.add(String(m.uid));
+                      chk.checked = false;
+                      bannerEl.textContent = formatActionText(moves.length - excluded.size);
+                      renderEmailAssistant(res.email);
+                      toast(`Ignorerer fremover mails fra ${match}.`);
+                    } catch (error) { toast(error.message); }
+                  },
+                });
+                return el('div', { className: 'row-actions' },
+                  el('label', { className: 'checkbox-row muted small-text' }, chk, m.subject || m.from || '(uden emne)'),
+                  overrideBadge,
+                  allowedFolders.length > 1 ? cycleBtn : null,
+                  m.from ? makeRuleBtn : null,
+                  m.from ? ignoreBtn : null,
+                );
+              }),
             ),
           ));
           batchesHost.append(el('div', { className: 'list-row' },
             el('div', { className: 'stack-sm' },
               el('strong', { text: `Batch-sortering (${moves.length} mails · ${batch.account})` }),
-              el('span', { className: `pill ${localOnly ? 'pill-neutral' : 'pill-yellow'} sort-action-banner`, text: actionText }),
+              bannerEl,
               ...groupNodes,
             ),
             el('div', { className: 'row-actions' },
@@ -1471,11 +1552,18 @@
                 text: 'Godkend sortering',
                 onClick: async () => {
                   try {
-                    const res = await api(`/api/email/sort/${encodeURIComponent(batch.id)}/approve`, { method: 'POST', body: '{}' });
+                    const res = await api(`/api/email/sort/${encodeURIComponent(batch.id)}/approve`, {
+                      method: 'POST',
+                      body: JSON.stringify({ excludedUids: [...excluded], overrides }),
+                    });
                     renderEmailAssistant(res.email);
-                    toast(localOnly
-                      ? `Kategorier gemt lokalt (${res.batch?.localCount || moves.length} mails, ingen serverændringer).`
-                      : `Batch-sortering udført (${res.batch?.movedCount || 0} mails flyttet).`);
+                    if (localOnly) {
+                      toast(`Kategorier gemt lokalt (${res.batch?.localCount || 0} mails, ingen serverændringer).`);
+                    } else if (res.batch?.status === 'completed_partial') {
+                      toast(`Delvist udført: ${res.batch?.movedCount || 0} flyttet, ${res.batch?.failedCount || 0} fejlede (${res.batch?.error || ''}).`);
+                    } else {
+                      toast(`Batch-sortering udført (${res.batch?.movedCount || 0} mails flyttet).`);
+                    }
                   } catch (error) { toast(error.message); }
                 },
               }),
@@ -1492,6 +1580,108 @@
                 },
               }),
             ),
+          ));
+        }
+        const localCats = data?.localCategories || [];
+        if (localCats.length) {
+          const byFolder = data?.localCategoriesByFolder || {};
+          const folderPills = Object.entries(byFolder).map(([cat, count]) => pill('neutral', `${cat}: ${count}`));
+          batchesHost.append(el('div', { className: 'list-row' },
+            el('div', { className: 'stack-sm' },
+              el('strong', { text: `Lokale kategorier (${localCats.length} gemt i ASTINUS)` }),
+              el('div', { className: 'row-actions' }, ...folderPills),
+              el('ul', { className: 'muted small-text' },
+                ...localCats.slice(0, 6).map(item => el('li', { text: `[${item.category}] ${item.subject || item.from || `UID ${item.uid}`}` })),
+                localCats.length > 6 ? el('li', { text: `… og ${localCats.length - 6} flere` }) : null,
+              ),
+            ),
+            el('div', { className: 'row-actions' },
+              el('button', {
+                type: 'button',
+                className: 'ghost compact-btn',
+                text: 'Ryd lokale kategorier',
+                onClick: async () => {
+                  try {
+                    const res = await api('/api/email/local-categories?account=personal', { method: 'DELETE' });
+                    renderEmailAssistant(res.email);
+                    toast(`Ryddede ${res.removed || 0} lokale kategorier.`);
+                  } catch (error) { toast(error.message); }
+                },
+              }),
+            ),
+          ));
+        }
+        const historyBatches = (data?.sortBatches || [])
+          .filter(b => ['completed', 'completed_partial', 'failed', 'undone'].includes(b.status))
+          .slice(0, 5);
+        if (historyBatches.length) {
+          batchesHost.append(el('div', { className: 'stack-sm' },
+            el('strong', { text: 'Seneste sorteringshistorik' }),
+            ...historyBatches.map(b => {
+              const isLocal = b.executionMode === 'local_only' || (!b.movedCount && b.localCount > 0);
+              const badgeTone = b.status === 'completed' ? 'green' : b.status === 'completed_partial' ? 'yellow' : b.status === 'undone' ? 'neutral' : 'red';
+              const statusLabel = b.status === 'completed'
+                ? (isLocal ? `Lokal (${b.localCount || 0})` : `Flyttet (${b.movedCount || 0})`)
+                : b.status === 'completed_partial'
+                  ? `Delvis (${b.movedCount || 0} ok · ${b.failedCount || 0} fejl)`
+                  : b.status === 'undone'
+                    ? `Fortrudt (${b.restoredCount || 0})`
+                    : 'Fejlede';
+              const canUndo = b.status === 'completed' || b.status === 'completed_partial';
+              return el('div', { className: 'list-row' },
+                el('div', { className: 'stack-sm' },
+                  el('div', { className: 'row-actions' },
+                    pill(badgeTone, statusLabel),
+                    el('span', { className: 'muted small-text', text: `${b.account} · ${b.decidedAt ? new Date(b.decidedAt).toLocaleString('da-DK') : ''}` }),
+                  ),
+                  b.error ? el('span', { className: 'muted small-text', text: b.error }) : null,
+                ),
+                canUndo
+                  ? el('div', { className: 'row-actions' },
+                    el('button', {
+                      type: 'button',
+                      className: 'ghost compact-btn',
+                      text: 'Fortryd',
+                      onClick: async () => {
+                        try {
+                          const res = await api(`/api/email/sort/${encodeURIComponent(b.id)}/undo`, { method: 'POST', body: '{}' });
+                          renderEmailAssistant(res.email);
+                          toast(isLocal
+                            ? `Fortrudt: fjernede ${res.outcome?.restored || 0} lokale kategorier.`
+                            : `Fortrudt: flyttede ${res.outcome?.restored || 0} mails tilbage til INBOX.`);
+                        } catch (error) { toast(error.message); }
+                      },
+                    }),
+                  )
+                  : null,
+              );
+            }),
+          ));
+        }
+        const customRules = data?.customSortRules || [];
+        if (customRules.length) {
+          batchesHost.append(el('div', { className: 'stack-sm' },
+            el('strong', { text: `Aktive sorteringsregler (${customRules.length})` }),
+            ...customRules.slice(0, 12).map(rule => el('div', { className: 'list-row' },
+              el('div', { className: 'row-actions' },
+                pill(rule.action === 'ignore' ? 'yellow' : 'neutral', rule.action === 'ignore' ? 'Ignorér' : rule.folder),
+                el('span', { className: 'muted small-text', text: `${rule.field || 'any'}: ${rule.match}` }),
+              ),
+              el('div', { className: 'row-actions' },
+                el('button', {
+                  type: 'button',
+                  className: 'ghost compact-btn',
+                  text: 'Fjern',
+                  onClick: async () => {
+                    try {
+                      const res = await api(`/api/email/rules/${encodeURIComponent(rule.id)}`, { method: 'DELETE' });
+                      renderEmailAssistant(res.email);
+                      toast('Sorteringsregel fjernet.');
+                    } catch (error) { toast(error.message); }
+                  },
+                }),
+              ),
+            )),
           ));
         }
       }
@@ -2627,6 +2817,7 @@
     }
 
     let latestSentinelState = null;
+    let sentinelRuleMode = 'random';
 
     function renderPasswordSentinel(data) {
       if (!data) return;
@@ -2664,6 +2855,11 @@
       if (defRule) {
         const setVal = (id, v) => { const n = byId(id); if (n && document.activeElement !== n) n.value = String(v ?? ''); };
         const setChk = (id, v) => { const n = byId(id); if (n) n.checked = Boolean(v); };
+        sentinelRuleMode = defRule.mode === 'site_template' ? 'site_template' : 'random';
+        const rBtn = byId('sentinel-rule-mode-random');
+        const sBtn = byId('sentinel-rule-mode-site-template');
+        if (rBtn) rBtn.className = `${sentinelRuleMode === 'random' ? 'primary' : 'secondary'} compact-btn`;
+        if (sBtn) sBtn.className = `${sentinelRuleMode === 'site_template' ? 'primary' : 'secondary'} compact-btn`;
         setVal('sentinel-rule-minlen', defRule.minLength);
         setVal('sentinel-rule-maxlen', defRule.maxLength);
         setVal('sentinel-rule-symbols', defRule.allowedSymbols);
@@ -2673,6 +2869,12 @@
         setChk('sentinel-rule-digits', defRule.requireDigits);
         setChk('sentinel-rule-reqsym', defRule.requireSymbols);
         setChk('sentinel-rule-ambig', defRule.excludeAmbiguous);
+      }
+      const basePwdStatus = byId('sentinel-base-password-status');
+      if (basePwdStatus) {
+        basePwdStatus.textContent = vault.hasSiteTemplateBasePassword
+          ? 'Standard-kodeord: gemt krypteret i boksen'
+          : 'Standard-kodeord: ikke angivet';
       }
 
       // Monitored emails list
@@ -2970,12 +3172,24 @@
       } catch (error) { toast(error.message); }
     });
 
+    function setSentinelRuleModeUI(nextMode) {
+      sentinelRuleMode = nextMode === 'site_template' ? 'site_template' : 'random';
+      const rBtn = byId('sentinel-rule-mode-random');
+      const sBtn = byId('sentinel-rule-mode-site-template');
+      if (rBtn) rBtn.className = `${sentinelRuleMode === 'random' ? 'primary' : 'secondary'} compact-btn`;
+      if (sBtn) sBtn.className = `${sentinelRuleMode === 'site_template' ? 'primary' : 'secondary'} compact-btn`;
+    }
+    byId('sentinel-rule-mode-random')?.addEventListener('click', () => setSentinelRuleModeUI('random'));
+    byId('sentinel-rule-mode-site-template')?.addEventListener('click', () => setSentinelRuleModeUI('site_template'));
+
     byId('sentinel-ruleset-form')?.addEventListener('submit', async event => {
       event.preventDefault();
+      const basePwdInput = byId('sentinel-rule-base-password');
+      const basePassword = basePwdInput?.value || '';
       const payload = {
         id: 'default',
-        name: 'Mit standard-regelsæt',
-        mode: 'random',
+        name: sentinelRuleMode === 'site_template' ? 'Site-skabelon (Face…Book)' : 'Mit standard-regelsæt',
+        mode: sentinelRuleMode,
         minLength: Number(byId('sentinel-rule-minlen')?.value || 20),
         maxLength: Number(byId('sentinel-rule-maxlen')?.value || 24),
         allowedSymbols: byId('sentinel-rule-symbols')?.value || '!@#$%^&*()-_=+[]{}',
@@ -2985,23 +3199,35 @@
         requireDigits: Boolean(byId('sentinel-rule-digits')?.checked),
         requireSymbols: Boolean(byId('sentinel-rule-reqsym')?.checked),
         excludeAmbiguous: Boolean(byId('sentinel-rule-ambig')?.checked),
+        ...(basePassword ? { basePassword } : {}),
       };
       try {
         await api('/api/sentinel/rulesets/default', { method: 'PUT', body: JSON.stringify(payload) });
-        toast('Dit adgangskode-regelsæt er gemt.');
+        if (basePwdInput) basePwdInput.value = '';
+        toast(basePassword
+          ? 'Regelsæt og krypteret standard-kodeord er gemt i boksen.'
+          : 'Dit adgangskode-regelsæt er gemt.');
         await refreshPasswordSentinel();
       } catch (error) { toast(error.message); }
     });
 
     byId('sentinel-rule-gen-btn')?.addEventListener('click', async () => {
       try {
+        const previewDomain = byId('sentinel-rule-preview-domain')?.value?.trim() || (sentinelRuleMode === 'site_template' ? 'www.facebook.com' : '');
+        const draftBase = byId('sentinel-rule-base-password')?.value || '';
+        const body = {
+          rulesetId: 'default',
+          ...(sentinelRuleMode === 'site_template' ? { ruleset: { id: 'default', mode: 'site_template' }, domain: previewDomain } : {}),
+          ...(draftBase ? { basePassword: draftBase } : {}),
+        };
         const res = await api('/api/sentinel/rulesets/generate', {
           method: 'POST',
-          body: JSON.stringify({ rulesetId: 'default' }),
+          body: JSON.stringify(body),
         });
         const preview = byId('sentinel-generated-preview');
         if (preview) {
-          preview.textContent = `Prøve: ${res.password} (score ${res.evaluation?.score || 0}/100 · ${res.evaluation?.entropyBits || 0} bits)`;
+          const label = previewDomain ? `Prøve (${previewDomain})` : 'Prøve';
+          preview.textContent = `${label}: ${res.password} (score ${res.evaluation?.score || 0}/100 · ${res.evaluation?.entropyBits || 0} bits)`;
         }
       } catch (error) { toast(error.message); }
     });
