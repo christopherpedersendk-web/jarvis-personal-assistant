@@ -129,21 +129,27 @@ export function decryptEnvelope(envelope, secretCandidates = []) {
 
 export function validateCustomSortRule(raw) {
   const match = cleanStr(raw?.match, 120);
-  const folder = cleanStr(raw?.folder, 40);
-  const label = cleanStr(raw?.label || folder, 80);
+  const action = raw?.action === 'ignore' ? 'ignore' : 'folder';
+  const field = ['any', 'from', 'subject', 'domain'].includes(raw?.field) ? raw.field : 'any';
+  const folder = action === 'ignore' ? '' : cleanStr(raw?.folder, 40);
+  const label = cleanStr(raw?.label || (action === 'ignore' ? `Ignorér: ${match}` : folder), 80);
   if (match.length < 2) throw new Error('Sorteringsregel kræver et søgemønster på mindst 2 tegn (fx @skole.dk).');
-  if (!SAFE_SORT_FOLDER_RE.test(folder) || folder.includes('..')) {
-    throw new Error('Mappenavn skal være 2–40 bogstaver/tal uden ugyldige tegn.');
-  }
-  const leaf = folder.split('/').pop().trim();
-  if (FORBIDDEN_SORT_FOLDERS.test(folder) || FORBIDDEN_SORT_FOLDERS.test(leaf)) {
-    throw new Error('Sorteringsregler må aldrig flytte e-mails til Trash, Papirkurv eller Spam.');
+  if (action === 'folder') {
+    if (!SAFE_SORT_FOLDER_RE.test(folder) || folder.includes('..')) {
+      throw new Error('Mappenavn skal være 2–40 bogstaver/tal uden ugyldige tegn.');
+    }
+    const leaf = folder.split('/').pop().trim();
+    if (FORBIDDEN_SORT_FOLDERS.test(folder) || FORBIDDEN_SORT_FOLDERS.test(leaf)) {
+      throw new Error('Sorteringsregler må aldrig flytte e-mails til Trash, Papirkurv eller Spam.');
+    }
   }
   return {
     id: typeof raw?.id === 'string' && raw.id.length <= 64 ? raw.id : randomUUID(),
     match,
+    field,
+    action,
     folder,
-    label: label || folder,
+    label: label || folder || match,
   };
 }
 

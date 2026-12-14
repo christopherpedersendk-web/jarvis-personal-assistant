@@ -427,6 +427,7 @@ export class PasswordVaultService {
             ? idx.rulesets.map(r => normalizeRuleset(r, r?.id))
             : builtinRulesetPresets(),
           entries: Array.isArray(idx.entries) ? idx.entries : [],
+          hasSiteTemplateBasePassword: Boolean(idx.hasSiteTemplateBasePassword),
         };
       }
     } catch {
@@ -478,6 +479,9 @@ export class PasswordVaultService {
       unlockExpiresAt: unlocked && this._unlockExpiresAt ? new Date(this._unlockExpiresAt).toISOString() : null,
       entryCount: unlocked ? this._payload.entries.length : this._index.entries.length,
       rulesetCount: unlocked ? this._payload.rulesets.length : this._index.rulesets.length,
+      hasSiteTemplateBasePassword: unlocked
+        ? Boolean(this._payload.siteTemplateBasePassword)
+        : Boolean(this._index.hasSiteTemplateBasePassword),
       updatedAt: unlocked ? this._payload.updatedAt : this._index.updatedAt,
       filePath: this.filePath,
     };
@@ -501,6 +505,7 @@ export class PasswordVaultService {
       updatedAt: timestamp,
       rulesets: builtinRulesetPresets(),
       entries: [],
+      siteTemplateBasePassword: '',
     };
     this._passphraseBuf = Buffer.from(pass, 'utf8');
     this._initialized = true;
@@ -531,6 +536,7 @@ export class PasswordVaultService {
         ? decrypted.rulesets.map(r => normalizeRuleset(r, r?.id))
         : builtinRulesetPresets(),
       entries: Array.isArray(decrypted.entries) ? decrypted.entries : [],
+      siteTemplateBasePassword: typeof decrypted.siteTemplateBasePassword === 'string' ? decrypted.siteTemplateBasePassword : '',
     };
     this._unlocked = true;
     this._touchLockTimer();
@@ -581,6 +587,7 @@ export class PasswordVaultService {
       updatedAt: this._payload.updatedAt,
       rulesets: this._payload.rulesets.map(r => ({ ...r })),
       entries: this._payload.entries.map(summarizeEntrySafe),
+      hasSiteTemplateBasePassword: Boolean(this._payload.siteTemplateBasePassword),
     };
     await mkdir(dirname(this.indexPath), { recursive: true });
     const tmp = `${this.indexPath}.tmp-${process.pid}-${Date.now()}`;
@@ -630,12 +637,33 @@ export class PasswordVaultService {
   // --- Rulesets ---
   listRulesets() {
     const src = this.isUnlocked() && this._payload ? this._payload.rulesets : this._index.rulesets;
-    return (src || builtinRulesetPresets()).map(r => ({ ...r, passphrase: { ...r.passphrase } }));
+    return (src || builtinRulesetPresets()).map(r => ({
+      ...r,
+      passphrase: { ...r.passphrase },
+      siteTemplate: { ...r.siteTemplate },
+    }));
   }
 
   getRuleset(id = 'default') {
     const list = this.listRulesets();
     return list.find(r => r.id === id) || list.find(r => r.id === 'default') || defaultRuleset();
+  }
+
+  async setSiteTemplateBasePassword(secret) {
+    this._requireUnlocked();
+    const val = String(secret ?? '');
+    if (val.length > 0 && (val.length < 4 || val.length > 128)) {
+      throw Object.assign(new Error('Standard-kodeord til site-skabelon skal være mellem 4 og 128 tegn (eller tomt for at rydde).'), { status: 400 });
+    }
+    this._payload.siteTemplateBasePassword = val;
+    await this._persist();
+    this.onAudit('password_site_template_base_updated', { configured: Boolean(val) });
+    return this.status();
+  }
+
+  getSiteTemplateBasePasswordInternal() {
+    this._requireUnlocked();
+    return this._payload.siteTemplateBasePassword || '';
   }
 
   async upsertRuleset(rawRuleset) {

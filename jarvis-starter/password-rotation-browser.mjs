@@ -268,10 +268,13 @@ export class PasswordRotationService {
 
       let chosenPassword = customPassword;
       if (!chosenPassword) {
+        const basePassword = ruleset.mode === 'site_template' ? this.vault.getSiteTemplateBasePasswordInternal() : '';
         const generated = await generateCompliantPassword(ruleset, {
           existingHashes,
           historyHashes,
           forbiddenExtras,
+          domain: secretEntry.domain || secretEntry.siteName || '',
+          basePassword,
           checkPwned: this.breachMonitor
             ? pwd => this.breachMonitor.checkPasswordKAnon(pwd)
             : null,
@@ -377,10 +380,13 @@ export class PasswordRotationService {
       const existingHashes = this.vault.getAllPasswordHashesInternal({ excludeEntryId: secretEntry.id });
       const historyHashes = (secretEntry.history || []).map(h => sha256Hex(h.password));
       const forbiddenExtras = extractForbiddenContextTokens(secretEntry);
+      const basePassword = ruleset.mode === 'site_template' ? this.vault.getSiteTemplateBasePasswordInternal() : '';
       const generated = await generateCompliantPassword(ruleset, {
         existingHashes,
         historyHashes,
         forbiddenExtras,
+        domain: secretEntry.domain || secretEntry.siteName || '',
+        basePassword,
         checkPwned: this.breachMonitor
           ? pwd => this.breachMonitor.checkPasswordKAnon(pwd)
           : null,

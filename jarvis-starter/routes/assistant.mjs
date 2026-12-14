@@ -1565,19 +1565,129 @@ export function createAssistantRoutes({
       return true;
     }
 
-    const emailSortAction = path.match(/^\/api\/email\/sort\/([0-9a-f-]{36})\/(approve|reject)$/);
+    const emailSortAction = path.match(/^\/api\/email\/sort\/([0-9a-f-]{36})\/(approve|reject|undo)$/);
     if (req.method === 'POST' && emailSortAction) {
       if (!emailAssistant) {
         json(res, 503, { error: 'E-mailassistenten er ikke tilgængelig.' });
         return true;
       }
       try {
-        const outcome = emailSortAction[2] === 'approve'
-          ? await emailAssistant.approveSortBatch(emailSortAction[1])
-          : await emailAssistant.rejectSortBatch(emailSortAction[1]);
+        const action = emailSortAction[2];
+        const input = action === 'approve' ? await bodyJson(req, 16_000, true) : null;
+        const outcome = action === 'approve'
+          ? await emailAssistant.approveSortBatch(emailSortAction[1], {
+            excludedUids: input?.excludedUids,
+            overrides: input?.overrides,
+          })
+          : action === 'undo'
+            ? await emailAssistant.undoSortBatch(emailSortAction[1])
+            : await emailAssistant.rejectSortBatch(emailSortAction[1]);
         json(res, 200, { ...outcome, email: emailAssistant.status() });
       } catch (error) {
         json(res, error.status || 400, { error: error.message, code: error.code });
+      }
+      return true;
+    }
+
+    if (req.method === 'GET' && path === '/api/email/rules') {
+      if (!configVault) {
+        json(res, 503, { error: 'Konfigurationsboks er ikke tilgængelig.' });
+        return true;
+      }
+      json(res, 200, { ok: true, rules: configVault.customSortRules() });
+      return true;
+    }
+
+    if (req.method === 'POST' && path === '/api/email/rules') {
+      if (!configVault || !emailAssistant) {
+        json(res, 503, { error: 'Konfigurationsboks er ikke tilgængelig.' });
+        return true;
+      }
+      try {
+        const input = await bodyJson(req, 4_000);
+        const rule = await configVault.addCustomSortRule(input || {});
+        json(res, 201, { ok: true, rule, rules: configVault.customSortRules(), email: emailAssistant.status() });
+      } catch (error) {
+        json(res, error.status || 400, { error: error.message });
+      }
+      return true;
+    }
+
+    const emailRuleDeleteMatch = path.match(/^\/api\/email\/rules\/([^/]+)$/);
+    if (req.method === 'DELETE' && emailRuleDeleteMatch) {
+      if (!configVault || !emailAssistant) {
+        json(res, 503, { error: 'Konfigurationsboks er ikke tilgængelig.' });
+        return true;
+      }
+      try {
+        const removed = await configVault.removeCustomSortRule(decodeURIComponent(emailRuleDeleteMatch[1]));
+        json(res, 200, { ok: true, ...removed, rules: configVault.customSortRules(), email: emailAssistant.status() });
+      } catch (error) {
+        json(res, error.status || 400, { error: error.message });
+      }
+      return true;
+    }
+
+    if (req.method === 'DELETE' && path === '/api/email/local-categories') {
+      if (!emailAssistant) {
+        json(res, 503, { error: 'E-mailassistenten er ikke tilgængelig.' });
+        return true;
+      }
+      try {
+        const params = new URL(req.url, 'http://localhost').searchParams;
+        const account = params.get('account') === 'assistant' ? 'assistant' : 'personal';
+        const uid = params.get('uid') || null;
+        const result = await emailAssistant.clearLocalCategories({ account, uid });
+        json(res, 200, { ok: true, ...result, email: emailAssistant.status() });
+      } catch (error) {
+        json(res, error.status || 400, { error: error.message });
+      }
+      return true;
+    }
+
+    if (req.method === 'GET' && path === '/api/email/newsletters') {
+      if (!emailAssistant) {
+        json(res, 503, { error: 'E-mailassistenten er ikke tilgængelig.' });
+        return true;
+      }
+      try {
+        const params = new URL(req.url, 'http://localhost').searchParams;
+        const account = params.get('account') === 'assistant' ? 'assistant' : 'personal';
+        const limit = Number(params.get('limit') || 25);
+        const result = await emailAssistant.scanNewsletters({ account, limit });
+        json(res, 200, { ok: true, ...result, email: emailAssistant.status() });
+      } catch (error) {
+        json(res, error.code === 'ASSISTANT_STOPPED' ? 409 : 400, { error: error.message });
+      }
+      return true;
+    }
+
+    if (req.method === 'POST' && path === '/api/email/newsletters/unsubscribe') {
+      if (!emailAssistant) {
+        json(res, 503, { error: 'E-mailassistenten er ikke tilgængelig.' });
+        return true;
+      }
+      try {
+        const input = await bodyJson(req, 8_000);
+        const result = await emailAssistant.unsubscribeSender(input || {});
+        json(res, 200, { ...result, email: emailAssistant.status() });
+      } catch (error) {
+        json(res, error.status || 400, { error: error.message });
+      }
+      return true;
+    }
+
+    if (req.method === 'POST' && path === '/api/email/newsletters/cleanup') {
+      if (!emailAssistant) {
+        json(res, 503, { error: 'E-mailassistenten er ikke tilgængelig.' });
+        return true;
+      }
+      try {
+        const input = await bodyJson(req, 8_000);
+        const result = await emailAssistant.proposeUnsubscribedCleanup(input || {});
+        json(res, 200, { ...result, email: emailAssistant.status() });
+      } catch (error) {
+        json(res, error.status || 400, { error: error.message });
       }
       return true;
     }

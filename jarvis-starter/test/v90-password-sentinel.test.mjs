@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import {
   defaultRuleset,
   generateCompliantPassword,
+  generateSiteTemplatePassword,
   normalizeRuleset,
   sha1Hex,
   sha256Hex,
@@ -586,5 +587,47 @@ test('5. HTTP API Routes (/api/sentinel/*) end-to-end lifecycle & encrypted HIBP
     } finally {
       server.close();
     }
+  });
+});
+
+test('Site-template ruleset generates Face12345678Book / Cool12345678Shop and stores base password encrypted only', async () => {
+  const rule = normalizeRuleset({ id: 'default', mode: 'site_template' });
+  assert.equal(generateSiteTemplatePassword('www.facebook.com', '12345678', rule), 'Face12345678Book');
+  assert.equal(generateSiteTemplatePassword('www.coolshop.dk', '12345678', rule), 'Cool12345678Shop');
+  assert.equal(generateSiteTemplatePassword('https://www.amazon.co.uk/login', '12345678', rule), 'Ama12345678Zon');
+  assert.equal(generateSiteTemplatePassword('my-bank.dk', '12345678', rule), 'My12345678Bank');
+
+  const fbGen = await generateCompliantPassword(rule, { domain: 'www.facebook.com', basePassword: '12345678' });
+  assert.equal(fbGen.password, 'Face12345678Book');
+  assert.equal(fbGen.evaluation.valid, true);
+
+  // Rotation collision avoidance if previous password is in history
+  const fbRot = await generateCompliantPassword(rule, {
+    domain: 'www.facebook.com',
+    basePassword: '12345678',
+    historyHashes: [sha256Hex('Face12345678Book')],
+  });
+  assert.equal(fbRot.password, 'Face12345678Book!2');
+
+  await withTempDir(async dir => {
+    const vault = new PasswordVaultService({ dataDir: dir, scryptParams: FAST_SCRYPT });
+    await vault.load();
+    await vault.initialize('MasterVaultPassphrase!2026');
+    await vault.setSiteTemplateBasePassword('MyBase#9876');
+    await vault.upsertRuleset({ id: 'default', mode: 'site_template' });
+
+    // Base password MUST NOT appear in plaintext in encrypted vault file or unencrypted index
+    const rawVault = await readFile(join(dir, 'password-vault.enc.json'), 'utf8');
+    const rawIndex = await readFile(join(dir, 'password-vault-index.json'), 'utf8');
+    assert.ok(!rawVault.includes('MyBase#9876'));
+    assert.ok(!rawIndex.includes('MyBase#9876'));
+    assert.equal(JSON.parse(rawIndex).hasSiteTemplateBasePassword, true);
+
+    // Survives lock -> unlock cycle
+    vault.lock();
+    assert.equal(vault.status().hasSiteTemplateBasePassword, true);
+    assert.throws(() => vault.getSiteTemplateBasePasswordInternal(), /låst/i);
+    await vault.unlock('MasterVaultPassphrase!2026');
+    assert.equal(vault.getSiteTemplateBasePasswordInternal(), 'MyBase#9876');
   });
 });

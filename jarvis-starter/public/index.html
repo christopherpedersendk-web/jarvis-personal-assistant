@@ -666,6 +666,7 @@
               <h2>E-mail Assistent (Indbakke, Batch-sortering &amp; Udkast)</h2>
               <div class="row-actions">
                 <button id="email-sort-propose-btn" type="button" class="secondary compact-btn">Foreslå batch-sortering</button>
+                <button id="email-newsletters-scan-btn" type="button" class="secondary compact-btn">Scan nyhedsbreve &amp; afmeld</button>
                 <button id="email-assistant-ingest-btn" type="button" class="ghost compact-btn">Synk ASTINUS-mail</button>
               </div>
             </div>
@@ -692,6 +693,7 @@
               <input id="email-draft-body" type="text" maxlength="2000" placeholder="Kort e-mailtekst (kræver din godkendelse før afsendelse)" required>
               <button id="email-draft-submit" type="submit" class="primary compact-btn">Opret udkast</button>
             </form>
+            <div id="email-newsletters-list" class="stack-sm"></div>
             <div id="email-sort-batches-list" class="stack-sm"></div>
             <div id="email-drafts-list" class="stack-sm"></div>
           </section>
@@ -865,7 +867,16 @@
             <div class="stack-sm">
               <h3>Mit adgangskode-regelsæt &amp; generator</h3>
               <form id="sentinel-ruleset-form" class="stack-sm">
+                <div class="row-actions">
+                  <button id="sentinel-rule-mode-random" type="button" class="primary compact-btn">Tilfældig stærk</button>
+                  <button id="sentinel-rule-mode-site-template" type="button" class="secondary compact-btn">Site-skabelon (Face…Book)</button>
+                  <span id="sentinel-base-password-status" class="muted small-text"></span>
+                </div>
                 <div class="fields-grid">
+                  <label class="sr-only" for="sentinel-rule-base-password">Standard-kodeord (krypteret i boksen)</label>
+                  <input id="sentinel-rule-base-password" type="password" maxlength="128" autocomplete="off" placeholder="Standard-kodeord til site-skabelon (krypteret i boksen · fx 12345678)">
+                  <label class="sr-only" for="sentinel-rule-preview-domain">Prøve-domæne til site-skabelon</label>
+                  <input id="sentinel-rule-preview-domain" type="text" maxlength="190" placeholder="Prøve-domæne (fx www.facebook.com eller www.coolshop.dk)">
                   <label class="sr-only" for="sentinel-rule-minlen">Min. længde</label>
                   <input id="sentinel-rule-minlen" type="number" min="8" max="128" value="20" placeholder="Min. længde (fx 20)">
                   <label class="sr-only" for="sentinel-rule-maxlen">Maks. længde</label>
@@ -900,12 +911,41 @@
                   <input id="sentinel-entry-user" type="text" maxlength="190" autocomplete="off" placeholder="Brugernavn eller e-mail">
                   <label class="sr-only" for="sentinel-entry-pass">Adgangskode (tom = autogenerér)</label>
                   <input id="sentinel-entry-pass" type="password" maxlength="512" autocomplete="off" placeholder="Adgangskode (lad stå tom for autogenerering)">
+                  <label class="sr-only" for="sentinel-entry-totp">2FA / TOTP-hemmelighed (valgfri)</label>
+                  <input id="sentinel-entry-totp" type="password" maxlength="256" autocomplete="off" placeholder="2FA / TOTP Base32 eller otpauth:// (valgfri)">
                 </div>
                 <div class="row-actions">
                   <button id="sentinel-entry-add-btn" type="submit" class="primary compact-btn">+ Gem i boks</button>
                 </div>
               </form>
               <div id="sentinel-entries-list" class="stack-sm"></div>
+            </div>
+
+            <div class="stack-sm">
+              <h3>Importér konti (Bitwarden / 1Password / Chrome CSV eller JSON)</h3>
+              <form id="sentinel-import-form" class="stack-sm">
+                <div class="row-actions">
+                  <button id="sentinel-import-format-csv" type="button" class="primary compact-btn">CSV</button>
+                  <button id="sentinel-import-format-json" type="button" class="secondary compact-btn">JSON</button>
+                </div>
+                <label class="sr-only" for="sentinel-import-text">Indsæt CSV eller JSON til import</label>
+                <textarea id="sentinel-import-text" rows="3" placeholder="Indsæt eksporteret CSV eller JSON her (krypteres lokalt i boksen)"></textarea>
+                <div class="row-actions">
+                  <button id="sentinel-import-btn" type="submit" class="secondary compact-btn">Importér i boks</button>
+                </div>
+              </form>
+            </div>
+
+            <div class="stack-sm">
+              <h3>Skift master-adgangskode &amp; Krypteret eksport</h3>
+              <form id="sentinel-passphrase-form" class="inline-form">
+                <label class="sr-only" for="sentinel-pass-current">Nuværende master-adgangskode</label>
+                <input id="sentinel-pass-current" type="password" minlength="12" maxlength="256" autocomplete="off" placeholder="Nuværende master-kode">
+                <label class="sr-only" for="sentinel-pass-new">Ny master-adgangskode</label>
+                <input id="sentinel-pass-new" type="password" minlength="12" maxlength="256" autocomplete="off" placeholder="Ny master-kode (min. 12 tegn)">
+                <button id="sentinel-pass-change-btn" type="submit" class="secondary compact-btn">Skift master-kode</button>
+                <button id="sentinel-vault-export-btn" type="button" class="ghost compact-btn">Eksportér krypteret boks</button>
+              </form>
             </div>
 
             <div class="stack-sm">

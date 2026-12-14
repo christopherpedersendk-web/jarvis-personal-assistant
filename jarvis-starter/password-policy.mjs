@@ -105,6 +105,11 @@ export function defaultRuleset() {
       capitalize: true,
       includeNumber: true,
     },
+    siteTemplate: {
+      casing: 'title',
+      splitBias: 'floor',
+      pattern: '{first}{base}{second}',
+    },
   };
 }
 
@@ -139,6 +144,21 @@ export function builtinRulesetPresets() {
         includeNumber: true,
       },
     },
+    {
+      ...defaultRuleset(),
+      id: 'site-template',
+      name: 'Site-skabelon (fx Face<standard>Book)',
+      mode: 'site_template',
+      minLength: 8,
+      maxLength: 128,
+      requireSymbols: false,
+      minSymbols: 0,
+      siteTemplate: {
+        casing: 'title',
+        splitBias: 'floor',
+        pattern: '{first}{base}{second}',
+      },
+    },
   ];
 }
 
@@ -146,13 +166,17 @@ export function normalizeRuleset(raw = {}, fallbackId = 'default') {
   const base = defaultRuleset();
   const idRaw = cleanStr(raw?.id || fallbackId, 48).toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '');
   const id = idRaw || 'default';
-  const mode = raw?.mode === 'passphrase' ? 'passphrase' : 'random';
-  const minLength = cleanInt(raw?.minLength, 8, 128, base.minLength);
-  const maxLength = Math.max(minLength, cleanInt(raw?.maxLength, minLength, 128, Math.max(minLength, base.maxLength)));
+  const mode = raw?.mode === 'passphrase'
+    ? 'passphrase'
+    : raw?.mode === 'site_template'
+      ? 'site_template'
+      : 'random';
+  const minLength = cleanInt(raw?.minLength, 8, 128, mode === 'site_template' ? 8 : base.minLength);
+  const maxLength = Math.max(minLength, cleanInt(raw?.maxLength, minLength, 128, Math.max(minLength, mode === 'site_template' ? 128 : base.maxLength)));
   const requireUppercase = raw?.requireUppercase !== undefined ? Boolean(raw.requireUppercase) : base.requireUppercase;
   const requireLowercase = raw?.requireLowercase !== undefined ? Boolean(raw.requireLowercase) : base.requireLowercase;
   const requireDigits = raw?.requireDigits !== undefined ? Boolean(raw.requireDigits) : base.requireDigits;
-  const requireSymbols = raw?.requireSymbols !== undefined ? Boolean(raw.requireSymbols) : (mode === 'passphrase' ? false : base.requireSymbols);
+  const requireSymbols = raw?.requireSymbols !== undefined ? Boolean(raw.requireSymbols) : (mode === 'random' ? base.requireSymbols : false);
 
   const allowedSymbols = sanitizeAllowedSymbols(raw?.allowedSymbols ?? base.allowedSymbols);
   const effectiveRequireSymbols = requireSymbols && allowedSymbols.length > 0;
@@ -183,6 +207,14 @@ export function normalizeRuleset(raw = {}, fallbackId = 'default') {
   const rawSep = typeof raw?.passphrase?.separator === 'string' ? raw.passphrase.separator.slice(0, 3) : base.passphrase.separator;
   const separator = /^[-_.!@#+= ]{0,3}$/.test(rawSep) ? rawSep : '-';
 
+  const stRaw = raw?.siteTemplate && typeof raw.siteTemplate === 'object' ? raw.siteTemplate : {};
+  const stCasing = ['title', 'upper', 'lower'].includes(stRaw.casing) ? stRaw.casing : base.siteTemplate.casing;
+  const stSplitBias = ['floor', 'ceil'].includes(stRaw.splitBias) ? stRaw.splitBias : base.siteTemplate.splitBias;
+  const stPatternRaw = typeof stRaw.pattern === 'string' ? stRaw.pattern.trim().slice(0, 64) : base.siteTemplate.pattern;
+  const stPattern = stPatternRaw.includes('{base}') && /^[A-Za-z0-9{}_!@#$%^&*()-+=.:-]{6,64}$/.test(stPatternRaw)
+    ? stPatternRaw
+    : base.siteTemplate.pattern;
+
   return {
     id,
     name: cleanStr(raw?.name || (id === 'default' ? base.name : id), 80) || base.name,
@@ -209,6 +241,11 @@ export function normalizeRuleset(raw = {}, fallbackId = 'default') {
       separator,
       capitalize: raw?.passphrase?.capitalize !== undefined ? Boolean(raw.passphrase.capitalize) : base.passphrase.capitalize,
       includeNumber: raw?.passphrase?.includeNumber !== undefined ? Boolean(raw.passphrase.includeNumber) : base.passphrase.includeNumber,
+    },
+    siteTemplate: {
+      casing: stCasing,
+      splitBias: stSplitBias,
+      pattern: stPattern,
     },
   };
 }
@@ -352,12 +389,85 @@ export function extractForbiddenContextTokens({ email = '', username = '', domai
   return [...tokens];
 }
 
+const MULTI_PART_TLDS = new Set([
+  'co.uk', 'org.uk', 'ac.uk', 'gov.uk', 'co.jp', 'co.nz', 'com.au', 'net.au',
+  'org.au', 'com.br', 'com.mx', 'co.in', 'co.za', 'com.sg', 'com.hk', 'co.kr',
+]);
+
+/** Extract the registrable root label from a URL/domain (e.g. "www.facebook.com" -> "facebook", "www.coolshop.dk" -> "coolshop"). */
+export function extractSiteRootLabel(domainOrUrl) {
+  let raw = String(domainOrUrl ?? '').trim().toLowerCase();
+  if (!raw) return '';
+  raw = raw.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '');
+  raw = raw.split(/[/?#]/)[0];
+  raw = raw.replace(/:\d+$/, '');
+  raw = raw.replace(/\.+$/, '');
+  const parts = raw.split('.').filter(Boolean);
+  if (!parts.length) return '';
+  if (parts.length === 1) return parts[0];
+  const lastTwo = `${parts[parts.length - 2]}.${parts[parts.length - 1]}`;
+  if (parts.length >= 3 && MULTI_PART_TLDS.has(lastTwo)) {
+    return parts[parts.length - 3];
+  }
+  return parts[parts.length - 2];
+}
+
+function applySiteCasing(part, casing = 'title') {
+  if (!part) return '';
+  if (casing === 'upper') return part.toUpperCase();
+  if (casing === 'lower') return part.toLowerCase();
+  return part[0].toUpperCase() + part.slice(1).toLowerCase();
+}
+
+/** Split a site label into two styled halves (e.g. "facebook" -> { first: "Face", second: "Book" }). */
+export function splitSiteLabel(label, { splitBias = 'floor', casing = 'title' } = {}) {
+  const cleaned = String(label ?? '').trim().replace(/[^a-zA-Z0-9-]/g, '');
+  if (!cleaned) return { first: '', second: '' };
+  if (cleaned.includes('-')) {
+    const hyphenParts = cleaned.split('-').filter(Boolean);
+    if (hyphenParts.length >= 2) {
+      return {
+        first: applySiteCasing(hyphenParts[0], casing),
+        second: applySiteCasing(hyphenParts.slice(1).join(''), casing),
+      };
+    }
+  }
+  const plain = cleaned.replace(/-/g, '');
+  if (plain.length <= 1) return { first: applySiteCasing(plain, casing), second: '' };
+  const mid = splitBias === 'ceil' ? Math.ceil(plain.length / 2) : Math.floor(plain.length / 2);
+  return {
+    first: applySiteCasing(plain.slice(0, mid), casing),
+    second: applySiteCasing(plain.slice(mid), casing),
+  };
+}
+
+/** Generate a deterministic site-specific password from a domain + encrypted base password. */
+export function generateSiteTemplatePassword(domainOrUrl, basePassword, rawRuleset = null) {
+  const ruleset = normalizeRuleset(rawRuleset || defaultRuleset());
+  const base = String(basePassword ?? '');
+  if (!base) {
+    throw Object.assign(new Error('Standard-kodeord til site-skabelon mangler i den krypterede boks.'), { status: 400 });
+  }
+  const rootLabel = extractSiteRootLabel(domainOrUrl);
+  if (!rootLabel) {
+    throw Object.assign(new Error('Angiv et gyldigt domæne (fx www.facebook.com eller www.coolshop.dk).'), { status: 400 });
+  }
+  const { first, second } = splitSiteLabel(rootLabel, ruleset.siteTemplate);
+  const pattern = ruleset.siteTemplate?.pattern || '{first}{base}{second}';
+  return pattern
+    .replaceAll('{first}', first)
+    .replaceAll('{base}', base)
+    .replaceAll('{second}', second)
+    .replaceAll('{site}', applySiteCasing(rootLabel.replace(/[^a-zA-Z0-9]/g, ''), ruleset.siteTemplate?.casing));
+}
+
 export function validatePassword(password, rawRuleset = null, options = {}) {
   const ruleset = normalizeRuleset(rawRuleset || defaultRuleset());
   const str = String(password ?? '');
   const issues = [];
+  const isSiteTemplate = ruleset.mode === 'site_template';
 
-  if (str.length < ruleset.minLength) {
+  if (str.length < (isSiteTemplate ? Math.min(ruleset.minLength, 8) : ruleset.minLength)) {
     issues.push({ code: 'too_short', message: `For kort (${str.length} < ${ruleset.minLength} tegn).` });
   }
   if (str.length > ruleset.maxLength) {
@@ -372,16 +482,16 @@ export function validatePassword(password, rawRuleset = null, options = {}) {
   const allowedSymbolCount = symbolChars.filter(ch => allowedSymSet.has(ch)).length;
   const disallowedSymbols = symbolChars.filter(ch => !allowedSymSet.has(ch) && !(ruleset.mode === 'passphrase' && ruleset.passphrase?.separator?.includes(ch)));
 
-  if (ruleset.requireUppercase && upperCount < ruleset.minUppercase) {
+  if (!isSiteTemplate && ruleset.requireUppercase && upperCount < ruleset.minUppercase) {
     issues.push({ code: 'min_uppercase', message: `Kræver mindst ${ruleset.minUppercase} store bogstaver.` });
   }
-  if (ruleset.requireLowercase && lowerCount < ruleset.minLowercase) {
+  if (!isSiteTemplate && ruleset.requireLowercase && lowerCount < ruleset.minLowercase) {
     issues.push({ code: 'min_lowercase', message: `Kræver mindst ${ruleset.minLowercase} små bogstaver.` });
   }
-  if (ruleset.requireDigits && digitCount < ruleset.minDigits) {
+  if (!isSiteTemplate && ruleset.requireDigits && digitCount < ruleset.minDigits) {
     issues.push({ code: 'min_digits', message: `Kræver mindst ${ruleset.minDigits} tal.` });
   }
-  if (ruleset.requireSymbols && allowedSymbolCount < ruleset.minSymbols) {
+  if (!isSiteTemplate && ruleset.requireSymbols && allowedSymbolCount < ruleset.minSymbols) {
     issues.push({ code: 'min_symbols', message: `Kræver mindst ${ruleset.minSymbols} tilladte symboler.` });
   }
   if (ruleset.mode === 'random' && disallowedSymbols.length > 0) {
@@ -393,14 +503,14 @@ export function validatePassword(password, rawRuleset = null, options = {}) {
       issues.push({ code: 'ambiguous_chars', message: 'Indeholder tvetydige tegn (0/O/1/l/I).' });
     }
   }
-  if (maxConsecutiveRun(str) > ruleset.maxConsecutiveRepeated) {
+  if (!isSiteTemplate && maxConsecutiveRun(str) > ruleset.maxConsecutiveRepeated) {
     issues.push({ code: 'consecutive_repeat', message: `Flere end ${ruleset.maxConsecutiveRepeated} ens tegn i træk.` });
   }
 
   const lowerStr = str.toLowerCase();
   const forbidden = [
     ...(ruleset.forbiddenSubstrings || []),
-    ...(Array.isArray(options.forbiddenExtras) ? options.forbiddenExtras : []),
+    ...(!isSiteTemplate && Array.isArray(options.forbiddenExtras) ? options.forbiddenExtras : []),
   ].map(s => String(s || '').toLowerCase()).filter(s => s.length >= 2);
   for (const token of new Set(forbidden)) {
     if (lowerStr.includes(token)) {
@@ -459,6 +569,38 @@ export async function generateCompliantPassword(rawRuleset = null, options = {})
   const historyHashes = Array.isArray(options.historyHashes) ? options.historyHashes : [];
   const forbiddenExtras = Array.isArray(options.forbiddenExtras) ? options.forbiddenExtras : [];
   const checkPwned = typeof options.checkPwned === 'function' ? options.checkPwned : null;
+
+  if (ruleset.mode === 'site_template') {
+    const domain = options.domain || options.siteName || '';
+    const basePassword = options.basePassword || '';
+    const baseCandidate = generateSiteTemplatePassword(domain, basePassword, ruleset);
+    let lastIssues = [];
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      const candidate = attempt === 0 ? baseCandidate : `${baseCandidate}!${attempt + 1}`;
+      const evaluation = validatePassword(candidate, ruleset, {
+        forbiddenExtras,
+        existingHashes: disallowedHashes,
+        historyHashes,
+      });
+      if (!evaluation.valid) {
+        lastIssues = evaluation.issues;
+        continue;
+      }
+      if (checkPwned) {
+        const pwnedResult = await checkPwned(candidate).catch(() => ({ pwned: false, skipped: true }));
+        if (pwnedResult?.pwned) {
+          lastIssues = [{ code: 'pwned_candidate', message: 'Genereret kandidat fandtes i læk-database, tilføjer variant.' }];
+          continue;
+        }
+      }
+      return {
+        password: candidate,
+        rulesetId: ruleset.id,
+        evaluation,
+      };
+    }
+    throw new Error(`Kunne ikke generere en site-skabelon adgangskode (${lastIssues.map(i => i.code).join(', ') || 'ukendt fejl'}).`);
+  }
 
   let lastIssues = [];
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
