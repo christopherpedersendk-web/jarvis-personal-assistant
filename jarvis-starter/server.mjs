@@ -2244,10 +2244,12 @@ const agentHubRoutes = createAgentHubRoutes({
   checkRateLimit,
   clientIpKey,
 });
+const backgroundTimers = [];
 const agentHubTimer = setInterval(() => {
   agentHub.tick().catch(error => logError('Agent Hub planlægningsfejl:', error));
 }, 60_000);
 agentHubTimer.unref?.();
+backgroundTimers.push(agentHubTimer);
 // Finish constructor migrations before transactions freeze the state. Revoke
 // previous sessions before opening HTTP or starting the Discord gateway.
 await voiceSessions.closeAll();
@@ -2929,6 +2931,9 @@ for (const signal of ['SIGTERM', 'SIGINT']) {
   process.on(signal, () => {
     if (shuttingDown) return;
     shuttingDown = true;
+    for (const timer of backgroundTimers) {
+      try { clearInterval(timer); } catch {}
+    }
     const force = setTimeout(() => process.exit(1), 12_000);
     force.unref();
     Promise.allSettled([
@@ -2939,11 +2944,17 @@ for (const signal of ['SIGTERM', 'SIGINT']) {
       semanticProvider?.close?.(),
       Promise.resolve().then(() => groceryMcp.close()),
       Promise.resolve().then(() => mcpRegistry.close()),
-      Promise.resolve().then(() => conversationArchive.close()),
-      Promise.resolve().then(() => documentVault.close()),
       Promise.resolve().then(() => lanKioskServer?.close?.()),
       stateStore.tail.catch(() => {}),
+      Promise.resolve().then(() => configVault.flush?.()),
+      Promise.resolve().then(() => passwordVault.flush?.()),
+      Promise.resolve().then(() => passwordSentinelAgent.flush?.()),
+      Promise.resolve().then(() => agentHub.flush?.()),
+      Promise.resolve().then(() => securityAudit.flush?.()),
     ]).finally(() => {
+      try { passwordVault.lock('shutdown'); } catch {}
+      try { conversationArchive.close(); } catch {}
+      try { documentVault.close(); } catch {}
       discord.stop();
       server.close(() => process.exit(0));
     });
@@ -3056,5 +3067,20 @@ async function checkForUpdates() {
 const updateTimer = setInterval(checkForUpdates, 6 * 60 * 60_000);
 updateTimer.unref?.();
 setTimeout(checkForUpdates, 60_000).unref?.();
+
+backgroundTimers.push(
+  scheduler,
+  reminderTimer,
+  proactiveTimer,
+  priceWatchTimer,
+  homeHealthTimer,
+  wrapUpTimer,
+  automationTimer,
+  emailAssistantTimer,
+  encryptedBackupTimer,
+  passwordSentinelTimer,
+  pulseTimer,
+  updateTimer,
+);
 
 

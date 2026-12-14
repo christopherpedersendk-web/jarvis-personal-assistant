@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { conversationHistory } from '../conversation-context.mjs';
 import { scanAndRedactEmailContent } from '../email-privacy-firewall.mjs';
 import { LlmRouter } from '../llm-router.mjs';
@@ -7,6 +10,8 @@ import { DurableState } from '../durable-state.mjs';
 import { EmailAssistantService, isSafeUnsubscribeUrl } from '../email-client.mjs';
 import { WebPushService, validatePushEndpoint } from '../web-push.mjs';
 import { OffsiteBackupSyncService } from '../offsite-backup.mjs';
+import { EncryptedConfigVault } from '../secret-vault.mjs';
+import { PasswordVaultService } from '../password-vault.mjs';
 
 test('P0-1: conversationHistory excludes privateLocal turns by default and includes them only when includePrivate is true', () => {
   const history = [
@@ -190,4 +195,69 @@ test('P0-2: unsubscribeSender enforces scanned List-Unsubscribe provenance and u
   releaseUndo();
   const done = await firstUndo;
   assert.equal(done.batch.status, 'undone');
+});
+
+test('P0-3: EncryptedConfigVault serializes concurrent mutations without lost updates and supports flush()', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'astinus-p03-cfg-'));
+  try {
+    const filePath = join(dir, 'encrypted-config.json');
+    const vault = new EncryptedConfigVault({ filePath, primaryKey: 'master-key-for-concurrency-test-0123456789' });
+    await vault.load();
+
+    await Promise.all([
+      vault.update({ llm: { fastModel: 'gpt-4.1-mini' } }),
+      vault.addAgentPeer({ name: 'Peer One', kind: 'custom', direction: 'inbound_mcp' }),
+      vault.addCustomSortRule({ match: 'skole.dk', field: 'domain', action: 'folder', folder: 'Skole', label: 'Skole' }),
+      vault.updateEmailPrivacy({ mode: 'local_only', localSort: true }),
+    ]);
+    await vault.flush();
+
+    const reloaded = new EncryptedConfigVault({ filePath, primaryKey: 'master-key-for-concurrency-test-0123456789' });
+    await reloaded.load();
+    assert.equal(reloaded.config.llm.fastModel, 'gpt-4.1-mini');
+    assert.equal(reloaded.listAgentPeers().length, 1);
+    assert.equal(reloaded.customSortRules().length, 1);
+    assert.equal(reloaded.publicSnapshot().email.privacy.mode, 'local_only');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('P0-3: PasswordVaultService._persist() snapshots payload & passphrase so immediate lock() never crashes or drops writes', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'astinus-p03-pwv-'));
+  try {
+    const vault = new PasswordVaultService({
+      dataDir: dir,
+      scryptParams: { N: 1024, r: 8, p: 1, maxmem: 32 * 1024 * 1024 },
+    });
+    await vault.initialize('SuperSecretMasterPassphrase!2026');
+    const addPromise = vault.addEntry({
+      title: 'Example Bank',
+      domain: 'bank.example.dk',
+      username: 'owner@example.dk',
+      password: 'V3ryStr0ng!Password#99',
+    });
+    // Immediately lock WITHOUT awaiting addPromise
+    vault.lock('auto-lock');
+    assert.equal(vault.isUnlocked(), false);
+
+    // Must not throw TypeError and must persist cleanly
+    const created = await addPromise;
+    await vault.flush();
+    assert.ok(created.id);
+
+    // Re-unlock from disk and confirm the entry survived
+    const reloaded = new PasswordVaultService({
+      dataDir: dir,
+      scryptParams: { N: 1024, r: 8, p: 1, maxmem: 32 * 1024 * 1024 },
+    });
+    await reloaded.load();
+    await reloaded.unlock('SuperSecretMasterPassphrase!2026');
+    const entries = reloaded.listEntriesSafe();
+    assert.equal(entries.length, 1);
+    assert.equal(entries[0].domain, 'bank.example.dk');
+    reloaded.lock('test-done');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
