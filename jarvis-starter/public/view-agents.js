@@ -3533,6 +3533,44 @@
       }
     });
 
+    byId('security-lan-port-audit-btn')?.addEventListener('click', async () => {
+      const btn = byId('security-lan-port-audit-btn');
+      const host = byId('security-network-digest-output');
+      if (btn) btn.disabled = true;
+      try {
+        const res = await api('/api/security/lan/port-audit', { method: 'POST', body: '{}' });
+        const alerts = res.alerts || [];
+        if (host) {
+          host.replaceChildren(
+            el('div', { className: 'row-actions' },
+              el('strong', { text: `LAN port-audit (${res.hostsAudited || 0} værter tjekket)` }),
+              pill(alerts.length ? 'yellow' : 'green', alerts.length ? `${alerts.length} åbne risikoporte` : 'Ingen risikoporte åbne'),
+            ),
+            ...alerts.map(a => el('span', { className: 'muted small-text', text: `${a.title} — ${a.detail}` })),
+          );
+        }
+        toast(alerts.length ? `LAN port-audit fandt ${alerts.length} åbne risikoport(e).` : `LAN port-audit: ingen risikoporte fundet på ${res.hostsAudited || 0} værter.`);
+      } catch (error) { toast(error.message); } finally { if (btn) btn.disabled = false; }
+    });
+
+    byId('security-weekly-digest-btn')?.addEventListener('click', async () => {
+      const btn = byId('security-weekly-digest-btn');
+      const host = byId('security-network-digest-output');
+      if (btn) btn.disabled = true;
+      try {
+        const res = await api('/api/security/weekly-digest');
+        const digest = res.digest || {};
+        if (host) {
+          const lines = String(digest.text || '').split('\n').filter(Boolean);
+          host.replaceChildren(
+            el('strong', { text: digest.title || 'Ugentlig sikkerheds-digest' }),
+            ...lines.slice(1).map(line => el('span', { className: 'muted small-text', text: line })),
+          );
+        }
+        toast('Ugentlig sikkerheds-digest opdateret.');
+      } catch (error) { toast(error.message); } finally { if (btn) btn.disabled = false; }
+    });
+
     byId('security-audit-refresh-btn')?.addEventListener('click', () => {
       refreshSecurityHardening().then(() => toast('Sikkerhedsstatus opdateret.')).catch(error => toast(error.message));
     });

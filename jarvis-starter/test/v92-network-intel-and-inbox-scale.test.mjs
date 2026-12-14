@@ -245,3 +245,14 @@ test('v8.17.0 Persistent HttpOnly login sessions survive server reboot without s
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('v8.17.0 Turnkey browser rotation installer script enforces sha256 pinning and 0600 .env hardening', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const script = await readFile(new URL('../deploy/install-browser-rotation.sh', import.meta.url), 'utf8');
+  assert.match(script, /set -euo pipefail/);
+  assert.match(script, /docker build -t/);
+  assert.match(script, /sha256:\[a-f0-9\]\{64\}/);
+  assert.match(script, /JARVIS_BROWSER_IMAGE/);
+  assert.match(script, /JARVIS_PASSWORD_ROTATION_BROWSER/);
+  assert.match(script, /chmod 600/);
+});

@@ -10,6 +10,8 @@ import {
   analyzeLanSecurity,
   analyzePiholeAnomalies,
   analyzeHostSecurity,
+  auditLocalPorts,
+  analyzeOpenPorts,
   lookupMacVendor,
   routeSecurityAlerts,
 } from './security-monitor.mjs';
@@ -631,6 +633,31 @@ export function createLanAgentServer({
         return sendJson(res, 200, {
           observedAt: new Date().toISOString(),
           ...routeSecurityAlerts(alerts, { quietHours }),
+        });
+      }
+
+      if (req.method === 'POST' && path === '/security/ports/audit') {
+        const observed = await readNeighbors();
+        const hosts = observed.slice(0, 12);
+        const audited = [];
+        for (const h of hosts) {
+          try {
+            const resAudit = await auditLocalPorts({ ip: h.ip, timeoutMs: 450 });
+            const known = liveKnownDevices[String(h.mac || '').toLowerCase()];
+            audited.push({
+              ...resAudit,
+              mac: h.mac,
+              label: known?.label || lookupMacVendor(h.mac),
+            });
+          } catch { /* skip non-RFC1918 */ }
+        }
+        const alerts = analyzeOpenPorts(audited);
+        return sendJson(res, 200, {
+          ok: true,
+          observedAt: new Date().toISOString(),
+          hostsAudited: audited.length,
+          audited,
+          alerts,
         });
       }
 
