@@ -2002,7 +2002,7 @@ function processTextMessage(message, channel = 'text', conversationScope = chann
         try {
           const localOut = await runLocalPrivateChat({
             message: privacyEval.cleanPrompt,
-            history: conversationHistory(state.history, conversationScope),
+            history: conversationHistory(state.history, conversationScope, { includePrivate: true }),
             ollamaClient,
             knowledge,
             documentVault,
@@ -2014,16 +2014,11 @@ function processTextMessage(message, channel = 'text', conversationScope = chann
           progress.effectsPossible = true;
           await mutateV5(['history'], async () => {
             const at = new Date().toISOString();
-            const userEntry = { role: 'user', text: localOut.redactedUserMessage.slice(0, 6000), channel, conversationScope, at };
-            const assistantEntry = { role: 'assistant', text: localOut.answer.slice(0, 6000), channel, conversationScope, at };
+            const userEntry = { role: 'user', text: localOut.redactedUserMessage.slice(0, 6000), channel, conversationScope, privateLocal: true, at };
+            const assistantEntry = { role: 'assistant', text: localOut.answer.slice(0, 6000), channel, conversationScope, privateLocal: true, at };
             state.history.push(userEntry, assistantEntry);
             await save();
-            if (typeof conversationArchive !== 'undefined' && conversationArchive) {
-              try {
-                conversationArchive.archiveTurn(userEntry);
-                conversationArchive.archiveTurn(assistantEntry);
-              } catch (error) { logError('Samtalearkiv:', error); }
-            }
+            // Private local turns are intentionally excluded from cloud-searchable conversationArchive.
           });
           return localOut.answer;
         } catch (error) {

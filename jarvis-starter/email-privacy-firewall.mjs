@@ -17,12 +17,12 @@ const VALID_MODES = new Set(EMAIL_PRIVACY_MODES);
 
 // Danish CPR: DDMMYY-XXXX (hyphenated) or 10 digits adjacent to CPR/personnummer cues
 const CPR_HYPHEN_RE = /\b(?:0[1-9]|[12]\d|3[01])(?:0[1-9]|1[0-2])\d{2}-\d{4}\b/g;
-const CPR_LABELED_RE = /\b(cpr(?:-?nr\.?)?|personnummer)\s*[:=#-]?\s*(?:0[1-9]|[12]\d|3[01])(?:0[1-9]|1[0-2])\d{2}[- ]?\d{4}\b/gi;
+const CPR_LABELED_RE = /\b(cpr(?:[-\s]?(?:nr\.?|nummer))?|personnummer)\s*[:=#-]?\s*(?:0[1-9]|[12]\d|3[01])(?:0[1-9]|1[0-2])\d{2}\s*[- ]?\s*\d{4}\b/gi;
 // IBAN (Danish DK + generic EU IBAN) & Danish reg/konto
 const IBAN_RE = /\b[A-Z]{2}\d{2}(?:[\s-]?[A-Z0-9]{4}){3,7}(?:[\s-]?[A-Z0-9]{1,4})?\b/g;
-const DK_BANK_RE = /\b(reg\.?\s*nr\.?\s*[:#-]?\s*\d{4}[\s,;/\-]+(?:konto\s*nr\.?\s*[:#-]?\s*)?\d{6,10})\b/gi;
-// Payment card numbers (16 digits in 4x4 groups)
-const CARD_RE = /\b(?:\d{4}[-\s]){3}\d{4}\b/g;
+const DK_BANK_RE = /\b((?:reg\.?\s*(?:nr\.?)?|registreringsnummer)\s*[:#-]?\s*\d{4}[\s,;/\-]+(?:konto(?:\s*nr\.?|nummer)?\s*[:#-]?\s*)?\d{6,10}|konto(?:\s*nr\.?|nummer)\s*[:#-]?\s*\d{4}[\s\-]?\d{6,10}|\d{4}-\d{10})\b/gi;
+// Payment card numbers (16 digits 4x4, 15-digit Amex 4-6-5, or contiguous 16-digit Visa/MC & 15-digit Amex PANs)
+const CARD_RE = /\b(?:(?:\d{4}[-\s]){3}\d{4}|3[47]\d{2}[-\s]\d{6}[-\s]\d{5}|4\d{15}|5[1-5]\d{14}|3[47]\d{13})\b/g;
 // 2FA / OTP / one-time login codes
 const OTP_RE = /\b((?:bekræftelseskode|engangskode|engangsadgangskode|sikkerhedskode|verifikationskode|verification code|security code|one[- ]time (?:code|password)|login code|passcode|otp)\s*(?:er|is)?\s*[:=#-]?\s*)([A-Z0-9]{4,8})\b/gi;
 
@@ -100,9 +100,11 @@ export function scanAndRedactEmailContent(msg = {}, extraSecrets = []) {
     return out;
   };
 
+  const boundedBody = rawBody.slice(0, 12_000);
+  const redactedFrom = scrub(rawFrom).slice(0, 240);
   const redactedSubject = scrub(rawSubject).slice(0, 240);
-  const redactedBody = scrub(rawBody.slice(0, 12_000));
-  const combinedRaw = `${rawFrom}\n${rawSubject}\n${rawBody.slice(0, 8000)}`;
+  const redactedBody = scrub(boundedBody);
+  const combinedRaw = `${rawFrom}\n${rawSubject}\n${boundedBody}`;
 
   if (CONFIDENTIAL_SENDER_OR_SUBJECT_RE.test(`${rawFrom}\n${rawSubject}`)) {
     flags.add('confidential_sender');
@@ -127,6 +129,7 @@ export function scanAndRedactEmailContent(msg = {}, extraSecrets = []) {
     promptInjectionRisk,
     phishingRisk,
     flags: [...flags],
+    redactedFrom,
     redactedSubject,
     redactedBody,
     redactedSnippet,
@@ -258,7 +261,7 @@ export class EmailPrivacyFirewall {
       }
       try {
         localSummary = await this.#summarizeWithLocalOllama({
-          from: msg.from,
+          from: scan.redactedFrom,
           subject: scan.redactedSubject,
           body: scan.redactedBody,
         });
@@ -273,7 +276,7 @@ export class EmailPrivacyFirewall {
     } else if (mode === 'local_screened' && summarize && ollamaConfigured) {
       try {
         localSummary = await this.#summarizeWithLocalOllama({
-          from: msg.from,
+          from: scan.redactedFrom,
           subject: scan.redactedSubject,
           body: scan.redactedBody,
         });
@@ -365,7 +368,7 @@ export class EmailPrivacyFirewall {
         ].join('\n'),
         prompt: [
           `Tilladte mapper: ${folders.join(', ')}`,
-          `Afsender: ${cleanStr(msg.from, 140)}`,
+          `Afsender: ${cleanStr(scan.redactedFrom, 140)}`,
           `Emne: ${scan.redactedSubject}`,
           `Uddrag: ${scan.redactedSnippet}`,
         ].join('\n'),
