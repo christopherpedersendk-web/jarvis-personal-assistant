@@ -2486,6 +2486,7 @@ const apiRouteHandlers = [
     bodyJson,
     state,
     save,
+    mutateV5,
     subscriptions: subscriptionTracker,
     emailAssistant,
     encryptedBackup,

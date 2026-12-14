@@ -14,6 +14,7 @@ export function createV818ModuleRoutes({
   bodyJson,
   state,
   save = async () => {},
+  mutateV5 = null,
   subscriptions = null,
   emailAssistant = null,
   encryptedBackup = null,
@@ -26,9 +27,23 @@ export function createV818ModuleRoutes({
   const heartbeat = new LocalServiceHeartbeat({ fetchImpl });
   let lastDrill = null;
 
-  function ensureDeadlines() {
+  function readDeadlines() {
+    return Array.isArray(state?.danishDeadlines) ? state.danishDeadlines : [];
+  }
+
+  async function mutateDeadlines(fn) {
+    if (typeof mutateV5 === 'function') {
+      return await mutateV5(['danishDeadlines'], async () => {
+        if (!Array.isArray(state.danishDeadlines)) state.danishDeadlines = [];
+        const out = fn(state.danishDeadlines);
+        await save();
+        return out;
+      });
+    }
     if (!Array.isArray(state.danishDeadlines)) state.danishDeadlines = [];
-    return state.danishDeadlines;
+    const out = fn(state.danishDeadlines);
+    await save();
+    return out;
   }
 
   function buildHeartbeatTargets() {
@@ -86,7 +101,7 @@ export function createV818ModuleRoutes({
 
     // --- Module 3: Dansk Frist- & Dokumentskanner ---
     if (req.method === 'GET' && path === '/api/deadlines') {
-      const list = ensureDeadlines()
+      const list = readDeadlines()
         .slice()
         .sort((a, b) => String(a.dueDate || '').localeCompare(String(b.dueDate || '')));
       json(res, 200, { ok: true, deadlines: list });
@@ -102,15 +117,15 @@ export function createV818ModuleRoutes({
           source: input?.source || 'manual',
         });
         if (result.deadlines.length) {
-          const store = ensureDeadlines();
-          for (const d of result.deadlines) {
-            const exists = store.some(x => x.title === d.title && x.dueDate === d.dueDate && x.status === 'open');
-            if (!exists) store.push(d);
-          }
-          if (store.length > 150) store.splice(0, store.length - 150);
-          await save();
+          await mutateDeadlines(store => {
+            for (const d of result.deadlines) {
+              const exists = store.some(x => x.title === d.title && x.dueDate === d.dueDate && x.status === 'open');
+              if (!exists) store.push(d);
+            }
+            if (store.length > 150) store.splice(0, store.length - 150);
+          });
         }
-        json(res, 200, { ok: true, ...result, allDeadlines: ensureDeadlines() });
+        json(res, 200, { ok: true, ...result, allDeadlines: readDeadlines() });
       } catch (error) {
         json(res, error.status || 400, { error: error.message });
       }
@@ -120,12 +135,15 @@ export function createV818ModuleRoutes({
     const dlCompleteMatch = path.match(/^\/api\/deadlines\/([^/]+)\/complete$/);
     if (req.method === 'POST' && dlCompleteMatch) {
       const id = decodeURIComponent(dlCompleteMatch[1]);
-      const item = ensureDeadlines().find(d => d.id === id);
-      if (!item) { json(res, 404, { error: 'Fristen blev ikke fundet.' }); return true; }
-      item.status = 'completed';
-      item.completedAt = new Date().toISOString();
-      await save();
-      json(res, 200, { ok: true, deadline: item, deadlines: ensureDeadlines() });
+      const updated = await mutateDeadlines(store => {
+        const item = store.find(d => d.id === id);
+        if (!item) return null;
+        item.status = 'completed';
+        item.completedAt = new Date().toISOString();
+        return { ...item };
+      });
+      if (!updated) { json(res, 404, { error: 'Fristen blev ikke fundet.' }); return true; }
+      json(res, 200, { ok: true, deadline: updated, deadlines: readDeadlines() });
       return true;
     }
 
