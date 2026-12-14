@@ -14,6 +14,8 @@ export function createSecurityRoutes({
   listActiveSessions = null,
   revokeAllSessions = null,
   runDeploymentDoctor = null,
+  runLanPortAudit = null,
+  buildWeeklyDigest = null,
 }) {
   return async function handleSecurityRoutes(req, res, path) {
     if (req.method === 'GET' && path === '/api/security/doctor') {
@@ -24,6 +26,35 @@ export function createSecurityRoutes({
       try {
         const report = await runDeploymentDoctor();
         json(res, 200, { ok: true, doctor: report });
+      } catch (error) {
+        json(res, error.status || 500, { error: error.message });
+      }
+      return true;
+    }
+
+    if (req.method === 'POST' && path === '/api/security/lan/port-audit') {
+      if (typeof runLanPortAudit !== 'function') {
+        json(res, 503, { error: 'LAN port-audit er ikke tilgængelig.' });
+        return true;
+      }
+      try {
+        const result = await runLanPortAudit();
+        securityAudit?.record?.('lan_port_audit_run', { hostsAudited: result?.hostsAudited || 0, alertCount: (result?.alerts || []).length });
+        json(res, 200, { ok: true, ...result });
+      } catch (error) {
+        json(res, error.status || 502, { error: error.message });
+      }
+      return true;
+    }
+
+    if (req.method === 'GET' && path === '/api/security/weekly-digest') {
+      if (typeof buildWeeklyDigest !== 'function') {
+        json(res, 503, { error: 'Ugentlig sikkerheds-digest er ikke tilgængelig.' });
+        return true;
+      }
+      try {
+        const digest = await buildWeeklyDigest();
+        json(res, 200, { ok: true, digest });
       } catch (error) {
         json(res, error.status || 500, { error: error.message });
       }

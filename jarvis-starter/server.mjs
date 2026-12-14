@@ -406,6 +406,7 @@ const {
   tokenDigest,
   redactSecrets,
   knownSecrets,
+  sessionsFile: join(dirname(dataPath), 'browser-sessions.json'),
 });
 
 function knownSecrets() {
@@ -2414,6 +2415,60 @@ const apiRouteHandlers = [
         registeredClientsCount: mcpOAuth ? mcpOAuth.listClients().length : 0,
       },
     }),
+    runLanPortAudit: async () => {
+      const baseUrl = String(process.env.JARVIS_LAN_AGENT_URL || '').trim().replace(/\/+$/, '');
+      const readToken = String(process.env.JARVIS_LAN_READ_TOKEN || '').trim();
+      if (baseUrl && readToken) {
+        const res = await fetch(`${baseUrl}/security/ports/audit`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${readToken}`, 'Content-Type': 'application/json' },
+          body: '{}',
+          signal: AbortSignal.timeout(15_000),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw Object.assign(new Error(data?.error || `LAN-agent svarede HTTP ${res.status}`), { status: 502 });
+        return data;
+      }
+      const { auditLocalPorts, analyzeOpenPorts } = await import('../jarvis-lan-agent/security-monitor.mjs');
+      const localAudit = await auditLocalPorts({ ip: '127.0.0.1', timeoutMs: 400 });
+      const audited = [{ ...localAudit, label: 'Lokal ASTINUS-vært (127.0.0.1)' }];
+      return { observedAt: new Date().toISOString(), hostsAudited: 1, audited, alerts: analyzeOpenPorts(audited) };
+    },
+    buildWeeklyDigest: async () => {
+      const { buildWeeklySecurityInboxDigest } = await import('../jarvis-lan-agent/security-monitor.mjs');
+      const baseUrl = String(process.env.JARVIS_LAN_AGENT_URL || '').trim().replace(/\/+$/, '');
+      const readToken = String(process.env.JARVIS_LAN_READ_TOKEN || '').trim();
+      let lan = {};
+      let pihole = {};
+      let alerts = [];
+      if (baseUrl && readToken) {
+        const hdrs = { Authorization: `Bearer ${readToken}` };
+        const [devRes, piRes, alRes] = await Promise.all([
+          fetch(`${baseUrl}/lan/devices`, { headers: hdrs, signal: AbortSignal.timeout(4000) }).then(r => r.ok ? r.json() : null).catch(() => null),
+          fetch(`${baseUrl}/security/pihole`, { headers: hdrs, signal: AbortSignal.timeout(4000) }).then(r => r.ok ? r.json() : null).catch(() => null),
+          fetch(`${baseUrl}/security/alerts`, { headers: hdrs, signal: AbortSignal.timeout(4000) }).then(r => r.ok ? r.json() : null).catch(() => null),
+        ]);
+        if (devRes) lan = { total: devRes.total, unknownCount: devRes.unknownCount };
+        if (piRes?.summary) pihole = piRes.summary;
+        if (alRes) alerts = [...(alRes.immediate || []), ...(alRes.reportChannel || []), ...(alRes.briefingOnly || [])];
+      }
+      const sentStatus = passwordSentinelAgent?.status?.() || {};
+      const emailStatus = emailAssistant?.status?.() || {};
+      return buildWeeklySecurityInboxDigest({
+        lan,
+        pihole,
+        sentinel: {
+          entryCount: sentStatus.vault?.entryCount || 0,
+          openFindingsCount: sentStatus.openFindingsCount || 0,
+          criticalFindingsCount: sentStatus.criticalFindingsCount || 0,
+        },
+        email: {
+          pendingBatches: (emailStatus.sortBatches || []).filter(b => b.status === 'pending' && !b.expired).length,
+          unsubscribedCount: (emailStatus.unsubscribedSenders || []).length,
+        },
+        alerts,
+      });
+    },
   }),
   createPasswordSentinelRoutes({
     json,

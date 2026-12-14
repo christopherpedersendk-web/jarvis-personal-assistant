@@ -308,13 +308,13 @@ function isSafeSortFolder(folder, extraAllowed = null) {
   return false;
 }
 
-export function classifyFolderSuggestion(msg, customRules = []) {
+export function classifyFolderSuggestion(msg, customRules = [], learnedDomainFolders = null) {
+  const fromLower = String(msg.from || '').toLowerCase();
+  const subjectLower = String(msg.subject || '').toLowerCase();
+  const fromAddr = extractEmailAddress(msg.from || '').toLowerCase();
+  const domainLower = fromAddr.includes('@') ? fromAddr.split('@')[1] : '';
+  const anyLower = `${fromLower}\n${subjectLower}`;
   if (Array.isArray(customRules) && customRules.length) {
-    const fromLower = String(msg.from || '').toLowerCase();
-    const subjectLower = String(msg.subject || '').toLowerCase();
-    const fromAddr = extractEmailAddress(msg.from || '').toLowerCase();
-    const domainLower = fromAddr.includes('@') ? fromAddr.split('@')[1] : '';
-    const anyLower = `${fromLower}\n${subjectLower}`;
     for (const rule of customRules) {
       const pattern = String(rule?.match || '').trim().toLowerCase();
       if (pattern.length < 2) continue;
@@ -337,6 +337,13 @@ export function classifyFolderSuggestion(msg, customRules = []) {
       }
     }
   }
+  if (domainLower && learnedDomainFolders && typeof learnedDomainFolders === 'object') {
+    const learned = learnedDomainFolders[domainLower];
+    const learnedFolder = typeof learned === 'string' ? learned : String(learned?.folder || '').trim();
+    if (learnedFolder && isSafeSortFolder(learnedFolder, new Set([learnedFolder]))) {
+      return { folder: learnedFolder, reason: `Lært lokalt (${domainLower})` };
+    }
+  }
   const triage = classifyEmailMessage(msg);
   if (triage?.kind === 'parcel') return { folder: 'Pakker', reason: `Pakke (${triage.carrier})` };
   if (triage?.kind === 'bill') return { folder: 'Regninger', reason: 'Faktura / betaling' };
@@ -348,8 +355,7 @@ export function classifyFolderSuggestion(msg, customRules = []) {
   if (/\b(afmeld|unsubscribe|nyhedsbrev|newsletter|ugens\s+tilbud|kampagne|rabatkode)\b/i.test(combined)) {
     return { folder: 'Nyhedsbreve', reason: 'Nyhedsbrev / kampagne' };
   }
-  const fromAddr = String(msg.from || '').toLowerCase();
-  const isAutomatedSender = /\b(no-?reply|do-?not-?reply|mailer-daemon|postmaster|notifications?@|bounce)\b/i.test(fromAddr);
+  const isAutomatedSender = /\b(no-?reply|do-?not-?reply|mailer-daemon|postmaster|notifications?@|bounce)\b/i.test(fromLower);
   if (!isAutomatedSender) {
     const cleanReplyText = `${msg.subject || ''}\n${(msg.body || '').slice(0, 600)}`.replace(/https?:\/\/\S+/gi, '');
     if (/\b(svar\s+udbedes|kan\s+du|vil\s+du|bekræft\s+venligst|spørgsmål|\?)\b/i.test(cleanReplyText)) {
@@ -600,7 +606,7 @@ export async function applyImapsBatchSort({
     let moved = 0;
     let failed = 0;
 
-    for (const move of moves.slice(0, 30)) {
+    for (const move of moves.slice(0, 100)) {
       const uid = String(move?.uid || '').trim();
       const folder = String(move?.folder || '').trim();
       if (!/^\d{1,12}$/.test(uid) || !isSafeSortFolder(folder, extraSet)) {
@@ -731,6 +737,40 @@ export async function searchImapsUidsBySender({
       if (uids.length) out.push({ mailbox: logical, path: target.path, uids });
     }
     return out;
+  });
+}
+
+const IMAP_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** Search UIDs older than N days in a folder using RFC 3501 UID SEARCH BEFORE. */
+export async function searchImapsOldUids({
+  host,
+  port = 993,
+  user,
+  password,
+  folder = 'Nyhedsbreve',
+  olderThanDays = 30,
+  limit = 50,
+  now = new Date(),
+  timeoutMs = 15_000,
+}) {
+  const days = Math.max(1, Math.min(3650, Math.round(Number(olderThanDays) || 30)));
+  const cutoff = new Date(now.getTime() - days * 24 * 60 * 60 * 1000);
+  const imapDate = `${String(cutoff.getUTCDate()).padStart(2, '0')}-${IMAP_MONTHS[cutoff.getUTCMonth()]}-${cutoff.getUTCFullYear()}`;
+  const safeLimit = Math.max(1, Math.min(100, Math.round(Number(limit) || 50)));
+  return runImapsSession({ host, port, user, password, timeoutMs }, async sendCmd => {
+    const layout = await discoverMailboxLayout(sendCmd);
+    const target = folder.toUpperCase() === 'INBOX'
+      ? { path: 'INBOX', exists: true }
+      : resolveMailboxPath(folder, layout);
+    if (!target.exists) return { folder, path: target.path, uids: [] };
+    const sel = await sendCmd(`SELECT ${JSON.stringify(target.path)}`, { allowNo: true });
+    if (sel.status !== 'OK') return { folder, path: target.path, uids: [] };
+    const res = await sendCmd(`UID SEARCH BEFORE ${imapDate}`, { allowNo: true });
+    if (res.status !== 'OK') return { folder, path: target.path, uids: [] };
+    const line = String(res.output || '').match(/^\* SEARCH(.*)$/im)?.[1] || '';
+    const uids = line.trim().split(/\s+/).filter(u => /^\d{1,12}$/.test(u)).slice(0, safeLimit);
+    return { folder, path: target.path, uids, beforeDate: imapDate };
   });
 }
 
@@ -865,6 +905,7 @@ function normalizeEmailAssistantState(raw) {
     processedAssistantUids: Array.isArray(s.processedAssistantUids) ? s.processedAssistantUids.slice(-200) : [],
     localCategories: s.localCategories && typeof s.localCategories === 'object' && !Array.isArray(s.localCategories) ? s.localCategories : {},
     unsubscribedSenders: s.unsubscribedSenders && typeof s.unsubscribedSenders === 'object' && !Array.isArray(s.unsubscribedSenders) ? s.unsubscribedSenders : {},
+    learnedDomainFolders: s.learnedDomainFolders && typeof s.learnedDomainFolders === 'object' && !Array.isArray(s.learnedDomainFolders) ? s.learnedDomainFolders : {},
     lastIntakeAt: s.lastIntakeAt || null,
     lastDailySortDate: typeof s.lastDailySortDate === 'string' ? s.lastDailySortDate : null,
   };
@@ -884,6 +925,7 @@ export class EmailAssistantService {
     applySort = applyImapsBatchSort,
     undoSort = undoImapsBatchSort,
     searchBySender = searchImapsUidsBySender,
+    searchOldUids = searchImapsOldUids,
     previewFolders = previewImapsFolders,
     sendMail = sendSmtpsMail,
     fetchImpl = globalThis.fetch,
@@ -904,6 +946,7 @@ export class EmailAssistantService {
     this.applySort = applySort;
     this.undoSort = undoSort;
     this.searchBySender = searchBySender;
+    this.searchOldUids = searchOldUids;
     this.previewFolders = previewFolders;
     this.sendMail = sendMail;
     this.fetchImpl = fetchImpl;
@@ -1026,6 +1069,7 @@ export class EmailAssistantService {
       },
       privacy: this.privacyFirewall.status(),
       customSortRules: this.getCustomSortRules() || [],
+      learnedDomainFolders: structuredClone(data.learnedDomainFolders || {}),
       unsubscribedSenders: Object.values(data.unsubscribedSenders || {})
         .sort((x, y) => String(y.unsubscribedAt || '').localeCompare(String(x.unsubscribedAt || ''))),
       allowedFolders: [...ALLOWED_SORT_FOLDERS, ...(this.getCustomSortRules() || []).filter(r => r?.action !== 'ignore').map(r => String(r?.folder || '').trim()).filter(Boolean)],
@@ -1143,30 +1187,35 @@ export class EmailAssistantService {
     });
   }
 
-  async proposeBatchSort({ account = 'personal', limit = 20, includeCategorized = false } = {}) {
+  async proposeBatchSort({ account = 'personal', limit = 20, includeCategorized = false, beforeUid = null } = {}) {
     if (this.control?.isStopped?.()) throw Object.assign(new Error('ASTINUS er stoppet.'), { code: 'ASSISTANT_STOPPED' });
     const cfg = this.#accountConfig(account);
     if (!cfg.imapHost || !cfg.imapUser || !cfg.imapPassword) {
       throw new Error(`IMAP er ikke konfigureret for kontoen '${cfg.account}'.`);
     }
+    const safeLimit = Math.max(1, Math.min(100, Number(limit) || 20));
     const messages = await this.fetchMessages({
       host: cfg.imapHost,
       port: cfg.imapPort,
       user: cfg.imapUser,
       password: cfg.imapPassword,
-      limit: Math.max(1, Math.min(25, Number(limit) || 20)),
+      limit: safeLimit,
     });
     const customRules = this.getCustomSortRules() || [];
-    const customFolders = new Set(customRules.map(r => String(r?.folder || '').trim()).filter(Boolean));
+    const customFolders = new Set(customRules.filter(r => r?.action !== 'ignore').map(r => String(r?.folder || '').trim()).filter(Boolean));
     const allAllowedFolders = [...ALLOWED_SORT_FOLDERS, ...customFolders];
-    const existingLocal = this.#read().localCategories || {};
+    const readData = this.#read();
+    const existingLocal = readData.localCategories || {};
+    const learnedDomains = readData.learnedDomainFolders || {};
+    const beforeUidNum = beforeUid && /^\d{1,12}$/.test(String(beforeUid)) ? Number(beforeUid) : null;
     const moves = [];
     for (const msg of messages) {
       if (!/^\d{1,12}$/.test(String(msg.uid || ''))) continue;
+      if (beforeUidNum !== null && Number(msg.uid) >= beforeUidNum) continue;
       if (!includeCategorized && Object.prototype.hasOwnProperty.call(existingLocal, `${cfg.account}:${msg.uid}`)) {
         continue;
       }
-      let suggestion = classifyFolderSuggestion(msg, customRules);
+      let suggestion = classifyFolderSuggestion(msg, customRules, learnedDomains);
       if (suggestion?.ignore) continue;
       if (!suggestion) {
         suggestion = await this.privacyFirewall.classifyFolderLocally(msg, allAllowedFolders);
@@ -1201,6 +1250,66 @@ export class EmailAssistantService {
         id: randomUUID(),
         executionMode: cfg.sortAllowed ? 'imap_move' : 'local_only',
         account: cfg.account,
+        sourceMailbox: 'INBOX',
+        status: 'pending',
+        moves,
+        sortAllowed: cfg.sortAllowed,
+        createdAt: ts,
+        expiresAt,
+        decidedAt: null,
+        movedCount: 0,
+        failedCount: 0,
+        error: null,
+      };
+      data.sortBatches.push(record);
+      if (data.sortBatches.length > MAX_BATCHES) data.sortBatches.splice(0, data.sortBatches.length - MAX_BATCHES);
+      return structuredClone(record);
+    });
+    return { status: 'pending_approval', batch };
+  }
+
+  async proposeAgedCleanup({ account = 'personal', folder = 'Nyhedsbreve', olderThanDays = 30, limit = 50 } = {}) {
+    if (this.control?.isStopped?.()) throw Object.assign(new Error('ASTINUS er stoppet.'), { code: 'ASSISTANT_STOPPED' });
+    const cfg = this.#accountConfig(account);
+    if (!cfg.imapHost || !cfg.imapUser || !cfg.imapPassword) {
+      throw new Error(`IMAP er ikke konfigureret for kontoen '${cfg.account}'.`);
+    }
+    const cleanFolder = stripHeader(folder, 60) || 'Nyhedsbreve';
+    const customFolders = new Set((this.getCustomSortRules() || []).filter(r => r?.action !== 'ignore').map(r => String(r?.folder || '').trim()).filter(Boolean));
+    if (cleanFolder.toUpperCase() !== 'INBOX' && !isSafeSortFolder(cleanFolder, customFolders)) {
+      throw Object.assign(new Error(`Ugyldig kildemappe "${cleanFolder}".`), { status: 400 });
+    }
+    const days = Math.max(1, Math.min(3650, Math.round(Number(olderThanDays) || 30)));
+    const found = await this.searchOldUids({
+      host: cfg.imapHost,
+      port: cfg.imapPort,
+      user: cfg.imapUser,
+      password: cfg.imapPassword,
+      folder: cleanFolder,
+      olderThanDays: days,
+      limit: Math.max(1, Math.min(100, Number(limit) || 50)),
+      now: this.now(),
+    });
+    const uids = Array.isArray(found?.uids) ? found.uids.filter(u => /^\d{1,12}$/.test(String(u))) : [];
+    if (!uids.length) {
+      return { status: 'empty', batch: null, message: `Ingen mails ældre end ${days} dage fundet i "${cleanFolder}".` };
+    }
+    const moves = uids.slice(0, 100).map(uid => ({
+      uid: String(uid),
+      folder: 'ASTINUS/Behandlet',
+      reason: `Ældre end ${days} dage i ${cleanFolder}`,
+      subject: `Arkivér fra ${cleanFolder} (UID ${uid})`,
+      from: cleanFolder,
+      willCreate: false,
+    }));
+    const ts = this.now().toISOString();
+    const expiresAt = new Date(this.now().getTime() + APPROVAL_TTL_MS).toISOString();
+    const batch = await this.#commit(data => {
+      const record = {
+        id: randomUUID(),
+        executionMode: cfg.sortAllowed ? 'imap_move' : 'local_only',
+        account: cfg.account,
+        sourceMailbox: found?.path || cleanFolder,
         status: 'pending',
         moves,
         sortAllowed: cfg.sortAllowed,
@@ -1235,6 +1344,7 @@ export class EmailAssistantService {
         item.decidedAt = ts;
         throw Object.assign(new Error('Sorteringsbatchen er udløbet. Opret en ny skanning.'), { status: 409 });
       }
+      data.learnedDomainFolders = data.learnedDomainFolders && typeof data.learnedDomainFolders === 'object' ? data.learnedDomainFolders : {};
       const selectedMoves = [];
       for (const m of item.moves) {
         if (excludedSet.has(String(m.uid))) continue;
@@ -1246,6 +1356,19 @@ export class EmailAssistantService {
             throw Object.assign(new Error(`Ugyldig målmappe "${overridden}" for UID ${m.uid}.`), { status: 400 });
           }
           selectedMoves.push({ ...m, folder: overridden });
+          // Privacy-preserving local correction learning: remember sender domain -> folder
+          const addr = extractEmailAddress(m.from || '').toLowerCase();
+          const domain = addr.includes('@') ? addr.split('@')[1] : '';
+          if (domain && overridden !== m.folder) {
+            const prev = data.learnedDomainFolders[domain];
+            data.learnedDomainFolders[domain] = {
+              folder: overridden,
+              count: (Number(prev?.count) || 0) + 1,
+              updatedAt: ts,
+            };
+            const lKeys = Object.keys(data.learnedDomainFolders);
+            if (lKeys.length > 200) for (const k of lKeys.slice(0, lKeys.length - 200)) delete data.learnedDomainFolders[k];
+          }
         } else {
           selectedMoves.push({ ...m });
         }
@@ -1287,6 +1410,7 @@ export class EmailAssistantService {
         port: cfg.imapPort,
         user: cfg.imapUser,
         password: cfg.imapPassword,
+        mailbox: target.sourceMailbox || 'INBOX',
         moves: target.moves,
         extraAllowedFolders: customFolders,
       });

@@ -14,6 +14,7 @@ import {
   normalizeEmail,
 } from './breach-monitor.mjs';
 import { isTier0CriticalDomain, normalizeDomain } from './password-vault.mjs';
+import { TWO_FA_SUPPORTED_DOMAINS } from './rotation-playbooks.mjs';
 
 const MAX_FINDINGS = 400;
 const MAX_DISCOVERED_ACCOUNTS = 200;
@@ -397,6 +398,25 @@ export class PasswordSentinelAgent {
               });
               if (isNew) newFindings.push(finding);
             }
+          }
+        }
+        // 2FA availability nudge (offline curated 2fa.directory-style check — works even while locked)
+        for (const entry of this.vault.listEntriesSafe()) {
+          const dom = normalizeDomain(entry.domain);
+          if (!dom || entry.hasTotp) continue;
+          if (TWO_FA_SUPPORTED_DOMAINS.has(dom)) {
+            const { finding, isNew } = this._recordFinding({
+              source: '2fa-nudge',
+              kind: 'missing_2fa',
+              dedupKey: `hygiene:missing2fa:${entry.id}`,
+              domain: entry.domain,
+              siteName: entry.siteName,
+              entryId: entry.id,
+              severity: entry.riskTier === 'critical' ? 'medium' : 'low',
+              passwordExposed: false,
+              summary: `${entry.siteName} (${entry.domain}) understøtter 2FA/TOTP, men har ingen 2FA-hemmelighed gemt i boksen endnu.`,
+            });
+            if (isNew) newFindings.push(finding);
           }
         }
 

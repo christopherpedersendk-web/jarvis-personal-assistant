@@ -3,18 +3,70 @@
 // X-Forwarded-For anti-spoofing, CSRF Origin verification, rate limiting, and isolation headers.
 
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
+import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
 
 export const SESSION_COOKIE_NAME = 'jarvis_session';
-export const SESSION_TTL_MS = 12 * 60 * 60_000;
+const DEFAULT_TTL_DAYS = Math.max(1, Math.min(90, Math.round(Number(process.env.JARVIS_SESSION_TTL_DAYS) || 30)));
+export const SESSION_TTL_MS = DEFAULT_TTL_DAYS * 24 * 60 * 60_000;
+
+function hashSessionId(sid) {
+  return createHash('sha256').update(String(sid || ''), 'utf8').digest('hex');
+}
 
 export function createHttpSecurity({
   tokenDigest,
   redactSecrets,
   knownSecrets,
+  sessionsFile = null,
+  sessionTtlMs = SESSION_TTL_MS,
   trustProxy = () => process.env.JARVIS_TRUST_PROXY === 'yes',
 }) {
   const browserSessions = new Map();
   const rateLimitBuckets = new Map();
+
+  function loadPersistedSessions() {
+    if (!sessionsFile) return;
+    try {
+      const raw = JSON.parse(readFileSync(sessionsFile, 'utf8'));
+      const now = Date.now();
+      for (const [sidHash, session] of Object.entries(raw?.sessions || {})) {
+        if (/^[a-f0-9]{64}$/.test(sidHash) && session && typeof session === 'object' && Number(session.expiresAt) > now) {
+          browserSessions.set(sidHash, {
+            sessionEpoch: String(session.sessionEpoch || randomUUID()),
+            idHint: String(session.idHint || `${sidHash.slice(0, 6)}…${sidHash.slice(-4)}`),
+            createdAt: session.createdAt || null,
+            lastSeenAt: Number(session.lastSeenAt) || now,
+            expiresAt: Number(session.expiresAt),
+            ip: String(session.ip || 'local').slice(0, 80),
+            ua: String(session.ua || '').slice(0, 80),
+          });
+        }
+      }
+    } catch {
+      // No persisted sessions yet or unreadable file
+    }
+  }
+
+  function persistSessions() {
+    if (!sessionsFile) return;
+    try {
+      const now = Date.now();
+      const out = {};
+      for (const [sidHash, session] of browserSessions) {
+        if (session.expiresAt > now) out[sidHash] = session;
+      }
+      mkdirSync(dirname(sessionsFile), { recursive: true });
+      const tmp = `${sessionsFile}.tmp-${process.pid}-${Date.now()}`;
+      writeFileSync(tmp, `${JSON.stringify({ version: 1, sessions: out }, null, 2)}\n`, { mode: 0o600 });
+      try { chmodSync(tmp, 0o600); } catch { /* ignore */ }
+      renameSync(tmp, sessionsFile);
+    } catch {
+      // Never crash auth flow if disk write fails
+    }
+  }
+
+  loadPersistedSessions();
 
   function readCookie(req, name) {
     const prefix = `${name}=`;
@@ -25,9 +77,10 @@ export function createHttpSecurity({
   function activeBrowserSession(req) {
     const sid = readCookie(req, SESSION_COOKIE_NAME);
     if (!sid) return null;
-    const session = browserSessions.get(sid);
+    const sidHash = hashSessionId(sid);
+    const session = browserSessions.get(sidHash);
     if (!session || session.expiresAt <= Date.now()) {
-      browserSessions.delete(sid);
+      if (browserSessions.delete(sidHash)) persistSessions();
       return null;
     }
     session.lastSeenAt = Date.now();
@@ -36,6 +89,7 @@ export function createHttpSecurity({
 
   function createBrowserSession({ ip = 'local', ua = '' } = {}) {
     const sid = randomUUID() + randomUUID().replaceAll('-', '');
+    const sidHash = hashSessionId(sid);
     const sessionEpoch = randomUUID();
     if (browserSessions.size > 64) {
       const now = Date.now();
@@ -43,32 +97,36 @@ export function createHttpSecurity({
       if (browserSessions.size > 64) browserSessions.clear();
     }
     const nowMs = Date.now();
-    browserSessions.set(sid, {
+    browserSessions.set(sidHash, {
       sessionEpoch,
+      idHint: `${sid.slice(0, 6)}…${sid.slice(-4)}`,
       createdAt: new Date(nowMs).toISOString(),
       lastSeenAt: nowMs,
-      expiresAt: nowMs + SESSION_TTL_MS,
+      expiresAt: nowMs + sessionTtlMs,
       ip,
       ua: String(ua || '').slice(0, 80),
     });
+    persistSessions();
     return { sid, sessionEpoch, activeCount: browserSessions.size };
   }
 
   function deleteBrowserSession(req) {
     const sid = readCookie(req, SESSION_COOKIE_NAME);
-    if (sid) browserSessions.delete(sid);
+    if (sid && browserSessions.delete(hashSessionId(sid))) {
+      persistSessions();
+    }
   }
 
   function listActiveSessions() {
     const now = Date.now();
     const out = [];
-    for (const [sid, session] of browserSessions) {
+    for (const [sidHash, session] of browserSessions) {
       if (session.expiresAt <= now) {
-        browserSessions.delete(sid);
+        browserSessions.delete(sidHash);
         continue;
       }
       out.push({
-        idHint: `${sid.slice(0, 6)}…${sid.slice(-4)}`,
+        idHint: session.idHint || `${sidHash.slice(0, 6)}…${sidHash.slice(-4)}`,
         createdAt: session.createdAt || null,
         lastSeenAt: session.lastSeenAt ? new Date(session.lastSeenAt).toISOString() : null,
         expiresAt: new Date(session.expiresAt).toISOString(),
@@ -82,6 +140,7 @@ export function createHttpSecurity({
   function revokeAllSessions() {
     const count = browserSessions.size;
     browserSessions.clear();
+    persistSessions();
     return count;
   }
 
@@ -98,7 +157,7 @@ export function createHttpSecurity({
     return false;
   }
 
-  function sessionCookieHeader(req, sid, maxAgeSeconds = Math.floor(SESSION_TTL_MS / 1000)) {
+  function sessionCookieHeader(req, sid, maxAgeSeconds = Math.floor(sessionTtlMs / 1000)) {
     const secure = isSecureRequest(req) ? '; Secure' : '';
     return `${SESSION_COOKIE_NAME}=${sid}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAgeSeconds}${secure}`;
   }

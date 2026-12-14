@@ -342,6 +342,25 @@ export class PasswordRotationService {
     return sanitizeJobPublic(job);
   }
 
+  /** Queue individual human-approved rotation proposals for multiple breached/reused entries. */
+  async proposeBatchRotation({ entryIds = [], reason = 'batch_breach_rotation', mode = 'browser' } = {}) {
+    const ids = [...new Set((Array.isArray(entryIds) ? entryIds : []).map(x => String(x || '').trim()).filter(Boolean))].slice(0, 20);
+    if (!ids.length) {
+      throw Object.assign(new Error('Ingen konti valgt til batch-rotation.'), { status: 400 });
+    }
+    const proposed = [];
+    const skipped = [];
+    for (const entryId of ids) {
+      try {
+        const job = await this.proposeRotation({ entryId, reason, mode });
+        proposed.push(job);
+      } catch (err) {
+        skipped.push({ entryId, error: String(err?.message || 'Kunne ikke oprette forslag') });
+      }
+    }
+    return { proposed, skipped };
+  }
+
   async approveAndRun(jobId, { approvalHash, allowEmailOtp = false, dryRun = false, autoTriggered = false } = {}) {
     const job = this._jobs.find(j => j.id === String(jobId || '').trim());
     if (!job) throw Object.assign(new Error('Rotationsforslaget blev ikke fundet.'), { status: 404 });
