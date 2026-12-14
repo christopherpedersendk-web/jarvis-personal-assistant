@@ -360,3 +360,45 @@ test('P1-1: EmailAssistantService.tick() does not mark lastDailySortDate when pr
   assert.ok(r2.dailySortBatch);
   assert.equal(r2.dailySortBatch.moves.length, 1);
 });
+
+test('P1-2: frontend eliminates plaintext prompt(), defines Obsidian & Vellum CSS classes/44px targets, and fixes telemetry/approval UX', async () => {
+  const pubDir = join(process.cwd(), 'public');
+  const [agentsJs, commandJs, foodJs, homeJs, indexHtml, componentsCss, layoutCss] = await Promise.all([
+    readFile(join(pubDir, 'view-agents.js'), 'utf8'),
+    readFile(join(pubDir, 'view-command.js'), 'utf8'),
+    readFile(join(pubDir, 'view-food.js'), 'utf8'),
+    readFile(join(pubDir, 'view-home.js'), 'utf8'),
+    readFile(join(pubDir, 'index.html'), 'utf8'),
+    readFile(join(pubDir, 'components.css'), 'utf8'),
+    readFile(join(pubDir, 'layout.css'), 'utf8'),
+  ]);
+
+  // No plaintext window.prompt() / globalThis.prompt() in view-agents.js
+  assert.equal(/\bprompt\s*\(/.test(agentsJs), false, 'plaintext prompt() must not be used in view-agents.js');
+  assert.match(indexHtml, /id="vault-edit-modal"/);
+  assert.match(indexHtml, /id="vault-edit-password"[^>]*type="password"/);
+  assert.match(indexHtml, /id="vault-edit-totp"[^>]*type="password"/);
+  assert.match(indexHtml, /id="security-revoke-sessions-btn"[^>]*class="danger compact-btn"/);
+
+  // Undefined classes fixed & CSS definitions present
+  assert.equal(agentsJs.includes('pill-warn'), false);
+  assert.equal(agentsJs.includes('row-item'), false);
+  assert.match(componentsCss, /input\[type="email"\]/);
+  assert.match(componentsCss, /input\[type="file"\]/);
+  assert.match(componentsCss, /\.checkbox-row/);
+  assert.match(componentsCss, /a\.secondary/);
+  assert.match(componentsCss, /a\.ghost/);
+  assert.match(componentsCss, /a\.compact-btn/);
+  assert.match(componentsCss, /button\.compact-btn[\s\S]*min-height:\s*var\(--touch-min\)/);
+  assert.match(layoutCss, /\.stack-xs\s*\{/);
+
+  // Telemetry & deep link fixes
+  assert.match(commandJs, /spotPrices\?\.current\?\.priceDkkPerKwh/);
+  assert.match(commandJs, /navigate\('agents',\s*\{\s*tab:\s*'settings'\s*\}\)/);
+
+  // Approval transparency & delete confirmations
+  assert.match(agentsJs, /Sendes via SMTP — kan ikke fortrydes/);
+  assert.match(agentsJs, /account:\s*emailActiveAccount/);
+  assert.match(foodJs, /window\.confirm/);
+  assert.match(homeJs, /window\.confirm/);
+});

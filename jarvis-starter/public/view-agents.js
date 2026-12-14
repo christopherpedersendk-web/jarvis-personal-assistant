@@ -1448,6 +1448,11 @@
             className: `pill ${localOnly ? 'pill-neutral' : 'pill-yellow'} sort-action-banner`,
             text: formatActionText(moves.length),
           });
+          let approveSortBtn = null;
+          let rejectSortBtn = null;
+          const updateApproveState = () => {
+            if (approveSortBtn) approveSortBtn.disabled = (moves.length - excluded.size) <= 0;
+          };
           const groups = new Map();
           for (const m of moves) {
             if (!groups.has(m.folder)) groups.set(m.folder, { items: [], willCreate: false });
@@ -1469,6 +1474,7 @@
                   if (chk.checked) excluded.delete(String(m.uid));
                   else excluded.add(String(m.uid));
                   bannerEl.textContent = formatActionText(moves.length - excluded.size);
+                  updateApproveState();
                 });
                 const cycleBtn = el('button', {
                   type: 'button',
@@ -1524,6 +1530,7 @@
                       excluded.add(String(m.uid));
                       chk.checked = false;
                       bannerEl.textContent = formatActionText(moves.length - excluded.size);
+                      updateApproveState();
                       renderEmailAssistant(res.email);
                       toast(`Ignorerer fremover mails fra ${match}.`);
                     } catch (error) { toast(error.message); }
@@ -1539,47 +1546,61 @@
               }),
             ),
           ));
+          approveSortBtn = el('button', {
+            type: 'button',
+            className: 'primary compact-btn',
+            text: 'Godkend sortering',
+            disabled: moves.length <= 0,
+            onClick: async () => {
+              if (approveSortBtn.disabled) return;
+              approveSortBtn.disabled = true;
+              if (rejectSortBtn) rejectSortBtn.disabled = true;
+              try {
+                const res = await api(`/api/email/sort/${encodeURIComponent(batch.id)}/approve`, {
+                  method: 'POST',
+                  body: JSON.stringify({ excludedUids: [...excluded], overrides }),
+                });
+                renderEmailAssistant(res.email);
+                if (localOnly) {
+                  toast(`Kategorier gemt lokalt (${res.batch?.localCount || 0} mails, ingen serverændringer).`);
+                } else if (res.batch?.status === 'completed_partial') {
+                  toast(`Delvist udført: ${res.batch?.movedCount || 0} flyttet, ${res.batch?.failedCount || 0} fejlede (${res.batch?.error || ''}).`);
+                } else {
+                  toast(`Batch-sortering udført (${res.batch?.movedCount || 0} mails flyttet).`);
+                }
+              } catch (error) {
+                toast(error.message);
+                if (rejectSortBtn) rejectSortBtn.disabled = false;
+                updateApproveState();
+              }
+            },
+          });
+          rejectSortBtn = el('button', {
+            type: 'button',
+            className: 'ghost compact-btn',
+            text: 'Afvis',
+            onClick: async () => {
+              if (rejectSortBtn.disabled) return;
+              approveSortBtn.disabled = true;
+              rejectSortBtn.disabled = true;
+              try {
+                const res = await api(`/api/email/sort/${encodeURIComponent(batch.id)}/reject`, { method: 'POST', body: '{}' });
+                renderEmailAssistant(res.email);
+                toast('Batch-sortering afvist.');
+              } catch (error) {
+                toast(error.message);
+                rejectSortBtn.disabled = false;
+                updateApproveState();
+              }
+            },
+          });
           batchesHost.append(el('div', { className: 'list-row' },
             el('div', { className: 'stack-sm' },
               el('strong', { text: `Batch-sortering (${moves.length} mails · ${batch.account})` }),
               bannerEl,
               ...groupNodes,
             ),
-            el('div', { className: 'row-actions' },
-              el('button', {
-                type: 'button',
-                className: 'primary compact-btn',
-                text: 'Godkend sortering',
-                onClick: async () => {
-                  try {
-                    const res = await api(`/api/email/sort/${encodeURIComponent(batch.id)}/approve`, {
-                      method: 'POST',
-                      body: JSON.stringify({ excludedUids: [...excluded], overrides }),
-                    });
-                    renderEmailAssistant(res.email);
-                    if (localOnly) {
-                      toast(`Kategorier gemt lokalt (${res.batch?.localCount || 0} mails, ingen serverændringer).`);
-                    } else if (res.batch?.status === 'completed_partial') {
-                      toast(`Delvist udført: ${res.batch?.movedCount || 0} flyttet, ${res.batch?.failedCount || 0} fejlede (${res.batch?.error || ''}).`);
-                    } else {
-                      toast(`Batch-sortering udført (${res.batch?.movedCount || 0} mails flyttet).`);
-                    }
-                  } catch (error) { toast(error.message); }
-                },
-              }),
-              el('button', {
-                type: 'button',
-                className: 'ghost compact-btn',
-                text: 'Afvis',
-                onClick: async () => {
-                  try {
-                    const res = await api(`/api/email/sort/${encodeURIComponent(batch.id)}/reject`, { method: 'POST', body: '{}' });
-                    renderEmailAssistant(res.email);
-                    toast('Batch-sortering afvist.');
-                  } catch (error) { toast(error.message); }
-                },
-              }),
-            ),
+            el('div', { className: 'row-actions' }, approveSortBtn, rejectSortBtn),
           ));
         }
         const localCats = data?.localCategories || [];
@@ -1694,40 +1715,67 @@
         }
         for (const draft of drafts) {
           const pending = draft.status === 'pending' && !draft.expired;
+          const fullBody = String(draft.body || '');
+          const previewText = fullBody.length > 140 ? `${fullBody.slice(0, 140)}…` : fullBody;
+          let approveDraftBtn = null;
+          let rejectDraftBtn = null;
+          if (pending) {
+            approveDraftBtn = el('button', {
+              type: 'button',
+              className: 'primary compact-btn',
+              text: 'Godkend & Send',
+              onClick: async () => {
+                if (approveDraftBtn.disabled) return;
+                approveDraftBtn.disabled = true;
+                if (rejectDraftBtn) rejectDraftBtn.disabled = true;
+                try {
+                  const res = await api(`/api/email/drafts/${encodeURIComponent(draft.id)}/approve`, { method: 'POST', body: '{}' });
+                  renderEmailAssistant(res.email);
+                  toast(`E-mail sendt til ${draft.to}.`);
+                } catch (error) {
+                  toast(error.message);
+                  approveDraftBtn.disabled = false;
+                  if (rejectDraftBtn) rejectDraftBtn.disabled = false;
+                }
+              },
+            });
+            rejectDraftBtn = el('button', {
+              type: 'button',
+              className: 'ghost compact-btn',
+              text: 'Afvis',
+              onClick: async () => {
+                if (rejectDraftBtn.disabled) return;
+                approveDraftBtn.disabled = true;
+                rejectDraftBtn.disabled = true;
+                try {
+                  const res = await api(`/api/email/drafts/${encodeURIComponent(draft.id)}/reject`, { method: 'POST', body: '{}' });
+                  renderEmailAssistant(res.email);
+                  toast('E-mailudkast afvist.');
+                } catch (error) {
+                  toast(error.message);
+                  approveDraftBtn.disabled = false;
+                  rejectDraftBtn.disabled = false;
+                }
+              },
+            });
+          }
+          const bodyDetails = fullBody
+            ? el('details', {},
+                el('summary', { className: 'muted small-text', text: 'Vis fuld e-mailtekst' }),
+                el('p', { className: 'draft-body-preview', text: fullBody }),
+              )
+            : null;
           draftsHost.append(el('div', { className: 'list-row' },
             el('div', { className: 'stack-sm' },
               el('div', { className: 'row-actions' },
                 el('strong', { text: `${draft.subject} → ${draft.to}` }),
                 pill(draft.status === 'sent' ? 'green' : pending ? 'yellow' : 'neutral', draft.status),
               ),
-              el('span', { className: 'muted small-text', text: `Konto: ${draft.account} · ${String(draft.body || '').slice(0, 140)}` }),
+              el('span', { className: 'muted small-text', text: `Konto: ${draft.account} · ${previewText}` }),
+              bodyDetails,
+              pending ? el('span', { className: 'muted small-text', text: 'Advarsel: Sendes via SMTP — kan ikke fortrydes.' }) : null,
             ),
-            el('div', { className: 'row-actions' },
-              pending ? el('button', {
-                type: 'button',
-                className: 'primary compact-btn',
-                text: 'Godkend & Send',
-                onClick: async () => {
-                  try {
-                    const res = await api(`/api/email/drafts/${encodeURIComponent(draft.id)}/approve`, { method: 'POST', body: '{}' });
-                    renderEmailAssistant(res.email);
-                    toast(`E-mail sendt til ${draft.to}.`);
-                  } catch (error) { toast(error.message); }
-                },
-              }) : null,
-              pending ? el('button', {
-                type: 'button',
-                className: 'ghost compact-btn',
-                text: 'Afvis',
-                onClick: async () => {
-                  try {
-                    const res = await api(`/api/email/drafts/${encodeURIComponent(draft.id)}/reject`, { method: 'POST', body: '{}' });
-                    renderEmailAssistant(res.email);
-                    toast('E-mailudkast afvist.');
-                  } catch (error) { toast(error.message); }
-                },
-              }) : null,
-            ),
+            el('div', { className: 'row-actions' }, approveDraftBtn, rejectDraftBtn),
           ));
         }
       }
@@ -2623,6 +2671,7 @@
                   className: 'ghost compact-btn',
                   text: 'Fjern',
                   onClick: async () => {
+                    if (typeof window.confirm === 'function' && !window.confirm(`Fjern passkey "${pk.label || 'Min enhed'}" permanent? Dette kan ikke fortrydes.`)) return;
                     try {
                       await api(`/api/security/passkeys/${encodeURIComponent(pk.id)}`, { method: 'DELETE' });
                       toast(`Passkey fjernet: ${pk.label}`);
@@ -2734,6 +2783,7 @@
                 className: 'ghost compact-btn',
                 text: 'Slet',
                 onClick: async () => {
+                  if (typeof window.confirm === 'function' && !window.confirm(`Slet krypteret backup "${b.filename}" permanent? Dette kan ikke fortrydes.`)) return;
                   try {
                     await api(`/api/security/backups/${encodeURIComponent(b.filename)}`, { method: 'DELETE' });
                     toast(`Backup slettet: ${b.filename}`);
@@ -2835,7 +2885,7 @@
           pill.className = 'pill pill-green';
         } else {
           pill.textContent = `Låst (${vault.entryCount || 0} konti)`;
-          pill.className = 'pill pill-warn';
+          pill.className = 'pill pill-yellow';
         }
       }
 
@@ -2958,27 +3008,65 @@
                 type: 'button',
                 className: 'ghost compact-btn',
                 text: 'Redigér',
-                onclick: async () => {
-                  if (typeof globalThis.prompt !== 'function') return;
-                  const nextUser = globalThis.prompt(`Opdatér brugernavn/e-mail for ${entry.siteName} (lad stå uændret for at beholde):`, entry.username || entry.email || '');
-                  if (nextUser === null) return;
-                  const nextPass = globalThis.prompt(`Ny adgangskode for ${entry.siteName} (lad feltet være tomt for ikke at ændre koden):`, '');
-                  if (nextPass === null) return;
-                  const nextTotp = globalThis.prompt(`Opdatér 2FA/TOTP-hemmelighed for ${entry.siteName} (lad tomt for ikke at ændre):`, '');
-                  if (nextTotp === null) return;
-                  const patch = {};
-                  if (nextUser.trim() !== (entry.username || entry.email || '')) {
-                    patch.username = nextUser.trim();
-                    if (nextUser.includes('@')) patch.email = nextUser.trim();
-                  }
-                  if (nextPass) patch.password = nextPass;
-                  if (nextTotp.trim()) patch.totpSecret = nextTotp.trim();
-                  if (!Object.keys(patch).length) { toast('Ingen ændringer angivet.'); return; }
-                  try {
-                    await api(`/api/sentinel/vault/entries/${encodeURIComponent(entry.id)}`, { method: 'PUT', body: JSON.stringify(patch) });
-                    toast(`${entry.siteName} opdateret krypteret i boksen.`);
-                    await refreshPasswordSentinel();
-                  } catch (error) { toast(error.message); }
+                onclick: () => {
+                  const modal = byId('vault-edit-modal');
+                  const titleEl = byId('vault-edit-title');
+                  const form = byId('vault-edit-form');
+                  const userInput = byId('vault-edit-username');
+                  const passInput = byId('vault-edit-password');
+                  const totpInput = byId('vault-edit-totp');
+                  const closeBtn = byId('vault-edit-close');
+                  const cancelBtn = byId('vault-edit-cancel');
+                  const submitBtn = byId('vault-edit-submit');
+                  if (!modal || !form || !userInput || !passInput || !totpInput) return;
+
+                  if (titleEl) titleEl.textContent = `Redigér ${entry.siteName}`;
+                  userInput.value = entry.username || entry.email || '';
+                  passInput.value = '';
+                  totpInput.value = '';
+                  modal.classList.remove('hidden');
+                  userInput.focus();
+
+                  const closeModal = () => {
+                    passInput.value = '';
+                    totpInput.value = '';
+                    modal.classList.add('hidden');
+                    form.onsubmit = null;
+                    if (closeBtn) closeBtn.onclick = null;
+                    if (cancelBtn) cancelBtn.onclick = null;
+                    modal.onclick = null;
+                  };
+                  if (closeBtn) closeBtn.onclick = closeModal;
+                  if (cancelBtn) cancelBtn.onclick = closeModal;
+                  modal.onclick = ev => { if (ev.target === modal) closeModal(); };
+                  form.onsubmit = async ev => {
+                    ev.preventDefault();
+                    const nextUser = userInput.value.trim();
+                    const nextPass = passInput.value;
+                    const nextTotp = totpInput.value.trim();
+                    const patch = {};
+                    if (nextUser !== (entry.username || entry.email || '')) {
+                      patch.username = nextUser;
+                      if (nextUser.includes('@')) patch.email = nextUser;
+                    }
+                    if (nextPass) patch.password = nextPass;
+                    if (nextTotp) patch.totpSecret = nextTotp;
+                    if (!Object.keys(patch).length) {
+                      toast('Ingen ændringer angivet.');
+                      return;
+                    }
+                    if (submitBtn) submitBtn.disabled = true;
+                    try {
+                      await api(`/api/sentinel/vault/entries/${encodeURIComponent(entry.id)}`, { method: 'PUT', body: JSON.stringify(patch) });
+                      closeModal();
+                      toast(`${entry.siteName} opdateret krypteret i boksen.`);
+                      await refreshPasswordSentinel();
+                    } catch (error) {
+                      toast(error.message);
+                    } finally {
+                      if (submitBtn) submitBtn.disabled = false;
+                    }
+                  };
                 },
               }),
               el('button', {
@@ -3001,6 +3089,7 @@
                 className: 'ghost compact-btn',
                 text: 'Slet',
                 onclick: async () => {
+                  if (typeof window.confirm === 'function' && !window.confirm(`Slet "${entry.siteName}" (${entry.domain}) permanent fra adgangskodeboksen? Dette kan ikke fortrydes.`)) return;
                   try {
                     await api(`/api/sentinel/vault/entries/${encodeURIComponent(entry.id)}`, { method: 'DELETE' });
                     toast(`${entry.siteName} slettet fra boksen.`);
@@ -3507,6 +3596,7 @@
     });
 
     byId('security-revoke-sessions-btn')?.addEventListener('click', async () => {
+      if (typeof window.confirm === 'function' && !window.confirm('Log alle aktive browser-sessioner ud nu? Du skal logge ind igen på alle enheder.')) return;
       const btn = byId('security-revoke-sessions-btn');
       if (btn) btn.disabled = true;
       try {
@@ -3733,7 +3823,7 @@
         for (const pb of playbooks.slice(0, 12)) {
           const sched = pb.schedule || {};
           const meta = `${pb.templateName || pb.templateId}${pb.repo ? ` · ${pb.repo}` : ''} · ${sched.cadence || 'daily'} kl. ${sched.time || '08:00'}${sched.enabled ? '' : ' · pause'}`;
-          playbooksHost.append(el('div', { className: 'row-item stack-xs' },
+          playbooksHost.append(el('div', { className: 'list-row stack-xs' },
             el('div', { className: 'row-actions' },
               el('strong', { text: pb.name || pb.templateName }),
               el('span', { className: `pill ${sched.enabled ? 'pill-green' : 'pill-neutral'}`, text: sched.enabled ? 'Planlagt' : 'Pause' }),
@@ -4706,7 +4796,7 @@
         const res = await api('/api/email/drafts', {
           method: 'POST',
           body: JSON.stringify({
-            account: 'personal',
+            account: emailActiveAccount,
             to: toInput?.value?.trim() || '',
             subject: subInput?.value?.trim() || '',
             body: bodyInput?.value?.trim() || '',
