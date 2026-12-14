@@ -166,8 +166,8 @@ export function analyzeFinanceRadar({
 }
 
 /** Generate a Danish cancellation email draft payload (for human-in-the-loop approval). */
-export function buildCancellationDraft({ merchant, to = '', customerRef = '' } = {}) {
-  const name = String(merchant || '').trim() || 'abonnementet';
+export function buildCancellationDraft({ merchant, provider = '', to = '', customerRef = '' } = {}) {
+  const name = String(merchant || provider || '').trim() || 'abonnementet';
   return {
     to: String(to || '').trim(),
     subject: `Opsigelse af abonnement — ${name}`,

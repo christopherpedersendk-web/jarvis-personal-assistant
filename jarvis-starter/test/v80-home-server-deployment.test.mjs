@@ -84,7 +84,7 @@ test('v8.0.0 Verified Backup Restore CLI supports safe --dry-run and --apply wit
 });
 
 test('v8.0.0 ESP32-S3 hardware board profiles emit real pinouts and deployment pack enforces non-root hardening', async () => {
-  assert.equal(KIOSK_BOARD_PROFILES.length, 4);
+  assert.equal(KIOSK_BOARD_PROFILES.length, 5);
 
   const guition = renderEspHomeYaml({ board: 'guition-4848s040', layout: defaultKioskLayout('balanced') });
   assert.match(guition, /model: GUITION-4848S040/);

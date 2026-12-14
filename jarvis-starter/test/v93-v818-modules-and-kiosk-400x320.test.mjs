@@ -113,3 +113,61 @@ test('Module 6b (Service Heartbeat): enforces SSRF local-only guard and tracks u
   assert.equal(res.downCount, 1);
   assert.equal(res.services.find(s => s.id === 'ha').consecutiveFailures, 1);
 });
+
+test('v8.18.0 HTTP routes: finance CSV, Danish deadlines scan/complete, recovery kit, and heartbeat', async () => {
+  const { createV818ModuleRoutes } = await import('../routes/v818-modules.mjs');
+  const state = { danishDeadlines: [], subscriptions: [] };
+  let savedCount = 0;
+  const handler = createV818ModuleRoutes({
+    json: (res, status, data) => { res.status = status; res.data = data; },
+    bodyJson: async req => req.body || {},
+    state,
+    save: async () => { savedCount += 1; },
+    env: { HOSTNAME: 'astinus-test', OLLAMA_BASE_URL: 'http://127.0.0.1:11434' },
+    fetchImpl: async () => ({ status: 200 }),
+  });
+
+  const call = async (method, path, body = null) => {
+    const res = {};
+    const handled = await handler({ method, body }, res, path);
+    assert.equal(handled, true);
+    return res;
+  };
+
+  // Module 2: CSV analyze + cancel draft
+  const csvRes = await call('POST', '/api/finance/csv-analyze', {
+    csv: 'Dato;Tekst;Beløb\n01.11.2026;Viaplay;-129,00\n01.12.2026;Viaplay;-159,00',
+    monthlyGroceryBudgetDkk: 5000,
+  });
+  assert.equal(csvRes.status, 200);
+  assert.equal(csvRes.data.report.priceHikes.length, 1);
+
+  const cancelRes = await call('POST', '/api/finance/cancel-draft', { provider: 'Viaplay' });
+  assert.equal(cancelRes.status, 200);
+  assert.match(cancelRes.data.draft.subject, /Opsigelse.*Viaplay/i);
+
+  // Module 3: Scan deadline + list + complete
+  const scanRes = await call('POST', '/api/deadlines/scan', {
+    title: 'Bilsyn',
+    text: 'Indkaldelse til periodisk syn senest 15. juni 2027.',
+  });
+  assert.equal(scanRes.status, 200);
+  assert.equal(scanRes.data.deadlines.length, 1);
+  assert.equal(savedCount, 1);
+
+  const id = scanRes.data.deadlines[0].id;
+  const completeRes = await call('POST', `/api/deadlines/${encodeURIComponent(id)}/complete`);
+  assert.equal(completeRes.status, 200);
+  assert.equal(completeRes.data.deadline.status, 'completed');
+
+  // Module 5: Recovery kit
+  const kitRes = await call('GET', '/api/security/recovery/kit');
+  assert.equal(kitRes.status, 200);
+  assert.match(kitRes.data.kit.markdown, /astinus-test/);
+
+  // Module 6b: Heartbeat
+  const hbRes = await call('GET', '/api/ops/heartbeat');
+  assert.equal(hbRes.status, 200);
+  assert.equal(hbRes.data.heartbeat.upCount, 1);
+});
+
