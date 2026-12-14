@@ -1565,6 +1565,21 @@ export function createAssistantRoutes({
       return true;
     }
 
+    if (req.method === 'POST' && path === '/api/email/sort/aged') {
+      if (!emailAssistant) {
+        json(res, 503, { error: 'E-mailassistenten er ikke tilgængelig.' });
+        return true;
+      }
+      try {
+        const input = await bodyJson(req, 8_000, true);
+        const outcome = await emailAssistant.proposeAgedCleanup(input || {});
+        json(res, 200, { ...outcome, email: emailAssistant.status() });
+      } catch (error) {
+        json(res, error.status || (error.code === 'ASSISTANT_STOPPED' ? 409 : 400), { error: error.message, code: error.code });
+      }
+      return true;
+    }
+
     const emailSortAction = path.match(/^\/api\/email\/sort\/([0-9a-f-]{36})\/(approve|reject|undo)$/);
     if (req.method === 'POST' && emailSortAction) {
       if (!emailAssistant) {

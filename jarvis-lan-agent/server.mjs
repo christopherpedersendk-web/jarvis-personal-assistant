@@ -10,6 +10,7 @@ import {
   analyzeLanSecurity,
   analyzePiholeAnomalies,
   analyzeHostSecurity,
+  lookupMacVendor,
   routeSecurityAlerts,
 } from './security-monitor.mjs';
 
@@ -105,17 +106,23 @@ export function parseIpNeigh(output) {
   return devices;
 }
 
+const ALLOWED_DEVICE_GROUPS = new Set(['infrastructure', 'iot', 'personal', 'guest']);
+
 export function classifyLanDevices(observed, knownMap = {}) {
   const normalizedKnown = Object.fromEntries(
     Object.entries(knownMap || {}).map(([mac, meta]) => [mac.toLowerCase(), meta])
   );
   const devices = observed.map(device => {
-    const known = normalizedKnown[device.mac];
+    const known = normalizedKnown[String(device.mac || '').toLowerCase()];
     return {
       ...device,
+      vendor: lookupMacVendor(device.mac),
       known: Boolean(known),
       label: known?.label || null,
       trust: known?.trust || 'unknown',
+      group: known?.group || null,
+      watchOffline: Boolean(known?.watchOffline || known?.group === 'infrastructure'),
+      lastSeenAt: known?.lastSeenAt || null,
     };
   });
   return {
@@ -480,8 +487,18 @@ export function createLanAgentServer({
 
       if (req.method === 'GET' && path === '/lan/devices') {
         const observed = await readNeighbors();
+        const nowIso = new Date().toISOString();
+        let touched = false;
+        for (const d of observed) {
+          const mac = String(d.mac || '').toLowerCase();
+          if (mac && Object.hasOwn(liveKnownDevices, mac)) {
+            liveKnownDevices[mac].lastSeenAt = nowIso;
+            touched = true;
+          }
+        }
+        if (touched) await persistKnownDevices().catch(() => {});
         return sendJson(res, 200, {
-          observedAt: new Date().toISOString(),
+          observedAt: nowIso,
           ...classifyLanDevices(observed, liveKnownDevices),
         });
       }
@@ -492,15 +509,31 @@ export function createLanAgentServer({
         const label = cleanText(input?.label || '', 60);
         const trustRaw = String(input?.trust || 'trusted').trim().toLowerCase();
         const trust = ALLOWED_TRUST_LEVELS.has(trustRaw) ? trustRaw : 'trusted';
+        const groupRaw = String(input?.group || '').trim().toLowerCase();
+        const group = ALLOWED_DEVICE_GROUPS.has(groupRaw) ? groupRaw : (liveKnownDevices[mac]?.group || 'personal');
+        const watchOffline = input?.watchOffline !== undefined
+          ? Boolean(input.watchOffline)
+          : (group === 'infrastructure' || Boolean(liveKnownDevices[mac]?.watchOffline));
+        const expectedIp = cleanText(input?.expectedIp || liveKnownDevices[mac]?.expectedIp || '', 45);
         if (!MAC_PATTERN.test(mac)) {
           return sendJson(res, 400, { error: 'Angiv en gyldig MAC-adresse (fx aa:bb:cc:dd:ee:ff).' });
         }
         if (!label) {
           return sendJson(res, 400, { error: 'Angiv et navn til enheden.' });
         }
-        liveKnownDevices[mac] = { label, trust, updatedAt: new Date().toISOString() };
+        const nowIso = new Date().toISOString();
+        liveKnownDevices[mac] = {
+          ...(liveKnownDevices[mac] || {}),
+          label,
+          trust,
+          group,
+          watchOffline,
+          ...(expectedIp ? { expectedIp } : {}),
+          lastSeenAt: liveKnownDevices[mac]?.lastSeenAt || nowIso,
+          updatedAt: nowIso,
+        };
         await persistKnownDevices();
-        return sendJson(res, 200, { ok: true, mac, label, trust });
+        return sendJson(res, 200, { ok: true, mac, label, trust, group, watchOffline, vendor: lookupMacVendor(mac) });
       }
 
       const deleteMacMatch = path.match(/^\/lan\/devices\/known\/([^/]+)$/);

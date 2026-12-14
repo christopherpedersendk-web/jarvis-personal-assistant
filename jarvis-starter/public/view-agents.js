@@ -4489,13 +4489,53 @@
       } catch (error) { toast(error.message); } finally { if (btn) btn.disabled = false; }
     });
 
+    let emailActiveAccount = 'personal';
+    let emailSweepLimit = 25;
+    function setEmailAccountUI(nextAccount) {
+      emailActiveAccount = nextAccount === 'assistant' ? 'assistant' : 'personal';
+      const pBtn = byId('email-account-personal-btn');
+      const aBtn = byId('email-account-assistant-btn');
+      if (pBtn) pBtn.className = `${emailActiveAccount === 'personal' ? 'primary' : 'secondary'} compact-btn`;
+      if (aBtn) aBtn.className = `${emailActiveAccount === 'assistant' ? 'primary' : 'secondary'} compact-btn`;
+    }
+    function setEmailSweepLimitUI(nextLimit) {
+      emailSweepLimit = [25, 50, 100].includes(Number(nextLimit)) ? Number(nextLimit) : 25;
+      for (const n of [25, 50, 100]) {
+        const b = byId(`email-limit-${n}-btn`);
+        if (b) b.className = `${emailSweepLimit === n ? 'primary' : 'secondary'} compact-btn`;
+      }
+    }
+    byId('email-account-personal-btn')?.addEventListener('click', () => setEmailAccountUI('personal'));
+    byId('email-account-assistant-btn')?.addEventListener('click', () => setEmailAccountUI('assistant'));
+    byId('email-limit-25-btn')?.addEventListener('click', () => setEmailSweepLimitUI(25));
+    byId('email-limit-50-btn')?.addEventListener('click', () => setEmailSweepLimitUI(50));
+    byId('email-limit-100-btn')?.addEventListener('click', () => setEmailSweepLimitUI(100));
+
     byId('email-sort-propose-btn')?.addEventListener('click', async () => {
       const btn = byId('email-sort-propose-btn');
       if (btn) btn.disabled = true;
       try {
-        const res = await api('/api/email/sort/propose', { method: 'POST', body: JSON.stringify({ account: 'personal', limit: 20 }) });
+        const res = await api('/api/email/sort/propose', {
+          method: 'POST',
+          body: JSON.stringify({ account: emailActiveAccount, limit: emailSweepLimit }),
+        });
         renderEmailAssistant(res.email);
-        toast(res.batch ? `Batch-sorteringsforslag klar (${res.batch.moves.length} mails).` : (res.message || 'Ingen mails at sortere.'));
+        toast(res.batch ? `Batch-sorteringsforslag klar (${res.batch.moves.length} mails · ${emailActiveAccount}).` : (res.message || 'Ingen mails at sortere.'));
+      } catch (error) { toast(error.message); } finally { if (btn) btn.disabled = false; }
+    });
+
+    byId('email-aged-archive-btn')?.addEventListener('click', async () => {
+      const btn = byId('email-aged-archive-btn');
+      if (btn) btn.disabled = true;
+      try {
+        const res = await api('/api/email/sort/aged', {
+          method: 'POST',
+          body: JSON.stringify({ account: emailActiveAccount, folder: 'Nyhedsbreve', olderThanDays: 30, limit: emailSweepLimit }),
+        });
+        if (res.email) renderEmailAssistant(res.email);
+        toast(res.batch
+          ? `Arkiveringsforslag klar (${res.batch.moves.length} mails >30 dage → ASTINUS/Behandlet). Godkend nedenfor.`
+          : (res.message || 'Ingen gamle mails fundet.'));
       } catch (error) { toast(error.message); } finally { if (btn) btn.disabled = false; }
     });
 
@@ -4529,7 +4569,7 @@
                   const res = await api('/api/email/newsletters/unsubscribe', {
                     method: 'POST',
                     body: JSON.stringify({
-                      account: 'personal',
+                      account: emailActiveAccount,
                       sender: s.sender,
                       httpUrl: s.unsubscribe?.httpUrl || '',
                       mailto: s.unsubscribe?.mailto || '',
@@ -4561,7 +4601,7 @@
               try {
                 const res = await api('/api/email/newsletters/cleanup', {
                   method: 'POST',
-                  body: JSON.stringify({ account: 'personal', sender: s.sender }),
+                  body: JSON.stringify({ account: emailActiveAccount, sender: s.sender }),
                 });
                 if (res.email) renderEmailAssistant(res.email);
                 toast(res.batch
@@ -4589,7 +4629,7 @@
       const btn = byId('email-newsletters-scan-btn');
       if (btn) btn.disabled = true;
       try {
-        const res = await api('/api/email/newsletters?account=personal&limit=25');
+        const res = await api(`/api/email/newsletters?account=${encodeURIComponent(emailActiveAccount)}&limit=${emailSweepLimit}`);
         renderEmailNewsletters(res.senders || []);
         if (res.email) renderEmailAssistant(res.email);
         toast(`Fandt ${(res.senders || []).length} nyhedsbrev-/reklameafsendere.`);
