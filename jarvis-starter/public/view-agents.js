@@ -3020,6 +3020,7 @@
                   const submitBtn = byId('vault-edit-submit');
                   if (!modal || !form || !userInput || !passInput || !totpInput) return;
 
+                  const triggerEl = document.activeElement instanceof HTMLElement ? document.activeElement : null;
                   if (titleEl) titleEl.textContent = `Redigér ${entry.siteName}`;
                   userInput.value = entry.username || entry.email || '';
                   passInput.value = '';
@@ -3027,6 +3028,12 @@
                   modal.classList.remove('hidden');
                   userInput.focus();
 
+                  const onKeyDown = ev => {
+                    if (ev.key === 'Escape') {
+                      ev.preventDefault();
+                      closeModal();
+                    }
+                  };
                   const closeModal = () => {
                     passInput.value = '';
                     totpInput.value = '';
@@ -3035,7 +3042,10 @@
                     if (closeBtn) closeBtn.onclick = null;
                     if (cancelBtn) cancelBtn.onclick = null;
                     modal.onclick = null;
+                    document.removeEventListener('keydown', onKeyDown);
+                    if (triggerEl && typeof triggerEl.focus === 'function') triggerEl.focus();
                   };
+                  document.addEventListener('keydown', onKeyDown);
                   if (closeBtn) closeBtn.onclick = closeModal;
                   if (cancelBtn) cancelBtn.onclick = closeModal;
                   modal.onclick = ev => { if (ev.target === modal) closeModal(); };

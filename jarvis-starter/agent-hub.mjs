@@ -242,28 +242,30 @@ function extractLlmText(resp) {
   return parts.join('\n').trim();
 }
 
+const CPH_FORMATTER = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Europe/Copenhagen',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+});
+
 function copenhagenDateParts(date) {
-  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-GB', {
-    timeZone: 'Europe/Copenhagen',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23',
-  }).formatToParts(date).map(part => [part.type, part.value]));
+  const parts = Object.fromEntries(CPH_FORMATTER.formatToParts(date).map(part => [part.type, part.value]));
   return {
     dateKey: `${parts.year}-${parts.month}-${parts.day}`,
     clock: `${parts.hour}:${parts.minute}`,
   };
 }
 
-function findNextCopenhagenClock(startMs, targetClock, minDateKey = null) {
+function findNextCopenhagenClock(startMs, targetClock) {
   const alignedStart = Math.ceil(startMs / 60_000) * 60_000;
   for (let m = 0; m < 74 * 60; m++) {
     const candidate = new Date(alignedStart + m * 60_000);
     const p = copenhagenDateParts(candidate);
-    if (p.clock === targetClock && (!minDateKey || p.dateKey >= minDateKey)) {
+    if (p.clock === targetClock) {
       return { iso: candidate.toISOString(), ms: candidate.getTime(), dateKey: p.dateKey };
     }
   }

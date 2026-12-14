@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { conversationHistory } from '../conversation-context.mjs';
+import { ConversationArchive } from '../conversation-archive.mjs';
 import { scanAndRedactEmailContent } from '../email-privacy-firewall.mjs';
 import { LlmRouter } from '../llm-router.mjs';
 import { DurableState } from '../durable-state.mjs';
@@ -402,3 +403,109 @@ test('P1-2: frontend eliminates plaintext prompt(), defines Obsidian & Vellum CS
   assert.match(foodJs, /window\.confirm/);
   assert.match(homeJs, /window\.confirm/);
 });
+
+test('P0-1: ConversationArchive.archiveTurn and backfillFromHistory exclude privateLocal turns', () => {
+  const archive = new ConversationArchive({ dbPath: ':memory:' });
+  try {
+    const privUser = {
+      role: 'user',
+      text: 'Privat lægenote om medicin',
+      channel: 'text',
+      conversationScope: 'owner',
+      privateLocal: true,
+      at: '2026-12-14T10:00:00.000Z',
+    };
+    const normalUser = {
+      role: 'user',
+      text: 'Normal samtale om indkøb',
+      channel: 'text',
+      conversationScope: 'owner',
+      at: '2026-12-14T10:01:00.000Z',
+    };
+
+    const directRes = archive.archiveTurn(privUser);
+    assert.deepEqual(directRes, { archived: false, reason: 'private_local_excluded' });
+
+    const backfill = archive.backfillFromHistory([privUser, normalUser], { markWrappedUp: true });
+    assert.equal(backfill.inserted, 1);
+    assert.equal(backfill.skipped, 1);
+
+    const privHits = archive.search('lægenote', { scope: 'owner' });
+    assert.equal(privHits.matches.length, 0);
+    const normalHits = archive.search('indkøb', { scope: 'owner' });
+    assert.equal(normalHits.matches.length, 1);
+  } finally {
+    archive.close();
+  }
+});
+
+test('P0-1: scanAndRedactEmailContent redacts lowercase/mixed-case IBAN, 2-series Mastercard, and spaced labeled CPR', () => {
+  const ibanLower = scanAndRedactEmailContent({ body: 'Overfør til dk50 0040 0440 1162 43 nu' });
+  assert.ok(ibanLower.flags.includes('pii:bank'));
+  assert.equal(ibanLower.redactedBody.includes('dk50'), false);
+
+  const ibanMixed = scanAndRedactEmailContent({ body: 'Konto Dk5000400440116243 og de89 3704 0044 0532 0130 00' });
+  assert.ok(ibanMixed.flags.includes('pii:bank'));
+  assert.equal(ibanMixed.redactedBody.includes('Dk5000400440116243'), false);
+  assert.equal(ibanMixed.redactedBody.includes('de89'), false);
+
+  const mc2 = scanAndRedactEmailContent({ body: 'Kort 2221000000000009' });
+  assert.ok(mc2.flags.includes('pii:card'));
+  assert.equal(mc2.redactedBody.includes('2221000000000009'), false);
+
+  const cprSpaced = scanAndRedactEmailContent({ body: 'CPR: 01 02 90 1234' });
+  assert.ok(cprSpaced.flags.includes('pii:cpr'));
+  assert.equal(cprSpaced.redactedBody.includes('01 02 90 1234'), false);
+});
+
+test('P0-2: isSafeUnsubscribeUrl and validatePushEndpoint block trailing-dot FQDNs, [::], 0.1.2.3, and single-label hosts', () => {
+  const blockedBoth = [
+    'https://localhost./path',
+    'https://foo.ts.net./path',
+    'https://foo.lan./path',
+    'https://foo.local./path',
+    'https://foo.internal./path',
+    'https://[::]/path',
+    'https://[0:0:0:0:0:0:0:0]/path',
+    'https://0.1.2.3/path',
+    'https://homeassistant/path',
+  ];
+  for (const url of blockedBoth) {
+    assert.equal(isSafeUnsubscribeUrl(url), false, `isSafeUnsubscribeUrl must block ${url}`);
+    assert.throws(() => validatePushEndpoint(url), /lokale eller private/i, `validatePushEndpoint must block ${url}`);
+  }
+});
+
+test('P0-3: PasswordVaultService.importCredentials() concurrent with lock() succeeds without TypeError', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'astinus-p03-imp-'));
+  try {
+    const vault = new PasswordVaultService({
+      dataDir: dir,
+      scryptParams: { N: 1024, r: 8, p: 1, maxmem: 32 * 1024 * 1024 },
+    });
+    await vault.initialize('SuperSecretMasterPassphrase!2026');
+
+    const csv = 'name,url,username,password,notes\nReddit,https://reddit.com,u1,PassOne#2026!aa,imported\n';
+    const importPromise = vault.importCredentials('csv', csv);
+    vault.lock('auto-lock');
+    assert.equal(vault.isUnlocked(), false);
+
+    const outcome = await importPromise;
+    await vault.flush();
+    assert.equal(outcome.added, 1);
+    assert.equal(outcome.skipped, 0);
+    assert.equal(outcome.totalEntries, 1);
+
+    const reloaded = new PasswordVaultService({
+      dataDir: dir,
+      scryptParams: { N: 1024, r: 8, p: 1, maxmem: 32 * 1024 * 1024 },
+    });
+    await reloaded.load();
+    await reloaded.unlock('SuperSecretMasterPassphrase!2026');
+    assert.equal(reloaded.listEntriesSafe().length, 1);
+    reloaded.lock('test-done');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+

@@ -2955,6 +2955,7 @@ for (const signal of ['SIGTERM', 'SIGINT']) {
       Promise.resolve().then(() => passwordVault.flush?.()),
       Promise.resolve().then(() => passwordSentinelAgent.flush?.()),
       Promise.resolve().then(() => agentHub.flush?.()),
+      Promise.resolve().then(() => mcpOAuth.flush?.()),
       Promise.resolve().then(() => securityAudit.flush?.()),
     ]).finally(() => {
       try { passwordVault.lock('shutdown'); } catch {}

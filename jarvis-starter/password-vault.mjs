@@ -946,11 +946,17 @@ export class PasswordVaultService {
     if (idxEntry) {
       idxEntry.breachStatus = cleanStatus;
       idxEntry.lastBreachCheckAt = timestamp;
-      await mkdir(dirname(this.indexPath), { recursive: true });
-      const tmp = `${this.indexPath}.tmp-${process.pid}-${randomUUID()}`;
-      await writeFile(tmp, `${JSON.stringify(this._index, null, 2)}\n`, { mode: 0o600 });
-      await chmod(tmp, 0o600).catch(() => {});
-      await rename(tmp, this.indexPath);
+      const serializedIndex = `${JSON.stringify(this._index, null, 2)}\n`;
+      const run = async () => {
+        await mkdir(dirname(this.indexPath), { recursive: true });
+        const tmp = `${this.indexPath}.tmp-${process.pid}-${randomUUID()}`;
+        await writeFile(tmp, serializedIndex, { mode: 0o600 });
+        await chmod(tmp, 0o600).catch(() => {});
+        await rename(tmp, this.indexPath);
+      };
+      const next = this._writeQueue.then(run, run);
+      this._writeQueue = next.catch(() => {});
+      await next;
     }
   }
 
@@ -998,11 +1004,12 @@ export class PasswordVaultService {
       });
       added++;
     }
+    const totalEntries = this._payload.entries.length;
     if (added > 0) {
       await this._persist();
       this.onAudit('password_vault_imported', { format, added, skipped });
     }
-    return { added, skipped, totalEntries: this._payload.entries.length };
+    return { added, skipped, totalEntries };
   }
 
   // --- Full Hygiene & Compliance Audit (Requires Unlocked Vault) ---

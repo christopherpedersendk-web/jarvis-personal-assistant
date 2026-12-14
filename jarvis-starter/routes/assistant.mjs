@@ -919,7 +919,7 @@ export function createAssistantRoutes({
         return true;
       }
       const lastConversation = state.history
-        .filter(item => !item.untrustedResearch && item.channel === 'voice')
+        .filter(item => !item.untrustedResearch && !item.privateLocal && item.channel === 'voice')
         .slice(-16)
         .map(x => `${x.role}: ${x.text}`)
         .join('\n');

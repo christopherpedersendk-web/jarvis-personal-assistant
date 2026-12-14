@@ -119,15 +119,16 @@ export function validatePushEndpoint(endpoint) {
   catch { throw new Error('Ugyldig Web Push endpoint-URL.'); }
   if (parsed.protocol !== 'https:') throw new Error('Web Push endpoint skal bruge HTTPS.');
   if (parsed.username || parsed.password) throw new Error('Web Push endpoint må ikke indeholde credentials.');
-  const host = parsed.hostname.toLowerCase();
+  const host = parsed.hostname.toLowerCase().replace(/\.+$/, '');
   if (
     !host
+    || (!host.includes('.') && !host.includes(':'))
     || host === 'localhost'
     || host.endsWith('.local')
     || host.endsWith('.internal')
     || host.endsWith('.ts.net')
     || host.endsWith('.lan')
-    || /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|0\.|\[?::1\]?$|\[?f[cd][0-9a-f]{2}:|\[?fe[89ab][0-9a-f]:|\[?::ffff:)/i.test(host)
+    || /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|0\.|\[?::1?\]?$|\[?(?:0+:){1,7}0*\]?$|\[?f[cd][0-9a-f]{2}:|\[?fe[89ab][0-9a-f]:|\[?::ffff:)/i.test(host)
   ) {
     throw new Error('Web Push endpoint må ikke pege på lokale eller private netværksadresser.');
   }
