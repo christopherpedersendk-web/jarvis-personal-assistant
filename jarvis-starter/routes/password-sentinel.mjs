@@ -1,5 +1,6 @@
 // Modular HTTP API Routes for ASTINUS Password Sentinel (Encrypted Vault, Custom Rulesets, Breach Surveillance & Browser Rotation).
 
+import { readFile } from 'node:fs/promises';
 import {
   extractForbiddenContextTokens,
   generateCompliantPassword,
@@ -110,6 +111,21 @@ export function createPasswordSentinelRoutes({
         const input = await bodyJson(req, 4_000);
         const status = await vault.setSiteTemplateBasePassword(input?.basePassword ?? '');
         json(res, 200, { ok: true, vault: status });
+      } catch (error) {
+        json(res, error.status || 400, { error: error.message });
+      }
+      return true;
+    }
+
+    if (req.method === 'GET' && path === '/api/sentinel/vault/export') {
+      try {
+        if (!vault.isInitialized()) {
+          json(res, 409, { error: 'Adgangskodeboksen er ikke oprettet endnu.' });
+          return true;
+        }
+        const raw = await readFile(vault.filePath, 'utf8');
+        const envelope = JSON.parse(raw);
+        json(res, 200, { ok: true, filename: 'astinus-password-vault.enc.json', envelope });
       } catch (error) {
         json(res, error.status || 400, { error: error.message });
       }

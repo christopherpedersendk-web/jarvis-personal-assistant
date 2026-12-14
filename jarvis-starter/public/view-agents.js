@@ -2938,6 +2938,49 @@
                   } catch (error) { toast(error.message); }
                 },
               }),
+              entry.hasTotp
+                ? el('button', {
+                  type: 'button',
+                  className: 'ghost compact-btn',
+                  text: '2FA-kode',
+                  onclick: async () => {
+                    try {
+                      const res = await api(`/api/sentinel/vault/entries/${encodeURIComponent(entry.id)}/totp`);
+                      const code = res?.totp?.code || '';
+                      const sec = res?.totp?.remainingSeconds ?? '';
+                      if (code && navigator.clipboard?.writeText) await navigator.clipboard.writeText(code).catch(() => {});
+                      toast(code ? `2FA-kode for ${entry.siteName}: ${code} (${sec}s tilbage · kopieret)` : 'Ingen TOTP-kode tilgængelig.');
+                    } catch (error) { toast(error.message); }
+                  },
+                })
+                : null,
+              el('button', {
+                type: 'button',
+                className: 'ghost compact-btn',
+                text: 'Redigér',
+                onclick: async () => {
+                  if (typeof globalThis.prompt !== 'function') return;
+                  const nextUser = globalThis.prompt(`Opdatér brugernavn/e-mail for ${entry.siteName} (lad stå uændret for at beholde):`, entry.username || entry.email || '');
+                  if (nextUser === null) return;
+                  const nextPass = globalThis.prompt(`Ny adgangskode for ${entry.siteName} (lad feltet være tomt for ikke at ændre koden):`, '');
+                  if (nextPass === null) return;
+                  const nextTotp = globalThis.prompt(`Opdatér 2FA/TOTP-hemmelighed for ${entry.siteName} (lad tomt for ikke at ændre):`, '');
+                  if (nextTotp === null) return;
+                  const patch = {};
+                  if (nextUser.trim() !== (entry.username || entry.email || '')) {
+                    patch.username = nextUser.trim();
+                    if (nextUser.includes('@')) patch.email = nextUser.trim();
+                  }
+                  if (nextPass) patch.password = nextPass;
+                  if (nextTotp.trim()) patch.totpSecret = nextTotp.trim();
+                  if (!Object.keys(patch).length) { toast('Ingen ændringer angivet.'); return; }
+                  try {
+                    await api(`/api/sentinel/vault/entries/${encodeURIComponent(entry.id)}`, { method: 'PUT', body: JSON.stringify(patch) });
+                    toast(`${entry.siteName} opdateret krypteret i boksen.`);
+                    await refreshPasswordSentinel();
+                  } catch (error) { toast(error.message); }
+                },
+              }),
               el('button', {
                 type: 'button',
                 className: 'secondary compact-btn',
@@ -3238,6 +3281,7 @@
       const domain = byId('sentinel-entry-domain')?.value?.trim() || '';
       const username = byId('sentinel-entry-user')?.value?.trim() || '';
       const password = byId('sentinel-entry-pass')?.value || '';
+      const totpSecret = byId('sentinel-entry-totp')?.value?.trim() || '';
       if (!domain) {
         toast('Angiv et domæne (fx github.com).');
         return;
@@ -3252,14 +3296,78 @@
             email: username.includes('@') ? username : '',
             password,
             generatePassword: !password,
+            ...(totpSecret ? { totpSecret } : {}),
           }),
         });
-        for (const id of ['sentinel-entry-site', 'sentinel-entry-domain', 'sentinel-entry-user', 'sentinel-entry-pass']) {
+        for (const id of ['sentinel-entry-site', 'sentinel-entry-domain', 'sentinel-entry-user', 'sentinel-entry-pass', 'sentinel-entry-totp']) {
           const elInput = byId(id);
           if (elInput) elInput.value = '';
         }
         toast(`Gemte ${siteName || domain} krypteret i boksen.`);
         await refreshPasswordSentinel();
+      } catch (error) { toast(error.message); }
+    });
+
+    let sentinelImportFormat = 'csv';
+    function setSentinelImportFormat(fmt) {
+      sentinelImportFormat = fmt === 'json' ? 'json' : 'csv';
+      const csvBtn = byId('sentinel-import-format-csv');
+      const jsonBtn = byId('sentinel-import-format-json');
+      if (csvBtn) csvBtn.className = `${sentinelImportFormat === 'csv' ? 'primary' : 'secondary'} compact-btn`;
+      if (jsonBtn) jsonBtn.className = `${sentinelImportFormat === 'json' ? 'primary' : 'secondary'} compact-btn`;
+    }
+    byId('sentinel-import-format-csv')?.addEventListener('click', () => setSentinelImportFormat('csv'));
+    byId('sentinel-import-format-json')?.addEventListener('click', () => setSentinelImportFormat('json'));
+
+    byId('sentinel-import-form')?.addEventListener('submit', async event => {
+      event.preventDefault();
+      const input = byId('sentinel-import-text');
+      const content = input?.value?.trim() || '';
+      if (!content) { toast('Indsæt CSV- eller JSON-data til import.'); return; }
+      try {
+        const res = await api('/api/sentinel/vault/import', {
+          method: 'POST',
+          body: JSON.stringify({ format: sentinelImportFormat, content }),
+        });
+        if (input) input.value = '';
+        toast(`Import gennemført: ${res.imported || 0} konti gemt (${res.skipped || 0} sprunget over).`);
+        await refreshPasswordSentinel();
+      } catch (error) { toast(error.message); }
+    });
+
+    byId('sentinel-passphrase-form')?.addEventListener('submit', async event => {
+      event.preventDefault();
+      const curEl = byId('sentinel-pass-current');
+      const newEl = byId('sentinel-pass-new');
+      const currentPassphrase = curEl?.value || '';
+      const newPassphrase = newEl?.value || '';
+      if (currentPassphrase.length < 12 || newPassphrase.length < 12) {
+        toast('Både nuværende og ny master-adgangskode skal være mindst 12 tegn.');
+        return;
+      }
+      try {
+        await api('/api/sentinel/vault/passphrase', {
+          method: 'POST',
+          body: JSON.stringify({ currentPassphrase, newPassphrase }),
+        });
+        if (curEl) curEl.value = '';
+        if (newEl) newEl.value = '';
+        toast('Master-adgangskode er skiftet og boksen er genkrypteret.');
+        await refreshPasswordSentinel();
+      } catch (error) { toast(error.message); }
+    });
+
+    byId('sentinel-vault-export-btn')?.addEventListener('click', async () => {
+      try {
+        const res = await api('/api/sentinel/vault/export');
+        const blob = new Blob([`${JSON.stringify(res.envelope, null, 2)}\n`], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const link = el('a', { href: url, download: res.filename || 'astinus-password-vault.enc.json' });
+        document.body.append(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 5_000);
+        toast('Krypteret adgangskodeboks downloadet (.enc.json).');
       } catch (error) { toast(error.message); }
     });
 
@@ -4388,6 +4496,103 @@
         const res = await api('/api/email/sort/propose', { method: 'POST', body: JSON.stringify({ account: 'personal', limit: 20 }) });
         renderEmailAssistant(res.email);
         toast(res.batch ? `Batch-sorteringsforslag klar (${res.batch.moves.length} mails).` : (res.message || 'Ingen mails at sortere.'));
+      } catch (error) { toast(error.message); } finally { if (btn) btn.disabled = false; }
+    });
+
+    function renderEmailNewsletters(senders = []) {
+      const host = byId('email-newsletters-list');
+      if (!host) return;
+      host.replaceChildren();
+      if (!senders.length) {
+        host.append(el('span', { className: 'muted small-text', text: 'Ingen nyhedsbreve eller reklameafsendere fundet i de seneste mails.' }));
+        return;
+      }
+      host.append(el('strong', { text: `Nyhedsbreve & Afmelding (${senders.length} afsendere)` }));
+      for (const s of senders) {
+        const methodPill = s.unsubscribed
+          ? pill('green', 'Afmeldt')
+          : s.unsubscribe?.oneClick
+            ? pill('neutral', '1-klik RFC 8058')
+            : s.unsubscribe?.mailto
+              ? pill('neutral', 'mailto: afmelding')
+              : s.unsubscribe?.httpUrl
+                ? pill('neutral', 'Afmeldelink')
+                : pill('neutral', 'Lokal dæmpning');
+        const actions = el('div', { className: 'row-actions' },
+          !s.unsubscribed
+            ? el('button', {
+              type: 'button',
+              className: 'secondary compact-btn',
+              text: s.unsubscribe?.oneClick ? 'Afmeld (1-klik)' : 'Afmeld',
+              onClick: async () => {
+                try {
+                  const res = await api('/api/email/newsletters/unsubscribe', {
+                    method: 'POST',
+                    body: JSON.stringify({
+                      account: 'personal',
+                      sender: s.sender,
+                      httpUrl: s.unsubscribe?.httpUrl || '',
+                      mailto: s.unsubscribe?.mailto || '',
+                      oneClick: Boolean(s.unsubscribe?.oneClick),
+                    }),
+                  });
+                  s.unsubscribed = true;
+                  s.method = res.record?.method;
+                  renderEmailNewsletters(senders);
+                  if (res.email) renderEmailAssistant(res.email);
+                  if (res.record?.method === 'rfc8058_one_click') {
+                    toast(`Afmeldt hos ${s.sender} via RFC 8058 1-klik. Klik "Ryd gamle mails" for at flytte eksisterende mails.`);
+                  } else if (res.record?.handoffUrl) {
+                    toast(`Markeret som afmeldt. Åbn afmeldelink manuelt: ${res.record.handoffUrl}`);
+                  } else if (res.record?.handoffMailto) {
+                    toast(`Markeret som afmeldt (${res.record.handoffMailto}).`);
+                  } else {
+                    toast(`${s.sender} markeret som afmeldt.`);
+                  }
+                } catch (error) { toast(error.message); }
+              },
+            })
+            : null,
+          el('button', {
+            type: 'button',
+            className: 'ghost compact-btn',
+            text: 'Ryd gamle mails',
+            onClick: async () => {
+              try {
+                const res = await api('/api/email/newsletters/cleanup', {
+                  method: 'POST',
+                  body: JSON.stringify({ account: 'personal', sender: s.sender }),
+                });
+                if (res.email) renderEmailAssistant(res.email);
+                toast(res.batch
+                  ? `Oprydningsforslag klar (${res.batch.moves.length} mails fra ${s.sender} → ASTINUS/Afmeldt). Godkend nedenfor.`
+                  : (res.message || 'Ingen gamle mails fundet.'));
+              } catch (error) { toast(error.message); }
+            },
+          }),
+        );
+        host.append(el('div', { className: 'list-row' },
+          el('div', { className: 'stack-sm' },
+            el('div', { className: 'row-actions' },
+              el('strong', { text: `${s.sender} (${s.count})` }),
+              methodPill,
+              s.watchdogAlert ? pill('red', 'Sender stadig efter afmelding!') : null,
+            ),
+            el('span', { className: 'muted small-text', text: (s.sampleSubjects || []).join(' · ') || s.from }),
+          ),
+          actions,
+        ));
+      }
+    }
+
+    byId('email-newsletters-scan-btn')?.addEventListener('click', async () => {
+      const btn = byId('email-newsletters-scan-btn');
+      if (btn) btn.disabled = true;
+      try {
+        const res = await api('/api/email/newsletters?account=personal&limit=25');
+        renderEmailNewsletters(res.senders || []);
+        if (res.email) renderEmailAssistant(res.email);
+        toast(`Fandt ${(res.senders || []).length} nyhedsbrev-/reklameafsendere.`);
       } catch (error) { toast(error.message); } finally { if (btn) btn.disabled = false; }
     });
 

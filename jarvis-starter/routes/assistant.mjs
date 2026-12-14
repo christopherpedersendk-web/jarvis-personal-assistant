@@ -1645,6 +1645,53 @@ export function createAssistantRoutes({
       return true;
     }
 
+    if (req.method === 'GET' && path === '/api/email/newsletters') {
+      if (!emailAssistant) {
+        json(res, 503, { error: 'E-mailassistenten er ikke tilgængelig.' });
+        return true;
+      }
+      try {
+        const params = new URL(req.url, 'http://localhost').searchParams;
+        const account = params.get('account') === 'assistant' ? 'assistant' : 'personal';
+        const limit = Number(params.get('limit') || 25);
+        const result = await emailAssistant.scanNewsletters({ account, limit });
+        json(res, 200, { ok: true, ...result, email: emailAssistant.status() });
+      } catch (error) {
+        json(res, error.code === 'ASSISTANT_STOPPED' ? 409 : 400, { error: error.message });
+      }
+      return true;
+    }
+
+    if (req.method === 'POST' && path === '/api/email/newsletters/unsubscribe') {
+      if (!emailAssistant) {
+        json(res, 503, { error: 'E-mailassistenten er ikke tilgængelig.' });
+        return true;
+      }
+      try {
+        const input = await bodyJson(req, 8_000);
+        const result = await emailAssistant.unsubscribeSender(input || {});
+        json(res, 200, { ...result, email: emailAssistant.status() });
+      } catch (error) {
+        json(res, error.status || 400, { error: error.message });
+      }
+      return true;
+    }
+
+    if (req.method === 'POST' && path === '/api/email/newsletters/cleanup') {
+      if (!emailAssistant) {
+        json(res, 503, { error: 'E-mailassistenten er ikke tilgængelig.' });
+        return true;
+      }
+      try {
+        const input = await bodyJson(req, 8_000);
+        const result = await emailAssistant.proposeUnsubscribedCleanup(input || {});
+        json(res, 200, { ...result, email: emailAssistant.status() });
+      } catch (error) {
+        json(res, error.status || 400, { error: error.message });
+      }
+      return true;
+    }
+
     if (req.method === 'POST' && path === '/api/email/drafts') {
       if (!emailAssistant) {
         json(res, 503, { error: 'E-mailassistenten er ikke tilgængelig.' });

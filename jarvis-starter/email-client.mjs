@@ -21,7 +21,36 @@ const ALLOWED_SORT_FOLDERS = Object.freeze(new Set([
   'Nyhedsbreve',
   'Afventer svar',
   'ASTINUS/Behandlet',
+  'ASTINUS/Afmeldt',
 ]));
+
+const PRIVATE_HOST_RE = /^(?:localhost|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|169\.254\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[0-1])\.\d+\.\d+|0\.0\.0\.0|\[::1\]|::1|\[fc[0-9a-f]{2}:|\[fd[0-9a-f]{2}:|\[fe80:)$/i;
+
+/** Verify an unsubscribe HTTPS URL is public and non-SSRF. */
+export function isSafeUnsubscribeUrl(rawUrl) {
+  try {
+    const u = new URL(String(rawUrl || '').trim());
+    if (u.protocol !== 'https:') return false;
+    if (u.username || u.password) return false;
+    const host = u.hostname.toLowerCase();
+    if (!host || !host.includes('.') || host.endsWith('.local') || host.endsWith('.internal') || PRIVATE_HOST_RE.test(host)) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Parse RFC 2369 / RFC 8058 List-Unsubscribe + List-Unsubscribe-Post headers. */
+export function parseListUnsubscribe(headerVal, postHeaderVal = '') {
+  const raw = String(headerVal || '');
+  const bracketed = [...raw.matchAll(/<([^>\s]+)>/g)].map(m => m[1]);
+  const httpUrl = bracketed.find(u => /^https:\/\//i.test(u) && isSafeUnsubscribeUrl(u)) || '';
+  const mailto = bracketed.find(u => /^mailto:/i.test(u)) || '';
+  const oneClick = Boolean(httpUrl && /List-Unsubscribe\s*=\s*One-Click/i.test(String(postHeaderVal || '')));
+  return { httpUrl, mailto, oneClick };
+}
 const APPROVAL_TTL_MS = 30 * 60_000;
 const MAX_DRAFTS = 40;
 const MAX_BATCHES = 20;
@@ -509,10 +538,10 @@ export async function fetchImapsMessages({
       const start = Math.max(1, total - Math.min(safeLimit, 10) + 1);
       raw = (await sendCmd(`FETCH ${start}:${total} (UID BODY.PEEK[]<0.8388608>)`)).output;
     } else if (uid && /^\d{1,12}$/.test(String(uid))) {
-      raw = (await sendCmd(`UID FETCH ${uid} (UID BODY.PEEK[HEADER.FIELDS (FROM TO SUBJECT DATE MESSAGE-ID LIST-UNSUBSCRIBE PRECEDENCE)] BODY.PEEK[TEXT]<0.16384>)`)).output;
+      raw = (await sendCmd(`UID FETCH ${uid} (UID BODY.PEEK[HEADER.FIELDS (FROM TO SUBJECT DATE MESSAGE-ID LIST-UNSUBSCRIBE LIST-UNSUBSCRIBE-POST PRECEDENCE)] BODY.PEEK[TEXT]<0.16384>)`)).output;
     } else {
       const start = Math.max(1, total - safeLimit + 1);
-      raw = (await sendCmd(`FETCH ${start}:${total} (UID BODY.PEEK[HEADER.FIELDS (FROM TO SUBJECT DATE MESSAGE-ID LIST-UNSUBSCRIBE PRECEDENCE)] BODY.PEEK[TEXT]<0.6144>)`)).output;
+      raw = (await sendCmd(`FETCH ${start}:${total} (UID BODY.PEEK[HEADER.FIELDS (FROM TO SUBJECT DATE MESSAGE-ID LIST-UNSUBSCRIBE LIST-UNSUBSCRIBE-POST PRECEDENCE)] BODY.PEEK[TEXT]<0.6144>)`)).output;
     }
 
     const messages = [];
@@ -524,7 +553,8 @@ export async function fetchImapsMessages({
       const subject = stripHeader(chunk.match(/^Subject:\s*(.+)$/im)?.[1] || '', 220);
       const date = stripHeader(chunk.match(/^Date:\s*(.+)$/im)?.[1] || '', 80);
       const messageId = stripHeader(chunk.match(/^Message-ID:\s*(.+)$/im)?.[1] || '', 200);
-      const listUnsubscribe = stripHeader(chunk.match(/^List-Unsubscribe:\s*(.+)$/im)?.[1] || '', 200);
+      const listUnsubscribe = stripHeader(chunk.match(/^List-Unsubscribe:\s*(.+)$/im)?.[1] || '', 300);
+      const listUnsubscribePost = stripHeader(chunk.match(/^List-Unsubscribe-Post:\s*(.+)$/im)?.[1] || '', 120);
       const precedence = stripHeader(chunk.match(/^Precedence:\s*(.+)$/im)?.[1] || '', 60);
 
       let body = '';
@@ -539,7 +569,7 @@ export async function fetchImapsMessages({
         const bodyIdx = chunk.indexOf('\r\n\r\n');
         body = bodyIdx !== -1 ? chunk.slice(bodyIdx + 4, bodyIdx + 16384).replace(/\r\n\)\r\n[\s\S]*$/, '').trim() : '';
       }
-      messages.push({ id: `imap:${msgUid || randomUUID()}`, uid: msgUid, from, to, subject, date, messageId, listUnsubscribe, precedence, body, attachments });
+      messages.push({ id: `imap:${msgUid || randomUUID()}`, uid: msgUid, from, to, subject, date, messageId, listUnsubscribe, listUnsubscribePost, precedence, body, attachments });
     }
     const q = String(query || '').trim().toLowerCase();
     const filtered = q
@@ -668,6 +698,39 @@ export async function undoImapsBatchSort({
       }
     }
     return { restored, failed, results };
+  });
+}
+
+/** Search historical UIDs from a sender across mailboxes (for post-unsubscribe cleanup). */
+export async function searchImapsUidsBySender({
+  host,
+  port = 993,
+  user,
+  password,
+  sender,
+  mailboxes = ['INBOX', 'Nyhedsbreve'],
+  limitPerMailbox = 30,
+  timeoutMs = 15_000,
+}) {
+  const cleanSender = stripHeader(sender, 160).replace(/["\\]/g, '');
+  if (!cleanSender || cleanSender.length < 3) return [];
+  return runImapsSession({ host, port, user, password, timeoutMs }, async sendCmd => {
+    const layout = await discoverMailboxLayout(sendCmd);
+    const out = [];
+    for (const logical of mailboxes) {
+      const target = logical.toUpperCase() === 'INBOX'
+        ? { path: 'INBOX', exists: true }
+        : resolveMailboxPath(logical, layout);
+      if (!target.exists) continue;
+      const sel = await sendCmd(`SELECT ${JSON.stringify(target.path)}`, { allowNo: true });
+      if (sel.status !== 'OK') continue;
+      const res = await sendCmd(`UID SEARCH FROM ${JSON.stringify(cleanSender)}`, { allowNo: true });
+      if (res.status !== 'OK') continue;
+      const line = String(res.output || '').match(/^\* SEARCH(.*)$/im)?.[1] || '';
+      const uids = line.trim().split(/\s+/).filter(u => /^\d{1,12}$/.test(u)).slice(-limitPerMailbox);
+      if (uids.length) out.push({ mailbox: logical, path: target.path, uids });
+    }
+    return out;
   });
 }
 
@@ -801,6 +864,7 @@ function normalizeEmailAssistantState(raw) {
     recentSent: Array.isArray(s.recentSent) ? s.recentSent.slice(-MAX_SENT) : [],
     processedAssistantUids: Array.isArray(s.processedAssistantUids) ? s.processedAssistantUids.slice(-200) : [],
     localCategories: s.localCategories && typeof s.localCategories === 'object' && !Array.isArray(s.localCategories) ? s.localCategories : {},
+    unsubscribedSenders: s.unsubscribedSenders && typeof s.unsubscribedSenders === 'object' && !Array.isArray(s.unsubscribedSenders) ? s.unsubscribedSenders : {},
     lastIntakeAt: s.lastIntakeAt || null,
     lastDailySortDate: typeof s.lastDailySortDate === 'string' ? s.lastDailySortDate : null,
   };
@@ -819,8 +883,10 @@ export class EmailAssistantService {
     fetchMessages = fetchImapsMessages,
     applySort = applyImapsBatchSort,
     undoSort = undoImapsBatchSort,
+    searchBySender = searchImapsUidsBySender,
     previewFolders = previewImapsFolders,
     sendMail = sendSmtpsMail,
+    fetchImpl = globalThis.fetch,
     receiptVault = null,
     documentVault = null,
     quickCapture = null,
@@ -837,8 +903,10 @@ export class EmailAssistantService {
     this.fetchMessages = fetchMessages;
     this.applySort = applySort;
     this.undoSort = undoSort;
+    this.searchBySender = searchBySender;
     this.previewFolders = previewFolders;
     this.sendMail = sendMail;
+    this.fetchImpl = fetchImpl;
     this.receiptVault = receiptVault;
     this.documentVault = documentVault;
     this.quickCapture = quickCapture;
@@ -958,6 +1026,8 @@ export class EmailAssistantService {
       },
       privacy: this.privacyFirewall.status(),
       customSortRules: this.getCustomSortRules() || [],
+      unsubscribedSenders: Object.values(data.unsubscribedSenders || {})
+        .sort((x, y) => String(y.unsubscribedAt || '').localeCompare(String(x.unsubscribedAt || ''))),
       allowedFolders: [...ALLOWED_SORT_FOLDERS, ...(this.getCustomSortRules() || []).filter(r => r?.action !== 'ignore').map(r => String(r?.folder || '').trim()).filter(Boolean)],
       localCategories: Object.entries(data.localCategories || {})
         .map(([key, val]) => {
@@ -1307,6 +1377,202 @@ export class EmailAssistantService {
       return structuredClone(item);
     });
     return { ok: true, batch: done, outcome };
+  }
+
+  async scanNewsletters({ account = 'personal', limit = 25 } = {}) {
+    if (this.control?.isStopped?.()) throw Object.assign(new Error('ASTINUS er stoppet.'), { code: 'ASSISTANT_STOPPED' });
+    const cfg = this.#accountConfig(account);
+    if (!cfg.imapHost || !cfg.imapUser || !cfg.imapPassword) {
+      throw new Error(`IMAP er ikke konfigureret for kontoen '${cfg.account}'.`);
+    }
+    const messages = await this.fetchMessages({
+      host: cfg.imapHost,
+      port: cfg.imapPort,
+      user: cfg.imapUser,
+      password: cfg.imapPassword,
+      limit: Math.max(1, Math.min(25, Number(limit) || 25)),
+    });
+    const unsubMap = this.#read().unsubscribedSenders || {};
+    const bySender = new Map();
+    for (const msg of messages) {
+      const parsedUnsub = parseListUnsubscribe(msg.listUnsubscribe, msg.listUnsubscribePost);
+      const isNewsletter = Boolean(
+        parsedUnsub.httpUrl
+        || parsedUnsub.mailto
+        || /\b(bulk|list)\b/i.test(String(msg.precedence || ''))
+        || /\b(afmeld|unsubscribe|nyhedsbrev|newsletter|ugens\s+tilbud|kampagne|rabatkode)\b/i.test(`${msg.subject || ''}\n${msg.body || ''}`),
+      );
+      const senderAddr = extractEmailAddress(msg.from || '').toLowerCase();
+      if (!senderAddr) continue;
+      const existingUnsub = unsubMap[senderAddr] || null;
+      if (!isNewsletter && !existingUnsub) continue;
+      if (!bySender.has(senderAddr)) {
+        const domain = senderAddr.includes('@') ? senderAddr.split('@')[1] : '';
+        bySender.set(senderAddr, {
+          sender: senderAddr,
+          domain,
+          from: stripHeader(msg.from, 100),
+          count: 0,
+          uids: [],
+          sampleSubjects: [],
+          unsubscribe: { httpUrl: '', mailto: '', oneClick: false },
+          unsubscribed: Boolean(existingUnsub),
+          unsubscribedAt: existingUnsub?.unsubscribedAt || null,
+          method: existingUnsub?.method || null,
+          watchdogAlert: false,
+        });
+      }
+      const entry = bySender.get(senderAddr);
+      entry.count += 1;
+      if (msg.uid && entry.uids.length < 30) entry.uids.push(String(msg.uid));
+      const subj = stripHeader(msg.subject, 100);
+      if (subj && entry.sampleSubjects.length < 3 && !entry.sampleSubjects.includes(subj)) {
+        entry.sampleSubjects.push(subj);
+      }
+      if (parsedUnsub.oneClick || (!entry.unsubscribe.oneClick && parsedUnsub.httpUrl && !entry.unsubscribe.httpUrl)) {
+        entry.unsubscribe = parsedUnsub;
+      } else if (parsedUnsub.mailto && !entry.unsubscribe.mailto) {
+        entry.unsubscribe.mailto = parsedUnsub.mailto;
+      }
+      if (existingUnsub?.unsubscribedAt && msg.date) {
+        const msgMs = Date.parse(msg.date);
+        const unsubMs = Date.parse(existingUnsub.unsubscribedAt);
+        if (Number.isFinite(msgMs) && Number.isFinite(unsubMs) && msgMs > unsubMs) {
+          entry.watchdogAlert = true;
+        }
+      }
+    }
+    return {
+      account: cfg.account,
+      senders: [...bySender.values()].sort((a, b) => b.count - a.count),
+    };
+  }
+
+  async unsubscribeSender({ account = 'personal', sender, httpUrl = '', mailto = '', oneClick = false } = {}) {
+    if (this.control?.isStopped?.()) throw Object.assign(new Error('ASTINUS er stoppet.'), { code: 'ASSISTANT_STOPPED' });
+    const cleanSender = extractEmailAddress(sender || '').toLowerCase() || stripHeader(sender, 120).toLowerCase();
+    if (!cleanSender || cleanSender.length < 3) {
+      throw Object.assign(new Error('Angiv en gyldig afsenderadresse.'), { status: 400 });
+    }
+    let method = 'local_mute';
+    let httpStatus = null;
+    let handoffUrl = null;
+    let handoffMailto = null;
+
+    if (oneClick && httpUrl && isSafeUnsubscribeUrl(httpUrl)) {
+      const res = await this.fetchImpl(httpUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: 'List-Unsubscribe=One-Click',
+        redirect: 'error',
+        signal: AbortSignal.timeout(10_000),
+      });
+      httpStatus = res.status;
+      if (!res.ok) {
+        throw Object.assign(new Error(`RFC 8058 afmelding afvist af afsenderens server (HTTP ${res.status}).`), { status: 502 });
+      }
+      method = 'rfc8058_one_click';
+    } else if (mailto && /^mailto:/i.test(String(mailto))) {
+      method = 'mailto_handoff';
+      handoffMailto = stripHeader(mailto, 200);
+    } else if (httpUrl && isSafeUnsubscribeUrl(httpUrl)) {
+      method = 'link_handoff';
+      handoffUrl = httpUrl;
+    }
+
+    const ts = this.now().toISOString();
+    const domain = cleanSender.includes('@') ? cleanSender.split('@')[1] : cleanSender;
+    const record = await this.#commit(data => {
+      data.unsubscribedSenders = data.unsubscribedSenders && typeof data.unsubscribedSenders === 'object' ? data.unsubscribedSenders : {};
+      const entry = {
+        sender: cleanSender,
+        domain,
+        account: account === 'assistant' ? 'assistant' : 'personal',
+        unsubscribedAt: ts,
+        method,
+        httpStatus,
+        handoffUrl,
+        handoffMailto,
+      };
+      data.unsubscribedSenders[cleanSender] = entry;
+      const keys = Object.keys(data.unsubscribedSenders);
+      if (keys.length > 200) for (const k of keys.slice(0, keys.length - 200)) delete data.unsubscribedSenders[k];
+      return structuredClone(entry);
+    });
+    return { ok: true, record };
+  }
+
+  async proposeUnsubscribedCleanup({ account = 'personal', sender } = {}) {
+    if (this.control?.isStopped?.()) throw Object.assign(new Error('ASTINUS er stoppet.'), { code: 'ASSISTANT_STOPPED' });
+    const cfg = this.#accountConfig(account);
+    if (!cfg.imapHost || !cfg.imapUser || !cfg.imapPassword) {
+      throw new Error(`IMAP er ikke konfigureret for kontoen '${cfg.account}'.`);
+    }
+    const cleanSender = extractEmailAddress(sender || '').toLowerCase() || stripHeader(sender, 120).toLowerCase();
+    if (!cleanSender || cleanSender.length < 3) {
+      throw Object.assign(new Error('Angiv en gyldig afsender at rydde op efter.'), { status: 400 });
+    }
+    const found = await this.searchBySender({
+      host: cfg.imapHost,
+      port: cfg.imapPort,
+      user: cfg.imapUser,
+      password: cfg.imapPassword,
+      sender: cleanSender,
+      mailboxes: ['INBOX'],
+      limitPerMailbox: 30,
+    });
+    const uids = [];
+    for (const box of found || []) {
+      for (const uid of box.uids || []) {
+        if (/^\d{1,12}$/.test(String(uid)) && !uids.includes(String(uid))) uids.push(String(uid));
+      }
+    }
+    if (!uids.length) {
+      return { status: 'empty', batch: null, message: `Ingen gamle e-mails fra ${cleanSender} fundet i INBOX.` };
+    }
+    const moves = uids.slice(0, 30).map(uid => ({
+      uid,
+      folder: 'ASTINUS/Afmeldt',
+      reason: `Afmeldt nyhedsbrev (${cleanSender})`,
+      subject: `Afmeldt: ${cleanSender} (UID ${uid})`,
+      from: cleanSender,
+      willCreate: false,
+    }));
+    if (cfg.sortAllowed) {
+      try {
+        const info = await this.previewFolders({
+          host: cfg.imapHost,
+          port: cfg.imapPort,
+          user: cfg.imapUser,
+          password: cfg.imapPassword,
+          folders: ['ASTINUS/Afmeldt'],
+        });
+        const willCreate = info?.['ASTINUS/Afmeldt']?.exists === false;
+        for (const m of moves) m.willCreate = willCreate;
+      } catch { /* best-effort */ }
+    }
+    const ts = this.now().toISOString();
+    const expiresAt = new Date(this.now().getTime() + APPROVAL_TTL_MS).toISOString();
+    const batch = await this.#commit(data => {
+      const record = {
+        id: randomUUID(),
+        executionMode: cfg.sortAllowed ? 'imap_move' : 'local_only',
+        account: cfg.account,
+        status: 'pending',
+        moves,
+        sortAllowed: cfg.sortAllowed,
+        createdAt: ts,
+        expiresAt,
+        decidedAt: null,
+        movedCount: 0,
+        failedCount: 0,
+        error: null,
+      };
+      data.sortBatches.push(record);
+      if (data.sortBatches.length > MAX_BATCHES) data.sortBatches.splice(0, data.sortBatches.length - MAX_BATCHES);
+      return structuredClone(record);
+    });
+    return { status: 'pending_approval', batch };
   }
 
   async rejectSortBatch(batchId) {

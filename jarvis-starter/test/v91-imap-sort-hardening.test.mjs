@@ -1,7 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DurableState } from '../durable-state.mjs';
-import { parseImapList, detectMailboxLayout, resolveMailboxPath, classifyFolderSuggestion, EmailAssistantService } from '../email-client.mjs';
+import {
+  parseImapList,
+  detectMailboxLayout,
+  resolveMailboxPath,
+  classifyFolderSuggestion,
+  parseListUnsubscribe,
+  isSafeUnsubscribeUrl,
+  EmailAssistantService,
+} from '../email-client.mjs';
 
 test('Dovecot-layout: "." delimiter + INBOX. prefix detected', () => {
   const listed = parseImapList('* LIST (\\HasNoChildren) "." "INBOX.Sent"\r\n* LIST (\\HasChildren) "." INBOX\r\n');
@@ -200,4 +208,79 @@ test('Phase 2: undoSortBatch reverses both local_only and imap_move batches', as
   assert.equal(undoCalls[0].targetMailbox, 'INBOX');
   assert.equal(undoCalls[0].moves[0].path, 'INBOX.Pakker');
   assert.equal(undoCalls[0].moves[0].newUid, '999');
+});
+
+test('Newsletter Unsubscribe: SSRF-safe RFC 8058 parsing, one-click POST, historical cleanup to ASTINUS/Afmeldt, and watchdog', async () => {
+  assert.equal(isSafeUnsubscribeUrl('https://news.shop.dk/unsub?id=1'), true);
+  assert.equal(isSafeUnsubscribeUrl('http://news.shop.dk/unsub'), false);
+  assert.equal(isSafeUnsubscribeUrl('https://127.0.0.1/unsub'), false);
+  assert.equal(isSafeUnsubscribeUrl('https://192.168.1.50/unsub'), false);
+  assert.equal(isSafeUnsubscribeUrl('https://router.local/unsub'), false);
+
+  const parsed = parseListUnsubscribe(
+    '<mailto:unsub@shop.dk>, <https://news.shop.dk/unsub/abc>',
+    'List-Unsubscribe=One-Click',
+  );
+  assert.equal(parsed.oneClick, true);
+  assert.equal(parsed.httpUrl, 'https://news.shop.dk/unsub/abc');
+  assert.equal(parsed.mailto, 'mailto:unsub@shop.dk');
+
+  const fetchCalls = [];
+  const store = new DurableState({ initial: {}, write: async () => {} });
+  await store.initialize();
+  let nowIso = '2026-12-10T10:00:00.000Z';
+  const s = new EmailAssistantService({
+    state: store.state,
+    save: () => store.save(),
+    transact: (...a) => store.transact(...a),
+    now: () => new Date(nowIso),
+    env: { JARVIS_IMAP_HOST: 'h', JARVIS_IMAP_USER: 'u', JARVIS_IMAP_PASSWORD: 'p', JARVIS_IMAP_ALLOW_SORT: 'yes' },
+    fetchImpl: async (url, init) => {
+      fetchCalls.push({ url, method: init?.method, body: init?.body });
+      return { ok: true, status: 200 };
+    },
+    fetchMessages: async () => [
+      {
+        uid: '51',
+        from: 'Shop <promo@shop.dk>',
+        subject: 'Ugens tilbud',
+        date: '2026-12-12T10:00:00.000Z',
+        listUnsubscribe: '<https://news.shop.dk/unsub/abc>',
+        listUnsubscribePost: 'List-Unsubscribe=One-Click',
+        body: 'Tilbud',
+      },
+    ],
+    searchBySender: async ({ sender }) => {
+      assert.equal(sender, 'promo@shop.dk');
+      return [{ mailbox: 'INBOX', path: 'INBOX', uids: ['51', '42', '19'] }];
+    },
+    previewFolders: async () => ({ 'ASTINUS/Afmeldt': { path: 'INBOX.ASTINUS.Afmeldt', exists: false } }),
+  });
+
+  const scan1 = await s.scanNewsletters({});
+  assert.equal(scan1.senders.length, 1);
+  assert.equal(scan1.senders[0].unsubscribe.oneClick, true);
+  assert.equal(scan1.senders[0].unsubscribed, false);
+
+  const unsub = await s.unsubscribeSender({
+    sender: 'promo@shop.dk',
+    httpUrl: 'https://news.shop.dk/unsub/abc',
+    oneClick: true,
+  });
+  assert.equal(unsub.record.method, 'rfc8058_one_click');
+  assert.equal(fetchCalls.length, 1);
+  assert.equal(fetchCalls[0].method, 'POST');
+  assert.equal(fetchCalls[0].body, 'List-Unsubscribe=One-Click');
+
+  // Re-scan: message dated 2026-12-12 arrived AFTER unsubscribedAt (2026-12-10) -> watchdogAlert!
+  const scan2 = await s.scanNewsletters({});
+  assert.equal(scan2.senders[0].unsubscribed, true);
+  assert.equal(scan2.senders[0].watchdogAlert, true);
+
+  // Historical cleanup proposes a pending approval batch targeting ASTINUS/Afmeldt
+  const cleanup = await s.proposeUnsubscribedCleanup({ sender: 'promo@shop.dk' });
+  assert.equal(cleanup.status, 'pending_approval');
+  assert.equal(cleanup.batch.moves.length, 3);
+  assert.equal(cleanup.batch.moves[0].folder, 'ASTINUS/Afmeldt');
+  assert.equal(cleanup.batch.moves[0].willCreate, true);
 });
