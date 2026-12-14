@@ -24,7 +24,7 @@ const ALLOWED_SORT_FOLDERS = Object.freeze(new Set([
   'ASTINUS/Afmeldt',
 ]));
 
-const PRIVATE_HOST_RE = /^(?:localhost|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|169\.254\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[0-1])\.\d+\.\d+|0\.0\.0\.0|\[::1\]|::1|\[fc[0-9a-f]{2}:|\[fd[0-9a-f]{2}:|\[fe80:)$/i;
+const PRIVATE_HOST_RE = /^(?:localhost|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|169\.254\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[0-1])\.\d+\.\d+|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+|0\.0\.0\.0|\[?::1\]?|\[?f[cd][0-9a-f]{2}:.*|\[?fe[89ab][0-9a-f]:.*|\[?::ffff:.*)$/i;
 
 /** Verify an unsubscribe HTTPS URL is public and non-SSRF. */
 export function isSafeUnsubscribeUrl(rawUrl) {
@@ -33,7 +33,15 @@ export function isSafeUnsubscribeUrl(rawUrl) {
     if (u.protocol !== 'https:') return false;
     if (u.username || u.password) return false;
     const host = u.hostname.toLowerCase();
-    if (!host || !host.includes('.') || host.endsWith('.local') || host.endsWith('.internal') || PRIVATE_HOST_RE.test(host)) {
+    if (
+      !host
+      || !host.includes('.')
+      || host.endsWith('.local')
+      || host.endsWith('.internal')
+      || host.endsWith('.ts.net')
+      || host.endsWith('.lan')
+      || PRIVATE_HOST_RE.test(host)
+    ) {
       return false;
     }
     return true;
@@ -914,6 +922,7 @@ function normalizeEmailAssistantState(raw) {
 export class EmailAssistantService {
   #tickRunning = false;
   #lastPollMs = 0;
+  #scannedUnsubscribe = new Map();
 
   constructor({
     state,
@@ -1447,6 +1456,7 @@ export class EmailAssistantService {
   async undoSortBatch(batchId) {
     if (this.control?.isStopped?.()) throw Object.assign(new Error('ASTINUS er stoppet.'), { code: 'ASSISTANT_STOPPED' });
     const ts = this.now().toISOString();
+    let prevStatus = 'completed';
     const target = await this.#commit(data => {
       const item = data.sortBatches.find(b => b.id === batchId);
       if (!item) throw Object.assign(new Error('Sorteringsbatchen blev ikke fundet.'), { status: 404 });
@@ -1469,6 +1479,8 @@ export class EmailAssistantService {
         item.restoredCount = restored;
         return { ...structuredClone(item), __localOnly: true };
       }
+      prevStatus = item.status;
+      item.status = 'undoing';
       return structuredClone(item);
     });
 
@@ -1480,14 +1492,26 @@ export class EmailAssistantService {
     const cfg = this.#accountConfig(target.account);
     const movedItems = (target.results || []).filter(r => r && r.ok);
     const fallbackItems = movedItems.length ? movedItems : (target.moves || []).map(m => ({ uid: m.uid, folder: m.folder, path: m.folder, ok: true }));
-    const outcome = await this.undoSort({
-      host: cfg.imapHost,
-      port: cfg.imapPort,
-      user: cfg.imapUser,
-      password: cfg.imapPassword,
-      targetMailbox: 'INBOX',
-      moves: fallbackItems,
-    });
+    let outcome;
+    try {
+      outcome = await this.undoSort({
+        host: cfg.imapHost,
+        port: cfg.imapPort,
+        user: cfg.imapUser,
+        password: cfg.imapPassword,
+        targetMailbox: 'INBOX',
+        moves: fallbackItems,
+      });
+    } catch (error) {
+      await this.#commit(data => {
+        const item = data.sortBatches.find(b => b.id === batchId);
+        if (item && item.status === 'undoing') {
+          item.status = prevStatus;
+          item.error = String(error.message || 'Fortryd fejlede').slice(0, 300);
+        }
+      });
+      throw error;
+    }
     const done = await this.#commit(data => {
       const item = data.sortBatches.find(b => b.id === batchId);
       if (item) {
@@ -1566,9 +1590,28 @@ export class EmailAssistantService {
         }
       }
     }
+    const senders = [...bySender.values()].sort((a, b) => b.count - a.count);
+    for (const s of senders) {
+      if (s.unsubscribe?.httpUrl && isSafeUnsubscribeUrl(s.unsubscribe.httpUrl)) {
+        this.#scannedUnsubscribe.set(`${cfg.account}:${s.sender}`, {
+          httpUrl: s.unsubscribe.httpUrl,
+          oneClick: Boolean(s.unsubscribe.oneClick),
+          scannedAt: Date.now(),
+        });
+      }
+    }
+    if (this.#scannedUnsubscribe.size > 500) {
+      const overflow = this.#scannedUnsubscribe.size - 500;
+      let removed = 0;
+      for (const k of this.#scannedUnsubscribe.keys()) {
+        this.#scannedUnsubscribe.delete(k);
+        removed += 1;
+        if (removed >= overflow) break;
+      }
+    }
     return {
       account: cfg.account,
-      senders: [...bySender.values()].sort((a, b) => b.count - a.count),
+      senders,
     };
   }
 
@@ -1582,9 +1625,20 @@ export class EmailAssistantService {
     let httpStatus = null;
     let handoffUrl = null;
     let handoffMailto = null;
+    const acc = account === 'assistant' ? 'assistant' : 'personal';
 
-    if (oneClick && httpUrl && isSafeUnsubscribeUrl(httpUrl)) {
-      const res = await this.fetchImpl(httpUrl, {
+    if (oneClick && httpUrl) {
+      if (!isSafeUnsubscribeUrl(httpUrl)) {
+        throw Object.assign(new Error('Afmeldings-URL er blokeret af SSRF-beskyttelse.'), { status: 400 });
+      }
+      const verified = this.#scannedUnsubscribe.get(`${acc}:${cleanSender}`);
+      if (!verified || !verified.oneClick || verified.httpUrl !== httpUrl) {
+        throw Object.assign(
+          new Error('RFC 8058 one-click afmelding kræver en server-verificeret List-Unsubscribe-header fra nyhedsbrevsscanning.'),
+          { status: 403 },
+        );
+      }
+      const res = await this.fetchImpl(verified.httpUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: 'List-Unsubscribe=One-Click',

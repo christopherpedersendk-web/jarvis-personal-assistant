@@ -10,3 +10,7 @@ update-staging/
 *.zip
 *.sqlite
 *.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm
+*.astbak
+*.enc.json

@@ -1045,12 +1045,27 @@ async function handleLiveTool(name, args, { scope = 'owner' } = {}) {
       });
     case 'get_home_network_health':
       return await fetchHomeNetworkHealthReport(lanAgentClient, buildHomeNetworkHealth);
-    case 'control_home_device':
-      return await lanAgentClient.homeAction({
-        domain: args.domain,
-        service: args.service,
-        entity_id: args.entityId,
+    case 'control_home_device': {
+      if (scope !== 'owner') {
+        throw Object.assign(new Error('Kun ejeren må styre enheder i hjemmet.'), { status: 403, noActionTaken: true });
+      }
+      const proposedAction = {
+        domain: String(args.domain || '').trim(),
+        service: String(args.service || '').trim(),
+        entityId: String(args.entityId || '').trim(),
+      };
+      const approval = await secretary.proposeAction({
+        kind: 'other',
+        title: `Smart Home: ${proposedAction.domain}.${proposedAction.service}`,
+        description: `Foreslået enhedshandling via Home Assistant (${proposedAction.entityId}): ${proposedAction.domain}.${proposedAction.service}. Kræver ejergodkendelse før udførelse.`,
       });
+      return {
+        status: 'pending_approval',
+        approval,
+        proposedAction,
+        message: 'Enhedshandling er oprettet som forslag til ejergodkendelse og er IKKE udført endnu.',
+      };
+    }
     case 'watch_product_price':
       return { watch: await priceWatchService.add(args) };
     case 'list_price_watches':

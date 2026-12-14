@@ -3,6 +3,10 @@ import assert from 'node:assert/strict';
 import { conversationHistory } from '../conversation-context.mjs';
 import { scanAndRedactEmailContent } from '../email-privacy-firewall.mjs';
 import { LlmRouter } from '../llm-router.mjs';
+import { DurableState } from '../durable-state.mjs';
+import { EmailAssistantService, isSafeUnsubscribeUrl } from '../email-client.mjs';
+import { WebPushService, validatePushEndpoint } from '../web-push.mjs';
+import { OffsiteBackupSyncService } from '../offsite-backup.mjs';
 
 test('P0-1: conversationHistory excludes privateLocal turns by default and includes them only when includePrivate is true', () => {
   const history = [
@@ -99,4 +103,91 @@ test('P0-1: LlmRouter enforces fail-closed local_only mode (503) and validates O
   const res = await goodOllamaRouter.responses({ body: { model: 'ollama:llama3.2:3b', input: 'hej' } });
   assert.equal(seenInit?.redirect, 'error');
   assert.equal(res.provider, 'ollama');
+});
+
+test('P0-2: isSafeUnsubscribeUrl and validatePushEndpoint block Tailscale CGNAT, .ts.net, .lan, IPv6 ULA/link-local, and IPv4-mapped IPv6', () => {
+  const blockedUrls = [
+    'https://100.64.1.2/hook',
+    'https://100.100.100.100/hook',
+    'https://100.127.255.254/hook',
+    'https://mybox.tail1234.ts.net/hook',
+    'https://router.lan/hook',
+    'https://[fc00::1]/hook',
+    'https://[fd12:3456::1]/hook',
+    'https://[fe80::1]/hook',
+    'https://[::ffff:127.0.0.1]/hook',
+  ];
+  for (const url of blockedUrls) {
+    assert.equal(isSafeUnsubscribeUrl(url), false, `isSafeUnsubscribeUrl must block ${url}`);
+    assert.throws(() => validatePushEndpoint(url), /lokale eller private/i, `validatePushEndpoint must block ${url}`);
+  }
+  assert.equal(isSafeUnsubscribeUrl('https://news.example.dk/unsub'), true);
+  assert.equal(validatePushEndpoint('https://fcm.googleapis.com/fcm/send/abc'), 'https://fcm.googleapis.com/fcm/send/abc');
+});
+
+test('P0-2: OffsiteBackupSyncService passes redirect: error on testConnection and uploadBackup', async () => {
+  const seen = [];
+  const svc = new OffsiteBackupSyncService({
+    getConfig: () => ({ enabled: true, provider: 'webdav', baseUrl: 'https://backup.example.dk/dav', authType: 'bearer', token: 'tok' }),
+    fetchImpl: async (url, init) => {
+      seen.push({ url, method: init?.method, redirect: init?.redirect });
+      return { ok: true, status: 204 };
+    },
+  });
+  await svc.testConnection();
+  await svc.uploadBackup({ filename: 'astinus-backup-20261214-010203-abc123.astbak', content: Buffer.from('enc') });
+  assert.equal(seen.length, 2);
+  assert.equal(seen[0].redirect, 'error');
+  assert.equal(seen[1].redirect, 'error');
+});
+
+test('P0-2: unsubscribeSender enforces scanned List-Unsubscribe provenance and undoSortBatch prevents concurrent double-undo', async () => {
+  const store = new DurableState({ initial: {}, write: async () => {} });
+  await store.initialize();
+  let fetchCalls = 0;
+  let releaseUndo;
+  const undoBlocker = new Promise(resolve => { releaseUndo = resolve; });
+
+  const svc = new EmailAssistantService({
+    state: store.state,
+    save: () => store.save(),
+    transact: (...a) => store.transact(...a),
+    env: { JARVIS_IMAP_HOST: 'imap.example.dk', JARVIS_IMAP_USER: 'u@example.dk', JARVIS_IMAP_PASSWORD: 'p', JARVIS_IMAP_ALLOW_SORT: 'yes' },
+    fetchImpl: async () => { fetchCalls += 1; return { ok: true, status: 200 }; },
+    fetchMessages: async () => [
+      {
+        uid: '88',
+        from: 'PostNord <info@postnord.dk>',
+        subject: 'Din pakke er klar',
+        body: 'Pakkenummer 12345',
+      },
+    ],
+    applySort: async a => ({ moved: a.moves.length, failed: 0, results: a.moves.map(m => ({ uid: m.uid, folder: m.folder, path: m.folder, ok: true })) }),
+    undoSort: async () => {
+      await undoBlocker;
+      return { restored: 1, failed: 0, results: [] };
+    },
+    previewFolders: async ({ folders }) => Object.fromEntries(folders.map(f => [f, { path: f, exists: true }])),
+  });
+
+  // Unscanned httpUrl with oneClick: true MUST be rejected with 403 and 0 outbound fetches
+  await assert.rejects(
+    () => svc.unsubscribeSender({ sender: 'promo@shop.dk', httpUrl: 'https://evil.example/post-target', oneClick: true }),
+    err => err.status === 403,
+  );
+  assert.equal(fetchCalls, 0);
+
+  // Concurrent undoSortBatch MUST reject second call with 409
+  const prop = await svc.proposeBatchSort({});
+  await svc.approveSortBatch(prop.batch.id);
+  const firstUndo = svc.undoSortBatch(prop.batch.id);
+  // Let firstUndo enter #commit and transition status -> 'undoing'
+  await new Promise(r => setTimeout(r, 15));
+  await assert.rejects(
+    () => svc.undoSortBatch(prop.batch.id),
+    err => err.status === 409,
+  );
+  releaseUndo();
+  const done = await firstUndo;
+  assert.equal(done.batch.status, 'undone');
 });
