@@ -6,24 +6,24 @@ import { extractDanishDates, extractNoticePeriod, scanDanishDocumentDeadlines } 
 import { runDisasterRecoveryDrill, buildEmergencyRecoveryKit } from '../emergency-recovery.mjs';
 import { isSafeLocalServiceUrl, LocalServiceHeartbeat } from '../service-heartbeat.mjs';
 
-test('4" 400x320 kiosk recalculation produces pixel-safe non-overlapping LVGL geometry', () => {
-  assert.ok(KIOSK_BOARD_PROFILES.some(b => b.id === 'generic-400x320'));
-  const g400 = computeKioskDisplayGeometry(400, 320);
-  assert.equal(g400.width, 400);
-  assert.equal(g400.height, 320);
-  assert.equal(g400.headerHeight, 36);
-  assert.equal(g400.gridY, 40);
-  assert.equal(g400.gridHeight, 242);
-  assert.equal(g400.footerY, 284);
-  assert.equal(g400.footerHeight, 36);
-  assert.ok(g400.gridY + g400.gridHeight <= g400.footerY);
-  assert.equal(g400.footerY + g400.footerHeight, 320);
+test('4" 480x320 kiosk recalculation produces pixel-safe non-overlapping LVGL geometry', () => {
+  assert.ok(KIOSK_BOARD_PROFILES.some(b => b.id === 'generic-480x320'));
+  const g480x320 = computeKioskDisplayGeometry(480, 320);
+  assert.equal(g480x320.width, 480);
+  assert.equal(g480x320.height, 320);
+  assert.equal(g480x320.headerHeight, 36);
+  assert.equal(g480x320.gridY, 40);
+  assert.equal(g480x320.gridHeight, 242);
+  assert.equal(g480x320.footerY, 284);
+  assert.equal(g480x320.footerHeight, 36);
+  assert.ok(g480x320.gridY + g480x320.gridHeight <= g480x320.footerY);
+  assert.equal(g480x320.footerY + g480x320.footerHeight, 320);
 
-  const yaml400 = renderEspHomeYaml({ board: 'generic-400x320', origin: 'http://192.168.1.10:8788' });
-  assert.match(yaml400, /400x320/);
-  assert.match(yaml400, /width: 400/);
-  assert.match(yaml400, /y: 284/);
-  assert.match(yaml400, /height: 242/);
+  const yaml480x320 = renderEspHomeYaml({ board: 'generic-480x320', origin: 'http://192.168.1.10:8788' });
+  assert.match(yaml480x320, /480x320/);
+  assert.match(yaml480x320, /width: 480/);
+  assert.match(yaml480x320, /y: 284/);
+  assert.match(yaml480x320, /height: 242/);
 
   // Backwards compatibility for 480x480
   const g480 = computeKioskDisplayGeometry(480, 480);

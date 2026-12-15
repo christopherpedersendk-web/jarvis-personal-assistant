@@ -656,7 +656,7 @@ textarea::placeholder {
   gap: var(--space-3);
 }
 
-/* ESP32-S3 4" Kiosk Display Preview (400x320 & 480x480) */
+/* ESP32-S3 4" Kiosk Display Preview (480x320 & 480x480) */
 .kiosk-preview-frame {
   width: min(340px, 100%);
   max-width: 100%;
@@ -671,9 +671,9 @@ textarea::placeholder {
   min-width: 0;
 }
 
-.kiosk-preview-400x320 {
-  width: min(400px, 100%);
-  aspect-ratio: 400 / 320;
+.kiosk-preview-480x320 {
+  width: min(480px, 100%);
+  aspect-ratio: 480 / 320;
   padding: var(--space-2);
 }
 

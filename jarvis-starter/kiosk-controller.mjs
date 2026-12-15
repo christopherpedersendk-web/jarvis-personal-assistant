@@ -774,11 +774,11 @@ export const KIOSK_BOARD_PROFILES = Object.freeze([
   { id: 'guition-4848s040', label: 'Guition 4848S040', width: 480, height: 480, summary: 'ESP32-S3 4" 480×480 RGB (ST7701S + GT911 + EU-86 vægboks)' },
   { id: 'waveshare-4inch-s3', label: 'Waveshare 4" S3', width: 480, height: 480, summary: 'Waveshare ESP32-S3-Touch-LCD-4 (ST7701S + TCA9554 + GT911)' },
   { id: 'sunton-4848s040', label: 'Sunton 4" RGB', width: 480, height: 480, summary: 'Sunton / JC4848W540 4" 480×480 RGB (ST7701S + GT911)' },
-  { id: 'generic-400x320', label: '4" 400×320 Landskab', width: 400, height: 320, summary: '4" 400×320 landskabsskærm (omregnet LVGL-layout, kompakte fliser)' },
+  { id: 'generic-480x320', label: '4" 480×320 Landskab', width: 480, height: 320, summary: '4" 480×320 landskabsskærm (omregnet LVGL-layout, kompakte fliser)' },
   { id: 'generic-480x480', label: 'Generisk 480×480', width: 480, height: 480, summary: 'Skabelon til egne GPIO-pins' },
 ]);
 
-/** Compute exact pixel-safe LVGL header/grid/footer geometry for any display resolution (e.g. 400x320 or 480x480). */
+/** Compute exact pixel-safe LVGL header/grid/footer geometry for any display resolution (e.g. 480x320 or 480x480). */
 export function computeKioskDisplayGeometry(width = 480, height = 480) {
   const w = Math.max(240, Math.min(1280, Math.round(Number(width) || 480)));
   const h = Math.max(200, Math.min(1280, Math.round(Number(height) || 480)));
@@ -891,8 +891,8 @@ display:
       red:   [GPIO11, GPIO12, GPIO13, GPIO14, GPIO0]
       green: [GPIO8, GPIO20, GPIO3, GPIO46, GPIO9, GPIO10]
       blue:  [GPIO4, GPIO5, GPIO6, GPIO7, GPIO15]`;
-    case 'generic-400x320':
-      return `# Generisk 4" 400x320 landskabsskærm (omregnet LVGL-layout)
+    case 'generic-480x320':
+      return `# Generisk 4" 480x320 landskabsskærm (omregnet LVGL-layout)
 output:
   - platform: ledc
     pin: GPIO38
@@ -909,7 +909,7 @@ i2c:
   sda: GPIO19
   scl: GPIO45
 
-# Indsæt din skærms display-driver med dimensions: { width: 400, height: 320 } her`;
+# Indsæt din skærms display-driver med dimensions: { width: 480, height: 320 } her`;
     case 'generic-480x480':
       return `output:
   - platform: ledc

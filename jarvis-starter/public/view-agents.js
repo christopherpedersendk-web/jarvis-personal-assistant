@@ -2000,8 +2000,8 @@
       const layout = kioskState.layout;
       if (!frame || !layout) return;
       const theme = layout.theme || 'dark';
-      const is400x320 = kioskState.selectedBoard === 'generic-400x320';
-      frame.className = `kiosk-preview-frame kiosk-theme-${theme}${is400x320 ? ' kiosk-preview-400x320' : ''}`;
+      const is480x320 = kioskState.selectedBoard === 'generic-480x320';
+      frame.className = `kiosk-preview-frame kiosk-theme-${theme}${is480x320 ? ' kiosk-preview-480x320' : ''}`;
 
       const pages = Array.isArray(layout.pages) && layout.pages.length ? layout.pages : [{ id: 'home', title: 'Overblik', widgets: [] }];
       const pIdx = Math.max(0, Math.min(kioskState.activePageIdx, pages.length - 1));
@@ -2033,7 +2033,7 @@
       }
 
       const footer = el('div', { className: 'kiosk-preview-footer' },
-        el('span', { text: pages.length > 1 ? '< Side' : '4" 480×480' }),
+        el('span', { text: pages.length > 1 ? '< Side' : (is480x320 ? '4" 480×320' : '4" 480×480') }),
         el('span', { text: `${activePage.title} (${pIdx + 1}/${pages.length})` }),
         el('span', { text: pages.length > 1 ? 'Side >' : `${layout.refreshSeconds || 30}s` }),
       );
@@ -2084,7 +2084,7 @@
           { id: 'guition-4848s040', label: 'Guition 4848S040' },
           { id: 'waveshare-4inch-s3', label: 'Waveshare 4" S3' },
           { id: 'sunton-4848s040', label: 'Sunton 4" RGB' },
-          { id: 'generic-400x320', label: '4" 400×320 Landskab' },
+          { id: 'generic-480x320', label: '4" 480×320 Landskab' },
           { id: 'generic-480x480', label: 'Generisk 480×480' },
         ];
         for (const b of boards) {
