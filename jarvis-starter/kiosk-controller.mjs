@@ -34,6 +34,8 @@ export const KIOSK_WIDGET_CATALOG = Object.freeze([
   { type: 'shopping_count', label: 'Indkøbsliste', category: 'food', interactive: false, defaultTitle: 'Indkøb', targetHint: '' },
   { type: 'approvals_badge', label: 'Godkendelser', category: 'status', interactive: false, defaultTitle: 'Godkendelser', targetHint: '' },
   { type: 'transit_next', label: 'Rejseplanen', category: 'status', interactive: false, defaultTitle: 'Næste afgang', targetHint: 'Stoppested (valgfri)' },
+  { type: 'deadlines', label: 'Kommende frister', category: 'status', interactive: false, defaultTitle: 'Frister', targetHint: '' },
+  { type: 'elspot_window', label: 'Billigste strøm', category: 'status', interactive: false, defaultTitle: 'Billig strøm', targetHint: '' },
   { type: 'hue_scene', label: 'Hue-scene', category: 'control', interactive: true, defaultTitle: 'Hue Scene', targetHint: 'Hue scene-ID' },
   { type: 'ha_action', label: 'Hjem-knap (HA)', category: 'control', interactive: true, defaultTitle: 'Hjem-knap', targetHint: 'domain.service:entity_id (fx light.toggle:light.stue)' },
   { type: 'quick_playbook', label: 'Playbook-knap', category: 'control', interactive: true, defaultTitle: 'Playbook', targetHint: 'Playbook-ID' },
@@ -492,6 +494,57 @@ function resolveTile(widget, ctx, scopes) {
         action: null,
       };
     }
+    case 'deadlines': {
+      const first = (Array.isArray(ctx.openDeadlines) ? ctx.openDeadlines : [])[0] || null;
+      if (!first) {
+        return {
+          id: widget.id,
+          type: widget.type,
+          title: widget.title,
+          value: 'Ingen frister',
+          sub: 'Alt er opdateret',
+          level: 'green',
+          action: null,
+        };
+      }
+      const days = Number(first.daysRemaining);
+      const valText = !Number.isFinite(days)
+        ? cleanStr(first.dueDate || 'Snart', 20)
+        : days < 0 ? 'Overskredet!' : days === 0 ? 'I dag!' : `Om ${days} dage`;
+      const level = Number.isFinite(days) && days <= 7 ? 'red' : Number.isFinite(days) && days <= 30 ? 'yellow' : 'green';
+      return {
+        id: widget.id,
+        type: widget.type,
+        title: widget.title,
+        value: valText,
+        sub: cleanStr(`${first.title} · ${first.dueDate || ''}`, 44),
+        level,
+        action: null,
+      };
+    }
+    case 'elspot_window': {
+      const win = ctx.elspotWindow || null;
+      if (!win) {
+        return {
+          id: widget.id,
+          type: widget.type,
+          title: widget.title,
+          value: 'Ingen data',
+          sub: 'DK2 spotpris utilgængelig',
+          level: 'neutral',
+          action: null,
+        };
+      }
+      return {
+        id: widget.id,
+        type: widget.type,
+        title: widget.title,
+        value: cleanStr(`${win.label || ''} · ${formatDkkPrice(win.avgDkkPerKwh)}`, 28),
+        sub: cleanStr(win.isNow ? `Billigst NU · spar ${win.savingsDkk ?? 0} kr.` : `Spar ~${win.savingsDkk ?? 0} kr. ift. nu`, 44),
+        level: win.isNow ? 'green' : 'yellow',
+        action: null,
+      };
+    }
     case 'hue_scene': {
       const sceneId = cleanStr(widget.config?.sceneId, 80);
       const allowed = Boolean(sceneId && hasScope('act:smarthome'));
@@ -593,6 +646,8 @@ export async function buildKioskSnapshot({
   getShoppingItems = null,
   getPendingApprovalsCount = null,
   getTransit = null,
+  getOpenDeadlines = null,
+  getElspotWindow = null,
   now = new Date(),
 } = {}) {
   const effectiveLayout = normalizeKioskLayout(device?.layoutOverride || layout);
@@ -610,13 +665,15 @@ export async function buildKioskSnapshot({
   const wantShopping = neededTypes.has('shopping_count');
   const wantApprovals = neededTypes.has('alerts') || neededTypes.has('approvals_badge');
   const wantTransit = neededTypes.has('transit_next');
+  const wantDeadlines = neededTypes.has('deadlines');
+  const wantElspotWindow = neededTypes.has('elspot_window');
 
   const safeCall = async (fn, fallback) => {
     if (typeof fn !== 'function') return fallback;
     try { return await fn(); } catch { return fallback; }
   };
 
-  const [energyWeather, calendarEvents, dinner, openTasks, shoppingItems, pendingApprovals, transit] = await Promise.all([
+  const [energyWeather, calendarEvents, dinner, openTasks, shoppingItems, pendingApprovals, transit, openDeadlines, elspotWindow] = await Promise.all([
     wantEnergyWeather ? safeCall(getEnergyWeather, null) : null,
     wantCalendar ? safeCall(getCalendarEvents, []) : [],
     wantDinner ? safeCall(getDinnerToday, null) : null,
@@ -624,6 +681,8 @@ export async function buildKioskSnapshot({
     wantShopping ? safeCall(getShoppingItems, []) : [],
     wantApprovals ? safeCall(getPendingApprovalsCount, 0) : 0,
     wantTransit ? safeCall(getTransit, null) : null,
+    wantDeadlines ? safeCall(getOpenDeadlines, []) : [],
+    wantElspotWindow ? safeCall(getElspotWindow, null) : null,
   ]);
 
   const ctx = {
@@ -635,6 +694,8 @@ export async function buildKioskSnapshot({
     shoppingItems: Array.isArray(shoppingItems) ? shoppingItems : [],
     pendingApprovals: Number(pendingApprovals) || 0,
     transit,
+    openDeadlines: Array.isArray(openDeadlines) ? openDeadlines : [],
+    elspotWindow,
   };
 
   const night = isNightModeActive(effectiveLayout.nightMode, now);

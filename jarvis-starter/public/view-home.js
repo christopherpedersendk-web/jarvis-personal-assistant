@@ -183,7 +183,7 @@
 
       renderQuickControls(smartHome);
       renderEvents(smartHome?.events || []);
-      await Promise.all([refreshLanBridge(), refreshDocuments()]);
+      await Promise.all([refreshLanBridge(), refreshDocuments(), refreshHouseholdAutomation()]);
     }
 
     function renderDocuments(documents) {
@@ -629,6 +629,206 @@
         toast(`Kendt enhed gemt på lokal LAN-agent: ${label}`);
       } catch (error) {
         toast(error.message);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
+
+    // --- Track 1: Live Household Automation (DK2 Elspot + Danish Deadlines, v8.20.0) ---
+    function renderHouseholdAutomation(data) {
+      const pillEl = byId('household-auto-pill');
+      const summaryEl = byId('household-auto-summary');
+      const propsEl = byId('household-elspot-proposals');
+      const rulesEl = byId('household-elspot-rules');
+      if (!data) return;
+
+      const pendingProps = (Array.isArray(data.proposals) ? data.proposals : []).filter(p => p.status === 'pending');
+      if (pillEl) {
+        pillEl.textContent = pendingProps.length
+          ? `${pendingProps.length} afventer godkendelse`
+          : data.spotAvailable
+            ? `DK2 nu: ${data.currentDkkPerKwh} kr/kWh`
+            : 'Venter på DK2 data';
+        pillEl.className = `pill ${pendingProps.length ? 'pill-yellow' : data.spotAvailable ? 'pill-green' : 'pill-neutral'}`;
+      }
+
+      if (summaryEl) {
+        summaryEl.replaceChildren();
+        const c2 = data.cheapest2h;
+        const c4 = data.cheapest4h;
+        const dl = (Array.isArray(data.deadlines) ? data.deadlines : [])[0] || null;
+        summaryEl.append(
+          el('span', {
+            className: 'small-text',
+            text: c2
+              ? `Billigste 2t vindue: ${c2.label} (${c2.avgDkkPerKwh} kr/kWh · spar ~${c2.savingsDkk} kr.)${c4 ? ` · 4t: ${c4.label} (${c4.avgDkkPerKwh} kr/kWh)` : ''}`
+              : 'DK2 spotpriser er ikke hentet endnu.',
+          }),
+          el('span', {
+            className: 'muted small-text',
+            text: dl
+              ? `Næste frist: ${dl.title} (${dl.dueDate} · om ${dl.daysRemaining} dage)`
+              : 'Ingen åbne danske frister registreret.',
+          }),
+        );
+      }
+
+      if (propsEl) {
+        propsEl.replaceChildren();
+        if (pendingProps.length) {
+          propsEl.append(el('strong', { className: 'small-text', text: `Home Assistant forslag afventer godkendelse (${pendingProps.length})` }));
+          for (const p of pendingProps) {
+            const approveBtn = el('button', {
+              type: 'button',
+              className: 'primary compact-btn',
+              text: 'Godkend & start',
+              onClick: async () => {
+                approveBtn.disabled = true;
+                declineBtn.disabled = true;
+                try {
+                  await api(`/api/automation/elspot/proposals/${encodeURIComponent(p.id)}/approve`, { method: 'POST', body: '{}' });
+                  toast(`Startet: ${p.haEntityId} (${p.domain}.${p.service})`);
+                  await refreshHouseholdAutomation();
+                } catch (err) {
+                  toast(err.message);
+                  approveBtn.disabled = false;
+                  declineBtn.disabled = false;
+                }
+              },
+            });
+            const declineBtn = el('button', {
+              type: 'button',
+              className: 'secondary compact-btn',
+              text: 'Afvis',
+              onClick: async () => {
+                approveBtn.disabled = true;
+                declineBtn.disabled = true;
+                try {
+                  await api(`/api/automation/elspot/proposals/${encodeURIComponent(p.id)}/decline`, { method: 'POST', body: '{}' });
+                  toast('Elspot-forslag afvist.');
+                  await refreshHouseholdAutomation();
+                } catch (err) {
+                  toast(err.message);
+                  approveBtn.disabled = false;
+                  declineBtn.disabled = false;
+                }
+              },
+            });
+            propsEl.append(el('div', { className: 'list-row' },
+              el('div', { className: 'stack-sm' },
+                el('strong', { text: `${p.ruleName} → ${p.haEntityId} (${p.domain}.${p.service})` }),
+                el('span', { className: 'muted small-text', text: `${p.windowLabel} · ${p.avgDkkPerKwh} kr/kWh · spar ~${p.savingsDkk} kr.` }),
+              ),
+              el('div', { className: 'row-actions' }, approveBtn, declineBtn),
+            ));
+          }
+        }
+      }
+
+      if (rulesEl) {
+        rulesEl.replaceChildren();
+        const rules = Array.isArray(data.rules) ? data.rules : [];
+        for (const r of rules) {
+          const w = r.window;
+          const winText = w ? `${w.label} (${w.avgDkkPerKwh} kr/kWh · ca. ${w.estimatedCostDkk} kr.)` : 'Ingen spotdata';
+          rulesEl.append(el('div', { className: 'list-row' },
+            el('div', { className: 'stack-sm' },
+              el('strong', { text: `${r.name} (${r.durationHours}t · maks ${r.maxPriceDkk} kr/kWh)` }),
+              el('span', { className: 'muted small-text', text: `${winText}${r.haEntityId ? ` · HA: ${r.haEntityId}` : ' · Kun notifikation'}` }),
+            ),
+            el('div', { className: 'row-actions' },
+              el('button', {
+                type: 'button',
+                className: r.enabled ? 'secondary compact-btn' : 'ghost compact-btn',
+                text: r.enabled ? 'Aktiv' : 'Slået fra',
+                onClick: async () => {
+                  try {
+                    const res = await api(`/api/automation/elspot/rules/${encodeURIComponent(r.ruleId)}/toggle`, {
+                      method: 'POST',
+                      body: JSON.stringify({ enabled: !r.enabled }),
+                    });
+                    renderHouseholdAutomation(res?.status);
+                  } catch (err) { toast(err.message); }
+                },
+              }),
+              el('button', {
+                type: 'button',
+                className: 'ghost compact-btn',
+                text: 'Slet',
+                onClick: async () => {
+                  try {
+                    const res = await api(`/api/automation/elspot/rules/${encodeURIComponent(r.ruleId)}`, { method: 'DELETE' });
+                    renderHouseholdAutomation(res?.status);
+                    toast(`Regel fjernet: ${r.name}`);
+                  } catch (err) { toast(err.message); }
+                },
+              }),
+            ),
+          ));
+        }
+      }
+    }
+
+    async function refreshHouseholdAutomation() {
+      if (!getToken()) return;
+      try {
+        const res = await api('/api/automation/household/status');
+        renderHouseholdAutomation(res);
+      } catch { /* resilient when unavailable */ }
+    }
+
+    byId('household-elspot-eval-btn')?.addEventListener('click', async () => {
+      const btn = byId('household-elspot-eval-btn');
+      if (btn) btn.disabled = true;
+      try {
+        const res = await api('/api/automation/elspot/evaluate', { method: 'POST', body: '{}' });
+        await refreshHouseholdAutomation();
+        toast(res?.triggered?.length ? `${res.triggered.length} Elspot-regel(er) udløst.` : 'Evalueret — ingen apparater i billigste vindue lige nu.');
+      } catch (err) {
+        toast(err.message);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
+
+    byId('household-deadlines-check-btn')?.addEventListener('click', async () => {
+      const btn = byId('household-deadlines-check-btn');
+      if (btn) btn.disabled = true;
+      try {
+        const res = await api('/api/automation/deadlines/check-reminders', { method: 'POST', body: '{}' });
+        await refreshHouseholdAutomation();
+        toast(res?.triggered?.length ? `Sendte ${res.triggered.length} frist-påmindelse(r).` : 'Ingen nye frist-påmindelser at sende.');
+      } catch (err) {
+        toast(err.message);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
+
+    byId('household-elspot-rule-form')?.addEventListener('submit', async event => {
+      event.preventDefault();
+      const nameInput = byId('elspot-rule-name');
+      const hoursInput = byId('elspot-rule-hours');
+      const maxInput = byId('elspot-rule-max');
+      const haInput = byId('elspot-rule-ha');
+      const btn = byId('elspot-rule-submit');
+      if (btn) btn.disabled = true;
+      try {
+        const res = await api('/api/automation/elspot/rules', {
+          method: 'POST',
+          body: JSON.stringify({
+            name: nameInput?.value?.trim() || '',
+            durationHours: Number(hoursInput?.value) || 2,
+            maxPriceDkk: Number(maxInput?.value) || 1.0,
+            haEntityId: haInput?.value?.trim() || '',
+          }),
+        });
+        if (nameInput) nameInput.value = '';
+        if (haInput) haInput.value = '';
+        renderHouseholdAutomation(res?.status);
+        toast('Elspot-regel gemt.');
+      } catch (err) {
+        toast(err.message);
       } finally {
         if (btn) btn.disabled = false;
       }

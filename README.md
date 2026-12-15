@@ -4,7 +4,7 @@ Formerly JARVIS. Existing installations continue to use the same repository, dat
 
 A Danish-first, security-hardened personal AI assistant built on Node.js (`>=22.6.0` ESM) with **zero runtime npm dependencies** in the core server.
 
-## Core Capabilities (`v8.19.0`)
+## Core Capabilities (`v8.20.0`)
 
 - **Chat, Voice & Discord**: Unified Obsidian & Vellum web UI, OpenAI/Anthropic/Gemini/local Ollama multi-provider routing with fail-closed Local Privacy Firewall, OpenAI Realtime voice sessions, and owner-gated Discord bot.
 - **Email Assistant, Password Sentinel & Household Radar**: Dual IMAPS/SMTPS batch sorting with approval preview, AES-256-GCM Password Vault + HIBP breach surveillance + containerized rotation, Danish Finance/Subscription Radar, and Danish Deadline Scanner.

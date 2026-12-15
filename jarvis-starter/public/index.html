@@ -417,6 +417,31 @@
           <div id="doc-search-results" class="stack-sm"></div>
           <div id="doc-vault-list" class="stack-sm"></div>
         </section>
+
+        <section id="household-automation-card" class="card stack-md">
+          <div class="card-head">
+            <h2>Live Husstands-automatisering · Elspot DK2 &amp; Frister</h2>
+            <span id="household-auto-pill" class="pill pill-neutral">Henter…</span>
+          </div>
+          <div id="household-auto-summary" class="stack-sm"></div>
+          <div class="row-actions">
+            <button id="household-elspot-eval-btn" type="button" class="primary compact-btn">Evaluer Elspot nu</button>
+            <button id="household-deadlines-check-btn" type="button" class="secondary compact-btn">Tjek frist-påmindelser</button>
+          </div>
+          <form id="household-elspot-rule-form" class="inline-form">
+            <label class="sr-only" for="elspot-rule-name">Apparatnavn</label>
+            <input id="elspot-rule-name" type="text" maxlength="80" placeholder="Apparat (fx Tørretumbler)" required>
+            <label class="sr-only" for="elspot-rule-hours">Varighed i timer</label>
+            <input id="elspot-rule-hours" type="number" min="1" max="8" value="2" placeholder="Timer">
+            <label class="sr-only" for="elspot-rule-max">Maks pris i kr/kWh</label>
+            <input id="elspot-rule-max" type="number" step="0.05" min="0.05" max="20" value="1.00" placeholder="Maks kr/kWh">
+            <label class="sr-only" for="elspot-rule-ha">Home Assistant entity_id (valgfri)</label>
+            <input id="elspot-rule-ha" type="text" maxlength="80" placeholder="HA entity_id (valgfri, fx switch.vask)">
+            <button id="elspot-rule-submit" type="submit" class="secondary compact-btn">Gem regel</button>
+          </form>
+          <div id="household-elspot-proposals" class="stack-sm"></div>
+          <div id="household-elspot-rules" class="stack-sm"></div>
+        </section>
       </section>
 
       <!-- View 4: Agents & Settings (Agenter & Indstillinger) -->

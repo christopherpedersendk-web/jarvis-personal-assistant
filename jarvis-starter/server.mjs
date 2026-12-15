@@ -26,6 +26,8 @@ import { PasswordRotationService } from './password-rotation-browser.mjs';
 import { PasswordSentinelAgent } from './password-sentinel-agent.mjs';
 import { createPasswordSentinelRoutes } from './routes/password-sentinel.mjs';
 import { createV818ModuleRoutes } from './routes/v818-modules.mjs';
+import { HouseholdAutomationService } from './household-automation.mjs';
+import { createV820HouseholdAutomationRoutes } from './routes/v820-household-automation.mjs';
 import { MetricsRegistry, createStructuredLogger, runWithRequestContext } from './observability.mjs';
 import { HighChurnStore } from './high-churn-store.mjs';
 import { runDoctor } from './scripts/doctor.mjs';
@@ -2295,6 +2297,19 @@ codexBridge=configuredCodexBridge({state,save,transact:mutateV5,control:provider
 await codexBridge?.recover();
 discord.start(discordConfig);
 
+const householdAutomation = new HouseholdAutomationService({
+  state,
+  save,
+  mutateV5,
+  highChurnStore,
+  getEnergyWeather: () => energyWeatherClient.getSnapshot(),
+  lanAgentClient,
+  webPush,
+  notifyDiscord,
+  secretary,
+  securityAudit,
+});
+
 const apiRouteHandlers = [
   agentHubRoutes.handleOwnerRoutes,
   createCommerceRoutes({
@@ -2544,6 +2559,11 @@ const apiRouteHandlers = [
     env: process.env,
     dataDir: dirname(dataPath),
   }),
+  createV820HouseholdAutomationRoutes({
+    json,
+    bodyJson,
+    householdAutomation,
+  }),
   createAssistantRoutes({
     json,
     headers,
@@ -2667,11 +2687,17 @@ async function buildLiveKioskSnapshot({ device = null, layout = null } = {}) {
       const emailStatus = emailAssistant?.status?.() || {};
       const emailPending = (emailStatus.pendingBatches?.length || 0) + (emailStatus.pendingDrafts?.length || 0);
       const calPending = (googleCalendar?.listProposals?.() || []).filter(p => p.status === 'pending').length;
-      return base + emailPending + calPending;
+      const elspotPending = (state.elspotProposals || []).filter(p => p.status === 'pending').length;
+      return base + emailPending + calPending + elspotPending;
     },
     getTransit: async () => {
       if (!rejseplanenClient?.configured?.()) return null;
       return await rejseplanenClient.nextNear({ maxDepartures: 2 });
+    },
+    getOpenDeadlines: () => householdAutomation.getOpenDeadlines(),
+    getElspotWindow: async () => {
+      const st = await householdAutomation.status();
+      return st.cheapest2h || null;
     },
   });
 }
@@ -3061,6 +3087,14 @@ const emailAssistantTimer = setInterval(() => {
       const detail = parts.length ? `Behandlede ${res.processed} mail(s): ${parts.join(', ')}.` : `Behandlede ${res.processed} videresendt(e) mail(s).`;
       await secretary.addInbox({ title: 'ASTINUS-mail indlæst', kind: 'email-intake', text: detail });
       await notifyDiscord('ASTINUS-mail indlæst', detail, { url: '/?view=agents#email-accounts-status' });
+      const items = Array.isArray(res?.items) ? res.items : [];
+      for (const item of items) {
+        const subject = String(item?.subject || item?.title || '').trim();
+        const body = String(item?.text || item?.body || item?.summary || '').trim();
+        if (subject || body) {
+          await householdAutomation.ingestEmailDeadlines({ title: subject, text: `${subject}\n${body}`, source: 'email' }).catch(() => {});
+        }
+      }
     },
     onBatchProposed: async batch => {
       const title = `Daglig batch-sortering (${batch.moves.length} mails)`;
@@ -3134,6 +3168,12 @@ const updateTimer = setInterval(checkForUpdates, 6 * 60 * 60_000);
 updateTimer.unref?.();
 setTimeout(checkForUpdates, 60_000).unref?.();
 
+const householdAutomationTimer = setInterval(() => {
+  if (providerControl.isStopped()) return;
+  householdAutomation.tick().catch(error => logError('Husstands-automatisering:', error));
+}, 15 * 60_000);
+householdAutomationTimer.unref?.();
+
 backgroundTimers.push(
   scheduler,
   reminderTimer,
@@ -3147,6 +3187,7 @@ backgroundTimers.push(
   passwordSentinelTimer,
   pulseTimer,
   updateTimer,
+  householdAutomationTimer,
 );
 
 
