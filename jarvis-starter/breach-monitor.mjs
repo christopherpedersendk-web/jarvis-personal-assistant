@@ -223,9 +223,9 @@ export async function checkXposedOrNot(email, { fetchImpl = fetch, timeoutMs = 1
       siteName: cleanName,
       breachName: cleanName,
       breachDate: '',
-      dataClasses: ['Account breach (XposedOrNot)'],
-      passwordExposed: true,
-      severity: 'high',
+      dataClasses: [],
+      passwordExposed: false,
+      severity: 'medium',
       summary: `XposedOrNot rapporterer læk hos ${cleanName} for ${cleanEmail}.`,
     };
   });
