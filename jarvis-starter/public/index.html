@@ -268,6 +268,40 @@
             </form>
             <div id="receipts-list" class="stack-sm"></div>
           </section>
+
+          <section id="finance-radar-card" class="card stack-md">
+            <div class="card-head">
+              <h2>Økonomi- &amp; Abonnements-radar</h2>
+              <span id="finance-radar-pill" class="pill pill-neutral">Lokal CSV</span>
+            </div>
+            <span class="muted small-text">Upload bank-CSV (Danske Bank, Nordea, Lunar, Revolut) — analyseres 100 % lokalt for skjulte prisstigninger og madbudget.</span>
+            <form id="finance-csv-form" class="inline-form">
+              <label class="sr-only" for="finance-csv-file">Bank-CSV fil</label>
+              <input id="finance-csv-file" type="file" accept=".csv,.txt,text/csv,text/plain" required>
+              <label class="sr-only" for="finance-grocery-budget">Månedligt madbudget i DKK</label>
+              <input id="finance-grocery-budget" type="number" min="500" step="100" value="5500" placeholder="Madbudget kr./md">
+              <button id="finance-csv-submit" type="submit" class="primary compact-btn">Analyser bank-CSV</button>
+            </form>
+            <div id="finance-radar-output" class="stack-sm"></div>
+          </section>
+
+          <section id="deadlines-scanner-card" class="card stack-md">
+            <div class="card-head">
+              <h2>Dansk Frist- &amp; Dokumentskanner</h2>
+              <span id="deadlines-pill" class="pill pill-neutral">0 åbne</span>
+            </div>
+            <span class="muted small-text">Indsæt tekst fra e-Boks, bilsyn, forsikring eller kontrakt — udtrækker automatisk frister og opsigelsesvarsler lokalt.</span>
+            <form id="deadlines-scan-form" class="stack-sm">
+              <div class="inline-form">
+                <label class="sr-only" for="deadlines-title">Dokumenttitel</label>
+                <input id="deadlines-title" type="text" placeholder="Titel (fx Bilsyn, Tryg Forsikring, e-Boks)">
+                <button id="deadlines-scan-submit" type="submit" class="primary compact-btn">Skan frister</button>
+              </div>
+              <label class="sr-only" for="deadlines-text">Dokumenttekst</label>
+              <textarea id="deadlines-text" rows="3" placeholder="Indsæt tekst med datoer eller opsigelsesvarsel (fx 'Frist 15. marts 2027, 3 måneders opsigelsesvarsel')"></textarea>
+            </form>
+            <div id="deadlines-list" class="stack-sm"></div>
+          </section>
         </div>
       </section>
 
@@ -794,7 +828,7 @@
             </div>
 
             <div class="stack-sm">
-              <h3>Forhåndsvisning (480×480)</h3>
+              <h3>Forhåndsvisning (480×320 / 480×480)</h3>
               <div id="kiosk-preview-frame" class="kiosk-preview-frame kiosk-theme-dark"></div>
             </div>
 
@@ -837,6 +871,9 @@
               <button id="security-doctor-refresh-btn" type="button" class="primary compact-btn">Kør server-tjek nu</button>
               <button id="security-lan-port-audit-btn" type="button" class="secondary compact-btn">Kør LAN port-audit</button>
               <button id="security-weekly-digest-btn" type="button" class="ghost compact-btn">Vis ugentlig sikkerheds-digest</button>
+              <button id="ops-heartbeat-check-btn" type="button" class="secondary compact-btn">Tjek lokale tjenester</button>
+              <button id="recovery-drill-btn" type="button" class="secondary compact-btn">Kør genoprettelses-test</button>
+              <button id="recovery-kit-btn" type="button" class="ghost compact-btn">Download Nød-kit</button>
             </div>
             <div id="security-network-digest-output" class="stack-sm"></div>
           </section>

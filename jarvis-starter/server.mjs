@@ -25,6 +25,7 @@ import { BreachMonitorService, extractVerificationCodeFromEmail } from './breach
 import { PasswordRotationService } from './password-rotation-browser.mjs';
 import { PasswordSentinelAgent } from './password-sentinel-agent.mjs';
 import { createPasswordSentinelRoutes } from './routes/password-sentinel.mjs';
+import { createV818ModuleRoutes } from './routes/v818-modules.mjs';
 import { runDoctor } from './scripts/doctor.mjs';
 import { createKioskAndSiriHandler } from './routes/kiosk-and-siri.mjs';
 import { AgentHubService, handleAgentCommand } from './agent-hub.mjs';
@@ -2496,6 +2497,20 @@ const apiRouteHandlers = [
     sentinelAgent: passwordSentinelAgent,
     configVault,
     applyVaultEnv,
+  }),
+  createV818ModuleRoutes({
+    json,
+    bodyJson,
+    state,
+    save,
+    mutateV5,
+    subscriptions: subscriptionTracker,
+    emailAssistant,
+    encryptedBackup,
+    passwordVault,
+    securityAudit,
+    env: process.env,
+    dataDir: dirname(dataPath),
   }),
   createAssistantRoutes({
     json,

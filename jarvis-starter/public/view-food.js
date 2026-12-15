@@ -979,9 +979,189 @@
       }
     });
 
+    // --- Module 2: Økonomi- & Abonnements-radar (v8.18.0) ---
+    function renderFinanceRadarReport(report) {
+      const out = byId('finance-radar-output');
+      const pill = byId('finance-radar-pill');
+      if (!out) return;
+      out.replaceChildren();
+      if (!report) return;
+      if (pill) {
+        pill.textContent = `${report.transactionCount || 0} posteringer`;
+        pill.className = report.priceHikes?.length ? 'pill pill-warn' : 'pill pill-ok';
+      }
+      const gb = report.groceryBudget || {};
+      out.append(el('div', { className: 'list-row' },
+        el('div', { className: 'stack-sm' },
+          el('strong', { text: `Samlet forbrug: ${report.totalSpendDkk ?? 0} kr.` }),
+          el('span', {
+            className: 'muted small-text',
+            text: `Dagligvarer: ${gb.spentDkk ?? 0} kr. af ${gb.budgetDkk ?? 0} kr. budget (${gb.overBudget ? `overskredet med ${Math.abs(gb.remainingDkk ?? 0)} kr.` : `${gb.remainingDkk ?? 0} kr. tilbage`})`,
+          }),
+        ),
+        el('span', { className: `pill ${gb.overBudget ? 'pill-danger' : 'pill-ok'}`, text: gb.overBudget ? 'Over budget' : 'Inden for budget' }),
+      ));
+      const catEntries = Object.entries(report.byCategory || {}).sort((a, b) => b[1] - a[1]);
+      if (catEntries.length) {
+        out.append(el('span', {
+          className: 'muted small-text',
+          text: `Kategorier: ${catEntries.map(([k, v]) => `${k}: ${v} kr.`).join(' · ')}`,
+        }));
+      }
+      if (Array.isArray(report.priceHikes) && report.priceHikes.length) {
+        out.append(el('strong', { className: 'small-text', text: `Skjulte prisstigninger (${report.priceHikes.length})` }));
+        for (const hike of report.priceHikes) {
+          out.append(el('div', { className: 'list-row' },
+            el('div', { className: 'stack-sm' },
+              el('strong', { text: hike.label || hike.merchant }),
+              el('span', { className: 'muted small-text', text: `${hike.previousDkk} kr. → ${hike.latestDkk} kr. (+${hike.increaseDkk} kr. / +${hike.increasePct}%)` }),
+            ),
+            el('button', {
+              type: 'button',
+              className: 'secondary compact-btn',
+              text: 'Opret opsigelsesudkast',
+              onClick: async () => {
+                try {
+                  const res = await api('/api/finance/cancel-draft', {
+                    method: 'POST',
+                    body: JSON.stringify({ merchant: hike.label || hike.merchant }),
+                  });
+                  const draft = res?.draft;
+                  if (draft?.body && navigator?.clipboard?.writeText) {
+                    await navigator.clipboard.writeText(`${draft.subject}\n\n${draft.body}`).catch(() => {});
+                  }
+                  out.append(el('pre', { className: 'small-text', text: `${draft?.subject || ''}\n\n${draft?.body || ''}` }));
+                  toast('Opsigelsesudkast oprettet (kopieret til udklipsholder).');
+                } catch (err) { toast(err.message); }
+              },
+            }),
+          ));
+        }
+      }
+      if (Array.isArray(report.recurringDetected) && report.recurringDetected.length) {
+        out.append(el('strong', { className: 'small-text', text: `Faste abonnementer fundet (${report.recurringDetected.length})` }));
+        for (const rec of report.recurringDetected.slice(0, 8)) {
+          out.append(el('div', { className: 'list-row' },
+            el('span', { text: `${rec.label || rec.merchant} (${rec.occurrences}×)` }),
+            el('span', { className: 'muted small-text', text: `Senest: ${rec.latestDkk} kr. · Gns.: ${rec.averageDkk} kr.` }),
+          ));
+        }
+      }
+    }
+
+    byId('finance-csv-form')?.addEventListener('submit', async event => {
+      event.preventDefault();
+      const fileInput = byId('finance-csv-file');
+      const budgetInput = byId('finance-grocery-budget');
+      const btn = byId('finance-csv-submit');
+      const file = fileInput?.files?.[0];
+      if (!file) { toast('Vælg en bank-CSV fil først.'); return; }
+      if (btn) btn.disabled = true;
+      try {
+        const csv = await file.text();
+        const res = await api('/api/finance/csv-analyze', {
+          method: 'POST',
+          body: JSON.stringify({
+            csv,
+            monthlyGroceryBudgetDkk: Number(budgetInput?.value) || 5500,
+          }),
+        });
+        renderFinanceRadarReport(res?.report);
+        toast('Bank-CSV analyseret lokalt.');
+      } catch (error) {
+        toast(error.message || 'Kunne ikke analysere CSV.');
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
+
+    // --- Module 3: Dansk Frist- & Dokumentskanner (v8.18.0) ---
+    function renderDeadlinesList(deadlines) {
+      const list = byId('deadlines-list');
+      const pill = byId('deadlines-pill');
+      if (!list) return;
+      const open = (Array.isArray(deadlines) ? deadlines : []).filter(d => d.status !== 'completed');
+      if (pill) {
+        pill.textContent = `${open.length} åbne`;
+        pill.className = open.some(d => d.urgency === 'critical')
+          ? 'pill pill-danger'
+          : open.some(d => d.urgency === 'warning')
+            ? 'pill pill-warn'
+            : 'pill pill-neutral';
+      }
+      list.replaceChildren();
+      if (!open.length) {
+        list.append(el('span', { className: 'muted small-text', text: 'Ingen åbne frister endnu. Indsæt tekst fra e-Boks eller en kontrakt ovenfor.' }));
+        return;
+      }
+      for (const d of open) {
+        const badgeClass = d.urgency === 'critical' ? 'pill-danger' : d.urgency === 'warning' ? 'pill-warn' : 'pill-neutral';
+        const noticeText = d.noticePeriod ? ` · Varsel: ${d.noticePeriod}` : '';
+        list.append(el('div', { className: 'list-row' },
+          el('div', { className: 'stack-sm' },
+            el('strong', { text: `${d.title} (${d.categoryLabel || d.category})` }),
+            el('span', { className: 'muted small-text', text: `Frist: ${d.dueDate} (${d.daysRemaining} dage)${noticeText}` }),
+          ),
+          el('div', { className: 'row-actions' },
+            el('span', { className: `pill ${badgeClass}`, text: d.urgency === 'critical' ? 'Kritisk' : d.urgency === 'warning' ? 'Snart' : 'Kommende' }),
+            el('button', {
+              type: 'button',
+              className: 'secondary compact-btn',
+              text: 'Marker udført',
+              onClick: async () => {
+                try {
+                  const res = await api(`/api/deadlines/${encodeURIComponent(d.id)}/complete`, { method: 'POST' });
+                  renderDeadlinesList(res?.deadlines || []);
+                  toast('Frist markeret som udført.');
+                } catch (err) { toast(err.message); }
+              },
+            }),
+          ),
+        ));
+      }
+    }
+
+    async function refreshDeadlinesList() {
+      if (!getToken()) return;
+      try {
+        const res = await api('/api/deadlines');
+        renderDeadlinesList(res?.deadlines || []);
+      } catch { /* ignore if unavailable */ }
+    }
+
+    byId('deadlines-scan-form')?.addEventListener('submit', async event => {
+      event.preventDefault();
+      const titleInput = byId('deadlines-title');
+      const textInput = byId('deadlines-text');
+      const btn = byId('deadlines-scan-submit');
+      const text = (textInput?.value || '').trim();
+      if (!text) { toast('Indsæt dokumenttekst med mindst én dato.'); return; }
+      if (btn) btn.disabled = true;
+      try {
+        const res = await api('/api/deadlines/scan', {
+          method: 'POST',
+          body: JSON.stringify({ title: (titleInput?.value || '').trim(), text, source: 'manual' }),
+        });
+        renderDeadlinesList(res?.allDeadlines || []);
+        const found = res?.deadlines?.length || 0;
+        if (found) {
+          if (titleInput) titleInput.value = '';
+          if (textInput) textInput.value = '';
+          toast(`Fandt og gemte ${found} frist${found === 1 ? '' : 'er'}.`);
+        } else {
+          toast('Ingen kommende datoer fundet i teksten.');
+        }
+      } catch (error) {
+        toast(error.message || 'Kunne ikke skanne tekst.');
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
+
     function refreshActiveTab() {
       if (activeTab === 'meals') return refreshMealsTab();
       if (activeTab === 'watches') return refreshWatchesTab();
+      refreshDeadlinesList();
       return refreshReceiptsTab();
     }
 

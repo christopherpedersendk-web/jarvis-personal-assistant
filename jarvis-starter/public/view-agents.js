@@ -623,7 +623,25 @@
         const nextSnapshot = result?.updates || result;
         if (nextSnapshot && typeof nextSnapshot === 'object') renderUpdatesUI(nextSnapshot);
         else renderUpdatesUI(await api('/api/updates'));
-        toast('Opdateringshandling gennemført.');
+        if (result?.accepted && action === 'stage') {
+          toast('Hentning og test startet i baggrunden — opdaterer status automatisk…');
+          const pollStage = async () => {
+            try {
+              const snap = await api('/api/updates');
+              renderUpdatesUI(snap);
+              if (snap?.stageOperation?.status === 'running' || snap?.busy?.stage) {
+                setTimeout(pollStage, 4000);
+              } else if (snap?.stageOperation?.status === 'completed') {
+                toast(`Test fuldført: ${snap.staged?.version || ''} er klar til godkendelse.`);
+              } else if (snap?.stageOperation?.status === 'failed') {
+                toast(snap.error || 'Hentning og test fejlede.');
+              }
+            } catch { /* ignore transient poll error */ }
+          };
+          setTimeout(pollStage, 4000);
+        } else {
+          toast('Opdateringshandling gennemført.');
+        }
       } catch (error) {
         toast(error.message);
       } finally {
@@ -2030,7 +2048,8 @@
       const layout = kioskState.layout;
       if (!frame || !layout) return;
       const theme = layout.theme || 'dark';
-      frame.className = `kiosk-preview-frame kiosk-theme-${theme}`;
+      const is480x320 = kioskState.selectedBoard === 'generic-480x320';
+      frame.className = `kiosk-preview-frame kiosk-theme-${theme}${is480x320 ? ' kiosk-preview-480x320' : ''}`;
 
       const pages = Array.isArray(layout.pages) && layout.pages.length ? layout.pages : [{ id: 'home', title: 'Overblik', widgets: [] }];
       const pIdx = Math.max(0, Math.min(kioskState.activePageIdx, pages.length - 1));
@@ -2062,7 +2081,7 @@
       }
 
       const footer = el('div', { className: 'kiosk-preview-footer' },
-        el('span', { text: pages.length > 1 ? '< Side' : '4" 480×480' }),
+        el('span', { text: pages.length > 1 ? '< Side' : (is480x320 ? '4" 480×320' : '4" 480×480') }),
         el('span', { text: `${activePage.title} (${pIdx + 1}/${pages.length})` }),
         el('span', { text: pages.length > 1 ? 'Side >' : `${layout.refreshSeconds || 30}s` }),
       );
@@ -2113,6 +2132,7 @@
           { id: 'guition-4848s040', label: 'Guition 4848S040' },
           { id: 'waveshare-4inch-s3', label: 'Waveshare 4" S3' },
           { id: 'sunton-4848s040', label: 'Sunton 4" RGB' },
+          { id: 'generic-480x320', label: '4" 480×320 Landskab' },
           { id: 'generic-480x480', label: 'Generisk 480×480' },
         ];
         for (const b of boards) {
@@ -2123,6 +2143,7 @@
             onClick: () => {
               kioskState.selectedBoard = b.id;
               renderKioskLayoutEditor();
+              renderKioskPreview();
             },
           }));
         }
@@ -3669,6 +3690,70 @@
         }
         toast('Ugentlig sikkerheds-digest opdateret.');
       } catch (error) { toast(error.message); } finally { if (btn) btn.disabled = false; }
+    });
+
+    byId('ops-heartbeat-check-btn')?.addEventListener('click', async () => {
+      const btn = byId('ops-heartbeat-check-btn');
+      const host = byId('security-network-digest-output');
+      if (btn) btn.disabled = true;
+      try {
+        const res = await api('/api/ops/heartbeat');
+        const hb = res.heartbeat || {};
+        const svcs = hb.services || [];
+        if (host) {
+          host.replaceChildren(
+            el('div', { className: 'row-actions' },
+              el('strong', { text: `Lokale tjenester (${hb.upCount || 0}/${hb.total || 0} oppe)` }),
+              pill(hb.downCount ? 'yellow' : 'green', hb.downCount ? `${hb.downCount} nede` : 'Alle oppe'),
+            ),
+            ...svcs.map(s => el('span', {
+              className: 'muted small-text',
+              text: `${s.ok ? 'OK' : 'NEDE'} · ${s.name} (${s.latencyMs} ms)${s.error ? ` — ${s.error}` : ''}`,
+            })),
+          );
+        }
+        toast(`Tjeneste-tjek: ${hb.upCount || 0}/${hb.total || 0} lokale tjenester svarer.`);
+      } catch (error) { toast(error.message); } finally { if (btn) btn.disabled = false; }
+    });
+
+    byId('recovery-drill-btn')?.addEventListener('click', async () => {
+      const btn = byId('recovery-drill-btn');
+      const host = byId('security-network-digest-output');
+      if (btn) btn.disabled = true;
+      try {
+        const res = await api('/api/security/recovery/drill', { method: 'POST', body: '{}' });
+        const d = res.drill || {};
+        if (host) {
+          host.replaceChildren(
+            el('div', { className: 'row-actions' },
+              el('strong', { text: 'Genoprettelses-test (Restore Drill)' }),
+              pill(d.ok ? 'green' : 'red', d.ok ? 'BESTÅET' : 'FEJLEDE'),
+            ),
+            el('span', {
+              className: 'muted small-text',
+              text: d.ok
+                ? `Verificerede ${d.filename} (${d.fileCount} filer · Password Vault: ${d.includesPasswordVault ? 'JA' : 'NEJ'}).`
+                : (d.error || 'Genoprettelses-test fejlede.'),
+            }),
+          );
+        }
+        toast(d.ok ? `Genoprettelses-test bestået (${d.filename}).` : (d.error || 'Genoprettelses-test fejlede.'));
+      } catch (error) { toast(error.message); } finally { if (btn) btn.disabled = false; }
+    });
+
+    byId('recovery-kit-btn')?.addEventListener('click', async () => {
+      try {
+        const res = await api('/api/security/recovery/kit');
+        const md = res.kit?.markdown || '';
+        const blob = new Blob([`${md}\n`], { type: 'text/markdown;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const link = el('a', { href: url, download: 'astinus-familie-noedgenoprettelses-kit.md' });
+        document.body.append(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 5_000);
+        toast('Familie-Nødgenoprettelses-kit downloadet (ingen hemmeligheder inkluderet).');
+      } catch (error) { toast(error.message); }
     });
 
     byId('security-audit-refresh-btn')?.addEventListener('click', () => {

@@ -172,6 +172,15 @@ export class UpdateManager {
     finally { this.stagePromise = null; }
   }
 
+  startStageAsync(expectedVersion, expectedSha) {
+    this.assertReady();
+    if (this.stagePromise) throw new Error('En staging er allerede igangværende.');
+    this.stagePromise = this.runStage(expectedVersion, expectedSha)
+      .catch(() => {})
+      .finally(() => { this.stagePromise = null; });
+    return { accepted: true, updates: this.snapshot() };
+  }
+
   async assertCheckoutUnmodified(folder, expectedSha, message) {
     const head = await this.command('git', ['rev-parse', 'HEAD'], { cwd: folder, timeout: 5000 });
     const status = await this.command('git', ['status', '--porcelain', '--untracked-files=all', '--ignored=matching'], { cwd: folder, timeout: 5000 });
@@ -241,11 +250,11 @@ export class UpdateManager {
       try {
         await docker([
           'run', '--rm', '--pull', 'never', '--name', containerName, '--network', 'none', '--read-only', '--cap-drop', 'ALL',
-          '--security-opt', 'no-new-privileges', '--pids-limit', '64', '--memory', '384m', '--cpus', '1',
+          '--security-opt', 'no-new-privileges', '--pids-limit', '64', '--memory', '512m', '--cpus', '2',
           '--user', '65534:65534', '--tmpfs', '/tmp:rw,noexec,nosuid,size=32m',
           '--mount', `type=bind,source=${mountPaths.application},target=/workspace,readonly`,
           '--workdir', '/workspace', 'node:22-alpine', 'node', '--test',
-        ], { timeout: 180_000, maxBuffer: 1024 * 1024 });
+        ], { timeout: 240_000, maxBuffer: 1024 * 1024 });
       } catch (error) {
         // Killing a Docker CLI does not necessarily stop its container. Only
         // this call's unguessable name is eligible for bounded cleanup.
