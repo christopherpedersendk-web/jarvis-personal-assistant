@@ -230,6 +230,7 @@ test('v7.8.0 ESPHome companion YAML generator emits 2x2 and 3x2 LVGL blueprints 
     serverUrl: 'http://192.168.1.25:3000',
     layout: defaultKioskLayout('balanced'),
   });
+  assert.match(yaml2, /friendly_name: 'Køkken 4"'/);
   assert.match(yaml2, /astinus_url: "http:\/\/192\.168\.1\.25:3000"/);
   assert.match(yaml2, /Authorization: !secret astinus_kiosk_bearer/);
   assert.match(yaml2, /id: tile_3/);
