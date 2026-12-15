@@ -11,6 +11,7 @@ export const KIOSK_SCOPES = Object.freeze([
   { id: 'act:smarthome', label: 'Smart Home', description: 'Styr Philips Hue-scener/lys og Home Assistant-knapper', required: false },
   { id: 'act:tasks', label: 'Opgaver & fangst', description: 'Afslut opgaver og tilføj hurtige noter/indkøb', required: false },
   { id: 'act:playbooks', label: 'Playbooks', description: 'Start godkendte 1-tryk playbooks fra skærmen', required: false },
+  { id: 'act:approvals', label: 'Godkendelser (HITL)', description: '1-tryk godkendelse af forslag og udsættelse af frister fra skærmen', required: false },
 ]);
 
 export const VALID_KIOSK_SCOPES = new Set(KIOSK_SCOPES.map(s => s.id));
@@ -713,6 +714,25 @@ export async function buildKioskSnapshot({
       brightness: night ? effectiveLayout.nightMode.brightness : 100,
       refreshSec: effectiveLayout.refreshSeconds,
     },
+    alerts: {
+      pendingApprovals: ctx.pendingApprovals,
+      deadlinesCount: ctx.openDeadlines.length,
+      nextDeadline: ctx.openDeadlines[0]
+        ? {
+          id: cleanStr(ctx.openDeadlines[0].id, 64),
+          title: cleanStr(ctx.openDeadlines[0].title, 48),
+          dueDate: cleanStr(ctx.openDeadlines[0].dueDate, 16),
+          daysLeft: Number.isFinite(Number(ctx.openDeadlines[0].daysLeft)) ? Number(ctx.openDeadlines[0].daysLeft) : null,
+        }
+        : null,
+      elspotWindow: ctx.elspotWindow
+        ? {
+          startHour: cleanStr(ctx.elspotWindow.startHour || ctx.elspotWindow.start, 24),
+          endHour: cleanStr(ctx.elspotWindow.endHour || ctx.elspotWindow.end, 24),
+          avgPriceDkk: Number.isFinite(Number(ctx.elspotWindow.avgPriceDkk)) ? Number(ctx.elspotWindow.avgPriceDkk) : null,
+        }
+        : null,
+    },
     layout: {
       preset: effectiveLayout.preset,
       theme: effectiveLayout.theme,
@@ -825,6 +845,27 @@ export async function executeKioskAction({
       }
       const out = await handlers.runPlaybook(playbookId);
       return { ok: true, type, message: `Playbook kørt: ${cleanStr(out?.playbook?.title || playbookId, 60)}` };
+    }
+    case 'approve_proposal': {
+      requireScope('act:approvals');
+      const proposalId = cleanStr(action.proposalId || action.id, 64);
+      if (!proposalId) throw Object.assign(new Error('Angiv proposalId.'), { status: 400 });
+      if (typeof handlers.approveProposal !== 'function') {
+        throw Object.assign(new Error('Godkendelsesmotoren er ikke tilgængelig.'), { status: 503 });
+      }
+      const out = await handlers.approveProposal(proposalId);
+      return { ok: true, type, message: cleanStr(out?.message || `Forslag godkendt: ${proposalId}`, 120), result: out };
+    }
+    case 'snooze_deadline': {
+      requireScope('act:approvals');
+      const deadlineId = cleanStr(action.deadlineId || action.id, 64);
+      if (!deadlineId) throw Object.assign(new Error('Angiv deadlineId.'), { status: 400 });
+      const hours = clampInt(action.hours, 1, 168, 24);
+      if (typeof handlers.snoozeDeadline !== 'function') {
+        throw Object.assign(new Error('Frist-modulet er ikke tilgængeligt.'), { status: 503 });
+      }
+      const out = await handlers.snoozeDeadline(deadlineId, hours);
+      return { ok: true, type, message: cleanStr(out?.message || `Frist udsat ${hours} timer.`, 120), result: out };
     }
     default:
       throw Object.assign(new Error(`Kiosk-handling '${type}' er ikke tilladt.`), { status: 403, code: 'KIOSK_ACTION_FORBIDDEN' });

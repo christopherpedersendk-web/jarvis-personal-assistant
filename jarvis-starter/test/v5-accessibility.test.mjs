@@ -53,7 +53,8 @@ function report(target, kind = 'text', { focus = false } = {}) {
 test('header and mobile bottom navigation expose canonical destinations', async () => {
   const html = await readFile(new URL('../public/index.html', import.meta.url), 'utf8');
   const header = html.match(/<header class="conversation-header">([\s\S]*?)<\/header>/)[1];
-  assert.deepEqual([...header.matchAll(/data-view="([^"]+)"/g)].map(match => match[1]), ['home', 'agents']);
+  const desktopNav = header.match(/<nav class="header-desktop-nav"[\s\S]*?>([\s\S]*?)<\/nav>/)[1];
+  assert.deepEqual([...desktopNav.matchAll(/data-view="([^"]+)"/g)].map(match => match[1]), ['home', 'food', 'home-network', 'agents']);
   const mobileNav = html.match(/<nav class="mobile-nav"[\s\S]*?>([\s\S]*?)<\/nav>/)[1];
   assert.deepEqual([...mobileNav.matchAll(/data-view="([^"]+)"/g)].map(match => match[1]), ['home', 'food', 'home-network', 'agents']);
 });

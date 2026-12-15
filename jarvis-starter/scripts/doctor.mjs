@@ -7,7 +7,7 @@
 
 import { lstat, mkdtemp, rm } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
-import { tmpdir } from 'node:os';
+import { freemem, tmpdir, totalmem } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { EncryptedConfigVault } from '../secret-vault.mjs';
 import { EncryptedBackupService } from '../encrypted-backup.mjs';
@@ -328,6 +328,13 @@ export async function runDoctor({
       push('offsite_backup', 'yellow', 'Offsite backup ikke aktiveret endnu (lokale krypterede .astbak kører stadig)');
     }
   }
+
+  // 9. System RAM headroom (8 GB astinus-local budget telemetry)
+  const totalMb = Math.round(totalmem() / (1024 * 1024));
+  const freeMb = Math.round(freemem() / (1024 * 1024));
+  const freePct = totalMb > 0 ? Math.round((freeMb / totalMb) * 100) : 0;
+  const memLevel = freePct >= 15 ? 'green' : freePct >= 5 ? 'yellow' : 'red';
+  push('system_memory', memLevel, `RAM: ${freeMb} MB fri af ${totalMb} MB (${freePct}% fri)`);
 
   const hasRed = checks.some(c => c.level === 'red');
   const hasYellow = checks.some(c => c.level === 'yellow');

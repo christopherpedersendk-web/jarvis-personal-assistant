@@ -50,25 +50,23 @@
       );
     }
 
-    function renderQuickControls(smartHome) {
+    function renderQuickControls(smartHome, haConnected = false) {
       const host = byId('home-quick-controls');
       if (!host) return;
       host.replaceChildren();
 
-      const hueConn = globalThis.JarvisHome.connection(smartHome?.hue || {});
-      const sonosConn = globalThis.JarvisHome.connection(smartHome?.sonos || {});
-      const googleStatus = smartHome?.google?.status || 'Under forberedelse via LAN-agent';
-
       host.append(
         el('div', { className: 'list-row' },
           el('div', { className: 'stack-sm' },
-            el('strong', { text: 'Philips Hue · Sonos · Google Home' }),
+            el('strong', { text: 'Home Assistant (Philips Hue · Sonos · Smart Home)' }),
             el('span', {
               className: 'muted small-text',
-              text: `Hue: ${hueConn.label} · Sonos: ${sonosConn.label} · Google: ${googleStatus}`,
+              text: haConnected
+                ? 'Forbundet via Home Assistant — styr lys (Hue), lyd (Sonos) og scener direkte nedenfor eller i chatten.'
+                : 'Konfigurér Home Assistant nedenfor for 1-klik styring af Philips Hue, Sonos og øvrige enheder.',
             }),
           ),
-          pill('neutral', 'Styres via Chat / LAN-agent'),
+          pill(haConnected ? 'green' : 'neutral', haConnected ? 'Home Assistant aktiv' : 'Styres via Home Assistant'),
         ),
       );
 
@@ -155,10 +153,8 @@
           for (const ind of homeIndicators) sensorsGrid.append(indicatorCard(ind));
         } else {
           const fallback = [
-            { id: 'hue', label: 'Philips Hue', status: smartHome?.hue?.connectionState === 'connected' ? 'green' : 'unknown', detail: globalThis.JarvisHome.connection(smartHome?.hue).label },
-            { id: 'sonos', label: 'Sonos', status: smartHome?.sonos?.connectionState === 'connected' ? 'green' : 'unknown', detail: globalThis.JarvisHome.connection(smartHome?.sonos).label },
-            { id: 'google', label: 'Google Home / Nest', status: 'unknown', detail: smartHome?.google?.status || 'Afventer LAN-agent' },
-            { id: 'ikea', label: 'IKEA Luft, Klima & Batteri', status: 'unknown', detail: 'Tilslut Raspberry Pi LAN-agent for live sensordata.' },
+            { id: 'home-assistant', label: 'Home Assistant (Hue · Sonos)', status: 'unknown', detail: 'Konfigurér Home Assistant URL og token nedenfor for lys, lyd og scener.' },
+            { id: 'sensors', label: 'Sensorer, Klima & Batteri', status: 'unknown', detail: 'Tilslut Home Assistant / lokal LAN-agent for live sensordata.' },
           ];
           for (const ind of fallback) sensorsGrid.append(indicatorCard(ind));
         }
@@ -181,7 +177,8 @@
         }
       }
 
-      renderQuickControls(smartHome);
+      const haConnected = Boolean(report?.home?.indicators?.some(i => i && i.status === 'green'));
+      renderQuickControls(smartHome, haConnected);
       renderEvents(smartHome?.events || []);
       await Promise.all([refreshLanBridge(), refreshDocuments(), refreshHouseholdAutomation()]);
     }
