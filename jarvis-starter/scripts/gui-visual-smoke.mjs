@@ -79,7 +79,8 @@ async function checkLayout(page, label) {
   });
 
   assert.ok(metrics.scrollWidth <= metrics.width + 2, `${label}: horizontal overflow ${metrics.scrollWidth} > ${metrics.width}`);
-  assert.deepEqual(metrics.primary.map(x => x.view), ['home', 'agents'], `${label}: conversation header`);
+  const expectedHeaderViews = metrics.width >= 768 ? ['home', 'home', 'food', 'home-network', 'agents'] : ['home', 'agents'];
+  assert.deepEqual(metrics.primary.map(x => x.view), expectedHeaderViews, `${label}: conversation header`);
   for (const link of metrics.primary) {
     assert.ok(link.height >= 40, `${label}: nav target height < 40px (${link.height})`);
     assert.ok(link.left >= -1 && link.right <= metrics.width + 1, `${label}: nav target clipped`);
