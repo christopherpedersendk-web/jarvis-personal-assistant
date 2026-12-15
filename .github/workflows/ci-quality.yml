@@ -1,0 +1,38 @@
+name: ASTINUS Style, LAN Agent & Main Push CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  style-and-lan-agent:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Run style and syntax checks (jarvis-starter)
+        working-directory: jarvis-starter
+        run: npm run lint
+      - name: Verify jarvis-lan-agent syntax
+        working-directory: jarvis-lan-agent
+        run: |
+          for f in *.mjs; do
+            node --check "$f"
+          done
+      - name: Run v8.19 observability, hardening, and kiosk verification
+        working-directory: jarvis-starter
+        run: node --test test/audit-p0-p1-hardening.test.mjs test/v93-v818-modules-and-kiosk-480x320.test.mjs test/v94-v819-production-readiness.test.mjs

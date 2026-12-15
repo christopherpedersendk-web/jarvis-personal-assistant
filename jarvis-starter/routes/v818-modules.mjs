@@ -15,6 +15,7 @@ export function createV818ModuleRoutes({
   state,
   save = async () => {},
   mutateV5 = null,
+  metrics = null,
   subscriptions = null,
   emailAssistant = null,
   encryptedBackup = null,
@@ -180,6 +181,25 @@ export function createV818ModuleRoutes({
       } catch (error) {
         json(res, 500, { error: error.message });
       }
+      return true;
+    }
+
+    // --- P0-4: Structured Observability Metrics (/api/metrics) ---
+    if (req.method === 'GET' && path === '/api/metrics') {
+      if (!metrics) {
+        json(res, 503, { error: 'Metrics ikke aktiveret.' });
+        return true;
+      }
+      const u = new URL(req.url || '/api/metrics', 'http://localhost');
+      if (u.searchParams.get('format') === 'prometheus') {
+        res.writeHead(200, {
+          'Content-Type': 'text/plain; version=0.0.4; charset=utf-8',
+          'Cache-Control': 'no-store',
+        });
+        res.end(metrics.toPrometheus());
+        return true;
+      }
+      json(res, 200, { ok: true, metrics: metrics.snapshot() });
       return true;
     }
 

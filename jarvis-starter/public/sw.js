@@ -1,6 +1,6 @@
-// ASTINUS Service Worker (v8.18.0)
+// ASTINUS Service Worker (v8.19.0)
 // Caches ONLY static shell assets. Never caches /api/* responses or private user data.
-const CACHE_NAME = 'astinus-shell-v8-18-0';
+const CACHE_NAME = 'astinus-shell-v8-19-0';
 const SHELL_ASSETS = [
   '/',
   '/styles.css',
@@ -16,6 +16,9 @@ const SHELL_ASSETS = [
   '/app.js',
   '/manifest.json',
   '/icon.svg',
+  '/fonts/cinzel.woff2',
+  '/fonts/inter.woff2',
+  '/fonts/jetbrains-mono.woff2',
 ];
 
 self.addEventListener('install', event => {

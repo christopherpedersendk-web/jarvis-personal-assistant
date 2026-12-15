@@ -91,7 +91,7 @@ export async function runDoctor({
       : 'Tip: Sæt særskilte ASTINUS_SECRETS_KEY og ASTINUS_BACKUP_KEY i .env for fuld nøgleadskillelse',
   );
 
-  // 3. Data file permissions (including v8 Agent Hub & OAuth 2.1 client registry)
+  // 3. Data file permissions (including v8 Agent Hub, OAuth 2.1, Password Vault & browser sessions)
   const dataFiles = [
     'state.json',
     'private-settings.json',
@@ -99,6 +99,10 @@ export async function runDoctor({
     'security-audit.jsonl',
     'agent-hub.json',
     'oauth-clients.json',
+    'password-vault.enc.json',
+    'browser-sessions.json',
+    'conversation-archive.sqlite',
+    'document-vault.sqlite',
   ];
   const badPerms = [];
   for (const name of dataFiles) {

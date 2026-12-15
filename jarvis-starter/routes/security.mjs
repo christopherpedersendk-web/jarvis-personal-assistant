@@ -85,6 +85,43 @@ export function createSecurityRoutes({
       return true;
     }
 
+    if (req.method === 'GET' && path === '/api/security/audit/export') {
+      try {
+        const u = new URL(req.url, 'http://localhost');
+        const format = String(u.searchParams.get('format') || 'jsonl').toLowerCase();
+        const limit = Math.max(1, Math.min(2000, Number(u.searchParams.get('limit') || 500) || 500));
+        const events = securityAudit ? securityAudit.recent(limit) : [];
+        if (format === 'csv') {
+          const esc = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+          const rows = ['timestamp,severity,event,detail'];
+          for (const ev of events) {
+            rows.push([
+              esc(ev.at || ev.ts || ''),
+              esc(ev.severity || 'info'),
+              esc(ev.event || ev.action || ''),
+              esc(JSON.stringify(ev.detail || ev.meta || {})),
+            ].join(','));
+          }
+          res.writeHead(200, {
+            'Content-Type': 'text/csv; charset=utf-8',
+            'Content-Disposition': 'attachment; filename="astinus-security-audit.csv"',
+            'Cache-Control': 'no-store',
+          });
+          res.end(`${rows.join('\n')}\n`);
+          return true;
+        }
+        res.writeHead(200, {
+          'Content-Type': 'application/x-ndjson; charset=utf-8',
+          'Content-Disposition': 'attachment; filename="astinus-security-audit.jsonl"',
+          'Cache-Control': 'no-store',
+        });
+        res.end(`${events.map(ev => JSON.stringify(ev)).join('\n')}${events.length ? '\n' : ''}`);
+      } catch (error) {
+        json(res, error.status || 500, { error: error.message });
+      }
+      return true;
+    }
+
     if (req.method === 'POST' && path === '/api/security/sessions/revoke-all') {
       if (typeof revokeAllSessions !== 'function') {
         json(res, 503, { error: 'Sessionsstyring er ikke tilgængelig.' });
