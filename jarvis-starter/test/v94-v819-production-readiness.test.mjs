@@ -137,6 +137,6 @@ test('P1-3 & P2-1/P2-2 hygiene: doctor checks v8.13+ files, catalog/README/env u
   assert.match(sw, /\/fonts\/jetbrains-mono\.woff2/);
 
   const html = await readFile(join(starterRoot, 'public/index.html'), 'utf8');
-  assert.match(html, /class="header-desktop-nav"/);
+  assert.match(html, /id="astinus-status-pill" class="pill pill-neutral/);
   assert.match(html, /content="#0f1115"/);
 });
