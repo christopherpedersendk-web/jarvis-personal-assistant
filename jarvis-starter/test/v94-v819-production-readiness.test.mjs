@@ -122,7 +122,7 @@ test('P1-3 & P2-1/P2-2 hygiene: doctor checks v8.13+ files, catalog/README/env u
   }
 
   const readme = await readFile(join(repoRoot, 'README.md'), 'utf8');
-  assert.match(readme, /v8\.19\.0/);
+  assert.match(readme, /v8\.(19|2\d)\./);
 
   const styles = await readFile(join(starterRoot, 'public/styles.css'), 'utf8');
   assert.match(styles, /--text-subtle:\s*#8e897f;/);

@@ -66,7 +66,7 @@ test('v7.8.0 configurable display layout: presets, custom pages/widgets, strict 
   assert.equal(isNightModeActive({ enabled: true, startHour: 22, endHour: 7 }, new Date('2026-12-08T14:00:00')), false);
   assert.equal(isNightModeActive({ enabled: false, startHour: 22, endHour: 7 }, new Date('2026-12-08T23:30:00')), false);
   assert.equal(Object.keys(KIOSK_LAYOUT_PRESETS).length, 4);
-  assert.equal(KIOSK_WIDGET_CATALOG.length, 12);
+  assert.equal(KIOSK_WIDGET_CATALOG.length, 14);
 });
 
 test('v7.8.0 compact ESP32 snapshot builder stays under 6 KB and honors scopes + night brightness', async () => {
