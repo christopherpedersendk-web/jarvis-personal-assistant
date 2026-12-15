@@ -1115,7 +1115,7 @@ export function renderEspHomeYaml({
 
 substitutions:
   device_name: "${safeSlug}"
-  friendly_name: "${safeFriendly}"
+  friendly_name: '${safeFriendly.replace(/'/g, "''")}'
   astinus_url: "${safeOrigin}"
   poll_interval: "${effective.refreshSeconds}s"
   grid_columns: "${effective.columns}"

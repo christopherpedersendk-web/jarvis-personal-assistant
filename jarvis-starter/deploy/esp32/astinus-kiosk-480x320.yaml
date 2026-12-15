@@ -6,7 +6,7 @@
 
 substitutions:
   device_name: "astinus-kiosk-480x320"
-  friendly_name: "ASTINUS 4" 480x320 Display"
+  friendly_name: 'ASTINUS 4" 480x320 Display'
   astinus_url: "http://192.168.1.10:8788"
   poll_interval: "30s"
   grid_columns: "2"
