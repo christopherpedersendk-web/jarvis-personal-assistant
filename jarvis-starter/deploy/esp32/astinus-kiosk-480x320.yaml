@@ -1,5 +1,5 @@
 # ASTINUS v8.18.0 — ESP32-S3 4" 480x320 Touchscreen Controller (ESPHome + LVGL)
-# Board profile: 4" 480×320 Landskab (4" 480×320 landskabsskærm (omregnet LVGL-layout, kompakte fliser))
+# Board profile: 4" 480×320 Landskab (ESP32-S3 N16R8 + 4.0" TFT SPI 480×320 V1.1 (ST7796S + XPT2046 dual-SPI))
 # Put wifi_ssid, wifi_password, and astinus_kiosk_bearer ("Bearer astk_...") in secrets.yaml!
 # Tip: Point astinus_url at your Home Server's dedicated LAN Kiosk port (ASTINUS_KIOSK_LAN_PORT=8788)!
 # Display layout is server-driven via GET http://192.168.1.10:8788/api/kiosk/snapshot — edit layout in ASTINUS Web UI without reflashing!
@@ -42,24 +42,52 @@ http_request:
   timeout: 8s
   verify_ssl: false
 
-# Generisk 4" 480x320 landskabsskærm (omregnet LVGL-layout)
-output:
-  - platform: ledc
-    pin: GPIO38
-    id: backlight_pwm
+# ESP32-S3 N16R8 + Red PCB 4.0" TFT SPI 480x320 V1.1 (ST7796S + XPT2046)
+# Backlight LED is wired directly to the second 3V3 pin (always on; no PWM GPIO).
+# LCD MISO (SDO) is intentionally unconnected (write-only SPI).
+spi:
+  - id: lcd_spi
+    clk_pin: GPIO12
+    mosi_pin: GPIO11
+  - id: touch_spi
+    clk_pin: GPIO18
+    mosi_pin: GPIO16
+    miso_pin: GPIO15
 
-light:
-  - platform: monochromatic
-    output: backlight_pwm
-    id: screen_backlight
-    name: "Skærm baggrundslys"
-    restore_mode: ALWAYS_ON
+display:
+  - platform: mipi_spi
+    id: main_display
+    spi_id: lcd_spi
+    model: ST7796
+    dimensions:
+      width: 480
+      height: 320
+    transform:
+      swap_xy: true
+      mirror_x: true
+      mirror_y: false
+    cs_pin: GPIO10
+    dc_pin: GPIO9
+    reset_pin: GPIO4
+    data_rate: 10MHz
+    color_order: bgr
+    invert_colors: false
+    update_interval: never
 
-i2c:
-  sda: GPIO19
-  scl: GPIO45
-
-# Indsæt din skærms display-driver med dimensions: { width: 480, height: 320 } her
+touchscreen:
+  - platform: xpt2046
+    id: touch_panel
+    spi_id: touch_spi
+    display: main_display
+    cs_pin: GPIO17
+    interrupt_pin: GPIO8
+    update_interval: 50ms
+    threshold: 400
+    calibration:
+      x_min: 200
+      x_max: 3900
+      y_min: 200
+      y_max: 3900
 
 lvgl:
   buffer_size: 25%
@@ -206,10 +234,7 @@ script:
               - lambda: |-
                   if (response->status_code != 200) return;
                   json::parse_json(body, [](JsonObject root) -> bool {
-                    int bright = root["status"]["brightness"] | 100;
-                    auto call = id(screen_backlight).turn_on();
-                    call.set_brightness(bright / 100.0f);
-                    call.perform();
+                    // Backlight LED is hardwired to 3V3 on this board (always on).
 
                     JsonArray hdr = root["layout"]["header"].as<JsonArray>();
                     if (hdr.size() > 0) lv_label_set_text(id(hdr_left), hdr[0]["text"] | "ASTINUS");

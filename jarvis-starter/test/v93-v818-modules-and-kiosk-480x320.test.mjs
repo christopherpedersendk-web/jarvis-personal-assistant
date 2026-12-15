@@ -24,6 +24,11 @@ test('4" 480x320 kiosk recalculation produces pixel-safe non-overlapping LVGL ge
   assert.match(yaml480x320, /width: 480/);
   assert.match(yaml480x320, /y: 284/);
   assert.match(yaml480x320, /height: 242/);
+  assert.match(yaml480x320, /model: ST7796/);
+  assert.match(yaml480x320, /platform: xpt2046/);
+  assert.match(yaml480x320, /cs_pin: GPIO10/);
+  assert.match(yaml480x320, /cs_pin: GPIO17/);
+  assert.doesNotMatch(yaml480x320, /id\(screen_backlight\)/);
 
   // Backwards compatibility for 480x480
   const g480 = computeKioskDisplayGeometry(480, 480);

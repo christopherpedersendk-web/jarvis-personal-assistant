@@ -774,7 +774,7 @@ export const KIOSK_BOARD_PROFILES = Object.freeze([
   { id: 'guition-4848s040', label: 'Guition 4848S040', width: 480, height: 480, summary: 'ESP32-S3 4" 480×480 RGB (ST7701S + GT911 + EU-86 vægboks)' },
   { id: 'waveshare-4inch-s3', label: 'Waveshare 4" S3', width: 480, height: 480, summary: 'Waveshare ESP32-S3-Touch-LCD-4 (ST7701S + TCA9554 + GT911)' },
   { id: 'sunton-4848s040', label: 'Sunton 4" RGB', width: 480, height: 480, summary: 'Sunton / JC4848W540 4" 480×480 RGB (ST7701S + GT911)' },
-  { id: 'generic-480x320', label: '4" 480×320 Landskab', width: 480, height: 320, summary: '4" 480×320 landskabsskærm (omregnet LVGL-layout, kompakte fliser)' },
+  { id: 'generic-480x320', label: '4" 480×320 Landskab', width: 480, height: 320, summary: 'ESP32-S3 N16R8 + 4.0" TFT SPI 480×320 V1.1 (ST7796S + XPT2046 dual-SPI)' },
   { id: 'generic-480x480', label: 'Generisk 480×480', width: 480, height: 480, summary: 'Skabelon til egne GPIO-pins' },
 ]);
 
@@ -892,24 +892,52 @@ display:
       green: [GPIO8, GPIO20, GPIO3, GPIO46, GPIO9, GPIO10]
       blue:  [GPIO4, GPIO5, GPIO6, GPIO7, GPIO15]`;
     case 'generic-480x320':
-      return `# Generisk 4" 480x320 landskabsskærm (omregnet LVGL-layout)
-output:
-  - platform: ledc
-    pin: GPIO38
-    id: backlight_pwm
+      return `# ESP32-S3 N16R8 + Red PCB 4.0" TFT SPI 480x320 V1.1 (ST7796S + XPT2046)
+# Backlight LED is wired directly to the second 3V3 pin (always on; no PWM GPIO).
+# LCD MISO (SDO) is intentionally unconnected (write-only SPI).
+spi:
+  - id: lcd_spi
+    clk_pin: GPIO12
+    mosi_pin: GPIO11
+  - id: touch_spi
+    clk_pin: GPIO18
+    mosi_pin: GPIO16
+    miso_pin: GPIO15
 
-light:
-  - platform: monochromatic
-    output: backlight_pwm
-    id: screen_backlight
-    name: "Skærm baggrundslys"
-    restore_mode: ALWAYS_ON
+display:
+  - platform: mipi_spi
+    id: main_display
+    spi_id: lcd_spi
+    model: ST7796
+    dimensions:
+      width: 480
+      height: 320
+    transform:
+      swap_xy: true
+      mirror_x: true
+      mirror_y: false
+    cs_pin: GPIO10
+    dc_pin: GPIO9
+    reset_pin: GPIO4
+    data_rate: 10MHz
+    color_order: bgr
+    invert_colors: false
+    update_interval: never
 
-i2c:
-  sda: GPIO19
-  scl: GPIO45
-
-# Indsæt din skærms display-driver med dimensions: { width: 480, height: 320 } her`;
+touchscreen:
+  - platform: xpt2046
+    id: touch_panel
+    spi_id: touch_spi
+    display: main_display
+    cs_pin: GPIO17
+    interrupt_pin: GPIO8
+    update_interval: 50ms
+    threshold: 400
+    calibration:
+      x_min: 200
+      x_max: 3900
+      y_min: 200
+      y_max: 3900`;
     case 'generic-480x480':
       return `output:
   - platform: ledc
@@ -1170,10 +1198,10 @@ script:
               - lambda: |-
                   if (response->status_code != 200) return;
                   json::parse_json(body, [](JsonObject root) -> bool {
-                    int bright = root["status"]["brightness"] | 100;
+${boardProfile.id === 'generic-480x320' ? '                    // Backlight LED is hardwired to 3V3 on this board (always on).' : `                    int bright = root["status"]["brightness"] | 100;
                     auto call = id(screen_backlight).turn_on();
                     call.set_brightness(bright / 100.0f);
-                    call.perform();
+                    call.perform();`}
 
                     JsonArray hdr = root["layout"]["header"].as<JsonArray>();
                     if (hdr.size() > 0) lv_label_set_text(id(hdr_left), hdr[0]["text"] | "ASTINUS");
