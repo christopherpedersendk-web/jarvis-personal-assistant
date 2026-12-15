@@ -20,8 +20,8 @@ export function retainActionJournal(entries = []) {
  * are never automatically replayed; the source system must be checked first.
  */
 export class ActionJournal {
-  constructor({ state, save, transact, now = () => new Date() }) {
-    this.state = state; this.save = save; this.transact = transact || createJobTransitions(state); this.now = now;
+  constructor({ state, save, transact, highChurnStore = null, now = () => new Date() }) {
+    this.state = state; this.save = save; this.transact = transact || createJobTransitions(state); this.highChurnStore = highChurnStore; this.now = now;
     state.actionJournal ||= [];
   }
 
@@ -42,6 +42,7 @@ export class ActionJournal {
         at: this.now().toISOString(), callId, basisHash, basisRevision: this.state.stateRevision || 0 };
       this.state.actionJournal.push(entry);
       await this.save();
+      try { this.highChurnStore?.upsertAction?.(entry); } catch {}
       return { id: entry.id };
     });
     if (prepared.prior) return prepared.prior;
@@ -56,6 +57,7 @@ export class ActionJournal {
           entry.resultRefs = Object.entries(outcome || {}).flatMap(([kind, value]) => value?.id
             ? [{ kind, id: value.id, ...(value.revision ? { revision: value.revision } : {}) }] : []);
           await this.save();
+          try { this.highChurnStore?.upsertAction?.(entry); } catch {}
         });
       } catch (cause) {
         const error = new Error('Handlingen kan være udført. Kontrollér resultatet, før du prøver igen.', { cause });
@@ -71,6 +73,7 @@ export class ActionJournal {
         entry.note = error.noActionTaken === true ? 'Ingen handling udført.' : 'Resultatet kræver kontrol, før handlingen gentages.';
         entry.finishedAt = this.now().toISOString();
         await this.save();
+        try { this.highChurnStore?.upsertAction?.(entry); } catch {}
       }).catch(() => {}); // The earlier durable running checkpoint remains if saving also fails.
       if (error.noActionTaken !== true) error.unknownOutcome = true;
       throw error;

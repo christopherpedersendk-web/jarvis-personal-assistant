@@ -50,8 +50,10 @@ test('I1 merely checking Home status never enables Nest, Sonos OAuth or a new re
   assert.match(result.google.status, /ikke understøttet/);
   assert.match(result.sonos.tokenExpires, /Manuelt token/);
   assert.match(home.snapshot({ sonosToken: 'token', sonosRefreshToken: 'refresh' }).sonos.tokenExpires, /fornyes/);
-  for (const id of ['nest', 'google-tasks', 'home-assistant']) {
+  for (const id of ['nest', 'google-tasks']) {
     const integration = integrationCatalog().find(item => item.id === id);
     assert.equal(integration.implementation, 'planned'); assert.equal(integration.status, 'not_configured');
   }
+  const haIntegration = integrationCatalog().find(item => item.id === 'home-assistant');
+  assert.equal(haIntegration.implementation, 'available'); assert.equal(haIntegration.status, 'not_configured');
 });

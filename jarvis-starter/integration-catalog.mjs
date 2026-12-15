@@ -27,7 +27,7 @@ export function integrationCatalog({ discordStatus = 'disabled', discordConfigur
             : provider.id === 'nemlig' && nemligConfigured ? 'configured'
         : provider.id === 'hue' && huePaired ? 'configured'
           : provider.id === 'sonos' && sonosConfigured ? 'configured' : 'not_configured');
-    return { ...provider, status, implementation: ['discord', 'hue', 'sonos', 'google-calendar', 'nemlig'].includes(provider.id) ? 'available' : 'planned',
+    return { ...provider, status, implementation: ['discord', 'hue', 'sonos', 'home-assistant', 'google-calendar', 'nemlig'].includes(provider.id) ? 'available' : 'planned',
       lastCheckedAt: provider.id === 'google-calendar' ? googleCalendarStatus?.lastReadAt || null
         : provider.id === 'discord' ? discordSnapshot?.lastHeartbeatAckAt || null : home?.lastCheckedAt || null,
       lastError: provider.id === 'google-calendar' ? googleCalendarStatus?.lastReadError || ''

@@ -4,12 +4,13 @@ Formerly JARVIS. Existing installations continue to use the same repository, dat
 
 A Danish-first, security-hardened personal AI assistant built on Node.js (`>=22.6.0` ESM) with **zero runtime npm dependencies** in the core server.
 
-## Core Capabilities (`v6.0.0`)
+## Core Capabilities (`v8.19.0`)
 
-- **Chat, Voice & Discord**: Unified web UI, OpenAI Realtime voice sessions, and owner-gated Discord bot (DM, private guild channels, optional isolated voice/media).
+- **Chat, Voice & Discord**: Unified Obsidian & Vellum web UI, OpenAI/Anthropic/Gemini/local Ollama multi-provider routing with fail-closed Local Privacy Firewall, OpenAI Realtime voice sessions, and owner-gated Discord bot.
+- **Email Assistant, Password Sentinel & Household Radar**: Dual IMAPS/SMTPS batch sorting with approval preview, AES-256-GCM Password Vault + HIBP breach surveillance + containerized rotation, Danish Finance/Subscription Radar, and Danish Deadline Scanner.
 - **Reviewed Personal Memory & Knowledge**: Versioned personal memory, notes/lists, important dates, proactive daily/weekly briefings, and local lexical + optional local semantic search.
-- **Household Meal Planning & Groceries**: Editable household meal plans, recipe inbox (text/links/Discord images), ingredient normalization, and owner-gated Nemlig cart proposals.
-- **Multi-Store Commerce Preparation**: Pluggable store registry (`commerce-stores.mjs` / `commerce.mjs`) supporting Proshop, Amazon DE, Elgiganten, POWER, Komplett, Matas, IKEA, and custom HTTPS store adapters with one-use hash-bound reviews and manual checkout handoff. ASTINUS never submits orders or initiates payments automatically.
+- **Household Meal Planning & Groceries**: Editable household meal plans, recipe inbox (text/links/Discord images), ingredient normalization, and owner-gated Nemlig/HandleMCP cart proposals.
+- **Multi-Store Commerce, Kiosk & Home Network**: Pluggable store registry (`commerce-stores.mjs` / `commerce.mjs`) with manual checkout handoff, ESP32-S3 4" Kiosk (`480×320` & `480×480`), local LAN agent (Home Assistant + Pi-hole v6 + MAC OUI/port audit), and structured `/api/metrics` observability.
 - **Self-Development & Codex Bridge**: Isolated worktree + networkless Docker test execution producing draft PRs for manual owner review (M18.4 agent auto-approval is permanently disabled).
 
 ## Architecture Overview

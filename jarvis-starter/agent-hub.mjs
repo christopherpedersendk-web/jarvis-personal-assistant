@@ -139,7 +139,7 @@ const VALID_DIRECTIONS = new Set(AGENT_DIRECTIONS);
 const MAX_TASKS = 150;
 const MAX_PLAYBOOKS = 25;
 const MAX_UPDATES = 25;
-const MAX_CHAIN_STEPS = 5;
+const MAX_CHAIN_STEPS = 10;
 
 function cleanStr(value, max = 200) {
   return String(value ?? '').replace(/[\r\n\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, max);
@@ -328,6 +328,7 @@ export class AgentHubService {
     knownSecrets = () => [],
     onNotify = null,
     onAudit = null,
+    highChurnStore = null,
     fetchImpl = globalThis.fetch,
     now = () => Date.now(),
   }) {
@@ -344,6 +345,7 @@ export class AgentHubService {
     this.knownSecrets = knownSecrets;
     this.onNotify = onNotify;
     this.onAudit = onAudit;
+    this.highChurnStore = highChurnStore;
     this.fetch = fetchImpl;
     this.now = now;
     this.store = { tasks: [], playbooks: [], updatedAt: null };
@@ -375,6 +377,8 @@ export class AgentHubService {
       }
       if (recovered > 0) {
         await this.#persist();
+      } else {
+        try { this.highChurnStore?.syncAgentTasks?.(this.store.tasks); } catch {}
       }
     } catch (error) {
       if (error?.code !== 'ENOENT') throw error;
@@ -384,9 +388,10 @@ export class AgentHubService {
   }
 
   async #persist() {
+    const tasksSnapshot = this.store.tasks.slice(0, MAX_TASKS);
     const snapshot = JSON.stringify({
       version: 1,
-      tasks: this.store.tasks.slice(0, MAX_TASKS),
+      tasks: tasksSnapshot,
       playbooks: (this.store.playbooks || []).slice(0, MAX_PLAYBOOKS),
       updatedAt: new Date(this.now()).toISOString(),
     }, null, 2);
@@ -396,6 +401,7 @@ export class AgentHubService {
       await writeFile(tmp, snapshot, { mode: 0o600 });
       await chmod(tmp, 0o600);
       await rename(tmp, this.filePath);
+      try { this.highChurnStore?.syncAgentTasks?.(tasksSnapshot); } catch {}
     };
     const next = this.#writeQueue.then(run, run);
     this.#writeQueue = next.catch(() => {});
@@ -491,7 +497,11 @@ export class AgentHubService {
     createdBy = 'owner',
     chainId = null,
     stepIndex = 0,
+    nodeId = null,
     dependsOnTaskId = null,
+    dependsOnTaskIds = null,
+    runIf = 'completed',
+    whenRegex = '',
     handoffContext = '',
     schedule = null,
     requireApproval = false,
@@ -521,13 +531,23 @@ export class AgentHubService {
     } : null;
 
     const nowIso = new Date(this.now()).toISOString();
+    const resolvedDepIds = Array.isArray(dependsOnTaskIds)
+      ? [...new Set(dependsOnTaskIds.filter(Boolean).map(String))]
+      : (dependsOnTaskId ? [String(dependsOnTaskId)] : []);
+    const resolvedRunIf = ['completed', 'failed', 'always'].includes(String(runIf || '').toLowerCase())
+      ? String(runIf).toLowerCase()
+      : 'completed';
     // External GitHub writes ALWAYS require explicit owner approval before execution.
     const needsApproval = Boolean(requireApproval || cleanGithubAction || (mediaRequest && createdBy !== 'owner'));
     const task = {
       id: randomUUID(),
       chainId: chainId || null,
       stepIndex: Math.max(0, Number(stepIndex) || 0),
-      dependsOnTaskId: dependsOnTaskId || null,
+      nodeId: nodeId ? cleanStr(nodeId, 48) : null,
+      dependsOnTaskId: resolvedDepIds[0] || null,
+      dependsOnTaskIds: resolvedDepIds,
+      runIf: resolvedRunIf,
+      whenRegex: cleanStr(whenRegex, 120),
       title: cleanTitle,
       instructions: cleanInstr,
       assignedPeerId: peer?.id || null,
@@ -670,6 +690,7 @@ export class AgentHubService {
       task.updatedAt = new Date(this.now()).toISOString();
       await this.#persist();
       this.onAudit?.('agent_hub_task_failed', { taskId: task.id, peer: task.assignedPeerName, error: task.error.slice(0, 120) });
+      await this.#advanceDependentTasks(task);
       return task;
     }
 
@@ -931,15 +952,60 @@ export class AgentHubService {
     return { ok: true, done: true, task };
   }
 
-  async #advanceDependentTasks(completedTask) {
-    const dependents = this.store.tasks.filter(
-      t => t.dependsOnTaskId === completedTask.id && t.status === 'queued',
-    );
+  async #advanceDependentTasks(finishedTask) {
+    const terminal = new Set(['completed', 'failed', 'skipped']);
+    const dependents = this.store.tasks.filter(t => {
+      if (t.status !== 'queued') return false;
+      const deps = Array.isArray(t.dependsOnTaskIds) && t.dependsOnTaskIds.length
+        ? t.dependsOnTaskIds
+        : (t.dependsOnTaskId ? [t.dependsOnTaskId] : []);
+      return deps.includes(finishedTask.id);
+    });
+
     for (const nextTask of dependents) {
-      nextTask.handoffContext = [
-        nextTask.handoffContext,
-        `[${completedTask.assignedPeerName} · ${completedTask.title}]:\n${completedTask.result || ''}`,
-      ].filter(Boolean).join('\n\n').slice(0, 4000);
+      const depIds = Array.isArray(nextTask.dependsOnTaskIds) && nextTask.dependsOnTaskIds.length
+        ? nextTask.dependsOnTaskIds
+        : (nextTask.dependsOnTaskId ? [nextTask.dependsOnTaskId] : []);
+      const parents = depIds.map(id => this.getTask(id)).filter(Boolean);
+      if (parents.length < depIds.length || !parents.every(p => terminal.has(p.status))) {
+        continue; // Wait for all fan-in parents to finish
+      }
+
+      const runIf = nextTask.runIf || 'completed';
+      let conditionMet = true;
+      if (runIf === 'completed') {
+        conditionMet = parents.every(p => p.status === 'completed');
+      } else if (runIf === 'failed') {
+        conditionMet = parents.some(p => p.status === 'failed');
+      } else if (runIf === 'always') {
+        conditionMet = true;
+      }
+
+      const combinedParentText = parents.map(p => `${p.result || ''}\n${p.error || ''}`).join('\n');
+      if (conditionMet && nextTask.whenRegex) {
+        try {
+          conditionMet = new RegExp(nextTask.whenRegex, 'i').test(combinedParentText);
+        } catch {
+          conditionMet = combinedParentText.toLowerCase().includes(nextTask.whenRegex.toLowerCase());
+        }
+      }
+
+      if (!conditionMet) {
+        const nowIso = new Date(this.now()).toISOString();
+        nextTask.status = 'skipped';
+        nextTask.updatedAt = nowIso;
+        nextTask.finishedAt = nowIso;
+        nextTask.result = `Sprunget over (betingelse '${runIf}'${nextTask.whenRegex ? ` / /${nextTask.whenRegex}/` : ''} ikke opfyldt).`;
+        await this.#persist();
+        await this.#advanceDependentTasks(nextTask);
+        continue;
+      }
+
+      const parentBlocks = parents.map(p => `[${p.assignedPeerName} · ${p.title} (${p.status})]:\n${p.result || p.error || ''}`);
+      nextTask.handoffContext = [nextTask.handoffContext, ...parentBlocks]
+        .filter(Boolean)
+        .join('\n\n')
+        .slice(0, 4000);
       nextTask.updatedAt = new Date(this.now()).toISOString();
       await this.#persist();
       if (nextTask.direction !== 'inbound_mcp') {
@@ -957,6 +1023,40 @@ export class AgentHubService {
     if (!Array.isArray(steps) || steps.length < 1 || steps.length > MAX_CHAIN_STEPS) {
       throw Object.assign(new Error(`Angiv mellem 1 og ${MAX_CHAIN_STEPS} agent-trin i kæden.`), { status: 400 });
     }
+
+    // Resolve optional DAG graph (nodeId + dependsOn); defaults to linear chain when omitted.
+    const isExplicitDag = steps.some(s => s && (Array.isArray(s.dependsOn) || s.nodeId || s.runIf || s.whenRegex));
+    const nodeIds = steps.map((s, i) => cleanStr(s?.nodeId || `step_${i}`, 48));
+    const nodeIndex = new Map(nodeIds.map((id, i) => [id, i]));
+    const depIndices = steps.map((s, i) => {
+      if (!isExplicitDag) return i === 0 ? [] : [i - 1];
+      if (!Array.isArray(s?.dependsOn)) return [];
+      const resolved = [];
+      for (const ref of s.dependsOn) {
+        const idx = typeof ref === 'number' ? ref : nodeIndex.get(String(ref));
+        if (!Number.isInteger(idx) || idx < 0 || idx >= steps.length || idx === i) {
+          throw Object.assign(new Error(`Ugyldig DAG-afhængighed '${ref}' i trin ${i + 1}.`), { status: 400 });
+        }
+        if (!resolved.includes(idx)) resolved.push(idx);
+      }
+      return resolved;
+    });
+    // Cycle detection (3-color DFS)
+    const color = new Array(steps.length).fill(0);
+    const hasCycle = u => {
+      color[u] = 1;
+      for (const p of depIndices[u]) {
+        if (color[p] === 1 || (color[p] === 0 && hasCycle(p))) return true;
+      }
+      color[u] = 2;
+      return false;
+    };
+    for (let i = 0; i < steps.length; i += 1) {
+      if (color[i] === 0 && hasCycle(i)) {
+        throw Object.assign(new Error('Cirkulær afhængighed i DAG-playbook er ikke tilladt.'), { status: 400 });
+      }
+    }
+
     const cleanRepoInput = cleanStr(repo, 180);
     let resolvedRepo = '';
     let repoContext = '';
@@ -975,11 +1075,11 @@ export class AgentHubService {
 
     const chainId = randomUUID();
     const created = [];
-    let prevId = null;
     for (let i = 0; i < steps.length; i += 1) {
       const s = steps[i] || {};
       const stepInstr = cleanMultiline(s.instructions || cleanGoal, 3000);
-      const stepContext = i === 0
+      const isRoot = depIndices[i].length === 0;
+      const stepContext = isRoot
         ? [
           `Overordnet mål: ${cleanGoal}`,
           repoContext,
@@ -993,19 +1093,37 @@ export class AgentHubService {
         createdBy,
         chainId,
         stepIndex: i,
-        dependsOnTaskId: prevId,
+        nodeId: nodeIds[i],
+        dependsOnTaskIds: [],
+        runIf: s.runIf || 'completed',
+        whenRegex: s.whenRegex || '',
         handoffContext: stepContext,
         requireApproval: Boolean(s.mediaRequest),
         mediaRequest: s.mediaRequest || null,
         autoRun: false,
       });
       created.push(task);
-      prevId = task.id;
     }
 
-    // Start the first step (which will automatically cascade through consecutive outbound steps).
-    if (created[0] && created[0].status === 'queued' && created[0].direction !== 'inbound_mcp') {
-      await this.executeTask(created[0].id);
+    // Wire resolved DAG parent task IDs (supports any topological ordering)
+    for (let i = 0; i < steps.length; i += 1) {
+      if (depIndices[i].length) {
+        const task = this.getTask(created[i].id);
+        if (task) {
+          task.dependsOnTaskIds = depIndices[i].map(pIdx => created[pIdx].id);
+          task.dependsOnTaskId = task.dependsOnTaskIds[0] || null;
+        }
+      }
+    }
+    await this.#persist();
+
+    // Start all root nodes (enables fan-out DAGs as well as linear chains).
+    for (let i = 0; i < created.length; i += 1) {
+      if (depIndices[i].length > 0) continue;
+      const rootTask = this.getTask(created[i].id);
+      if (rootTask && rootTask.status === 'queued' && rootTask.direction !== 'inbound_mcp') {
+        await this.executeTask(rootTask.id);
+      }
     }
 
     const freshTasks = created.map(t => this.getTask(t.id));
@@ -1016,8 +1134,9 @@ export class AgentHubService {
         body: `${pendingStep.assignedPeerName} er klar til din godkendelse (ID ${pendingStep.id.slice(0, 8)}).`,
         url: '/?view=agents&tab=hub',
       });
-    } else if (freshTasks.every(t => t?.status === 'completed')) {
-      const lastResult = freshTasks[freshTasks.length - 1]?.result || '';
+    } else if (freshTasks.every(t => ['completed', 'skipped'].includes(t?.status))) {
+      const lastCompleted = [...freshTasks].reverse().find(t => t?.status === 'completed');
+      const lastResult = lastCompleted?.result || '';
       this.onNotify?.({
         title: `Agent-kæde færdig: ${cleanTitle}`,
         body: lastResult.slice(0, 180) || `${freshTasks.length} trin afsluttet.`,

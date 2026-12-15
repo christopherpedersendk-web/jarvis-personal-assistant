@@ -26,6 +26,8 @@ import { PasswordRotationService } from './password-rotation-browser.mjs';
 import { PasswordSentinelAgent } from './password-sentinel-agent.mjs';
 import { createPasswordSentinelRoutes } from './routes/password-sentinel.mjs';
 import { createV818ModuleRoutes } from './routes/v818-modules.mjs';
+import { MetricsRegistry, createStructuredLogger, runWithRequestContext } from './observability.mjs';
+import { HighChurnStore } from './high-churn-store.mjs';
 import { runDoctor } from './scripts/doctor.mjs';
 import { createKioskAndSiriHandler } from './routes/kiosk-and-siri.mjs';
 import { AgentHubService, handleAgentCommand } from './agent-hub.mjs';
@@ -322,7 +324,10 @@ state = stateStore.state;
 const chatWorkQueue = new BoundedJobQueue({ concurrency: 1, maxWaiting: 4 });
 const backgroundWorkQueue = new BoundedJobQueue({ concurrency: 1, maxWaiting: 8 });
 const integrationWorkQueue = new BoundedJobQueue({ concurrency: 2, maxWaiting: 8 });
-const actionJournal = new ActionJournal({ state, save, transact: mutateV5 });
+const highChurnStore = new HighChurnStore({ dbPath: join(dirname(dataPath), 'high-churn.sqlite') });
+highChurnStore.syncActionJournal(state.actionJournal);
+highChurnStore.syncPulse(state.pulse);
+const actionJournal = new ActionJournal({ state, save, transact: mutateV5, highChurnStore });
 const recentEventIds = new Set();
 const providerControl = new ProviderControl({ state, transact: mutateV5, save, env: process.env,
   isTransactionActive: () => Boolean(stateStore.context.getStore()) });
@@ -428,8 +433,32 @@ function knownSecrets() {
     ...(typeof configVault !== 'undefined' && configVault ? configVault.secretValues() : [])];
 }
 
+const metrics = new MetricsRegistry();
+const structuredLog = createStructuredLogger({
+  redact: text => redactSecrets(String(text || ''), knownSecrets()),
+});
+
+process.on('uncaughtExceptionMonitor', err => {
+  const msg = redactSecrets(String(err?.message || err || 'uncaughtException'), knownSecrets()).slice(0, 400);
+  metrics.recordCrash('uncaughtException', msg);
+  structuredLog.error('crash', `uncaughtException: ${msg}`);
+});
+process.on('unhandledRejection', reason => {
+  const msg = redactSecrets(String(reason?.message || reason || 'unhandledRejection'), knownSecrets()).slice(0, 400);
+  metrics.recordCrash('unhandledRejection', msg);
+  structuredLog.error('crash', `unhandledRejection: ${msg}`);
+});
+
 function logError(label, error) {
-  console.error(label, error?.requestId || providerControl.current().requestId, redactSecrets(String(error?.message || error || 'Ukendt fejl'), knownSecrets()).slice(0, 1200));
+  metrics.recordBackgroundError(String(label || 'error').replace(/:$/, ''));
+  const msg = redactSecrets(String(error?.message || error || 'Ukendt fejl'), knownSecrets()).slice(0, 1200);
+  if (String(process.env.ASTINUS_LOG_FORMAT || '').toLowerCase() === 'json') {
+    structuredLog.error(String(label || 'server').replace(/:$/, ''), msg, {
+      requestId: error?.requestId || providerControl.current().requestId || null,
+    });
+    return;
+  }
+  console.error(label, error?.requestId || providerControl.current().requestId, msg);
 }
 
 function boundIntegration(domain, methods) {
@@ -1618,6 +1647,7 @@ const agentLearningBridge = new AgentLearningBridge({
 
 const agentHub = new AgentHubService({
   dataDir: dirname(dataPath),
+  highChurnStore,
   getPeers: () => configVault.storedAgentPeersInternal(),
   llmRouter,
   providerControl,
@@ -2504,6 +2534,8 @@ const apiRouteHandlers = [
     state,
     save,
     mutateV5,
+    metrics,
+    highChurnStore,
     subscriptions: subscriptionTracker,
     emailAssistant,
     encryptedBackup,
@@ -2919,12 +2951,24 @@ async function route(req, res) {
 }
 
 const server = http.createServer((req, res) => {
+  const startedAt = Date.now();
   const requestScope = providerControl.scope();
   res.setHeader('X-Jarvis-Request-Id', requestScope.requestId);
-  providerControl.run(() => route(req, res), requestScope).catch(error => {
-    logError('Serverfejl:', error);
-    if (!res.headersSent) json(res, 500, { error: error.message.includes('Forespørgslen') ? error.message : 'Der opstod en fejl. Se servervinduet.' });
-    else res.end();
+  res.setHeader('X-Request-Id', requestScope.requestId);
+  res.on('finish', () => {
+    metrics.recordHttp({
+      method: req.method,
+      path: req.url || '/',
+      status: res.statusCode,
+      durationMs: Date.now() - startedAt,
+    });
+  });
+  runWithRequestContext(requestScope.requestId, () => {
+    providerControl.run(() => route(req, res), requestScope).catch(error => {
+      logError('Serverfejl:', error);
+      if (!res.headersSent) json(res, 500, { error: error.message.includes('Forespørgslen') ? error.message : 'Der opstod en fejl. Se servervinduet.' });
+      else res.end();
+    });
   });
 });
 
@@ -2976,6 +3020,7 @@ for (const signal of ['SIGTERM', 'SIGINT']) {
       try { passwordVault.lock('shutdown'); } catch {}
       try { conversationArchive.close(); } catch {}
       try { documentVault.close(); } catch {}
+      try { highChurnStore.close(); } catch {}
       discord.stop();
       server.close(() => process.exit(0));
     });

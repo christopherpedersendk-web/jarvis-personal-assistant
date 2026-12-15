@@ -372,43 +372,63 @@
           propList.append(el('p', { className: 'muted small-text', text: 'Ingen indkøbskurve afventer godkendelse.' }));
         } else {
           for (const p of pending) {
+            const items = Array.isArray(p.additions) ? p.additions : [];
+            const previewItems = items.slice(0, 5).map(a => {
+              const qty = a.quantity && a.quantity > 1 ? `${a.quantity}× ` : '';
+              const price = Number.isFinite(Number(a.priceDkk)) ? ` (${Number(a.priceDkk).toFixed(0)} kr.)` : '';
+              return `${qty}${a.name || a.title || 'Vare'}${price}`;
+            });
+            const extraCount = items.length > 5 ? ` + ${items.length - 5} flere` : '';
+            const estTotal = Number.isFinite(Number(p.estimatedTotalDkk)) ? ` · ca. ${Number(p.estimatedTotalDkk).toFixed(0)} kr.` : '';
+            const approveBtn = el('button', {
+              type: 'button',
+              className: 'primary compact-btn',
+              text: 'Fyld kurv (uden betaling)',
+              onClick: async () => {
+                approveBtn.disabled = true;
+                declineBtn.disabled = true;
+                try {
+                  const result = await api(`/api/grocery/proposals/${encodeURIComponent(p.id)}/approve`, {
+                    method: 'POST',
+                    body: JSON.stringify({ approvedByOwner: true, expectedRevision: p.revision }),
+                  });
+                  toast(result?.proposal?.status === 'completed' ? 'Kurven er opdateret. Du betaler selv.' : 'Kontrollér kurven hos butikken. Opdateringen er ikke fuldt bekræftet.');
+                  refreshMealsTab();
+                } catch (error) {
+                  toast(error.message);
+                  approveBtn.disabled = false;
+                  declineBtn.disabled = false;
+                }
+              },
+            });
+            const declineBtn = el('button', {
+              type: 'button',
+              className: 'secondary compact-btn',
+              text: 'Afvis',
+              onClick: async () => {
+                approveBtn.disabled = true;
+                declineBtn.disabled = true;
+                try {
+                  await api(`/api/grocery/proposals/${encodeURIComponent(p.id)}/decline`, {
+                    method: 'POST',
+                    body: JSON.stringify({ expectedRevision: p.revision }),
+                  });
+                  toast('Kurvforslag afvist.');
+                  refreshMealsTab();
+                } catch (error) {
+                  toast(error.message);
+                  approveBtn.disabled = false;
+                  declineBtn.disabled = false;
+                }
+              },
+            });
             propList.append(el('div', { className: 'list-row' },
               el('div', { className: 'stack-sm' },
-                el('strong', { text: `${p.storeLabel || p.store}: ${(p.additions || []).length} varer` }),
+                el('strong', { text: `${p.storeLabel || p.store}: ${items.length} varer${estTotal}` }),
+                previewItems.length ? el('span', { className: 'small-text', text: `${previewItems.join(', ')}${extraCount}` }) : null,
                 el('span', { className: 'muted small-text', text: 'Aldrig automatisk betaling · stopper før checkout' }),
               ),
-              el('div', { className: 'row-actions' },
-                el('button', {
-                  type: 'button',
-                  className: 'primary compact-btn',
-                  text: 'Fyld kurv (uden betaling)',
-                  onClick: async () => {
-                    try {
-                      const result = await api(`/api/grocery/proposals/${encodeURIComponent(p.id)}/approve`, {
-                        method: 'POST',
-                        body: JSON.stringify({ approvedByOwner: true, expectedRevision: p.revision }),
-                      });
-                      toast(result?.proposal?.status === 'completed' ? 'Kurven er opdateret. Du betaler selv.' : 'Kontrollér kurven hos butikken. Opdateringen er ikke fuldt bekræftet.');
-                      refreshMealsTab();
-                    } catch (error) { toast(error.message); }
-                  },
-                }),
-                el('button', {
-                  type: 'button',
-                  className: 'secondary compact-btn',
-                  text: 'Afvis',
-                  onClick: async () => {
-                    try {
-                      await api(`/api/grocery/proposals/${encodeURIComponent(p.id)}/decline`, {
-                        method: 'POST',
-                        body: JSON.stringify({ expectedRevision: p.revision }),
-                      });
-                      toast('Kurvforslag afvist.');
-                      refreshMealsTab();
-                    } catch (error) { toast(error.message); }
-                  },
-                }),
-              ),
+              el('div', { className: 'row-actions' }, approveBtn, declineBtn),
             ));
           }
         }
