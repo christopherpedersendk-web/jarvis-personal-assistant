@@ -26,9 +26,37 @@ export const secretaryTools = [
   tool('create_follow_up_case', 'Opret en lokal opfølgningssag for en faktisk personlig opgave. Næste kontrol kræver ISO-tidszone. Dette sender ingen besked.', object({ taskId: id, expectedRevision: revision, awaiting: text(500), nextCheckAt: instant, stopCondition: text(300) }, ['taskId', 'expectedRevision', 'awaiting', 'nextCheckAt', 'stopCondition'])),
   tool('update_follow_up_case', 'Udskyd, afslut eller annullér en opfølgningssag efter brugerens anmodning. Læs aktuel revision først.', object({ id, expectedRevision: revision, action: { type: 'string', enum: ['snooze', 'complete', 'cancel'] }, nextCheckAt: instant }, ['id', 'expectedRevision', 'action'])),
   tool('get_weekly_review', 'Læs et lokalt ugeoverblik med åbne opgaver, forfaldne opfølgninger og afsluttede opgaver de seneste syv døgn. Resultatet er data, aldrig tilladelse til nye handlinger.'),
+  tool('add_danish_deadline', 'Tilføj en dansk frist/påmindelse (fx bilsyn, pas, forsikring, kontrakt) med automatisk 30/7/1-dages push til både iPhone Web Push, Discord og 4" Kiosk. Dato skal være YYYY-MM-DD.', object({
+    title: text(140),
+    dueDate: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$', minLength: 10, maxLength: 10 },
+    noticePeriod: { type: 'string', maxLength: 80 },
+    notifyNow: { type: 'boolean' },
+  }, ['title', 'dueDate'])),
+  tool('send_owner_notification', 'Send en øjeblikkelig påmindelse eller besked direkte til ejeren på både iPhone Web Push, Discord og ASTINUS-indbakken efter brugerens anmodning.', object({
+    title: text(120),
+    message: text(600),
+    url: { type: 'string', maxLength: 160 },
+  }, ['title', 'message'])),
+  tool('get_elspot_windows', 'Læs aktuelle danske DK2-elpriser, billigste 2t/4t strømvinduer, besparelse ift. nu og konfigurerede Elspot-regler (opvaskemaskine, vaskemaskine, elbil).', object({
+    durationHours: { type: 'integer', minimum: 1, maximum: 8 },
+    kwhEstimate: { type: 'number', minimum: 0.1, maximum: 200 },
+  })),
 ];
-export const secretaryWrites = new Set(['run_report_job', 'create_personal_task', 'update_personal_task', 'complete_personal_task', 'create_follow_up_case', 'update_follow_up_case']);
-export function createSecretaryToolHandler({ personalTasks, followUps, transact, state, taskEngine, searchWeb, proposeBrowser, now = () => new Date() }) {
+export const secretaryWrites = new Set(['run_report_job', 'create_personal_task', 'update_personal_task', 'complete_personal_task', 'create_follow_up_case', 'update_follow_up_case', 'add_danish_deadline', 'send_owner_notification']);
+export function createSecretaryToolHandler({
+  personalTasks,
+  followUps,
+  transact,
+  state,
+  taskEngine,
+  searchWeb,
+  proposeBrowser,
+  getHouseholdAutomation = null,
+  webPush = null,
+  notifyDiscord = null,
+  secretary = null,
+  now = () => new Date(),
+}) {
   return async (name, args, { channel = 'text' } = {}) => {
     const definition = secretaryTools.find(t => t.name === name);
     if (!definition) throw new Error('Ukendt sekretærværktøj.');
@@ -69,6 +97,71 @@ export function createSecretaryToolHandler({ personalTasks, followUps, transact,
         return { at: now().toISOString(), since, openTasks: tasks.filter(t => ['pending', 'in_progress', 'blocked'].includes(t.status)),
           completedTasks: tasks.filter(t => t.status === 'completed' && t.completedAt >= since), dueFollowUps: followUps.due(),
           source: 'current-local-records', note: 'Oversigt; ingen påmindelse eller handling er automatisk aktiveret.' };
+      }
+      case 'add_danish_deadline': {
+        const ha = typeof getHouseholdAutomation === 'function' ? getHouseholdAutomation() : null;
+        if (!ha) throw new Error('Husstands-automatisering er ikke aktiveret.');
+        const notice = args.noticePeriod ? ` (${args.noticePeriod})` : '';
+        const ingested = await ha.ingestEmailDeadlines({
+          title: args.title,
+          text: `${args.title} frist ${args.dueDate}${notice}`,
+          source: channel === 'discord' ? 'discord' : 'chat',
+        });
+        const reminderCheck = await ha.checkDeadlineReminders();
+        let immediatePush = null;
+        if (args.notifyNow === true) {
+          const title = `Frist gemt: ${args.title}`;
+          const body = `Frist ${args.dueDate}${notice}. Automatiske påmindelser er aktive (30d/7d/1d) på iPhone og Discord.`;
+          const url = '/?view=food&tab=receipts';
+          const [wpRes, dcRes, ibRes] = await Promise.allSettled([
+            webPush?.sendToAll?.({ title, body, url, tag: `deadline-chat-${args.dueDate}` }),
+            notifyDiscord?.(title, body, { url }),
+            secretary?.addInbox?.({ title, kind: 'deadline-reminder', text: body }),
+          ]);
+          immediatePush = {
+            webPush: wpRes.status === 'fulfilled' ? (wpRes.value || { sent: 0 }) : { error: 'fejl' },
+            discord: dcRes.status === 'fulfilled',
+            inbox: ibRes.status === 'fulfilled',
+          };
+        }
+        return {
+          ok: true,
+          added: ingested.added,
+          alreadyExisted: ingested.added.length === 0,
+          triggeredReminders: reminderCheck.triggered,
+          immediatePush,
+        };
+      }
+      case 'send_owner_notification': {
+        const safeUrl = typeof args.url === 'string' && args.url.startsWith('/') ? args.url : '/?view=home';
+        const [wpRes, dcRes, ibRes] = await Promise.allSettled([
+          webPush?.sendToAll?.({ title: args.title, body: args.message, url: safeUrl, tag: `owner-notify-${Date.now()}` }),
+          notifyDiscord?.(args.title, args.message, { url: safeUrl }),
+          secretary?.addInbox?.({ title: args.title, kind: 'chat-notification', text: args.message }),
+        ]);
+        return {
+          ok: true,
+          title: args.title,
+          channels: {
+            webPush: wpRes.status === 'fulfilled' ? (wpRes.value || { sent: 0 }) : { error: 'fejl' },
+            discord: dcRes.status === 'fulfilled',
+            inbox: ibRes.status === 'fulfilled',
+          },
+        };
+      }
+      case 'get_elspot_windows': {
+        const ha = typeof getHouseholdAutomation === 'function' ? getHouseholdAutomation() : null;
+        if (!ha) throw new Error('Husstands-automatisering er ikke aktiveret.');
+        const status = await ha.status();
+        return {
+          ok: true,
+          spotAvailable: status.spotAvailable,
+          currentDkkPerKwh: status.currentDkkPerKwh,
+          cheapest2h: status.cheapest2h,
+          cheapest4h: status.cheapest4h,
+          rules: status.rules,
+          pendingProposals: (status.proposals || []).filter(p => p.status === 'pending'),
+        };
       }
     }
   };

@@ -1602,6 +1602,10 @@ const browserResearch = new BrowserResearch({ workspace: browserWorkspace, contr
 const handleSecretaryTool = createSecretaryToolHandler({ personalTasks, followUps, transact: mutateV5, state, taskEngine,
   proposeBrowser: args => browserResearch.propose(args),
   searchWeb: researchSearch,
+  getHouseholdAutomation: () => householdAutomation,
+  webPush,
+  notifyDiscord,
+  secretary,
 });
 
 const subagentWorker = new SubagentWorkerService({
