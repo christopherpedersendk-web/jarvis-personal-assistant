@@ -473,6 +473,7 @@ summary {
     gap: var(--space-2);
   }
 
+  .header-desktop-nav a[data-view="home"],
   .header-desktop-nav a[data-view="food"],
   .header-desktop-nav a[data-view="home-network"] {
     display: none;
