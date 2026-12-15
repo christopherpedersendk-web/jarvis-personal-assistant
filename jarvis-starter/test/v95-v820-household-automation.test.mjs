@@ -160,3 +160,71 @@ test('Part A5, B5 & C1: Kiosk snapshot renders deadlines & elspot_window tiles a
   assert.equal(res1.status, 200);
   assert.equal(res1.data.rules.length, 3);
 });
+
+test('v8.20.1 Chat & Discord tools: add_danish_deadline, send_owner_notification (iPhone + Discord + Inbox), and get_elspot_windows', async () => {
+  const { createSecretaryToolHandler } = await import('../secretary-tools.mjs');
+  const state = { danishDeadlines: [], elspotRules: [], elspotProposals: [] };
+  const pushes = [];
+  const discordMsgs = [];
+  const inboxMsgs = [];
+  const webPush = { sendToAll: async p => { pushes.push(p); return { sent: 1 }; } };
+  const notifyDiscord = async (t, b, opts) => { discordMsgs.push({ t, b, opts }); };
+  const secretary = { addInbox: async m => { inboxMsgs.push(m); } };
+
+  const ha = new HouseholdAutomationService({
+    state,
+    getEnergyWeather: async () => ({
+      spotPrices: {
+        available: true,
+        hours: [
+          { hourDK: '2026-12-15T18:00:00', priceDkkPerKwh: 2.0 },
+          { hourDK: '2026-12-15T19:00:00', priceDkkPerKwh: 0.5 },
+          { hourDK: '2026-12-15T20:00:00', priceDkkPerKwh: 0.5 },
+        ],
+      },
+    }),
+    webPush,
+    notifyDiscord,
+    secretary,
+    now: () => new Date('2026-12-15T10:00:00Z'),
+  });
+
+  const toolHandler = createSecretaryToolHandler({
+    getHouseholdAutomation: () => ha,
+    webPush,
+    notifyDiscord,
+    secretary,
+  });
+
+  // 1. Add deadline from chat with immediate notification
+  const dlRes = await toolHandler('add_danish_deadline', {
+    title: 'Bilsyn',
+    dueDate: '2026-12-20',
+    notifyNow: true,
+  }, { channel: 'text' });
+  assert.equal(dlRes.ok, true);
+  assert.equal(dlRes.added.length, 1);
+  assert.equal(pushes.length >= 1, true);
+  assert.equal(discordMsgs.length >= 1, true);
+  assert.equal(inboxMsgs.length >= 1, true);
+
+  // 2. Direct owner notification from Discord channel
+  const beforePush = pushes.length;
+  const beforeDiscord = discordMsgs.length;
+  const notifyRes = await toolHandler('send_owner_notification', {
+    title: 'Husk medicin',
+    message: 'Tag aftendosis kl. 20:00',
+  }, { channel: 'discord' });
+  assert.equal(notifyRes.ok, true);
+  assert.equal(notifyRes.channels.discord, true);
+  assert.equal(notifyRes.channels.inbox, true);
+  assert.equal(pushes.length, beforePush + 1);
+  assert.equal(discordMsgs.length, beforeDiscord + 1);
+
+  // 3. Read Elspot windows from chat
+  const elRes = await toolHandler('get_elspot_windows', {}, { channel: 'text' });
+  assert.equal(elRes.ok, true);
+  assert.equal(elRes.spotAvailable, true);
+  assert.equal(elRes.cheapest2h.avgDkkPerKwh, 0.5);
+});
+
