@@ -147,3 +147,14 @@ vite.config.ts.timestamp-*
 
 # Turbo Repo
 .turbo
+
+# Agent workspace metadata & local sensitive runtime artifacts
+.agents/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.db
+*.astbak
+*.enc.json
+*.pem
+*.key

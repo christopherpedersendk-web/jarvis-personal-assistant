@@ -1016,7 +1016,7 @@
             <div id="security-posture-checks" class="stack-sm"></div>
             <div class="row-actions">
               <button id="security-backup-now-btn" type="button" class="primary compact-btn">Tag backup nu</button>
-              <button id="security-revoke-sessions-btn" type="button" class="secondary compact-btn">Log alle enheder ud</button>
+              <button id="security-revoke-sessions-btn" type="button" class="danger compact-btn">Log alle enheder ud</button>
               <button id="security-audit-refresh-btn" type="button" class="ghost compact-btn">Opdatér</button>
             </div>
             <div class="stack-sm">
@@ -1354,6 +1354,33 @@
         </div>
       </div>
       <img id="receipt-lightbox-img" class="receipt-lightbox-img" alt="Gemt kvitteringsbillede">
+    </div>
+  </div>
+
+  <div id="vault-edit-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="vault-edit-title">
+    <div class="modal-card stack-md">
+      <div class="card-head">
+        <h2 id="vault-edit-title">Redigér login i boksen</h2>
+        <button id="vault-edit-close" type="button" class="ghost compact-btn" aria-label="Luk redigering">Luk</button>
+      </div>
+      <form id="vault-edit-form" class="stack-sm">
+        <label class="field">
+          <span>Brugernavn / e-mail</span>
+          <input id="vault-edit-username" type="text" autocomplete="username">
+        </label>
+        <label class="field">
+          <span>Ny adgangskode (skjult · lad tomt for uændret)</span>
+          <input id="vault-edit-password" type="password" autocomplete="new-password" placeholder="Lad feltet være tomt for ikke at ændre koden">
+        </label>
+        <label class="field">
+          <span>Ny 2FA / TOTP-hemmelighed (skjult · lad tomt for uændret)</span>
+          <input id="vault-edit-totp" type="password" autocomplete="off" placeholder="Lad feltet være tomt for ikke at ændre 2FA">
+        </label>
+        <div class="row-actions">
+          <button id="vault-edit-submit" type="submit" class="primary compact-btn">Gem krypteret</button>
+          <button id="vault-edit-cancel" type="button" class="ghost compact-btn">Annullér</button>
+        </div>
+      </form>
     </div>
   </div>
 

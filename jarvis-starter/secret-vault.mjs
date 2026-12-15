@@ -517,153 +517,178 @@ export class EncryptedConfigVault {
     return next;
   }
 
+  async #mutate(mutatorFn) {
+    const run = async () => {
+      const draft = structuredClone(this.config);
+      let skipped = false;
+      const result = await mutatorFn(draft, { skipPersist: () => { skipped = true; } });
+      if (skipped) return result;
+      const normalized = normalizeVaultConfig(draft);
+      const envelope = encryptEnvelope(normalized, this.primaryKey);
+      const dir = dirname(this.filePath);
+      await mkdir(dir, { recursive: true, mode: 0o700 });
+      const tmp = join(dir, `.encrypted-config-${randomUUID()}.tmp`);
+      await writeFile(tmp, JSON.stringify(envelope, null, 2), { mode: 0o600 });
+      await chmod(tmp, 0o600);
+      await rename(tmp, this.filePath);
+      this.config = normalized;
+      this.existsOnDisk = true;
+      return result;
+    };
+    const next = this.#writeQueue.then(run, run);
+    this.#writeQueue = next.catch(() => {});
+    return next;
+  }
+
+  async flush() {
+    await this.#writeQueue;
+  }
+
   /**
    * Merge partial user updates into encrypted vault. Blank secret strings preserve existing secrets;
    * pass clearSecrets: ['fieldName'] to explicitly remove a stored secret.
    */
   async update(patch = {}) {
     const clear = new Set(Array.isArray(patch.clearSecrets) ? patch.clearSecrets.map(String) : []);
-    const next = structuredClone(this.config);
-
-    const mergeSecret = (targetObj, field, clearKey, rawVal) => {
-      if (clear.has(clearKey) || clear.has(field)) {
-        targetObj[field] = '';
-        return;
-      }
-      if (typeof rawVal === 'string' && rawVal.trim()) {
-        targetObj[field] = cleanSecret(rawVal);
-      }
-    };
-
-    if (patch.llm && typeof patch.llm === 'object') {
-      const src = patch.llm;
-      mergeSecret(next.llm, 'openaiApiKey', 'llm.openaiApiKey', src.openaiApiKey);
-      mergeSecret(next.llm, 'anthropicApiKey', 'llm.anthropicApiKey', src.anthropicApiKey);
-      mergeSecret(next.llm, 'geminiApiKey', 'llm.geminiApiKey', src.geminiApiKey);
-      mergeSecret(next.llm, 'openrouterApiKey', 'llm.openrouterApiKey', src.openrouterApiKey);
-      for (const f of ['ollamaBaseUrl', 'ollamaModel', 'fastModel', 'textModel', 'escalationModel', 'visionModel', 'voiceModel']) {
-        if (Object.hasOwn(src, f)) next.llm[f] = cleanStr(src[f], 160);
-      }
-      if (Object.hasOwn(src, 'usdToDkk')) next.llm.usdToDkk = cleanOptionalFloat(src.usdToDkk, 1, 50);
-    }
-
-    if (patch.email && typeof patch.email === 'object') {
-      if (patch.email.personal && typeof patch.email.personal === 'object') {
-        const src = patch.email.personal;
-        for (const f of ['imapHost', 'imapUser', 'smtpHost', 'smtpUser', 'from']) {
-          if (Object.hasOwn(src, f)) next.email.personal[f] = cleanStr(src[f], 180);
+    return this.#mutate(next => {
+      const mergeSecret = (targetObj, field, clearKey, rawVal) => {
+        if (clear.has(clearKey) || clear.has(field)) {
+          targetObj[field] = '';
+          return;
         }
-        if (Object.hasOwn(src, 'imapPort')) next.email.personal.imapPort = cleanPort(src.imapPort, 993);
-        if (Object.hasOwn(src, 'smtpPort')) next.email.personal.smtpPort = cleanPort(src.smtpPort, 465);
-        if (Object.hasOwn(src, 'allowSort')) next.email.personal.allowSort = typeof src.allowSort === 'boolean' ? src.allowSort : null;
-        if (Object.hasOwn(src, 'dailySortHour')) next.email.personal.dailySortHour = cleanOptionalInt(src.dailySortHour, 0, 23);
-        mergeSecret(next.email.personal, 'imapPassword', 'email.personal.imapPassword', src.imapPassword);
-        mergeSecret(next.email.personal, 'smtpPassword', 'email.personal.smtpPassword', src.smtpPassword);
-      }
-      if (patch.email.assistant && typeof patch.email.assistant === 'object') {
-        const src = patch.email.assistant;
-        for (const f of ['imapHost', 'imapUser', 'smtpHost', 'smtpUser', 'from', 'trustedSenders', 'autoRecipients', 'morningDigestTo']) {
-          if (Object.hasOwn(src, f)) next.email.assistant[f] = cleanStr(src[f], 500);
+        if (typeof rawVal === 'string' && rawVal.trim()) {
+          targetObj[field] = cleanSecret(rawVal);
         }
-        if (Object.hasOwn(src, 'imapPort')) next.email.assistant.imapPort = cleanPort(src.imapPort, 993);
-        if (Object.hasOwn(src, 'smtpPort')) next.email.assistant.smtpPort = cleanPort(src.smtpPort, 465);
-        if (Object.hasOwn(src, 'pollMinutes')) next.email.assistant.pollMinutes = cleanOptionalInt(src.pollMinutes, 0, 1440);
-        mergeSecret(next.email.assistant, 'imapPassword', 'email.assistant.imapPassword', src.imapPassword);
-        mergeSecret(next.email.assistant, 'smtpPassword', 'email.assistant.smtpPassword', src.smtpPassword);
-      }
-      if (Array.isArray(patch.email.customSortRules)) {
-        if (patch.email.customSortRules.length > MAX_CUSTOM_SORT_RULES) {
-          throw new Error(`Maksimalt ${MAX_CUSTOM_SORT_RULES} brugerdefinerede sorteringsregler.`);
+      };
+
+      if (patch.llm && typeof patch.llm === 'object') {
+        const src = patch.llm;
+        mergeSecret(next.llm, 'openaiApiKey', 'llm.openaiApiKey', src.openaiApiKey);
+        mergeSecret(next.llm, 'anthropicApiKey', 'llm.anthropicApiKey', src.anthropicApiKey);
+        mergeSecret(next.llm, 'geminiApiKey', 'llm.geminiApiKey', src.geminiApiKey);
+        mergeSecret(next.llm, 'openrouterApiKey', 'llm.openrouterApiKey', src.openrouterApiKey);
+        for (const f of ['ollamaBaseUrl', 'ollamaModel', 'fastModel', 'textModel', 'escalationModel', 'visionModel', 'voiceModel']) {
+          if (Object.hasOwn(src, f)) next.llm[f] = cleanStr(src[f], 160);
         }
-        next.email.customSortRules = patch.email.customSortRules.map(validateCustomSortRule);
+        if (Object.hasOwn(src, 'usdToDkk')) next.llm.usdToDkk = cleanOptionalFloat(src.usdToDkk, 1, 50);
       }
-    }
 
-    if (patch.voice && typeof patch.voice === 'object') {
-      const src = patch.voice;
-      if (Object.hasOwn(src, 'sttProvider')) {
-        const p = String(src.sttProvider || '').trim().toLowerCase();
-        if (p && !VALID_STT_PROVIDERS.has(p)) throw new Error('Ugyldig STT-udbyder (brug auto, openai, groq, gemini eller local).');
-        next.voice.sttProvider = p;
+      if (patch.email && typeof patch.email === 'object') {
+        if (patch.email.personal && typeof patch.email.personal === 'object') {
+          const src = patch.email.personal;
+          for (const f of ['imapHost', 'imapUser', 'smtpHost', 'smtpUser', 'from']) {
+            if (Object.hasOwn(src, f)) next.email.personal[f] = cleanStr(src[f], 180);
+          }
+          if (Object.hasOwn(src, 'imapPort')) next.email.personal.imapPort = cleanPort(src.imapPort, 993);
+          if (Object.hasOwn(src, 'smtpPort')) next.email.personal.smtpPort = cleanPort(src.smtpPort, 465);
+          if (Object.hasOwn(src, 'allowSort')) next.email.personal.allowSort = typeof src.allowSort === 'boolean' ? src.allowSort : null;
+          if (Object.hasOwn(src, 'dailySortHour')) next.email.personal.dailySortHour = cleanOptionalInt(src.dailySortHour, 0, 23);
+          mergeSecret(next.email.personal, 'imapPassword', 'email.personal.imapPassword', src.imapPassword);
+          mergeSecret(next.email.personal, 'smtpPassword', 'email.personal.smtpPassword', src.smtpPassword);
+        }
+        if (patch.email.assistant && typeof patch.email.assistant === 'object') {
+          const src = patch.email.assistant;
+          for (const f of ['imapHost', 'imapUser', 'smtpHost', 'smtpUser', 'from', 'trustedSenders', 'autoRecipients', 'morningDigestTo']) {
+            if (Object.hasOwn(src, f)) next.email.assistant[f] = cleanStr(src[f], 500);
+          }
+          if (Object.hasOwn(src, 'imapPort')) next.email.assistant.imapPort = cleanPort(src.imapPort, 993);
+          if (Object.hasOwn(src, 'smtpPort')) next.email.assistant.smtpPort = cleanPort(src.smtpPort, 465);
+          if (Object.hasOwn(src, 'pollMinutes')) next.email.assistant.pollMinutes = cleanOptionalInt(src.pollMinutes, 0, 1440);
+          mergeSecret(next.email.assistant, 'imapPassword', 'email.assistant.imapPassword', src.imapPassword);
+          mergeSecret(next.email.assistant, 'smtpPassword', 'email.assistant.smtpPassword', src.smtpPassword);
+        }
+        if (Array.isArray(patch.email.customSortRules)) {
+          if (patch.email.customSortRules.length > MAX_CUSTOM_SORT_RULES) {
+            throw new Error(`Maksimalt ${MAX_CUSTOM_SORT_RULES} brugerdefinerede sorteringsregler.`);
+          }
+          next.email.customSortRules = patch.email.customSortRules.map(validateCustomSortRule);
+        }
       }
-      for (const f of ['groqSttModel', 'geminiSttModel', 'localSttUrl', 'localSttModel']) {
-        if (Object.hasOwn(src, f)) next.voice[f] = cleanStr(src[f], 200);
+
+      if (patch.voice && typeof patch.voice === 'object') {
+        const src = patch.voice;
+        if (Object.hasOwn(src, 'sttProvider')) {
+          const p = String(src.sttProvider || '').trim().toLowerCase();
+          if (p && !VALID_STT_PROVIDERS.has(p)) throw new Error('Ugyldig STT-udbyder (brug auto, openai, groq, gemini eller local).');
+          next.voice.sttProvider = p;
+        }
+        for (const f of ['groqSttModel', 'geminiSttModel', 'localSttUrl', 'localSttModel']) {
+          if (Object.hasOwn(src, f)) next.voice[f] = cleanStr(src[f], 200);
+        }
+        mergeSecret(next.voice, 'groqApiKey', 'voice.groqApiKey', src.groqApiKey);
+        mergeSecret(next.voice, 'localSttApiKey', 'voice.localSttApiKey', src.localSttApiKey);
+        if (clear.has('voice.siriToken') || clear.has('siriToken')) {
+          next.voice.siriToken = '';
+        } else if (typeof src.siriToken === 'string' && src.siriToken.trim()) {
+          const tok = cleanSecret(src.siriToken);
+          if (tok.length < 16) throw new Error('Siri-token skal være mindst 16 tegn.');
+          next.voice.siriToken = tok;
+        }
       }
-      mergeSecret(next.voice, 'groqApiKey', 'voice.groqApiKey', src.groqApiKey);
-      mergeSecret(next.voice, 'localSttApiKey', 'voice.localSttApiKey', src.localSttApiKey);
-      if (clear.has('voice.siriToken') || clear.has('siriToken')) {
-        next.voice.siriToken = '';
-      } else if (typeof src.siriToken === 'string' && src.siriToken.trim()) {
-        const tok = cleanSecret(src.siriToken);
-        if (tok.length < 16) throw new Error('Siri-token skal være mindst 16 tegn.');
-        next.voice.siriToken = tok;
+
+      if (patch.calendar && typeof patch.calendar === 'object') {
+        const src = patch.calendar;
+        if (Object.hasOwn(src, 'clientId')) next.calendar.clientId = cleanStr(src.clientId, 240);
+        if (Object.hasOwn(src, 'redirectUri')) next.calendar.redirectUri = cleanStr(src.redirectUri, 240);
+        if (Object.hasOwn(src, 'allowWrite')) next.calendar.allowWrite = typeof src.allowWrite === 'boolean' ? src.allowWrite : null;
+        mergeSecret(next.calendar, 'clientSecret', 'calendar.clientSecret', src.clientSecret);
       }
-    }
 
-    if (patch.calendar && typeof patch.calendar === 'object') {
-      const src = patch.calendar;
-      if (Object.hasOwn(src, 'clientId')) next.calendar.clientId = cleanStr(src.clientId, 240);
-      if (Object.hasOwn(src, 'redirectUri')) next.calendar.redirectUri = cleanStr(src.redirectUri, 240);
-      if (Object.hasOwn(src, 'allowWrite')) next.calendar.allowWrite = typeof src.allowWrite === 'boolean' ? src.allowWrite : null;
-      mergeSecret(next.calendar, 'clientSecret', 'calendar.clientSecret', src.clientSecret);
-    }
-
-    if (patch.limits && typeof patch.limits === 'object') {
-      const src = patch.limits;
-      if (Object.hasOwn(src, 'apiCallsPerDay')) next.limits.apiCallsPerDay = cleanOptionalInt(src.apiCallsPerDay, 1, 5000);
-      if (Object.hasOwn(src, 'outputTokensPerDay')) next.limits.outputTokensPerDay = cleanOptionalInt(src.outputTokensPerDay, 1000, 10_000_000);
-      if (Object.hasOwn(src, 'outputTokensPerCall')) next.limits.outputTokensPerCall = cleanOptionalInt(src.outputTokensPerCall, 256, 200_000);
-      if (Object.hasOwn(src, 'inputBytes')) next.limits.inputBytes = cleanOptionalInt(src.inputBytes, 8192, 10_000_000);
-      if (Object.hasOwn(src, 'vapidSubject')) next.limits.vapidSubject = cleanStr(src.vapidSubject, 180);
-      if (Object.hasOwn(src, 'lanAgentUrl')) next.limits.lanAgentUrl = cleanStr(src.lanAgentUrl, 200);
-      mergeSecret(next.limits, 'rejseplanenApiKey', 'limits.rejseplanenApiKey', src.rejseplanenApiKey);
-      mergeSecret(next.limits, 'lanReadToken', 'limits.lanReadToken', src.lanReadToken);
-      mergeSecret(next.limits, 'lanWriteToken', 'limits.lanWriteToken', src.lanWriteToken);
-    }
-
-    if (patch.sentinel && typeof patch.sentinel === 'object') {
-      const src = patch.sentinel;
-      next.sentinel ||= emptyVaultConfig().sentinel;
-      mergeSecret(next.sentinel, 'hibpApiKey', 'sentinel.hibpApiKey', src.hibpApiKey);
-      if (Object.hasOwn(src, 'xposedOrNotEnabled')) {
-        next.sentinel.xposedOrNotEnabled = Boolean(src.xposedOrNotEnabled);
+      if (patch.limits && typeof patch.limits === 'object') {
+        const src = patch.limits;
+        if (Object.hasOwn(src, 'apiCallsPerDay')) next.limits.apiCallsPerDay = cleanOptionalInt(src.apiCallsPerDay, 1, 5000);
+        if (Object.hasOwn(src, 'outputTokensPerDay')) next.limits.outputTokensPerDay = cleanOptionalInt(src.outputTokensPerDay, 1000, 10_000_000);
+        if (Object.hasOwn(src, 'outputTokensPerCall')) next.limits.outputTokensPerCall = cleanOptionalInt(src.outputTokensPerCall, 256, 200_000);
+        if (Object.hasOwn(src, 'inputBytes')) next.limits.inputBytes = cleanOptionalInt(src.inputBytes, 8192, 10_000_000);
+        if (Object.hasOwn(src, 'vapidSubject')) next.limits.vapidSubject = cleanStr(src.vapidSubject, 180);
+        if (Object.hasOwn(src, 'lanAgentUrl')) next.limits.lanAgentUrl = cleanStr(src.lanAgentUrl, 200);
+        mergeSecret(next.limits, 'rejseplanenApiKey', 'limits.rejseplanenApiKey', src.rejseplanenApiKey);
+        mergeSecret(next.limits, 'lanReadToken', 'limits.lanReadToken', src.lanReadToken);
+        mergeSecret(next.limits, 'lanWriteToken', 'limits.lanWriteToken', src.lanWriteToken);
       }
-    }
 
-    next.updatedAt = this.now().toISOString();
-    const normalized = normalizeVaultConfig(next);
-    await this.#persist(normalized);
-    return normalized;
+      if (patch.sentinel && typeof patch.sentinel === 'object') {
+        const src = patch.sentinel;
+        next.sentinel ||= emptyVaultConfig().sentinel;
+        mergeSecret(next.sentinel, 'hibpApiKey', 'sentinel.hibpApiKey', src.hibpApiKey);
+        if (Object.hasOwn(src, 'xposedOrNotEnabled')) {
+          next.sentinel.xposedOrNotEnabled = Boolean(src.xposedOrNotEnabled);
+        }
+      }
+
+      next.updatedAt = this.now().toISOString();
+      return normalizeVaultConfig(next);
+    });
   }
 
   async addCustomSortRule(ruleInput) {
     const rule = validateCustomSortRule(ruleInput);
-    const next = structuredClone(this.config);
-    if (next.email.customSortRules.length >= MAX_CUSTOM_SORT_RULES) {
-      throw new Error(`Maksimalt ${MAX_CUSTOM_SORT_RULES} brugerdefinerede sorteringsregler.`);
-    }
-    next.email.customSortRules.push(rule);
-    next.updatedAt = this.now().toISOString();
-    await this.#persist(normalizeVaultConfig(next));
-    return rule;
+    return this.#mutate(next => {
+      if (next.email.customSortRules.length >= MAX_CUSTOM_SORT_RULES) {
+        throw new Error(`Maksimalt ${MAX_CUSTOM_SORT_RULES} brugerdefinerede sorteringsregler.`);
+      }
+      next.email.customSortRules.push(rule);
+      next.updatedAt = this.now().toISOString();
+      return rule;
+    });
   }
 
   async removeCustomSortRule(ruleId) {
-    const next = structuredClone(this.config);
-    const before = next.email.customSortRules.length;
-    next.email.customSortRules = next.email.customSortRules.filter(r => r.id !== ruleId);
-    if (next.email.customSortRules.length === before) {
-      throw Object.assign(new Error('Sorteringsreglen blev ikke fundet.'), { status: 404 });
-    }
-    next.updatedAt = this.now().toISOString();
-    await this.#persist(normalizeVaultConfig(next));
-    return { deleted: true, id: ruleId };
+    return this.#mutate(next => {
+      const before = next.email.customSortRules.length;
+      next.email.customSortRules = next.email.customSortRules.filter(r => r.id !== ruleId);
+      if (next.email.customSortRules.length === before) {
+        throw Object.assign(new Error('Sorteringsreglen blev ikke fundet.'), { status: 404 });
+      }
+      next.updatedAt = this.now().toISOString();
+      return { deleted: true, id: ruleId };
+    });
   }
 
   async rotateSiriToken() {
     const generated = `ast_siri_${randomBytes(24).toString('base64url')}`;
-    await this.update({ voice: { siriToken: generated } });
-    return { token: generated, createdAt: this.config.updatedAt };
+    const updated = await this.update({ voice: { siriToken: generated } });
+    return { token: generated, createdAt: updated.updatedAt };
   }
 
   customSortRules() {
@@ -700,17 +725,17 @@ export class EncryptedConfigVault {
 
   async setKioskLayout(layoutInput, { deviceId = '' } = {}) {
     const normalized = normalizeKioskLayout(layoutInput, { strict: true });
-    const next = structuredClone(this.config);
-    if (deviceId) {
-      const target = (next.kiosk.devices || []).find(d => d.id === deviceId);
-      if (!target) throw Object.assign(new Error('Kiosk-enhed blev ikke fundet.'), { status: 404 });
-      target.layoutOverride = normalized;
-    } else {
-      next.kiosk.layout = normalized;
-    }
-    next.updatedAt = this.now().toISOString();
-    await this.#persist(normalizeVaultConfig(next));
-    return normalized;
+    return this.#mutate(next => {
+      if (deviceId) {
+        const target = (next.kiosk.devices || []).find(d => d.id === deviceId);
+        if (!target) throw Object.assign(new Error('Kiosk-enhed blev ikke fundet.'), { status: 404 });
+        target.layoutOverride = normalized;
+      } else {
+        next.kiosk.layout = normalized;
+      }
+      next.updatedAt = this.now().toISOString();
+      return normalized;
+    });
   }
 
   async createKioskDevice({ name, scopes, layoutOverride = null } = {}) {
@@ -718,73 +743,75 @@ export class EncryptedConfigVault {
     if (cleanName.length < 2) {
       throw Object.assign(new Error('Navn på 4" skærm skal være mindst 2 tegn (fx Køkken-skærm).'), { status: 400 });
     }
-    const next = structuredClone(this.config);
-    if ((next.kiosk.devices || []).length >= MAX_KIOSK_DEVICES) {
-      throw Object.assign(new Error(`Maksimalt ${MAX_KIOSK_DEVICES} kiosk-skærme kan registreres.`), { status: 400 });
-    }
-    const token = `astk_${randomBytes(30).toString('base64url')}`;
-    const nowIso = this.now().toISOString();
-    const record = {
-      id: randomUUID(),
-      name: cleanName,
-      token,
-      scopes: normalizeKioskScopes(scopes),
-      layoutOverride: layoutOverride ? normalizeKioskLayout(layoutOverride, { strict: true }) : null,
-      createdAt: nowIso,
-      rotatedAt: null,
-      lastSeenAt: null,
-    };
-    next.kiosk.devices.push(record);
-    next.updatedAt = nowIso;
-    await this.#persist(normalizeVaultConfig(next));
-    return { device: this.#publicKioskDevice(record), token };
+    const normalizedScopes = normalizeKioskScopes(scopes);
+    const normalizedOverride = layoutOverride ? normalizeKioskLayout(layoutOverride, { strict: true }) : null;
+    return this.#mutate(next => {
+      if ((next.kiosk.devices || []).length >= MAX_KIOSK_DEVICES) {
+        throw Object.assign(new Error(`Maksimalt ${MAX_KIOSK_DEVICES} kiosk-skærme kan registreres.`), { status: 400 });
+      }
+      const token = `astk_${randomBytes(30).toString('base64url')}`;
+      const nowIso = this.now().toISOString();
+      const record = {
+        id: randomUUID(),
+        name: cleanName,
+        token,
+        scopes: normalizedScopes,
+        layoutOverride: normalizedOverride,
+        createdAt: nowIso,
+        rotatedAt: null,
+        lastSeenAt: null,
+      };
+      next.kiosk.devices.push(record);
+      next.updatedAt = nowIso;
+      return { device: this.#publicKioskDevice(record), token };
+    });
   }
 
   async updateKioskDevice(deviceId, patch = {}) {
-    const next = structuredClone(this.config);
-    const target = (next.kiosk.devices || []).find(d => d.id === deviceId);
-    if (!target) throw Object.assign(new Error('Kiosk-enhed blev ikke fundet.'), { status: 404 });
-    if (Object.hasOwn(patch, 'name')) {
-      const cleanName = cleanStr(patch.name, 48);
-      if (cleanName.length < 2) throw Object.assign(new Error('Navn skal være mindst 2 tegn.'), { status: 400 });
-      target.name = cleanName;
-    }
-    if (Object.hasOwn(patch, 'scopes')) {
-      target.scopes = normalizeKioskScopes(patch.scopes);
-    }
-    if (Object.hasOwn(patch, 'layoutOverride')) {
-      target.layoutOverride = patch.layoutOverride === null
-        ? null
-        : normalizeKioskLayout(patch.layoutOverride, { strict: true });
-    }
-    next.updatedAt = this.now().toISOString();
-    await this.#persist(normalizeVaultConfig(next));
-    return this.#publicKioskDevice(target);
+    return this.#mutate(next => {
+      const target = (next.kiosk.devices || []).find(d => d.id === deviceId);
+      if (!target) throw Object.assign(new Error('Kiosk-enhed blev ikke fundet.'), { status: 404 });
+      if (Object.hasOwn(patch, 'name')) {
+        const cleanName = cleanStr(patch.name, 48);
+        if (cleanName.length < 2) throw Object.assign(new Error('Navn skal være mindst 2 tegn.'), { status: 400 });
+        target.name = cleanName;
+      }
+      if (Object.hasOwn(patch, 'scopes')) {
+        target.scopes = normalizeKioskScopes(patch.scopes);
+      }
+      if (Object.hasOwn(patch, 'layoutOverride')) {
+        target.layoutOverride = patch.layoutOverride === null
+          ? null
+          : normalizeKioskLayout(patch.layoutOverride, { strict: true });
+      }
+      next.updatedAt = this.now().toISOString();
+      return this.#publicKioskDevice(target);
+    });
   }
 
   async rotateKioskDeviceToken(deviceId) {
-    const next = structuredClone(this.config);
-    const target = (next.kiosk.devices || []).find(d => d.id === deviceId);
-    if (!target) throw Object.assign(new Error('Kiosk-enhed blev ikke fundet.'), { status: 404 });
-    const token = `astk_${randomBytes(30).toString('base64url')}`;
-    const nowIso = this.now().toISOString();
-    target.token = token;
-    target.rotatedAt = nowIso;
-    next.updatedAt = nowIso;
-    await this.#persist(normalizeVaultConfig(next));
-    return { device: this.#publicKioskDevice(target), token };
+    return this.#mutate(next => {
+      const target = (next.kiosk.devices || []).find(d => d.id === deviceId);
+      if (!target) throw Object.assign(new Error('Kiosk-enhed blev ikke fundet.'), { status: 404 });
+      const token = `astk_${randomBytes(30).toString('base64url')}`;
+      const nowIso = this.now().toISOString();
+      target.token = token;
+      target.rotatedAt = nowIso;
+      next.updatedAt = nowIso;
+      return { device: this.#publicKioskDevice(target), token };
+    });
   }
 
   async deleteKioskDevice(deviceId) {
-    const next = structuredClone(this.config);
-    const before = (next.kiosk.devices || []).length;
-    next.kiosk.devices = (next.kiosk.devices || []).filter(d => d.id !== deviceId);
-    if (next.kiosk.devices.length === before) {
-      throw Object.assign(new Error('Kiosk-enhed blev ikke fundet.'), { status: 404 });
-    }
-    next.updatedAt = this.now().toISOString();
-    await this.#persist(normalizeVaultConfig(next));
-    return { deleted: true, id: deviceId };
+    return this.#mutate(next => {
+      const before = (next.kiosk.devices || []).length;
+      next.kiosk.devices = (next.kiosk.devices || []).filter(d => d.id !== deviceId);
+      if (next.kiosk.devices.length === before) {
+        throw Object.assign(new Error('Kiosk-enhed blev ikke fundet.'), { status: 404 });
+      }
+      next.updatedAt = this.now().toISOString();
+      return { deleted: true, id: deviceId };
+    });
   }
 
   authenticateKioskToken(presentedToken) {
@@ -847,40 +874,43 @@ export class EncryptedConfigVault {
   async addPasskey(record) {
     const clean = normalizePasskey(record);
     if (!clean) throw Object.assign(new Error('Ugyldig Passkey-registrering.'), { status: 400 });
-    const next = structuredClone(this.config);
-    if ((next.passkeys || []).length >= MAX_PASSKEYS) {
-      throw Object.assign(new Error(`Maksimalt ${MAX_PASSKEYS} Passkeys kan registreres.`), { status: 400 });
-    }
-    if ((next.passkeys || []).some(p => p.credentialId === clean.credentialId)) {
-      throw Object.assign(new Error('Denne Passkey er allerede registreret.'), { status: 409 });
-    }
-    next.passkeys.push(clean);
-    next.updatedAt = this.now().toISOString();
-    await this.#persist(normalizeVaultConfig(next));
+    await this.#mutate(next => {
+      if ((next.passkeys || []).length >= MAX_PASSKEYS) {
+        throw Object.assign(new Error(`Maksimalt ${MAX_PASSKEYS} Passkeys kan registreres.`), { status: 400 });
+      }
+      if ((next.passkeys || []).some(p => p.credentialId === clean.credentialId)) {
+        throw Object.assign(new Error('Denne Passkey er allerede registreret.'), { status: 409 });
+      }
+      next.passkeys.push(clean);
+      next.updatedAt = this.now().toISOString();
+    });
     return this.listPasskeys().find(p => p.id === clean.id);
   }
 
   async recordPasskeyUse(passkeyId, { signCount, usedAt } = {}) {
-    const next = structuredClone(this.config);
-    const target = (next.passkeys || []).find(p => p.id === passkeyId);
-    if (!target) return null;
-    if (Number.isFinite(Number(signCount))) target.signCount = Math.max(target.signCount || 0, Math.round(Number(signCount)));
-    target.lastUsedAt = typeof usedAt === 'string' ? usedAt : this.now().toISOString();
-    next.updatedAt = this.now().toISOString();
-    await this.#persist(normalizeVaultConfig(next));
-    return target;
+    return this.#mutate((next, { skipPersist }) => {
+      const target = (next.passkeys || []).find(p => p.id === passkeyId);
+      if (!target) {
+        skipPersist();
+        return null;
+      }
+      if (Number.isFinite(Number(signCount))) target.signCount = Math.max(target.signCount || 0, Math.round(Number(signCount)));
+      target.lastUsedAt = typeof usedAt === 'string' ? usedAt : this.now().toISOString();
+      next.updatedAt = this.now().toISOString();
+      return structuredClone(target);
+    });
   }
 
   async deletePasskey(passkeyId) {
-    const next = structuredClone(this.config);
-    const before = (next.passkeys || []).length;
-    next.passkeys = (next.passkeys || []).filter(p => p.id !== passkeyId);
-    if (next.passkeys.length === before) {
-      throw Object.assign(new Error('Passkey blev ikke fundet.'), { status: 404 });
-    }
-    next.updatedAt = this.now().toISOString();
-    await this.#persist(normalizeVaultConfig(next));
-    return { deleted: true, id: passkeyId };
+    return this.#mutate(next => {
+      const before = (next.passkeys || []).length;
+      next.passkeys = (next.passkeys || []).filter(p => p.id !== passkeyId);
+      if (next.passkeys.length === before) {
+        throw Object.assign(new Error('Passkey blev ikke fundet.'), { status: 404 });
+      }
+      next.updatedAt = this.now().toISOString();
+      return { deleted: true, id: passkeyId };
+    });
   }
 
   offsiteBackupConfigInternal() {
@@ -904,37 +934,37 @@ export class EncryptedConfigVault {
   }
 
   async updateOffsiteBackup(patch = {}) {
-    const next = structuredClone(this.config);
-    const cur = next.backupOffsite || normalizeOffsiteBackupConfig({});
-    const merged = {
-      ...cur,
-      ...(Object.hasOwn(patch, 'enabled') ? { enabled: Boolean(patch.enabled) } : {}),
-      ...(Object.hasOwn(patch, 'provider') ? { provider: patch.provider } : {}),
-      ...(Object.hasOwn(patch, 'baseUrl') ? { baseUrl: patch.baseUrl } : {}),
-      ...(Object.hasOwn(patch, 'username') ? { username: patch.username } : {}),
-      ...(Object.hasOwn(patch, 'autoSyncNightly') ? { autoSyncNightly: Boolean(patch.autoSyncNightly) } : {}),
-      ...(typeof patch.password === 'string' && patch.password.trim() ? { password: patch.password } : {}),
-      ...(typeof patch.bearerToken === 'string' && patch.bearerToken.trim() ? { bearerToken: patch.bearerToken } : {}),
-    };
-    if (patch.clearPassword) merged.password = '';
-    if (patch.clearBearerToken) merged.bearerToken = '';
-    next.backupOffsite = normalizeOffsiteBackupConfig(merged);
-    next.updatedAt = this.now().toISOString();
-    await this.#persist(normalizeVaultConfig(next));
+    await this.#mutate(next => {
+      const cur = next.backupOffsite || normalizeOffsiteBackupConfig({});
+      const merged = {
+        ...cur,
+        ...(Object.hasOwn(patch, 'enabled') ? { enabled: Boolean(patch.enabled) } : {}),
+        ...(Object.hasOwn(patch, 'provider') ? { provider: patch.provider } : {}),
+        ...(Object.hasOwn(patch, 'baseUrl') ? { baseUrl: patch.baseUrl } : {}),
+        ...(Object.hasOwn(patch, 'username') ? { username: patch.username } : {}),
+        ...(Object.hasOwn(patch, 'autoSyncNightly') ? { autoSyncNightly: Boolean(patch.autoSyncNightly) } : {}),
+        ...(typeof patch.password === 'string' && patch.password.trim() ? { password: patch.password } : {}),
+        ...(typeof patch.bearerToken === 'string' && patch.bearerToken.trim() ? { bearerToken: patch.bearerToken } : {}),
+      };
+      if (patch.clearPassword) merged.password = '';
+      if (patch.clearBearerToken) merged.bearerToken = '';
+      next.backupOffsite = normalizeOffsiteBackupConfig(merged);
+      next.updatedAt = this.now().toISOString();
+    });
     return this.offsiteBackupPublic();
   }
 
   async recordOffsiteSyncStatus(status = {}) {
-    const next = structuredClone(this.config);
-    const cur = next.backupOffsite || normalizeOffsiteBackupConfig({});
-    next.backupOffsite = normalizeOffsiteBackupConfig({
-      ...cur,
-      ...(Object.hasOwn(status, 'lastSyncAt') ? { lastSyncAt: status.lastSyncAt } : {}),
-      ...(Object.hasOwn(status, 'lastSyncedFile') ? { lastSyncedFile: status.lastSyncedFile } : {}),
-      ...(Object.hasOwn(status, 'lastError') ? { lastError: status.lastError } : {}),
+    await this.#mutate(next => {
+      const cur = next.backupOffsite || normalizeOffsiteBackupConfig({});
+      next.backupOffsite = normalizeOffsiteBackupConfig({
+        ...cur,
+        ...(Object.hasOwn(status, 'lastSyncAt') ? { lastSyncAt: status.lastSyncAt } : {}),
+        ...(Object.hasOwn(status, 'lastSyncedFile') ? { lastSyncedFile: status.lastSyncedFile } : {}),
+        ...(Object.hasOwn(status, 'lastError') ? { lastError: status.lastError } : {}),
+      });
+      next.updatedAt = this.now().toISOString();
     });
-    next.updatedAt = this.now().toISOString();
-    await this.#persist(normalizeVaultConfig(next));
     return this.offsiteBackupPublic();
   }
 
@@ -979,57 +1009,59 @@ export class EncryptedConfigVault {
     if (direction === 'outbound_a2a' && !endpointUrl) {
       throw Object.assign(new Error('Ekstern A2A / Webhook-agent kræver en gyldig HTTPS (eller lokal LAN) URL.'), { status: 400 });
     }
-    const next = structuredClone(this.config);
-    if ((next.agentPeers || []).length >= MAX_AGENT_PEERS) {
-      throw Object.assign(new Error(`Maksimalt ${MAX_AGENT_PEERS} tilsluttede agenter understøttes.`), { status: 400 });
-    }
-    const token = `asta_${randomBytes(24).toString('hex')}`;
-    const nowIso = this.now().toISOString();
-    const record = normalizeAgentPeer({
-      id: randomUUID(),
-      name,
-      kind,
-      direction,
-      token,
-      scopes: Array.isArray(input.scopes) && input.scopes.length ? input.scopes : (preset?.scopes || ['read:context', 'tasks:claim', 'tasks:submit']),
-      model: cleanStr(input.model || preset?.model || '', 120),
-      endpointUrl,
-      outboundSecret: cleanSecret(input.outboundSecret || '', 256),
-      systemPrompt: cleanStr(input.systemPrompt || preset?.systemPrompt || '', 600),
-      enabled: true,
-      createdAt: nowIso,
-      rotatedAt: null,
-      lastSeenAt: null,
+    const { recordId, token } = await this.#mutate(next => {
+      if ((next.agentPeers || []).length >= MAX_AGENT_PEERS) {
+        throw Object.assign(new Error(`Maksimalt ${MAX_AGENT_PEERS} tilsluttede agenter understøttes.`), { status: 400 });
+      }
+      const nextToken = `asta_${randomBytes(24).toString('hex')}`;
+      const nowIso = this.now().toISOString();
+      const record = normalizeAgentPeer({
+        id: randomUUID(),
+        name,
+        kind,
+        direction,
+        token: nextToken,
+        scopes: Array.isArray(input.scopes) && input.scopes.length ? input.scopes : (preset?.scopes || ['read:context', 'tasks:claim', 'tasks:submit']),
+        model: cleanStr(input.model || preset?.model || '', 120),
+        endpointUrl,
+        outboundSecret: cleanSecret(input.outboundSecret || '', 256),
+        systemPrompt: cleanStr(input.systemPrompt || preset?.systemPrompt || '', 600),
+        enabled: true,
+        createdAt: nowIso,
+        rotatedAt: null,
+        lastSeenAt: null,
+      });
+      next.agentPeers = [...(next.agentPeers || []), record];
+      next.updatedAt = nowIso;
+      return { recordId: record.id, token: nextToken };
     });
-    next.agentPeers = [...(next.agentPeers || []), record];
-    next.updatedAt = nowIso;
-    await this.#persist(normalizeVaultConfig(next));
-    return { peer: this.listAgentPeers().find(p => p.id === record.id), token };
+    return { peer: this.listAgentPeers().find(p => p.id === recordId), token };
   }
 
   async rotateAgentPeerToken(peerId) {
-    const next = structuredClone(this.config);
-    const target = (next.agentPeers || []).find(p => p.id === peerId);
-    if (!target) throw Object.assign(new Error('Agent blev ikke fundet.'), { status: 404 });
-    const token = `asta_${randomBytes(24).toString('hex')}`;
-    const nowIso = this.now().toISOString();
-    target.token = token;
-    target.rotatedAt = nowIso;
-    next.updatedAt = nowIso;
-    await this.#persist(normalizeVaultConfig(next));
+    const { token } = await this.#mutate(next => {
+      const target = (next.agentPeers || []).find(p => p.id === peerId);
+      if (!target) throw Object.assign(new Error('Agent blev ikke fundet.'), { status: 404 });
+      const nextToken = `asta_${randomBytes(24).toString('hex')}`;
+      const nowIso = this.now().toISOString();
+      target.token = nextToken;
+      target.rotatedAt = nowIso;
+      next.updatedAt = nowIso;
+      return { token: nextToken };
+    });
     return { peer: this.listAgentPeers().find(p => p.id === peerId), token };
   }
 
   async deleteAgentPeer(peerId) {
-    const next = structuredClone(this.config);
-    const before = (next.agentPeers || []).length;
-    next.agentPeers = (next.agentPeers || []).filter(p => p.id !== peerId);
-    if (next.agentPeers.length === before) {
-      throw Object.assign(new Error('Agent blev ikke fundet.'), { status: 404 });
-    }
-    next.updatedAt = this.now().toISOString();
-    await this.#persist(normalizeVaultConfig(next));
-    return { deleted: true, id: peerId };
+    return this.#mutate(next => {
+      const before = (next.agentPeers || []).length;
+      next.agentPeers = (next.agentPeers || []).filter(p => p.id !== peerId);
+      if (next.agentPeers.length === before) {
+        throw Object.assign(new Error('Agent blev ikke fundet.'), { status: 404 });
+      }
+      next.updatedAt = this.now().toISOString();
+      return { deleted: true, id: peerId };
+    });
   }
 
   authenticateAgentPeer(presentedToken) {
@@ -1047,15 +1079,19 @@ export class EncryptedConfigVault {
   }
 
   async touchAgentPeer(peerId) {
-    const target = (this.config.agentPeers || []).find(p => p.id === peerId);
-    if (!target) return;
-    const nowMs = this.now().getTime();
-    if (target.lastSeenAt && (nowMs - Date.parse(target.lastSeenAt)) < 60_000) return;
-    const next = structuredClone(this.config);
-    const copy = (next.agentPeers || []).find(p => p.id === peerId);
-    if (!copy) return;
-    copy.lastSeenAt = new Date(nowMs).toISOString();
-    await this.#persist(normalizeVaultConfig(next));
+    await this.#mutate((next, { skipPersist }) => {
+      const copy = (next.agentPeers || []).find(p => p.id === peerId);
+      if (!copy) {
+        skipPersist();
+        return;
+      }
+      const nowMs = this.now().getTime();
+      if (copy.lastSeenAt && (nowMs - Date.parse(copy.lastSeenAt)) < 60_000) {
+        skipPersist();
+        return;
+      }
+      copy.lastSeenAt = new Date(nowMs).toISOString();
+    });
   }
 
   githubHubConfigInternal() {
@@ -1079,46 +1115,46 @@ export class EncryptedConfigVault {
     if (!patch || typeof patch !== 'object') {
       throw Object.assign(new Error('Ugyldig GitHub Broker konfiguration.'), { status: 400 });
     }
-    const next = structuredClone(this.config);
-    const prev = normalizeGithubHubConfig(next.githubHub);
-    const rawToken = patch.clearToken === true
-      ? ''
-      : (typeof patch.token === 'string' && patch.token.trim() ? patch.token.trim() : prev.token);
-    const defaultOwner = patch.defaultOwner !== undefined ? patch.defaultOwner : prev.defaultOwner;
-    const allowedRepos = patch.allowedRepos !== undefined ? patch.allowedRepos : prev.allowedRepos;
-    const enabled = patch.enabled !== undefined ? Boolean(patch.enabled) : prev.enabled;
-    const allowWriteProposals = patch.allowWriteProposals !== undefined
-      ? Boolean(patch.allowWriteProposals)
-      : prev.allowWriteProposals;
+    await this.#mutate(next => {
+      const prev = normalizeGithubHubConfig(next.githubHub);
+      const rawToken = patch.clearToken === true
+        ? ''
+        : (typeof patch.token === 'string' && patch.token.trim() ? patch.token.trim() : prev.token);
+      const defaultOwner = patch.defaultOwner !== undefined ? patch.defaultOwner : prev.defaultOwner;
+      const allowedRepos = patch.allowedRepos !== undefined ? patch.allowedRepos : prev.allowedRepos;
+      const enabled = patch.enabled !== undefined ? Boolean(patch.enabled) : prev.enabled;
+      const allowWriteProposals = patch.allowWriteProposals !== undefined
+        ? Boolean(patch.allowWriteProposals)
+        : prev.allowWriteProposals;
 
-    next.githubHub = normalizeGithubHubConfig({
-      enabled,
-      token: rawToken,
-      defaultOwner,
-      allowedRepos,
-      allowWriteProposals,
+      next.githubHub = normalizeGithubHubConfig({
+        enabled,
+        token: rawToken,
+        defaultOwner,
+        allowedRepos,
+        allowWriteProposals,
+      });
+      next.updatedAt = this.now().toISOString();
     });
-    next.updatedAt = this.now().toISOString();
-    await this.#persist(normalizeVaultConfig(next));
     return this.githubHubPublic();
   }
 
   async updateEmailPrivacy({ mode, localSort } = {}) {
-    const next = structuredClone(this.config);
-    next.email ||= emptyVaultConfig().email;
-    next.email.privacy ||= { mode: '', localSort: null };
-    if (mode !== undefined) {
-      const m = String(mode || '').trim().toLowerCase();
-      if (!EMAIL_PRIVACY_MODES.includes(m)) {
-        throw Object.assign(new Error('Ugyldig e-mail privatlivstilstand (brug local_only, local_screened eller redact_only).'), { status: 400 });
+    await this.#mutate(next => {
+      next.email ||= emptyVaultConfig().email;
+      next.email.privacy ||= { mode: '', localSort: null };
+      if (mode !== undefined) {
+        const m = String(mode || '').trim().toLowerCase();
+        if (!EMAIL_PRIVACY_MODES.includes(m)) {
+          throw Object.assign(new Error('Ugyldig e-mail privatlivstilstand (brug local_only, local_screened eller redact_only).'), { status: 400 });
+        }
+        next.email.privacy.mode = m;
       }
-      next.email.privacy.mode = m;
-    }
-    if (localSort !== undefined) {
-      next.email.privacy.localSort = Boolean(localSort);
-    }
-    next.updatedAt = this.now().toISOString();
-    await this.#persist(normalizeVaultConfig(next));
+      if (localSort !== undefined) {
+        next.email.privacy.localSort = Boolean(localSort);
+      }
+      next.updatedAt = this.now().toISOString();
+    });
     return {
       mode: normalizeEmailPrivacyMode(this.config.email?.privacy?.mode, 'local_screened'),
       localSort: this.config.email?.privacy?.localSort !== false,

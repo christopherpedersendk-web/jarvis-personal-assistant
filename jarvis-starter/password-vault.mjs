@@ -579,18 +579,23 @@ export class PasswordVaultService {
     return this.status();
   }
 
-  async _syncIndex() {
-    if (!this._payload) return;
+  async flush() {
+    await this._writeQueue;
+  }
+
+  async _syncIndex(payloadArg = null) {
+    const src = payloadArg || this._payload;
+    if (!src) return;
     this._index = {
       version: 1,
       initialized: this._initialized,
-      updatedAt: this._payload.updatedAt,
-      rulesets: this._payload.rulesets.map(r => ({ ...r })),
-      entries: this._payload.entries.map(summarizeEntrySafe),
-      hasSiteTemplateBasePassword: Boolean(this._payload.siteTemplateBasePassword),
+      updatedAt: src.updatedAt,
+      rulesets: src.rulesets.map(r => ({ ...r })),
+      entries: src.entries.map(summarizeEntrySafe),
+      hasSiteTemplateBasePassword: Boolean(src.siteTemplateBasePassword),
     };
     await mkdir(dirname(this.indexPath), { recursive: true });
-    const tmp = `${this.indexPath}.tmp-${process.pid}-${Date.now()}`;
+    const tmp = `${this.indexPath}.tmp-${process.pid}-${randomUUID()}`;
     await writeFile(tmp, `${JSON.stringify(this._index, null, 2)}\n`, { mode: 0o600 });
     await chmod(tmp, 0o600).catch(() => {});
     await rename(tmp, this.indexPath);
@@ -598,36 +603,42 @@ export class PasswordVaultService {
 
   async _persist() {
     this._requireUnlocked();
+    this._payload.updatedAt = this.now().toISOString();
+    const payloadSnapshot = structuredClone(this._payload);
+    const passphraseCopy = Buffer.from(this._passphraseBuf);
     const run = async () => {
-      this._payload.updatedAt = this.now().toISOString();
-      const envelope = encryptVaultEnvelope(this._payload, this._passphraseBuf.toString('utf8'), this.scryptParams);
-      const serialized = `${JSON.stringify(envelope, null, 2)}\n`;
-
-      await mkdir(dirname(this.filePath), { recursive: true });
-      // Save rolling pre-write encrypted snapshot if an existing vault file is present
       try {
-        const existing = await readFile(this.filePath, 'utf8');
-        if (existing.trim()) {
-          await mkdir(this.snapshotsDir, { recursive: true });
-          const snapName = `vault-${Date.now()}-${randomBytes(3).toString('hex')}.enc.json`;
-          const snapPath = join(this.snapshotsDir, snapName);
-          await writeFile(snapPath, existing, { mode: 0o600 });
-          await chmod(snapPath, 0o600).catch(() => {});
-          const files = (await readdir(this.snapshotsDir)).filter(f => f.endsWith('.enc.json')).sort();
-          while (files.length > MAX_SNAPSHOTS) {
-            const oldest = files.shift();
-            await unlink(join(this.snapshotsDir, oldest)).catch(() => {});
-          }
-        }
-      } catch {
-        // No previous vault file yet
-      }
+        const envelope = encryptVaultEnvelope(payloadSnapshot, passphraseCopy.toString('utf8'), this.scryptParams);
+        const serialized = `${JSON.stringify(envelope, null, 2)}\n`;
 
-      const tmp = `${this.filePath}.tmp-${process.pid}-${Date.now()}`;
-      await writeFile(tmp, serialized, { mode: 0o600 });
-      await chmod(tmp, 0o600).catch(() => {});
-      await rename(tmp, this.filePath);
-      await this._syncIndex();
+        await mkdir(dirname(this.filePath), { recursive: true });
+        // Save rolling pre-write encrypted snapshot if an existing vault file is present
+        try {
+          const existing = await readFile(this.filePath, 'utf8');
+          if (existing.trim()) {
+            await mkdir(this.snapshotsDir, { recursive: true });
+            const snapName = `vault-${Date.now()}-${randomBytes(3).toString('hex')}.enc.json`;
+            const snapPath = join(this.snapshotsDir, snapName);
+            await writeFile(snapPath, existing, { mode: 0o600 });
+            await chmod(snapPath, 0o600).catch(() => {});
+            const files = (await readdir(this.snapshotsDir)).filter(f => f.endsWith('.enc.json')).sort();
+            while (files.length > MAX_SNAPSHOTS) {
+              const oldest = files.shift();
+              await unlink(join(this.snapshotsDir, oldest)).catch(() => {});
+            }
+          }
+        } catch {
+          // No previous vault file yet
+        }
+
+        const tmp = `${this.filePath}.tmp-${process.pid}-${randomUUID()}`;
+        await writeFile(tmp, serialized, { mode: 0o600 });
+        await chmod(tmp, 0o600).catch(() => {});
+        await rename(tmp, this.filePath);
+        await this._syncIndex(payloadSnapshot);
+      } finally {
+        passphraseCopy.fill(0);
+      }
     };
     const next = this._writeQueue.then(run, run);
     this._writeQueue = next.catch(() => {});
@@ -935,11 +946,17 @@ export class PasswordVaultService {
     if (idxEntry) {
       idxEntry.breachStatus = cleanStatus;
       idxEntry.lastBreachCheckAt = timestamp;
-      await mkdir(dirname(this.indexPath), { recursive: true });
-      const tmp = `${this.indexPath}.tmp-${process.pid}-${Date.now()}`;
-      await writeFile(tmp, `${JSON.stringify(this._index, null, 2)}\n`, { mode: 0o600 });
-      await chmod(tmp, 0o600).catch(() => {});
-      await rename(tmp, this.indexPath);
+      const serializedIndex = `${JSON.stringify(this._index, null, 2)}\n`;
+      const run = async () => {
+        await mkdir(dirname(this.indexPath), { recursive: true });
+        const tmp = `${this.indexPath}.tmp-${process.pid}-${randomUUID()}`;
+        await writeFile(tmp, serializedIndex, { mode: 0o600 });
+        await chmod(tmp, 0o600).catch(() => {});
+        await rename(tmp, this.indexPath);
+      };
+      const next = this._writeQueue.then(run, run);
+      this._writeQueue = next.catch(() => {});
+      await next;
     }
   }
 
@@ -987,11 +1004,12 @@ export class PasswordVaultService {
       });
       added++;
     }
+    const totalEntries = this._payload.entries.length;
     if (added > 0) {
       await this._persist();
       this.onAudit('password_vault_imported', { format, added, skipped });
     }
-    return { added, skipped, totalEntries: this._payload.entries.length };
+    return { added, skipped, totalEntries };
   }
 
   // --- Full Hygiene & Compliance Audit (Requires Unlocked Vault) ---

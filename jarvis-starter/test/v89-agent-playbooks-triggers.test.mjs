@@ -90,7 +90,7 @@ test('v8.9.0 Scheduled multi-agent playbooks persist across reload and trigger a
   const dir = await mkdtemp(join(tmpdir(), 'astinus-v89-sched-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
 
-  const nowRef = { value: Date.parse('2026-12-08T07:55:00.000Z') };
+  const nowRef = { value: Date.parse('2026-12-08T06:55:00.000Z') };
   const notifications = [];
   const llmCalls = [];
   const hub = makeHub({ dir, nowRef, notifications, llmCalls });
@@ -104,24 +104,24 @@ test('v8.9.0 Scheduled multi-agent playbooks persist across reload and trigger a
     time: '08:00',
   });
   assert.equal(pb.schedule.enabled, true);
-  assert.equal(pb.schedule.nextRunAt, '2026-12-08T08:00:00.000Z');
+  assert.equal(pb.schedule.nextRunAt, '2026-12-08T07:00:00.000Z');
 
   // Reload from disk and verify persistence
   const reloaded = makeHub({ dir, nowRef, notifications, llmCalls });
   await reloaded.load();
   assert.equal(reloaded.listScheduledPlaybooks().length, 1);
 
-  // Not due yet at 07:55
+  // Not due yet at 07:55 CET (06:55 UTC)
   const early = await reloaded.tick();
   assert.equal(early.playbooksRan, 0);
 
-  // Advance clock past 08:00 -> tick runs playbook and schedules next day
-  nowRef.value = Date.parse('2026-12-08T08:01:00.000Z');
+  // Advance clock past 08:00 CET (07:00 UTC) -> tick runs playbook and schedules next day
+  nowRef.value = Date.parse('2026-12-08T07:01:00.000Z');
   const due = await reloaded.tick();
   assert.equal(due.playbooksRan, 1);
   const updated = reloaded.listScheduledPlaybooks()[0];
   assert.equal(updated.runCount, 1);
-  assert.equal(updated.schedule.nextRunAt, '2026-12-09T08:00:00.000Z');
+  assert.equal(updated.schedule.nextRunAt, '2026-12-09T07:00:00.000Z');
 
   // Toggle pause & delete cleanly
   const paused = await reloaded.toggleScheduledPlaybook(pb.id, false);

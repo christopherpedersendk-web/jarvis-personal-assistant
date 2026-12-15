@@ -250,13 +250,15 @@ button.primary:hover:not(:disabled) {
   background: var(--accent-hover);
 }
 
-button.secondary {
+button.secondary,
+a.secondary {
   background: var(--surface-raised);
   color: var(--text);
   border-color: var(--border-control);
 }
 
-button.secondary:hover:not(:disabled) {
+button.secondary:hover:not(:disabled),
+a.secondary:hover {
   background: var(--surface-hover);
 }
 
@@ -275,18 +277,35 @@ button.danger:hover:not(:disabled) {
   background: #4b222d;
 }
 
-button.ghost {
+button.ghost,
+a.ghost {
   background: transparent;
   color: var(--text-muted);
   border-color: transparent;
 }
 
-button.ghost:hover:not(:disabled) {
+button.ghost:hover:not(:disabled),
+a.ghost:hover {
   background: var(--surface-raised);
   color: var(--text);
 }
 
-button.compact-btn {
+a.secondary,
+a.ghost,
+a.compact-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  font-weight: 500;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+button.compact-btn,
+a.compact-btn {
   min-height: 36px;
   padding: var(--space-1) var(--space-3);
   font-size: var(--text-xs);
@@ -311,11 +330,13 @@ button.icon-btn {
 }
 
 input[type="text"],
+input[type="email"],
 input[type="password"],
 input[type="search"],
 input[type="url"],
 input[type="number"],
 input[type="time"],
+input[type="file"],
 textarea {
   width: 100%;
   min-height: 42px;
@@ -325,6 +346,17 @@ textarea {
   background: var(--bg);
   color: var(--text);
   font-size: var(--text-sm);
+}
+
+input[type="file"]::file-selector-button {
+  margin-right: var(--space-2);
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-control);
+  background: var(--surface-raised);
+  color: var(--text);
+  font-size: var(--text-xs);
+  cursor: pointer;
 }
 
 textarea {
@@ -343,20 +375,35 @@ textarea::placeholder {
   gap: var(--space-2);
 }
 
-.toggle-row {
+.toggle-row,
+.checkbox-row {
   display: flex;
   align-items: center;
   gap: var(--space-2);
   font-size: var(--text-sm);
   cursor: pointer;
-  min-height: 32px;
+  min-height: 36px;
 }
 
-.toggle-row input[type="checkbox"] {
+.toggle-row input[type="checkbox"],
+.checkbox-row input[type="checkbox"] {
   width: 18px;
   height: 18px;
+  flex-shrink: 0;
   accent-color: var(--accent);
   cursor: pointer;
+}
+
+.draft-body-preview {
+  white-space: pre-wrap;
+  word-break: break-word;
+  margin-top: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-control);
+  background: var(--bg);
+  color: var(--text);
+  font-size: var(--text-xs);
 }
 
 /* Chat & Voice */
@@ -634,6 +681,10 @@ textarea::placeholder {
 
 @media (max-width: 767px) {
   button,
+  button.compact-btn,
+  button.icon-btn,
+  a.compact-btn,
+  .chip,
   .seg-tab {
     min-height: var(--touch-min);
   }

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { redactSecrets } from './privacy.mjs';
+import { validateOllamaUrl } from './ollama-client.mjs';
 
 const SUPPORTED_PROVIDERS = Object.freeze(['openai', 'anthropic', 'gemini', 'openrouter', 'ollama']);
 const PROVIDER_SET = new Set(SUPPORTED_PROVIDERS);
@@ -332,11 +333,20 @@ export class LlmRouter {
     fetchImpl = globalThis.fetch,
     openaiRequest = null,
     knownSecrets = () => [],
+    localOnly = null,
   } = {}) {
     this.env = env;
     this.fetchImpl = fetchImpl;
     this.openaiRequest = openaiRequest;
     this.knownSecrets = knownSecrets;
+    this.localOnly = localOnly;
+  }
+
+  isLocalOnly() {
+    if (typeof this.localOnly === 'function') return Boolean(this.localOnly());
+    if (typeof this.localOnly === 'boolean') return this.localOnly;
+    return String(this.env.ASTINUS_PRIVACY_MODE || '').trim().toLowerCase() === 'local_only'
+      || String(this.env.ASTINUS_EMAIL_PRIVACY_MODE || '').trim().toLowerCase() === 'local_only';
   }
 
   status() {
@@ -372,6 +382,12 @@ export class LlmRouter {
 
   async responses({ body = {}, timeoutMs = 90_000, signal = undefined } = {}) {
     const { provider, model } = parseProviderModel(body.model, this.env.OPENAI_TEXT_MODEL || 'gpt-6.1-sol');
+    if (this.isLocalOnly() && provider !== 'ollama') {
+      throw Object.assign(
+        new Error(`Privatlivstilstand "local_only" blokerer sky-udbyderen "${provider}". Kun lokal Ollama er tilladt.`),
+        { status: 503, code: 'LOCAL_ONLY_BLOCKED' },
+      );
+    }
     const redactedBody = redactSecrets({ ...body, model }, this.knownSecrets());
     const combinedSignal = signal
       ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
@@ -457,13 +473,15 @@ export class LlmRouter {
     }
 
     if (provider === 'ollama') {
-      const baseUrl = String(this.env.OLLAMA_BASE_URL || 'http://127.0.0.1:11434').replace(/\/+$/, '');
+      const rawBaseUrl = String(this.env.OLLAMA_BASE_URL || 'http://127.0.0.1:11434').trim();
+      const baseUrl = validateOllamaUrl(rawBaseUrl).replace(/\/+$/, '');
       const payload = { ...buildChatCompletionsPayload({ ...redactedBody, provider: 'ollama' }), stream: false };
       const response = await this.fetchImpl(`${baseUrl}/api/chat`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
         signal: combinedSignal,
+        redirect: 'error',
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) {

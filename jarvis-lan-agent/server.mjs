@@ -80,13 +80,22 @@ export function validateLocalServiceUrl(rawUrl, label = 'Tjeneste-URL') {
   return parsed.toString().replace(/\/+$/, '');
 }
 
+const atomicWriteQueues = new Map();
+
 async function writeAtomicJson(filePath, data) {
   if (!filePath) return;
-  await mkdir(dirname(filePath), { recursive: true, mode: 0o700 });
-  const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-  await writeFile(tmp, JSON.stringify(data, null, 2), { mode: 0o600 });
-  await chmod(tmp, 0o600).catch(() => {});
-  await rename(tmp, filePath);
+  const payload = JSON.stringify(data, null, 2);
+  const prev = atomicWriteQueues.get(filePath) || Promise.resolve();
+  const run = async () => {
+    await mkdir(dirname(filePath), { recursive: true, mode: 0o700 });
+    const tmp = `${filePath}.${process.pid}.${randomUUID()}.tmp`;
+    await writeFile(tmp, payload, { mode: 0o600 });
+    await chmod(tmp, 0o600).catch(() => {});
+    await rename(tmp, filePath);
+  };
+  const next = prev.then(run, run);
+  atomicWriteQueues.set(filePath, next.catch(() => {}));
+  return next;
 }
 
 export function parseIpNeigh(output) {
@@ -269,6 +278,7 @@ export function createLanAgentServer({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ password: liveCfg.piholeApiToken }),
+        redirect: 'error',
         signal: AbortSignal.timeout(4000),
       });
       if (authRes.ok) {
@@ -293,6 +303,7 @@ export function createLanAgentServer({
         ...(body ? { 'Content-Type': 'application/json' } : {}),
       },
       ...(body ? { body: JSON.stringify(body) } : {}),
+      redirect: 'error',
       signal: AbortSignal.timeout(5000),
     });
     const firstSid = cachedPiholeSid && Date.now() < cachedPiholeSidUntil ? cachedPiholeSid : liveCfg.piholeApiToken;
@@ -341,6 +352,7 @@ export function createLanAgentServer({
     }
     const response = await fetcher(new URL('/api/states', liveCfg.homeAssistantUrl), {
       headers: { Authorization: `Bearer ${liveCfg.homeAssistantToken}` },
+      redirect: 'error',
       signal: AbortSignal.timeout(6000),
     });
     if (!response.ok) {
@@ -710,6 +722,7 @@ export function createLanAgentServer({
             'Content-Type': 'application/json',
           },
           body: JSON.stringify(payload),
+          redirect: 'error',
           signal: AbortSignal.timeout(8000),
         });
         if (!response.ok) {

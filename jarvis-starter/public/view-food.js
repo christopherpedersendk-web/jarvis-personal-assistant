@@ -724,6 +724,7 @@
                 className: 'secondary compact-btn',
                 text: 'Fjern',
                 onClick: async () => {
+                  if (typeof window.confirm === 'function' && !window.confirm(`Fjern kvitteringen "${r.itemTitle}" permanent? Dette kan ikke fortrydes.`)) return;
                   try {
                     await api(`/api/receipts/${encodeURIComponent(r.id)}`, { method: 'DELETE' });
                     toast('Kvittering fjernet.');
