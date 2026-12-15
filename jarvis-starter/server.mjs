@@ -235,6 +235,7 @@ const offsiteBackup = new OffsiteBackupSyncService({
 });
 const webAuthnPasskeys = new WebAuthnPasskeyService();
 let googleCalendarRef = null;
+let providerControlRef = null;
 function applyVaultEnv() {
   const overrides = configVault.toEnvOverrides();
   for (const key of VAULT_MANAGED_ENV_KEYS) {
@@ -254,6 +255,9 @@ function applyVaultEnv() {
     googleCalendarRef.redirectUri = process.env.GOOGLE_OAUTH_REDIRECT_URI || '';
     googleCalendarRef.allowWrite = process.env.GOOGLE_CALENDAR_WRITE === 'yes';
     googleCalendarRef.checkCacheConfiguration?.();
+  }
+  if (providerControlRef) {
+    try { providerControlRef.reloadLimits(process.env); } catch (error) { console.error('Kunne ikke genindlæse API-grænser:', error?.message || error); }
   }
 }
 applyVaultEnv();
@@ -321,6 +325,7 @@ const actionJournal = new ActionJournal({ state, save, transact: mutateV5 });
 const recentEventIds = new Set();
 const providerControl = new ProviderControl({ state, transact: mutateV5, save, env: process.env,
   isTransactionActive: () => Boolean(stateStore.context.getStore()) });
+providerControlRef = providerControl;
 const browserWorkspace = new BrowserWorkspace({ state, transact: mutateV5, save, control: providerControl,
   owner: tokenDigest.toString('hex'), secrets: knownSecrets, renderDynamic: createIsolatedBrowser() });
 
@@ -1045,12 +1050,27 @@ async function handleLiveTool(name, args, { scope = 'owner' } = {}) {
       });
     case 'get_home_network_health':
       return await fetchHomeNetworkHealthReport(lanAgentClient, buildHomeNetworkHealth);
-    case 'control_home_device':
-      return await lanAgentClient.homeAction({
-        domain: args.domain,
-        service: args.service,
-        entity_id: args.entityId,
+    case 'control_home_device': {
+      if (scope !== 'owner') {
+        throw Object.assign(new Error('Kun ejeren må styre enheder i hjemmet.'), { status: 403, noActionTaken: true });
+      }
+      const proposedAction = {
+        domain: String(args.domain || '').trim(),
+        service: String(args.service || '').trim(),
+        entityId: String(args.entityId || '').trim(),
+      };
+      const approval = await secretary.proposeAction({
+        kind: 'other',
+        title: `Smart Home: ${proposedAction.domain}.${proposedAction.service}`,
+        description: `Foreslået enhedshandling via Home Assistant (${proposedAction.entityId}): ${proposedAction.domain}.${proposedAction.service}. Kræver ejergodkendelse før udførelse.`,
       });
+      return {
+        status: 'pending_approval',
+        approval,
+        proposedAction,
+        message: 'Enhedshandling er oprettet som forslag til ejergodkendelse og er IKKE udført endnu.',
+      };
+    }
     case 'watch_product_price':
       return { watch: await priceWatchService.add(args) };
     case 'list_price_watches':
@@ -2002,7 +2022,7 @@ function processTextMessage(message, channel = 'text', conversationScope = chann
         try {
           const localOut = await runLocalPrivateChat({
             message: privacyEval.cleanPrompt,
-            history: conversationHistory(state.history, conversationScope),
+            history: conversationHistory(state.history, conversationScope, { includePrivate: true }),
             ollamaClient,
             knowledge,
             documentVault,
@@ -2014,16 +2034,11 @@ function processTextMessage(message, channel = 'text', conversationScope = chann
           progress.effectsPossible = true;
           await mutateV5(['history'], async () => {
             const at = new Date().toISOString();
-            const userEntry = { role: 'user', text: localOut.redactedUserMessage.slice(0, 6000), channel, conversationScope, at };
-            const assistantEntry = { role: 'assistant', text: localOut.answer.slice(0, 6000), channel, conversationScope, at };
+            const userEntry = { role: 'user', text: localOut.redactedUserMessage.slice(0, 6000), channel, conversationScope, privateLocal: true, at };
+            const assistantEntry = { role: 'assistant', text: localOut.answer.slice(0, 6000), channel, conversationScope, privateLocal: true, at };
             state.history.push(userEntry, assistantEntry);
             await save();
-            if (typeof conversationArchive !== 'undefined' && conversationArchive) {
-              try {
-                conversationArchive.archiveTurn(userEntry);
-                conversationArchive.archiveTurn(assistantEntry);
-              } catch (error) { logError('Samtalearkiv:', error); }
-            }
+            // Private local turns are intentionally excluded from cloud-searchable conversationArchive.
           });
           return localOut.answer;
         } catch (error) {
@@ -2234,10 +2249,12 @@ const agentHubRoutes = createAgentHubRoutes({
   checkRateLimit,
   clientIpKey,
 });
+const backgroundTimers = [];
 const agentHubTimer = setInterval(() => {
   agentHub.tick().catch(error => logError('Agent Hub planlægningsfejl:', error));
 }, 60_000);
 agentHubTimer.unref?.();
+backgroundTimers.push(agentHubTimer);
 // Finish constructor migrations before transactions freeze the state. Revoke
 // previous sessions before opening HTTP or starting the Discord gateway.
 await voiceSessions.closeAll();
@@ -2919,6 +2936,9 @@ for (const signal of ['SIGTERM', 'SIGINT']) {
   process.on(signal, () => {
     if (shuttingDown) return;
     shuttingDown = true;
+    for (const timer of backgroundTimers) {
+      try { clearInterval(timer); } catch {}
+    }
     const force = setTimeout(() => process.exit(1), 12_000);
     force.unref();
     Promise.allSettled([
@@ -2929,11 +2949,18 @@ for (const signal of ['SIGTERM', 'SIGINT']) {
       semanticProvider?.close?.(),
       Promise.resolve().then(() => groceryMcp.close()),
       Promise.resolve().then(() => mcpRegistry.close()),
-      Promise.resolve().then(() => conversationArchive.close()),
-      Promise.resolve().then(() => documentVault.close()),
       Promise.resolve().then(() => lanKioskServer?.close?.()),
       stateStore.tail.catch(() => {}),
+      Promise.resolve().then(() => configVault.flush?.()),
+      Promise.resolve().then(() => passwordVault.flush?.()),
+      Promise.resolve().then(() => passwordSentinelAgent.flush?.()),
+      Promise.resolve().then(() => agentHub.flush?.()),
+      Promise.resolve().then(() => mcpOAuth.flush?.()),
+      Promise.resolve().then(() => securityAudit.flush?.()),
     ]).finally(() => {
+      try { passwordVault.lock('shutdown'); } catch {}
+      try { conversationArchive.close(); } catch {}
+      try { documentVault.close(); } catch {}
       discord.stop();
       server.close(() => process.exit(0));
     });
@@ -3046,5 +3073,20 @@ async function checkForUpdates() {
 const updateTimer = setInterval(checkForUpdates, 6 * 60 * 60_000);
 updateTimer.unref?.();
 setTimeout(checkForUpdates, 60_000).unref?.();
+
+backgroundTimers.push(
+  scheduler,
+  reminderTimer,
+  proactiveTimer,
+  priceWatchTimer,
+  homeHealthTimer,
+  wrapUpTimer,
+  automationTimer,
+  emailAssistantTimer,
+  encryptedBackupTimer,
+  passwordSentinelTimer,
+  pulseTimer,
+  updateTimer,
+);
 
 

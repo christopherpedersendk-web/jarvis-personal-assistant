@@ -242,7 +242,37 @@ function extractLlmText(resp) {
   return parts.join('\n').trim();
 }
 
-function computeNextRunAt(schedule, nowMs) {
+const CPH_FORMATTER = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Europe/Copenhagen',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+});
+
+function copenhagenDateParts(date) {
+  const parts = Object.fromEntries(CPH_FORMATTER.formatToParts(date).map(part => [part.type, part.value]));
+  return {
+    dateKey: `${parts.year}-${parts.month}-${parts.day}`,
+    clock: `${parts.hour}:${parts.minute}`,
+  };
+}
+
+function findNextCopenhagenClock(startMs, targetClock) {
+  const alignedStart = Math.ceil(startMs / 60_000) * 60_000;
+  for (let m = 0; m < 74 * 60; m++) {
+    const candidate = new Date(alignedStart + m * 60_000);
+    const p = copenhagenDateParts(candidate);
+    if (p.clock === targetClock) {
+      return { iso: candidate.toISOString(), ms: candidate.getTime(), dateKey: p.dateKey };
+    }
+  }
+  return null;
+}
+
+export function computeNextRunAt(schedule, nowMs) {
   if (!schedule || typeof schedule !== 'object') return null;
   const cadence = String(schedule.cadence || '').toLowerCase();
   if (!['once', 'daily', 'weekly'].includes(cadence)) return null;
@@ -253,12 +283,16 @@ function computeNextRunAt(schedule, nowMs) {
   const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(String(schedule.time || '08:00').trim());
   const hh = match ? Number(match[1]) : 8;
   const mm = match ? Number(match[2]) : 0;
-  const d = new Date(nowMs);
-  const candidate = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), hh, mm, 0, 0));
-  if (candidate.getTime() <= nowMs + 1000) {
-    candidate.setUTCDate(candidate.getUTCDate() + (cadence === 'weekly' ? 7 : 1));
+  const targetClock = `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+  const nowParts = copenhagenDateParts(new Date(nowMs));
+  const first = findNextCopenhagenClock(nowMs + 1001, targetClock);
+  if (!first) return null;
+  if (cadence === 'daily' || first.dateKey === nowParts.dateKey) {
+    return first.iso;
   }
-  return candidate.toISOString();
+  // Weekly: today's target clock already passed, so schedule 7 days after today (6 days after tomorrow's match).
+  const weekTarget = findNextCopenhagenClock(first.ms + (6 * 86_400_000) - (2 * 3_600_000), targetClock);
+  return weekTarget ? weekTarget.iso : first.iso;
 }
 
 function normalizeSchedule(raw, nowMs) {
@@ -280,6 +314,7 @@ function normalizeSchedule(raw, nowMs) {
 
 export class AgentHubService {
   #writeQueue = Promise.resolve();
+  #tickRunning = false;
 
   constructor({
     dataDir,
@@ -314,7 +349,12 @@ export class AgentHubService {
     this.store = { tasks: [], playbooks: [], updatedAt: null };
   }
 
+  async flush() {
+    await this.#writeQueue;
+  }
+
   async load() {
+    let recovered = 0;
     try {
       const raw = await readFile(this.filePath, 'utf8');
       const parsed = JSON.parse(raw);
@@ -323,6 +363,19 @@ export class AgentHubService {
         playbooks: Array.isArray(parsed?.playbooks) ? parsed.playbooks.slice(0, MAX_PLAYBOOKS) : [],
         updatedAt: typeof parsed?.updatedAt === 'string' ? parsed.updatedAt : null,
       };
+      const nowIso = new Date(this.now()).toISOString();
+      for (const task of this.store.tasks) {
+        if (task && task.status === 'running') {
+          task.status = 'failed';
+          task.error = 'Afbrudt ved servergenstart.';
+          task.finishedAt = nowIso;
+          task.updatedAt = nowIso;
+          recovered += 1;
+        }
+      }
+      if (recovered > 0) {
+        await this.#persist();
+      }
     } catch (error) {
       if (error?.code !== 'ENOENT') throw error;
       this.store = { tasks: [], playbooks: [], updatedAt: null };
@@ -1191,66 +1244,71 @@ export class AgentHubService {
   }
 
   async tick() {
-    if (this.providerControl?.isStopped?.()) return { ran: 0, playbooksRan: 0 };
-    const nowMs = this.now();
-    let ran = 0;
-    let playbooksRan = 0;
-    const due = this.store.tasks.filter(
-      t => t.schedule?.enabled && t.schedule?.nextRunAt && Date.parse(t.schedule.nextRunAt) <= nowMs && t.status !== 'running' && t.status !== 'cancelled',
-    );
-    for (const template of due.slice(0, 3)) {
-      template.schedule.lastRunAt = new Date(nowMs).toISOString();
-      template.schedule.nextRunAt = template.schedule.cadence === 'once'
-        ? null
-        : computeNextRunAt(template.schedule, nowMs + 60_000);
-      if (template.schedule.cadence === 'once') template.schedule.enabled = false;
-      await this.#persist();
-
-      if (template.direction !== 'inbound_mcp' && template.approvedByOwner) {
-        await this.createTask({
-          title: `${template.title} (planlagt)`,
-          instructions: template.instructions,
-          assignedPeerId: template.assignedPeerId || '',
-          assignedKind: template.assignedKind,
-          createdBy: 'schedule',
-          autoRun: true,
-        });
-        ran += 1;
-      }
-    }
-
-    const duePlaybooks = (this.store.playbooks || []).filter(
-      p => p.schedule?.enabled && p.schedule?.nextRunAt && Date.parse(p.schedule.nextRunAt) <= nowMs,
-    );
-    for (const pb of duePlaybooks.slice(0, 2)) {
-      pb.schedule.lastRunAt = new Date(nowMs).toISOString();
-      pb.schedule.nextRunAt = pb.schedule.cadence === 'once'
-        ? null
-        : computeNextRunAt(pb.schedule, nowMs + 60_000);
-      if (pb.schedule.cadence === 'once') pb.schedule.enabled = false;
-      await this.#persist();
-      try {
-        const out = await this.runChainTemplate({
-          templateId: pb.templateId,
-          goal: pb.goal,
-          repo: pb.repo,
-          mediaKind: pb.mediaKind,
-          createdBy: 'schedule',
-        });
-        pb.lastChainId = out.chainId;
-        pb.runCount = (Number(pb.runCount) || 0) + 1;
+    if (this.#tickRunning || this.providerControl?.isStopped?.()) return { ran: 0, playbooksRan: 0 };
+    this.#tickRunning = true;
+    try {
+      const nowMs = this.now();
+      let ran = 0;
+      let playbooksRan = 0;
+      const due = this.store.tasks.filter(
+        t => t.schedule?.enabled && t.schedule?.nextRunAt && Date.parse(t.schedule.nextRunAt) <= nowMs && t.status !== 'running' && t.status !== 'cancelled',
+      );
+      for (const template of due.slice(0, 3)) {
+        template.schedule.lastRunAt = new Date(nowMs).toISOString();
+        template.schedule.nextRunAt = template.schedule.cadence === 'once'
+          ? null
+          : computeNextRunAt(template.schedule, nowMs + 60_000);
+        if (template.schedule.cadence === 'once') template.schedule.enabled = false;
         await this.#persist();
-        playbooksRan += 1;
-      } catch (error) {
-        this.onNotify?.({
-          title: `Planlagt playbook fejlede: ${pb.name}`,
-          body: this.#redact(error?.message || 'Ukendt fejl').slice(0, 180),
-          url: '/?view=agents&tab=hub',
-        });
-      }
-    }
 
-    return { ran, playbooksRan };
+        if (template.direction !== 'inbound_mcp' && template.approvedByOwner) {
+          await this.createTask({
+            title: `${template.title} (planlagt)`,
+            instructions: template.instructions,
+            assignedPeerId: template.assignedPeerId || '',
+            assignedKind: template.assignedKind,
+            createdBy: 'schedule',
+            autoRun: true,
+          });
+          ran += 1;
+        }
+      }
+
+      const duePlaybooks = (this.store.playbooks || []).filter(
+        p => p.schedule?.enabled && p.schedule?.nextRunAt && Date.parse(p.schedule.nextRunAt) <= nowMs,
+      );
+      for (const pb of duePlaybooks.slice(0, 2)) {
+        pb.schedule.lastRunAt = new Date(nowMs).toISOString();
+        pb.schedule.nextRunAt = pb.schedule.cadence === 'once'
+          ? null
+          : computeNextRunAt(pb.schedule, nowMs + 60_000);
+        if (pb.schedule.cadence === 'once') pb.schedule.enabled = false;
+        await this.#persist();
+        try {
+          const out = await this.runChainTemplate({
+            templateId: pb.templateId,
+            goal: pb.goal,
+            repo: pb.repo,
+            mediaKind: pb.mediaKind,
+            createdBy: 'schedule',
+          });
+          pb.lastChainId = out.chainId;
+          pb.runCount = (Number(pb.runCount) || 0) + 1;
+          await this.#persist();
+          playbooksRan += 1;
+        } catch (error) {
+          this.onNotify?.({
+            title: `Planlagt playbook fejlede: ${pb.name}`,
+            body: this.#redact(error?.message || 'Ukendt fejl').slice(0, 180),
+            url: '/?view=agents&tab=hub',
+          });
+        }
+      }
+
+      return { ran, playbooksRan };
+    } finally {
+      this.#tickRunning = false;
+    }
   }
 
   // =========================================================================

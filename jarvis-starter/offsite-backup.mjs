@@ -111,6 +111,7 @@ export class OffsiteBackupSyncService {
     const res = await this.fetch(`${safeBase}/`, {
       method,
       headers: buildAuthHeaders(cfg),
+      redirect: 'error',
       signal: AbortSignal.timeout(10_000),
     });
     if (!res.ok && res.status !== 204 && res.status !== 405) {
@@ -142,6 +143,7 @@ export class OffsiteBackupSyncService {
           'X-ASTINUS-Backup-SHA256': sha256,
         },
         body: buf,
+        redirect: 'error',
         signal: AbortSignal.timeout(30_000),
       });
       if (!res.ok && res.status !== 201 && res.status !== 204) {

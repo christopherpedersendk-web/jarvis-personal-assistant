@@ -19,6 +19,10 @@ export class ProviderControl {
     this.state = state; this.transact = transact; this.save = save; this.now = now;
     this.isTransactionActive = isTransactionActive;
     this.context = new AsyncLocalStorage(); this.active = new Set(); this.activeScopes = new Map(); this.revokedScopes = new Set();
+    this.limits = {};
+    this.reloadLimits(env);
+  }
+  reloadLimits(env = process.env) {
     this.limits = {
       hostedToolCallsPerDay: limit(env.JARVIS_HOSTED_TOOL_CALLS_PER_DAY, 100, 10000),
       callsPerDay: limit(env.JARVIS_API_CALLS_PER_DAY, 200, 10000),
@@ -26,6 +30,7 @@ export class ProviderControl {
       inputBytesPerCall: limit(env.JARVIS_API_INPUT_BYTES, 512000, 2000000),
       outputTokensPerCall: limit(env.JARVIS_API_OUTPUT_TOKENS_PER_CALL, 22000, 100000),
     };
+    return this.limits;
   }
   settings() { return this.state.providerControl || { stopped: false, generation: 0, entries: [] }; }
   isStopped() { return Boolean(this.settings().stopped); }

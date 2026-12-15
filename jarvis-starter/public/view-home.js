@@ -210,6 +210,7 @@
             className: 'ghost compact-btn',
             text: 'Slet',
             onClick: async () => {
+              if (typeof window.confirm === 'function' && !window.confirm(`Slet husstandsdokumentet "${doc.title}" permanent? Dette kan ikke fortrydes.`)) return;
               try {
                 const res = await api(`/api/documents/${encodeURIComponent(doc.id)}`, { method: 'DELETE' });
                 renderDocuments(res.documents || []);

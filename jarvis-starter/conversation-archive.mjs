@@ -102,6 +102,7 @@ export class ConversationArchive {
   archiveTurn(turn, { wrappedUp = false } = {}) {
     if (!turn || typeof turn !== 'object') return { archived: false, reason: 'invalid_turn' };
     if (turn.untrustedResearch) return { archived: false, reason: 'untrusted_excluded' };
+    if (turn.privateLocal) return { archived: false, reason: 'private_local_excluded' };
     const role = turn.role === 'assistant' ? 'assistant' : turn.role === 'user' ? 'user' : null;
     if (!role) return { archived: false, reason: 'invalid_role' };
     const text = cleanText(turn.text ?? turn.content ?? '', 6000);

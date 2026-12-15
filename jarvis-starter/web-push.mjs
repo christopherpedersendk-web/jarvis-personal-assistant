@@ -113,17 +113,22 @@ export function encryptWebPushPayload(plaintext, { p256dh, auth }) {
   return Buffer.concat([header, ciphertext]);
 }
 
-function validatePushEndpoint(endpoint) {
+export function validatePushEndpoint(endpoint) {
   let parsed;
   try { parsed = new URL(String(endpoint || '').trim()); }
   catch { throw new Error('Ugyldig Web Push endpoint-URL.'); }
   if (parsed.protocol !== 'https:') throw new Error('Web Push endpoint skal bruge HTTPS.');
-  const host = parsed.hostname.toLowerCase();
+  if (parsed.username || parsed.password) throw new Error('Web Push endpoint må ikke indeholde credentials.');
+  const host = parsed.hostname.toLowerCase().replace(/\.+$/, '');
   if (
-    host === 'localhost'
+    !host
+    || (!host.includes('.') && !host.includes(':'))
+    || host === 'localhost'
     || host.endsWith('.local')
     || host.endsWith('.internal')
-    || /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|0\.|\[::1\])/.test(host)
+    || host.endsWith('.ts.net')
+    || host.endsWith('.lan')
+    || /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|0\.|\[?::1?\]?$|\[?(?:0+:){1,7}0*\]?$|\[?f[cd][0-9a-f]{2}:|\[?fe[89ab][0-9a-f]:|\[?::ffff:)/i.test(host)
   ) {
     throw new Error('Web Push endpoint må ikke pege på lokale eller private netværksadresser.');
   }
@@ -283,6 +288,7 @@ export class WebPushService {
             TTL: '3600',
           },
           body: encrypted,
+          redirect: 'error',
           signal: AbortSignal.timeout(15_000),
         });
         if (res.status === 404 || res.status === 410) {

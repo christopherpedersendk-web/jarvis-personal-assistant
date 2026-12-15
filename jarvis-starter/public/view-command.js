@@ -254,7 +254,7 @@
           text: 'Se opsætning',
           onClick: event => {
             event.preventDefault();
-            navigate('agents');
+            navigate('agents', { tab: 'settings' });
           },
         }),
       );
@@ -588,7 +588,9 @@
       }
       const dk2Pill = byId('telemetry-dk2');
       if (dk2Pill && energyRes.status === 'fulfilled') {
-        const spot = energyRes.value?.energy?.currentPriceDkk ?? energyRes.value?.spotPriceDkk;
+        const spot = energyRes.value?.spotPrices?.current?.priceDkkPerKwh
+          ?? energyRes.value?.energy?.currentPriceDkk
+          ?? energyRes.value?.spotPriceDkk;
         if (Number.isFinite(Number(spot))) {
           dk2Pill.className = 'pill pill-neutral mono-data';
           dk2Pill.textContent = `DK2 ${Number(spot).toFixed(2).replace('.', ',')} kr`;
@@ -973,7 +975,7 @@
       if (discordLabel) {
         cards.push(el('article', {className:'approval-item'},
           el('p', {text: discordLabel + '. Du kan fortsætte her.'}),
-          el('button', {type:'button', text:'Se forbindelse', onClick:() => navigate('agents')})));
+          el('button', {type:'button', className:'secondary compact-btn', text:'Se forbindelse', onClick:() => navigate('agents')})));
       }
       const incomplete = [secRes, grocRes, devRes, discordRes].some(result => result.status === 'rejected');
       if (incomplete) cards.push(el('p', {text: 'Status kunne ikke hentes. Prøv igen om lidt.'}));
