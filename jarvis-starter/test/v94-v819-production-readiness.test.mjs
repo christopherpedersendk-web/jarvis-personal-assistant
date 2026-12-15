@@ -140,3 +140,78 @@ test('P1-3 & P2-1/P2-2 hygiene: doctor checks v8.13+ files, catalog/README/env u
   assert.match(html, /id="astinus-status-pill" class="pill pill-neutral/);
   assert.match(html, /content="#0f1115"/);
 });
+
+test('P2-3 HighChurnStore: persists actionJournal, agentTasks, and pulse in SQLite WAL', async () => {
+  const { mkdtempSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { HighChurnStore } = await import('../high-churn-store.mjs');
+  const dir = mkdtempSync(join(tmpdir(), 'ast-wal-'));
+  const store = new HighChurnStore({ dbPath: join(dir, 'high-churn.sqlite') });
+  store.upsertAction({ id: 'act-1', tool: 'test_tool', channel: 'text', status: 'running', at: '2026-12-15T10:00:00Z' });
+  store.upsertAction({ id: 'act-1', tool: 'test_tool', channel: 'text', status: 'completed', at: '2026-12-15T10:00:00Z', finishedAt: '2026-12-15T10:00:01Z' });
+  store.upsertAgentTask({ id: 'task-1', chainId: 'chain-1', stepIndex: 0, status: 'completed', assignedPeerName: 'ChatGPT' });
+  store.syncPulse({ items: [{ id: 'p-1', kind: 'deadline', status: 'open', priority: 'high' }] });
+
+  const stats = store.stats();
+  assert.equal(stats.journalMode.toLowerCase(), 'wal');
+  assert.equal(stats.counts.actionJournal, 1);
+  assert.equal(stats.counts.agentTasks, 1);
+  assert.equal(stats.counts.pulseItems, 1);
+  assert.equal(store.listActions()[0].status, 'completed');
+  assert.equal(store.listAgentTasks({ chainId: 'chain-1' })[0].id, 'task-1');
+  assert.equal(store.listPulse({ status: 'open' })[0].id, 'p-1');
+  store.close();
+});
+
+test('P2-3 AgentHub branching DAG playbooks: fan-out, fan-in join, whenRegex branching/skip, and cycle rejection', async () => {
+  const { mkdtempSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { AgentHubService } = await import('../agent-hub.mjs');
+  const dir = mkdtempSync(join(tmpdir(), 'ast-dag-'));
+  const hub = new AgentHubService({
+    dataDir: dir,
+    getPeers: () => [{ id: 'p-gpt', name: 'ChatGPT', kind: 'chatgpt', direction: 'outbound_llm', enabled: true }],
+    llmRouter: {
+      responses: async ({ body }) => {
+        const text = JSON.stringify(body?.input || '');
+        if (text.includes('ROOT_CHECK')) return { output_text: 'STATUS: ALERT_FOUND' };
+        if (text.includes('BRANCH_ALERT')) return { output_text: 'Alert handled' };
+        if (text.includes('BRANCH_OK')) return { output_text: 'All clear' };
+        return { output_text: 'Merged summary' };
+      },
+    },
+  });
+  await hub.load();
+
+  // Reject circular DAG
+  await assert.rejects(
+    () => hub.runChain({
+      title: 'Cycle',
+      goal: 'Test cycle',
+      steps: [
+        { nodeId: 'a', kind: 'chatgpt', instructions: 'A', dependsOn: ['b'] },
+        { nodeId: 'b', kind: 'chatgpt', instructions: 'B', dependsOn: ['a'] },
+      ],
+    }),
+    /Cirkulær afhængighed/,
+  );
+
+  // Run diamond DAG with conditional branching: root -> (alert_branch [matches], ok_branch [skipped]) -> join [always]
+  const res = await hub.runChain({
+    title: 'Diamond DAG',
+    goal: 'Check alerts and summarize',
+    steps: [
+      { nodeId: 'root', kind: 'chatgpt', instructions: 'ROOT_CHECK' },
+      { nodeId: 'alert_branch', kind: 'chatgpt', instructions: 'BRANCH_ALERT', dependsOn: ['root'], whenRegex: 'ALERT_FOUND' },
+      { nodeId: 'ok_branch', kind: 'chatgpt', instructions: 'BRANCH_OK', dependsOn: ['root'], whenRegex: 'NO_ALERTS' },
+      { nodeId: 'join', kind: 'chatgpt', instructions: 'MERGE', dependsOn: ['alert_branch', 'ok_branch'], runIf: 'always' },
+    ],
+  });
+  const byNode = Object.fromEntries(res.tasks.map(t => [t.nodeId, t]));
+  assert.equal(byNode.root.status, 'completed');
+  assert.equal(byNode.alert_branch.status, 'completed');
+  assert.equal(byNode.ok_branch.status, 'skipped');
+  assert.equal(byNode.join.status, 'completed');
+  assert.match(byNode.join.handoffContext, /Alert handled/);
+});
+

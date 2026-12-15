@@ -103,6 +103,7 @@ export async function runDoctor({
     'browser-sessions.json',
     'conversation-archive.sqlite',
     'document-vault.sqlite',
+    'high-churn.sqlite',
   ];
   const badPerms = [];
   for (const name of dataFiles) {

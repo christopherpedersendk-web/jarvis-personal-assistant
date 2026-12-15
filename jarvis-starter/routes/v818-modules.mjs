@@ -16,6 +16,7 @@ export function createV818ModuleRoutes({
   save = async () => {},
   mutateV5 = null,
   metrics = null,
+  highChurnStore = null,
   subscriptions = null,
   emailAssistant = null,
   encryptedBackup = null,
@@ -199,7 +200,11 @@ export function createV818ModuleRoutes({
         res.end(metrics.toPrometheus());
         return true;
       }
-      json(res, 200, { ok: true, metrics: metrics.snapshot() });
+      json(res, 200, {
+        ok: true,
+        metrics: metrics.snapshot(),
+        ...(highChurnStore ? { storage: highChurnStore.stats() } : {}),
+      });
       return true;
     }
 

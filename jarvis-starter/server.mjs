@@ -27,6 +27,7 @@ import { PasswordSentinelAgent } from './password-sentinel-agent.mjs';
 import { createPasswordSentinelRoutes } from './routes/password-sentinel.mjs';
 import { createV818ModuleRoutes } from './routes/v818-modules.mjs';
 import { MetricsRegistry, createStructuredLogger, runWithRequestContext } from './observability.mjs';
+import { HighChurnStore } from './high-churn-store.mjs';
 import { runDoctor } from './scripts/doctor.mjs';
 import { createKioskAndSiriHandler } from './routes/kiosk-and-siri.mjs';
 import { AgentHubService, handleAgentCommand } from './agent-hub.mjs';
@@ -323,7 +324,10 @@ state = stateStore.state;
 const chatWorkQueue = new BoundedJobQueue({ concurrency: 1, maxWaiting: 4 });
 const backgroundWorkQueue = new BoundedJobQueue({ concurrency: 1, maxWaiting: 8 });
 const integrationWorkQueue = new BoundedJobQueue({ concurrency: 2, maxWaiting: 8 });
-const actionJournal = new ActionJournal({ state, save, transact: mutateV5 });
+const highChurnStore = new HighChurnStore({ dbPath: join(dirname(dataPath), 'high-churn.sqlite') });
+highChurnStore.syncActionJournal(state.actionJournal);
+highChurnStore.syncPulse(state.pulse);
+const actionJournal = new ActionJournal({ state, save, transact: mutateV5, highChurnStore });
 const recentEventIds = new Set();
 const providerControl = new ProviderControl({ state, transact: mutateV5, save, env: process.env,
   isTransactionActive: () => Boolean(stateStore.context.getStore()) });
@@ -1643,6 +1647,7 @@ const agentLearningBridge = new AgentLearningBridge({
 
 const agentHub = new AgentHubService({
   dataDir: dirname(dataPath),
+  highChurnStore,
   getPeers: () => configVault.storedAgentPeersInternal(),
   llmRouter,
   providerControl,
@@ -2530,6 +2535,7 @@ const apiRouteHandlers = [
     save,
     mutateV5,
     metrics,
+    highChurnStore,
     subscriptions: subscriptionTracker,
     emailAssistant,
     encryptedBackup,
@@ -3014,6 +3020,7 @@ for (const signal of ['SIGTERM', 'SIGINT']) {
       try { passwordVault.lock('shutdown'); } catch {}
       try { conversationArchive.close(); } catch {}
       try { documentVault.close(); } catch {}
+      try { highChurnStore.close(); } catch {}
       discord.stop();
       server.close(() => process.exit(0));
     });
