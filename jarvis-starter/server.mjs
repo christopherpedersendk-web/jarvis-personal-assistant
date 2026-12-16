@@ -1,4 +1,5 @@
 import { createOrganizerToolHandler, createVoiceExtraToolHandler } from './server-tool-dispatch.mjs';
+import { buildDailyBriefing } from './daily-briefing.mjs';
 import { conversationHistory } from './conversation-context.mjs';
 import { ConversationArchive } from './conversation-archive.mjs';
 import { SessionWrapUp } from './session-wrapup.mjs';
@@ -2923,6 +2924,37 @@ async function route(req, res) {
           : await pulseEngine.resolveItem(itemId, { drop: action === 'drop' });
         return json(res, 200, { item, pulse: pulseEngine.snapshot() });
       } catch (error) { return json(res, 400, { error: error.message }); }
+    }
+    if ((req.method === 'GET' && path === '/api/briefing/daily') || (req.method === 'POST' && path === '/api/briefing/daily/send')) {
+      try {
+        const urlObj = new URL(req.url, 'http://localhost');
+        const body = req.method === 'POST' ? await bodyJson(req, 8000, true).catch(() => ({})) : {};
+        const mode = String(body?.mode || urlObj.searchParams.get('mode') || 'auto');
+        const todayIso = new Date().toISOString().slice(0, 10);
+        const briefing = await buildDailyBriefing({
+          mode,
+          getDeadlines: () => householdAutomation.getOpenDeadlines(),
+          getElspotStatus: () => householdAutomation.status(),
+          getDinnerToday: () => {
+            const activeId = meals.activePlanId?.();
+            const plan = (state.mealPlans || []).find(p => p.id === activeId) || (state.mealPlans || [])[0];
+            if (!plan) return null;
+            const dish = (plan.dishes || []).find(d => d.date === todayIso && !d.skip) || (plan.dishes || []).find(d => !d.skip);
+            return dish ? { dish: dish.title || dish.name || '', dayLabel: dish.date === todayIso ? 'I aften' : (dish.date || '') } : null;
+          },
+          getOpenTasks: () => personalTasks.list({ includeArchived: false }).filter(t => t.status !== 'completed'),
+          getPendingApprovalsCount: () => (state.approvals || []).filter(a => a.status === 'pending').length + (state.elspotProposals || []).filter(p => p.status === 'pending').length,
+          getFinanceAlerts: () => (state.financeRadar?.priceHikes || []).slice(0, 3),
+        });
+        if (req.method === 'POST') {
+          await Promise.allSettled([
+            webPush?.sendToAll?.({ title: briefing.title, body: briefing.sections.map(s => `${s.title}: ${s.summary}`).join(' · ').slice(0, 220), url: '/?view=home' }),
+            notifyDiscord?.(briefing.title, briefing.text),
+            secretary?.addInbox?.({ title: briefing.title, kind: 'daily-briefing', text: briefing.text }),
+          ]);
+        }
+        return json(res, 200, briefing);
+      } catch (error) { return json(res, 500, { error: error.message }); }
     }
     for (const handle of apiRouteHandlers) {
       if (await handle(req, res, path)) return;
