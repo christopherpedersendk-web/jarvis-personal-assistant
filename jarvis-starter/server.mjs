@@ -1,5 +1,6 @@
 import { createOrganizerToolHandler, createVoiceExtraToolHandler } from './server-tool-dispatch.mjs';
 import { buildDailyBriefing } from './daily-briefing.mjs';
+import { evaluateCrossModuleTriggers, evaluateResourceWatchdog } from './cross-module-intelligence.mjs';
 import { conversationHistory } from './conversation-context.mjs';
 import { ConversationArchive } from './conversation-archive.mjs';
 import { SessionWrapUp } from './session-wrapup.mjs';
@@ -2954,6 +2955,20 @@ async function route(req, res) {
           ]);
         }
         return json(res, 200, briefing);
+      } catch (error) { return json(res, 500, { error: error.message }); }
+    }
+    if (req.method === 'GET' && path === '/api/intelligence/cross-module') {
+      try {
+        const ew = await energyWeatherClient?.getSnapshot?.().catch(() => null);
+        const currentDkk = ew?.spotPrices?.available ? ew.spotPrices.currentDkkPerKwh : null;
+        const triggers = evaluateCrossModuleTriggers({
+          financeHikes: state.financeRadar?.priceHikes || [],
+          deadlines: householdAutomation.getOpenDeadlines(),
+          elspotCurrentDkk: currentDkk,
+          homeAway: Boolean(state.homePresence?.away),
+        });
+        const watchdog = evaluateResourceWatchdog();
+        return json(res, 200, { ok: true, ...triggers, watchdog });
       } catch (error) { return json(res, 500, { error: error.message }); }
     }
     for (const handle of apiRouteHandlers) {
