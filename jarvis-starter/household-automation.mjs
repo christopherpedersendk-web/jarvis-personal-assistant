@@ -144,6 +144,8 @@ export function normalizeElspotRule(raw = {}) {
     haService,
     notifyPush: raw.notifyPush !== false,
     enabled: raw.enabled !== false,
+    autoExecute: raw.autoExecute === true,
+    autoExecuteMaxDkk: Math.max(0.05, Math.min(5, round2(Number(raw.autoExecuteMaxDkk) || 0.5))),
     lastTriggeredDate: cleanStr(raw.lastTriggeredDate || '', 20) || null,
   };
 }
@@ -420,17 +422,50 @@ export class HouseholdAutomationService {
       return created;
     });
 
+    const autoExecuted = [];
+    for (const proposal of createdProposals) {
+      const entry = matched.find(m => m.rule.id === proposal.ruleId);
+      if (!entry) continue;
+      const { rule, window: win } = entry;
+      const maxAuto = Number.isFinite(Number(rule.autoExecuteMaxDkk)) ? Number(rule.autoExecuteMaxDkk) : 0.5;
+      if (rule.autoExecute === true && win.avgDkkPerKwh <= maxAuto && typeof this.lanAgentClient?.homeAction === 'function') {
+        try {
+          const res = await this.approveElspotProposal(proposal.id);
+          await this.#mutate(['elspotProposals'], () => {
+            const p = (this.state.elspotProposals || []).find(x => x.id === proposal.id);
+            if (p) p.autoExecuted = true;
+          });
+          this.securityAudit?.record?.('elspot_ha_auto_executed', {
+            proposalId: proposal.id,
+            entityId: proposal.haEntityId,
+            avgDkkPerKwh: win.avgDkkPerKwh,
+            autoExecuteMaxDkk: maxAuto,
+          });
+          autoExecuted.push({ proposalId: proposal.id, entityId: proposal.haEntityId, haResult: res.haResult });
+        } catch {
+          // Proposal status is already recorded as failed; continue notifying owner.
+        }
+      }
+    }
+
+    const autoExecutedIds = new Set(autoExecuted.map(a => a.proposalId));
     for (const { rule, window: win } of matched) {
       if (!rule.notifyPush) continue;
-      const pushTitle = `Billig strøm nu (${win.avgDkkPerKwh} kr/kWh) · ${rule.name}`;
-      const pushBody = rule.haEntityId
-        ? `${win.label} (spar ~${win.savingsDkk} kr.). Godkend start af ${rule.haEntityId} i ASTINUS.`
-        : `${win.label} — ca. ${win.estimatedCostDkk} kr. for ${rule.kwhEstimate} kWh (spar ~${win.savingsDkk} kr.).`;
+      const prop = createdProposals.find(p => p.ruleId === rule.id);
+      const wasAuto = Boolean(prop && autoExecutedIds.has(prop.id));
+      const pushTitle = wasAuto
+        ? `Auto-startet (${win.avgDkkPerKwh} kr/kWh) · ${rule.name}`
+        : `Billig strøm nu (${win.avgDkkPerKwh} kr/kWh) · ${rule.name}`;
+      const pushBody = wasAuto
+        ? `${win.label} (spar ~${win.savingsDkk} kr.). ${rule.haEntityId} blev startet automatisk (under grænse ${rule.autoExecuteMaxDkk} kr/kWh).`
+        : rule.haEntityId
+          ? `${win.label} (spar ~${win.savingsDkk} kr.). Godkend start af ${rule.haEntityId} i ASTINUS.`
+          : `${win.label} — ca. ${win.estimatedCostDkk} kr. for ${rule.kwhEstimate} kWh (spar ~${win.savingsDkk} kr.).`;
       const url = '/?view=home-network';
       await Promise.allSettled([
         this.webPush?.sendToAll?.({ title: pushTitle, body: pushBody, url, tag: `elspot-${rule.id}-${todayKey}` }),
         this.notifyDiscord?.(pushTitle, pushBody, { url }),
-        this.secretary?.addInbox?.({ title: pushTitle, kind: 'elspot-window', text: pushBody }),
+        this.secretary?.addInbox?.({ title: pushTitle, kind: wasAuto ? 'elspot-auto-executed' : 'elspot-window', text: pushBody }),
       ]);
     }
 
@@ -441,6 +476,7 @@ export class HouseholdAutomationService {
       windows,
       triggered: matched.map(m => ({ ruleId: m.rule.id, name: m.rule.name, window: m.window })),
       createdProposals,
+      autoExecuted,
       proposals: this.getProposals(),
     };
   }
