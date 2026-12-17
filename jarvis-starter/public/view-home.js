@@ -808,6 +808,8 @@
       const hoursInput = byId('elspot-rule-hours');
       const maxInput = byId('elspot-rule-max');
       const haInput = byId('elspot-rule-ha');
+      const autoInput = byId('elspot-rule-auto');
+      const autoMaxInput = byId('elspot-rule-auto-max');
       const btn = byId('elspot-rule-submit');
       if (btn) btn.disabled = true;
       try {
@@ -818,10 +820,13 @@
             durationHours: Number(hoursInput?.value) || 2,
             maxPriceDkk: Number(maxInput?.value) || 1.0,
             haEntityId: haInput?.value?.trim() || '',
+            autoExecute: Boolean(autoInput?.checked),
+            autoExecuteMaxDkk: Number(autoMaxInput?.value) || 0.5,
           }),
         });
         if (nameInput) nameInput.value = '';
         if (haInput) haInput.value = '';
+        if (autoInput) autoInput.checked = false;
         renderHouseholdAutomation(res?.status);
         toast('Elspot-regel gemt.');
       } catch (err) {
@@ -831,7 +836,51 @@
       }
     });
 
-    return Object.freeze({ refresh });
+    async function refreshCrossModuleIntelligence() {
+      if (!getToken()) return;
+      const ramPill = byId('cross-module-ram-pill');
+      const ramDetail = byId('cross-module-ram-detail');
+      const listHost = byId('cross-module-insights-list');
+      if (!listHost) return;
+      try {
+        const res = await api('/api/intelligence/cross-module');
+        const wd = res?.watchdog;
+        if (ramPill && wd) {
+          ramPill.textContent = `RAM ${wd.freePct}% fri (${wd.freeMb}/${wd.totalMb} MB)`;
+          ramPill.className = `pill pill-${wd.level || 'neutral'} mono-data`;
+        }
+        if (ramDetail && wd) {
+          ramDetail.textContent = `${wd.advice} · Node RSS ${wd.process?.rssMb ?? '?'} MB / Heap ${wd.process?.heapMb ?? '?'} MB`;
+        }
+        const insights = Array.isArray(res?.insights) ? res.insights : [];
+        if (!insights.length) {
+          listHost.replaceChildren(el('span', { className: 'muted small-text', text: 'Ingen aktive tværmodul-advarsler lige nu.' }));
+          return;
+        }
+        listHost.replaceChildren(...insights.map(item => el('div', { className: 'list-row' },
+          el('div', { className: 'stack-sm' },
+            el('strong', { text: item.title || 'Indsigt' }),
+            el('span', { className: 'muted small-text', text: item.detail || '' }),
+          ),
+          pill(item.severity === 'high' ? 'red' : 'yellow', item.severity === 'high' ? 'Høj' : 'Bemærk'),
+        )));
+      } catch {
+        if (ramPill) {
+          ramPill.textContent = 'Utilgængelig';
+          ramPill.className = 'pill pill-neutral mono-data';
+        }
+      }
+    }
+
+    byId('cross-module-refresh-btn')?.addEventListener('click', () => {
+      refreshCrossModuleIntelligence().catch(() => {});
+    });
+
+    return Object.freeze({
+      refresh: async () => {
+        await Promise.allSettled([refresh(), refreshCrossModuleIntelligence()]);
+      },
+    });
   }
 
   globalThis.JarvisHomeView = Object.freeze({ mount });
