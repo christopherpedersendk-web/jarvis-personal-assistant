@@ -1011,6 +1011,54 @@
       byId('decision-items').replaceChildren(...receipts.map(row => el('p', {text: row.text})));
     }
 
+    async function refreshDailyBriefing() {
+      if (!getToken()) return;
+      const bodyHost = byId('daily-briefing-body');
+      const statusPill = byId('daily-briefing-pill');
+      if (!bodyHost) return;
+      try {
+        const res = await api('/api/briefing/daily');
+        if (statusPill) {
+          statusPill.textContent = res?.mode === 'evening' ? 'Aften' : 'Morgen';
+          statusPill.className = 'pill pill-green mono-data';
+        }
+        const sections = Array.isArray(res?.sections) ? res.sections : [];
+        if (!sections.length) {
+          bodyHost.replaceChildren(el('span', { className: 'muted small-text', text: 'Ingen briefing-data tilgængelig endnu.' }));
+          return;
+        }
+        bodyHost.replaceChildren(...sections.map(sec => el('div', { className: 'list-row' },
+          el('div', { className: 'stack-sm' },
+            el('strong', { text: sec.title || 'Overblik' }),
+            el('span', { className: 'muted small-text', text: sec.summary || '' }),
+          ),
+        )));
+      } catch {
+        if (statusPill) {
+          statusPill.textContent = 'Fejl';
+          statusPill.className = 'pill pill-neutral mono-data';
+        }
+      }
+    }
+
+    byId('daily-briefing-refresh-btn')?.addEventListener('click', () => {
+      refreshDailyBriefing().catch(() => {});
+    });
+
+    byId('daily-briefing-send-btn')?.addEventListener('click', async () => {
+      const btn = byId('daily-briefing-send-btn');
+      if (btn) btn.disabled = true;
+      try {
+        await api('/api/briefing/daily/send', { method: 'POST', body: '{}' });
+        await refreshDailyBriefing();
+        toast('Daglig briefing sendt til iPhone & Discord.');
+      } catch (err) {
+        toast(err.message);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
+
     function clearState() {
       stopVoice();
       historySnapshot = { items: [], revision: null, total: 0, nextCursor: null };
@@ -1021,6 +1069,7 @@
       byId('approvals-list')?.replaceChildren();
       byId('pulse-items-list')?.replaceChildren();
       byId('pulse-context-row')?.replaceChildren();
+      byId('daily-briefing-body')?.replaceChildren();
       for (const id of ['telemetry-net', 'telemetry-dk2', 'telemetry-pulse']) {
         const node = byId(id);
         if (node) { node.textContent = ''; node.classList.add('hidden'); }
@@ -1040,7 +1089,10 @@
       acceptHistoryPage,
       renderAiReadiness,
       refreshGlance,
-      refreshPulse,
+      refreshPulse: async () => {
+        await Promise.allSettled([refreshPulse(), refreshDailyBriefing()]);
+      },
+      refreshDailyBriefing,
       refreshApprovals,
       stopVoice,
       clearState,
