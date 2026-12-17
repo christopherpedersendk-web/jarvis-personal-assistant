@@ -111,3 +111,21 @@ export function evaluateCrossModuleTriggers({
     insights,
   };
 }
+
+/**
+ * Sync Home Assistant `person.*` entities into a fail-closed household away state (v9.6.0).
+ * Returns `away: true` ONLY when at least one `person.*` entity exists and ZERO are `home`.
+ */
+export function evaluateHomePresenceFromEntities(entities = [], { now = new Date() } = {}) {
+  const list = Array.isArray(entities) ? entities : [];
+  const persons = list.filter(e => String(e?.entity_id || e?.entityId || '').toLowerCase().startsWith('person.'));
+  const homeCount = persons.filter(p => String(p?.state || '').trim().toLowerCase() === 'home').length;
+  const away = persons.length > 0 && homeCount === 0;
+  return {
+    away,
+    homeCount,
+    totalPersons: persons.length,
+    observedAt: now.toISOString(),
+  };
+}
+

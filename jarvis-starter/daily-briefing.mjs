@@ -152,3 +152,80 @@ export async function buildDailyBriefing({
     text: lines.join('\n'),
   };
 }
+
+function copenhagenClock(now = new Date()) {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Europe/Copenhagen',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).formatToParts(now);
+  const byType = Object.fromEntries(parts.map(p => [p.type, p.value]));
+  const hour = Number(byType.hour) % 24;
+  const minute = Number(byType.minute);
+  return {
+    dateKey: `${byType.year}-${byType.month}-${byType.day}`,
+    minutesOfDay: hour * 60 + minute,
+  };
+}
+
+function parseClockMinutes(hhmm, fallbackMinutes) {
+  const m = String(hhmm || '').trim().match(/^(\d{1,2}):(\d{2})$/);
+  if (!m) return fallbackMinutes;
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  if (h < 0 || h > 23 || min < 0 || min > 59) return fallbackMinutes;
+  return h * 60 + min;
+}
+
+/**
+ * Idempotent Copenhagen-timezone morning & evening briefing scheduler (v9.6.0).
+ * Fires at most once per day per mode when current Copenhagen time is within [target, target + windowMinutes].
+ */
+export async function evaluateScheduledBriefing({
+  state = {},
+  now = new Date(),
+  morningTime = '07:15',
+  eveningTime = '20:30',
+  windowMinutes = 45,
+  buildBriefing = null,
+  onDeliver = null,
+} = {}) {
+  const { dateKey, minutesOfDay } = copenhagenClock(now);
+  const morningStart = parseClockMinutes(morningTime, 7 * 60 + 15);
+  const eveningStart = parseClockMinutes(eveningTime, 20 * 60 + 30);
+  const span = Math.max(5, Math.min(180, Number(windowMinutes) || 45));
+
+  if (!state.dailyBriefingSchedule || typeof state.dailyBriefingSchedule !== 'object') {
+    state.dailyBriefingSchedule = { lastMorningDate: null, lastEveningDate: null };
+  }
+  const sched = state.dailyBriefingSchedule;
+
+  let dueMode = null;
+  if (minutesOfDay >= morningStart && minutesOfDay <= morningStart + span && sched.lastMorningDate !== dateKey) {
+    dueMode = 'morning';
+  } else if (minutesOfDay >= eveningStart && minutesOfDay <= eveningStart + span && sched.lastEveningDate !== dateKey) {
+    dueMode = 'evening';
+  }
+
+  if (!dueMode) {
+    return { ok: true, fired: false, dateKey, mode: null };
+  }
+
+  const briefing = typeof buildBriefing === 'function'
+    ? await buildBriefing(dueMode)
+    : await buildDailyBriefing({ mode: dueMode, now });
+
+  if (typeof onDeliver === 'function') {
+    await onDeliver(briefing);
+  }
+
+  if (dueMode === 'morning') sched.lastMorningDate = dateKey;
+  else sched.lastEveningDate = dateKey;
+
+  return { ok: true, fired: true, dateKey, mode: dueMode, briefing };
+}
+
