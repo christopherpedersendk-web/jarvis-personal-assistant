@@ -78,7 +78,7 @@ test('v5 HTTP: every redesigned browser entrypoint is served with its real CSS/J
   const page = await f.asset('/');
   assert.equal(page.status, 200);
   const linkedAssets = [...page.body.matchAll(/(?:src|href)="(\/[^" ]+\.(?:css|js))"/g)].map(match => match[1]);
-  assert.equal(linkedAssets.length, 12, 'index.html should link exactly the 3 CSS and 9 JS modules');
+  assert.equal(linkedAssets.length, 13, 'index.html should link exactly the 3 CSS and 10 JS modules');
   for (const path of linkedAssets) {
     const response = await f.asset(path);
     assert.equal(response.status, 200, `${path} linked by index.html must be served`);
@@ -90,6 +90,7 @@ test('v5 HTTP: every redesigned browser entrypoint is served with its real CSS/J
     ['/view-food.js', 'text/javascript', 'JarvisWatches'],
     ['/view-home.js', 'text/javascript', 'JarvisHome'],
     ['/agents-kiosk.js', 'text/javascript', 'JarvisAgentsKiosk'],
+    ['/agents-hub.js', 'text/javascript', 'JarvisAgentsHub'],
     ['/view-agents.js', 'text/javascript', 'JarvisSettings'],
   ]) {
     assert.match(page.body, new RegExp(path.replace('.', '\\.')));

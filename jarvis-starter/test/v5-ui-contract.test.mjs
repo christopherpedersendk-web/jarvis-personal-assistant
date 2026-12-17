@@ -46,7 +46,7 @@ test('Danish 4-view UI contract: zero duplicate IDs, zero legacy forms/dropdowns
   const scripts = [...html.matchAll(/<script\s+defer\s+src="\/([^"]+)"><\/script>/g)].map(x => x[1]);
   const styles = [...html.matchAll(/<link\s+rel="stylesheet"\s+href="\/([^"]+)">/g)].map(x => x[1]);
   assert.equal(styles.length, 3, 'expected 3 modular CSS files');
-  assert.equal(scripts.length, 9, 'expected 9 modular JS files (incl. agents-kiosk.js)');
+  assert.equal(scripts.length, 10, 'expected 10 modular JS files (incl. agents-kiosk.js & agents-hub.js)');
   for (const asset of [...styles, ...scripts]) {
     assert.ok((await stat(join(publicDir, asset))).isFile(), `missing static asset ${asset}`);
   }
