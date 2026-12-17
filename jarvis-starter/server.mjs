@@ -1,6 +1,6 @@
 import { createOrganizerToolHandler, createVoiceExtraToolHandler } from './server-tool-dispatch.mjs';
-import { buildDailyBriefing } from './daily-briefing.mjs';
-import { evaluateCrossModuleTriggers, evaluateResourceWatchdog } from './cross-module-intelligence.mjs';
+import { buildDailyBriefing, evaluateScheduledBriefing } from './daily-briefing.mjs';
+import { evaluateCrossModuleTriggers, evaluateHomePresenceFromEntities, evaluateResourceWatchdog } from './cross-module-intelligence.mjs';
 import { conversationHistory } from './conversation-context.mjs';
 import { ConversationArchive } from './conversation-archive.mjs';
 import { SessionWrapUp } from './session-wrapup.mjs';
@@ -2969,6 +2969,45 @@ async function route(req, res) {
         });
         const watchdog = evaluateResourceWatchdog();
         return json(res, 200, { ok: true, ...triggers, watchdog });
+      } catch (error) { return json(res, 500, { error: error.message }); }
+    }
+    if (req.method === 'POST' && path === '/api/briefing/daily/tick') {
+      try {
+        const body = await bodyJson(req, 8000, true).catch(() => ({}));
+        const result = await evaluateScheduledBriefing({
+          state,
+          morningTime: body?.morningTime || '07:15',
+          eveningTime: body?.eveningTime || '20:30',
+          buildBriefing: mode => buildDailyBriefing({
+            mode,
+            getDeadlines: () => householdAutomation.getOpenDeadlines(),
+            getElspotStatus: () => householdAutomation.status(),
+            getOpenTasks: () => personalTasks.list({ includeArchived: false }).filter(t => t.status !== 'completed'),
+            getPendingApprovalsCount: () => (state.approvals || []).filter(a => a.status === 'pending').length + (state.elspotProposals || []).filter(p => p.status === 'pending').length,
+            getFinanceAlerts: () => (state.financeRadar?.priceHikes || []).slice(0, 3),
+          }),
+          onDeliver: async briefing => {
+            await Promise.allSettled([
+              webPush?.sendToAll?.({ title: briefing.title, body: briefing.sections.map(s => `${s.title}: ${s.summary}`).join(' · ').slice(0, 220), url: '/?view=home' }),
+              notifyDiscord?.(briefing.title, briefing.text),
+              secretary?.addInbox?.({ title: briefing.title, kind: 'daily-briefing', text: briefing.text }),
+            ]);
+          },
+        });
+        if (result.fired) await save();
+        return json(res, 200, result);
+      } catch (error) { return json(res, 500, { error: error.message }); }
+    }
+    if (req.method === 'POST' && path === '/api/presence/sync') {
+      try {
+        const body = await bodyJson(req, 16_000, true).catch(() => ({}));
+        const entities = Array.isArray(body?.entities)
+          ? body.entities
+          : ((await lanAgentClient?.listHomeEntities?.().catch(() => null))?.entities || []);
+        const presence = evaluateHomePresenceFromEntities(entities);
+        state.homePresence = presence;
+        await save();
+        return json(res, 200, { ok: true, presence });
       } catch (error) { return json(res, 500, { error: error.message }); }
     }
     for (const handle of apiRouteHandlers) {
