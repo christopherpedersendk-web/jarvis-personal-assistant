@@ -2983,7 +2983,7 @@ async function route(req, res) {
     'styles.css', 'layout.css', 'components.css',
     'fonts/cinzel.woff2', 'fonts/inter.woff2', 'fonts/jetbrains-mono.woff2',
     'api.js', 'gui-navigation.js', 'chat-draft.js',
-    'view-command.js', 'view-food.js', 'view-home.js', 'agents-kiosk.js', 'view-agents.js', 'app.js',
+    'view-command.js', 'view-food.js', 'view-home.js', 'agents-kiosk.js', 'agents-hub.js', 'view-agents.js', 'app.js',
     'manifest.json', 'sw.js', 'icon.svg',
   ]) files[`/${asset}`] = asset;
   const file = files[path];
