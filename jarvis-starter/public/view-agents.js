@@ -1985,7 +1985,9 @@
       }
     }
 
-    const { renderKioskController } = globalThis.JarvisAgentsKiosk.create({ api, toast, el, pill, byId });
+    const { renderKioskController } = globalThis.JarvisAgentsKiosk?.create
+      ? globalThis.JarvisAgentsKiosk.create({ api, toast, el, pill, byId })
+      : { renderKioskController: () => {} };
 
     function bufToB64u(buf) {
       const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
