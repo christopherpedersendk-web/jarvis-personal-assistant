@@ -171,7 +171,7 @@
     }
 
     function speakAssistantText(rawText) {
-      if (!speakRepliesEnabled || typeof window === 'undefined' || !('speechSynthesis' in window) || typeof SpeechSynthesisUtterance !== 'function') return;
+      if (privateLocalMode || !speakRepliesEnabled || typeof window === 'undefined' || !('speechSynthesis' in window) || typeof SpeechSynthesisUtterance !== 'function') return;
       const clean = String(rawText || '')
         .replace(/```[\s\S]*?```/g, ' ')
         .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
@@ -200,6 +200,7 @@
     });
 
     let privateLocalMode = false;
+    let privacyEpoch = 0;
     try { privateLocalMode = localStorage.getItem('astinus_chat_private_local') === '1'; } catch { /* ignore */ }
     function syncPrivateToggleUi() {
       const btn = byId('chat-private-toggle');
@@ -211,6 +212,13 @@
     syncPrivateToggleUi();
     byId('chat-private-toggle')?.addEventListener('click', () => {
       privateLocalMode = !privateLocalMode;
+      privacyEpoch++;
+      if (privateLocalMode) {
+        stopVoice();
+        if (memoRecorder) memoRecorder.onstop = memoRecorder.ondataavailable = null;
+        stopMemoStream();
+        window.speechSynthesis?.cancel();
+      }
       try { localStorage.setItem('astinus_chat_private_local', privateLocalMode ? '1' : '0'); } catch { /* ignore */ }
       syncPrivateToggleUi();
       document.dispatchEvent(new CustomEvent('jarvis:refreshed'));
@@ -356,6 +364,7 @@
     }
 
     async function startVoice() {
+      if (privateLocalMode) return toast('Cloudstemme er deaktiveret i privat tilstand.');
       if (startingVoice) return;
       if (!getAiReady()) {
         toast('AI mangler opsætning på serveren.');
@@ -495,6 +504,8 @@
     byId('voice-memo-btn')?.addEventListener('click', async () => {
       const btn = byId('voice-memo-btn');
       const statusEl = byId('voice-status');
+      if (privateLocalMode) return toast('Talenoter kræver ekstern transskription og er slået fra i privat tilstand.');
+      const epoch = privacyEpoch;
       if (!globalThis.MediaRecorder || !navigator.mediaDevices?.getUserMedia) {
         toast('Din browser understøtter ikke lydoptagelse til talenoter.');
         return;
@@ -508,7 +519,9 @@
         return;
       }
       try {
-        memoStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        if (epoch !== privacyEpoch) return stream.getTracks().forEach(track => track.stop());
+        memoStream = stream;
         const mimeType = globalThis.MediaRecorder.isTypeSupported?.('audio/webm;codecs=opus')
           ? 'audio/webm;codecs=opus'
           : (globalThis.MediaRecorder.isTypeSupported?.('audio/ogg;codecs=opus') ? 'audio/ogg;codecs=opus' : '');
@@ -533,6 +546,7 @@
               reader.readAsDataURL(blob);
             });
             if (statusEl) statusEl.textContent = 'Transskriberer talenote …';
+            if (epoch !== privacyEpoch) return;
             const res = await api('/api/voice-memo', {
               method: 'POST',
               body: JSON.stringify({ audioBase64, contentType: recordedType }),
@@ -1049,9 +1063,12 @@
       const btn = byId('daily-briefing-send-btn');
       if (btn) btn.disabled = true;
       try {
-        await api('/api/briefing/daily/send', { method: 'POST', body: '{}' });
+        const { delivery } = await api('/api/briefing/daily/send', { method: 'POST', body: '{}' });
         await refreshDailyBriefing();
-        toast('Daglig briefing sendt til iPhone & Discord.');
+        const labels = { saved: 'gemt', accepted: 'accepteret', disabled: 'slået fra', unavailable: 'utilgængelig',
+          partial: 'delvist accepteret', failed: 'fejl', unknown: 'ukendt' };
+        const status = key => labels[delivery?.[key]] || 'ukendt';
+        toast('Push: ' + status('webPush') + ' · Discord: ' + status('discord') + ' · Indbakke: ' + status('inbox'));
       } catch (err) {
         toast(err.message);
       } finally {
