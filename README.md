@@ -8,6 +8,8 @@ A Danish-first, security-hardened personal AI assistant built on Node.js (`>=22.
 
 ## Core Capabilities
 
+The v8.20.0 feature baseline below predates v9.6.0, which added Copenhagen briefing windows and presence synchronisation. For current rollout limits and opt-in settings, see the [architecture notes](docs/v10/architecture.md).
+
 - **Chat, Voice & Discord**: Unified Obsidian & Vellum web UI, OpenAI/Anthropic/Gemini/local Ollama multi-provider routing with fail-closed Local Privacy Firewall, OpenAI Realtime voice sessions, and owner-gated Discord bot.
 - **Email Assistant, Password Sentinel & Household Radar**: Dual IMAPS/SMTPS batch sorting with approval preview, AES-256-GCM Password Vault + HIBP breach surveillance + containerized rotation, Danish Finance/Subscription Radar, and Danish Deadline Scanner.
 - **Reviewed Personal Memory & Knowledge**: Versioned personal memory, notes/lists, important dates, proactive daily/weekly briefings, and local lexical + optional local semantic search.
