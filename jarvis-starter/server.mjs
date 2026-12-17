@@ -1,4 +1,5 @@
 import { createOrganizerToolHandler, createVoiceExtraToolHandler } from './server-tool-dispatch.mjs';
+import { approvalSummary } from './approval-summary.mjs';
 import { deliverBriefing } from './briefing-delivery.mjs';
 import { buildDailyBriefing, evaluateScheduledBriefing } from './daily-briefing.mjs';
 import { evaluateCrossModuleTriggers, evaluateHomePresenceFromEntities, freshAway, evaluateResourceWatchdog } from './cross-module-intelligence.mjs';
@@ -2644,13 +2645,19 @@ const apiRouteHandlers = [
   }),
 ];
 
+function pendingOverview() {
+  return approvalSummary({
+    secretary: state.approvals,
+    groceries: groceryMcp.status().proposals,
+    development: selfDevelopment.rows(),
+    email: emailAssistant.status(),
+    calendar: googleCalendar.listProposals(),
+    energy: state.elspotProposals,
+  });
+}
+
 function getPendingApprovalsCount() {
-  const base = (state.approvals || []).filter(a => a.status === 'pending').length;
-  const emailStatus = emailAssistant?.status?.() || {};
-  const emailPending = (emailStatus.pendingBatches?.length || 0) + (emailStatus.pendingDrafts?.length || 0);
-  const calPending = (googleCalendar?.listProposals?.() || []).filter(p => p.status === 'pending').length;
-  const elspotPending = (state.elspotProposals || []).filter(p => p.status === 'pending').length;
-  return base + emailPending + calPending + elspotPending;
+  return pendingOverview().total;
 }
 
 function dailyPreview(mode) {
@@ -2944,6 +2951,9 @@ async function route(req, res) {
       chatLimit.record();
     }
     if (deferredHomeRoute(path)) return json(res, 409, { code: 'CAPABILITY_DEFERRED', error: 'Smart Home afventer den lokale netværksagent. Ingen enhed er kontaktet.' });
+    if (req.method === 'GET' && path === '/api/approvals/summary') {
+      return json(res, 200, pendingOverview());
+    }
     if (req.method === 'GET' && path === '/api/pulse') {
       return json(res, 200, { pulse: pulseEngine.snapshot() });
     }

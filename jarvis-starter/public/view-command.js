@@ -853,18 +853,19 @@
       const list = byId('approvals-list');
       if (!list || !getToken()) return;
 
-      const [secRes, grocRes, devRes, discordRes] = await Promise.allSettled([
+      const [secRes, grocRes, devRes, discordRes, overview] = await Promise.allSettled([
         api('/api/secretary'),
         api('/api/grocery/status'),
         api('/api/self-development'),
         api('/api/discord/settings'),
+        api('/api/approvals/summary'),
       ]);
 
       const cards = [];
 
       // 1. Secretary pending approvals
       const secApprovals = secRes.status === 'fulfilled'
-        ? (secRes.value.approvals || []).filter(item => item.status === 'pending')
+        ? (secRes.value.approvals || []).filter(item => item.status === 'pending' && !item.expired && (item.expiresAt == null || Date.parse(item.expiresAt) > Date.now()))
         : [];
       for (const item of secApprovals) {
         cards.push(el('article', { className: 'approval-item' },
@@ -975,7 +976,22 @@
 
       if (!getToken() || refreshId !== latestApprovalRefresh) return;
       const discord = discordRes.value;
-      const decisions = secApprovals.length + grocProposals.length + devItems.length;
+      const summary = overview.status === 'fulfilled' ? overview.value : null;
+      const decisions = summary?.total ?? (secApprovals.length + grocProposals.length + devItems.length);
+      for (const [key, title, view, target] of [
+        ['email', 'Mail', 'agents', 'email-accounts-status'],
+        ['calendar', 'Kalender', 'agents', 'calendar-proposals-list'],
+        ['energy', 'Elforslag', 'home-network', 'household-elspot-proposals'],
+      ]) {
+        if (!summary?.[key]) continue;
+        cards.push(el('article', { className: 'approval-item' },
+          el('strong', { text: title + ' · ' + summary[key] + ' afventer' }),
+          el('button', { type: 'button', className: 'secondary compact-btn', text: 'Gennemgå ' + title.toLowerCase(),
+            onClick: () => {
+              navigate(view, view === 'agents' ? { tab: 'integrations' } : {});
+              requestAnimationFrame(() => byId(target)?.scrollIntoView?.({ block: 'center' }));
+            } })));
+      }
       const outcomes = grocRes.value?.proposals || [];
       const uncertain = outcomes.filter(p => ['unknown', 'partial'].includes(p.status));
       for (const p of uncertain) {
@@ -991,7 +1007,7 @@
           el('p', {text: discordLabel + '. Du kan fortsætte her.'}),
           el('button', {type:'button', className:'secondary compact-btn', text:'Se forbindelse', onClick:() => navigate('agents')})));
       }
-      const incomplete = [secRes, grocRes, devRes, discordRes].some(result => result.status === 'rejected');
+      const incomplete = [secRes, grocRes, devRes, discordRes, overview].some(result => result.status === 'rejected');
       if (incomplete) cards.push(el('p', {text: 'Status kunne ikke hentes. Prøv igen om lidt.'}));
       const label = incomplete ? 'Status kunne ikke hentes' : decisions ? decisions + ' afventer dit svar'
         : uncertain.length ? 'Kontrollér kurven' : discordLabel || 'Klar';
