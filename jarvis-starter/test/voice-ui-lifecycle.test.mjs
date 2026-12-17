@@ -8,7 +8,7 @@ const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {
 function fixture({media,api}={}){
  const closed=[],peers=[],elements=new Map();let stoppedTracks=0,tools=0;
  const stream={getTracks:()=>[{stop:()=>stoppedTracks++}]};
- const ctx={voiceGeneration:0,voiceLease:null,voicePoll:null,peer:null,microphone:null,remoteAudio:null,startingVoice:false,
+ const ctx={privateLocalMode:false,voiceGeneration:0,voiceLease:null,voicePoll:null,peer:null,microphone:null,remoteAudio:null,startingVoice:false,
   getToken:()=>'synthetic-owner',getAiReady:()=>true,navigate(){},
   byId:id=>{if(!elements.has(id))elements.set(id,{classList:{add(){},remove(){}}});return elements.get(id);},
   window:{isSecureContext:true},navigator:{mediaDevices:{getUserMedia:()=>media?.promise||Promise.resolve(stream)}},
@@ -25,10 +25,25 @@ test('stopping during microphone permission prevents connection and stops a late
 });
 test('late SDP after stop is closed with its original lease and cannot replace a newer session',async()=>{
  const requests=[],f=fixture({api:async(path,options)=>{if(path==='/api/voice/close')return {};const d=deferred();requests.push({options,...d});return d.promise;}});
- const first=f.startVoice();while(requests.length<1)await new Promise(r=>setImmediate(r));f.stopVoice();
- const second=f.startVoice();while(requests.length<2)await new Promise(r=>setImmediate(r));
+ const waitForRequest=async count=>{
+   for(let i=0;i<100 && requests.length<count;i++)await new Promise(r=>setImmediate(r));
+   assert.equal(requests.length,count,'Expected a new SDP request');
+ };
+ const first=f.startVoice();await waitForRequest(1);f.stopVoice();
+ const second=f.startVoice();await waitForRequest(2);
  requests[1].options.responseMeta.leaseId='new-lease';requests[1].resolve('new-sdp');await second;
  requests[0].options.responseMeta.leaseId='old-lease';requests[0].resolve('old-sdp');await first;
  assert.deepEqual(f.closed,['old-lease']);assert.equal(f.ctx.voiceLease,'new-lease');assert.equal(f.peers[1].remote,true);assert.equal(f.peers[0].remote,undefined);
  f.peers[0].channel.onmessage({data:JSON.stringify({type:'response.output_item.done',item:{type:'function_call'}})});assert.equal(f.tools(),0);f.stopVoice();
+});
+
+test('private mode blocks microphone acquisition and cloud session creation',async()=>{
+ const f=fixture();
+ f.ctx.privateLocalMode=true;
+ let calls=0;
+ f.ctx.navigator.mediaDevices.getUserMedia=async()=>{calls++;return f.stream;};
+ await f.startVoice();
+ assert.equal(calls,0);
+ assert.equal(f.peers.length,0);
+ assert.equal(f.ctx.startingVoice,false);
 });
