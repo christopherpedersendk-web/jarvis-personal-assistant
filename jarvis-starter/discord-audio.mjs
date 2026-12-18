@@ -1,3 +1,4 @@
+import { localProvidersOnly, requireCloudProvider } from './privacy.mjs';
 import {renderRealtimeSpeech} from './realtime-speech.mjs';
 
 const LOCAL_STT_HOST = /^(?:localhost|127\.\d{1,3}\.\d{1,3}\.\d{1,3}|\[?::1\]?|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})$/i;
@@ -54,6 +55,7 @@ export function resolveSttProvider({ apiKey = '', env = {} } = {}) {
     } : null,
   };
 
+  if (localProvidersOnly(env)) return candidates.local;
   if (pref && pref !== 'auto' && Object.hasOwn(candidates, pref)) {
     return candidates[pref];
   }
@@ -86,6 +88,7 @@ export function createDiscordAudio({apiKey,control,fetcher=fetch,speechRenderer=
   const scope=control.current(),id=await control.reserve({model,max_output_tokens:1},scope);
   try {
    const result=await control.controlled(async stopped=>{
+    if (url !== safeLocalSttUrl(env.LOCAL_STT_URL)) requireCloudProvider(env);
     const response=await fetcher(url,{method:'POST',redirect:'error',headers,body,signal:AbortSignal.any([stopped,...(signal?[signal]:[]),AbortSignal.timeout(30000)])});
     if(!response.ok){await response.body?.cancel();throw new Error('Lydudbyderen afviste anmodningen.');}
     return boundedBody(response,maxBytes);
@@ -136,9 +139,13 @@ export function createDiscordAudio({apiKey,control,fetcher=fetch,speechRenderer=
   transcribeAudioBuffer,
   transcribe(pcm,signal){return transcribeWav(discordPcmToWav(pcm),signal);},
   async speak(text,signal){if(typeof text!=='string'||!text.trim()||text.length>1600)throw new Error('Talesvaret er for langt.');
+   requireCloudProvider(env);
    const model=env.OPENAI_DISCORD_TTS_MODEL||'gpt-realtime-2.1-mini',scope=control.current(),id=await control.reserve({model,max_output_tokens:1},scope);
    try{
-    const pcm=await control.controlled(stopped=>speechRenderer({text,apiKey,model,signal:AbortSignal.any([stopped,signal])}),scope);
+    const pcm=await control.controlled(stopped=>{
+      requireCloudProvider(env);
+      return speechRenderer({text,apiKey,model,signal:AbortSignal.any([stopped,signal])});
+    },scope);
     const audio=speechPcmToDiscord(pcm);await control.settle(id,null,'completed');return audio;
    }catch(error){await control.settle(id,null,'unknown').catch(()=>{});throw error;}
   }

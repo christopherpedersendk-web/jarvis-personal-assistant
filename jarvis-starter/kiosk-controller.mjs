@@ -1111,10 +1111,19 @@ display:
   }
 }
 
+function verifiedKioskOrigin(value) {
+  const invalid = () => new Error('Angiv en HTTPS-adresse med værtsnavn og eventuel port i ASTINUS_KIOSK_HTTPS_ORIGIN.');
+  if (typeof value !== 'string' || !/^https:\/\/[a-z0-9.-]+(?::[0-9]{1,5})?\/?$/i.test(value)) throw invalid();
+  let url;
+  try { url = new URL(value); } catch { throw invalid(); }
+  if (url.port === '0' || !url.hostname.split('.').every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label))) throw invalid();
+  return url.origin;
+}
+
 export function renderEspHomeYaml({
   deviceName = 'astinus-kiosk-4inch',
   friendlyName = 'ASTINUS 4" Display',
-  serverUrl = 'http://192.168.1.10:8788',
+  serverUrl = 'https://astinus.local:8767',
   layout = null,
   board = 'guition-4848s040',
 } = {}) {
@@ -1122,8 +1131,8 @@ export function renderEspHomeYaml({
     .toLowerCase()
     .replace(/[^a-z0-9-]+/g, '-')
     .replace(/^-+|-+$/g, '') || 'astinus-kiosk-4inch';
-  const safeFriendly = cleanStr(friendlyName, 40) || 'ASTINUS 4" Display';
-  const safeOrigin = cleanStr(serverUrl, 160).replace(/\/+$/, '') || 'http://192.168.1.10:8788';
+  const safeFriendly = cleanStr(friendlyName, 40).replace(/[$\u0085\u2028\u2029]/g, ' ') || 'ASTINUS 4" Display';
+  const safeOrigin = verifiedKioskOrigin(serverUrl);
   const boardProfile = KIOSK_BOARD_PROFILES.find(b => b.id === board) || KIOSK_BOARD_PROFILES[0];
   const effective = normalizeKioskLayout(layout);
   const bgHex = effective.theme === 'light' ? '0xF4F6F8' : effective.theme === 'midnight' ? '0x05070E' : '0x0F172A';
@@ -1151,7 +1160,8 @@ export function renderEspHomeYaml({
   return `# ASTINUS v8.18.0 — ESP32-S3 4" ${geo.width}x${geo.height} Touchscreen Controller (ESPHome + LVGL)
 # Board profile: ${boardProfile.label} (${boardProfile.summary})
 # Put wifi_ssid, wifi_password, and astinus_kiosk_bearer ("Bearer astk_...") in secrets.yaml!
-# Tip: Point astinus_url at your Home Server's dedicated LAN Kiosk port (ASTINUS_KIOSK_LAN_PORT=8788)!
+# Copy the trusted public CA certificate to ubuntu-ca.pem next to this YAML before building.
+# Check the HTTPS hostname against the certificate. Never include a private key.
 # Display layout is server-driven via GET ${safeOrigin}/api/kiosk/snapshot — edit layout in ASTINUS Web UI without reflashing!
 
 substitutions:
@@ -1190,7 +1200,9 @@ wifi:
 http_request:
   useragent: "ASTINUS-ESP32-Kiosk/8.18"
   timeout: 8s
-  verify_ssl: false
+  follow_redirects: false
+  verify_ssl: true
+  ca_certificate_path: ubuntu-ca.pem
 
 ${boardHardwareYaml(boardProfile.id)}
 

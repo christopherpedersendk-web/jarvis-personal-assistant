@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { redactSecrets } from './privacy.mjs';
+import { localProvidersOnly, redactSecrets } from './privacy.mjs';
 import { validateOllamaUrl } from './ollama-client.mjs';
 
 const SUPPORTED_PROVIDERS = Object.freeze(['openai', 'anthropic', 'gemini', 'openrouter', 'ollama']);
@@ -345,8 +345,7 @@ export class LlmRouter {
   isLocalOnly() {
     if (typeof this.localOnly === 'function') return Boolean(this.localOnly());
     if (typeof this.localOnly === 'boolean') return this.localOnly;
-    return String(this.env.ASTINUS_PRIVACY_MODE || '').trim().toLowerCase() === 'local_only'
-      || String(this.env.ASTINUS_EMAIL_PRIVACY_MODE || '').trim().toLowerCase() === 'local_only';
+    return localProvidersOnly(this.env);
   }
 
   status() {
@@ -355,7 +354,8 @@ export class LlmRouter {
     const anthropicConfigured = Boolean(this.env.ANTHROPIC_API_KEY && String(this.env.ANTHROPIC_API_KEY).trim().length >= 12);
     const geminiConfigured = Boolean(this.env.GEMINI_API_KEY && String(this.env.GEMINI_API_KEY).trim().length >= 12);
     const openrouterConfigured = Boolean(this.env.OPENROUTER_API_KEY && String(this.env.OPENROUTER_API_KEY).trim().length >= 12);
-    const ollamaUrl = String(this.env.OLLAMA_BASE_URL || 'http://127.0.0.1:11434').trim();
+    let ollamaUrl = null;
+    try { ollamaUrl = validateOllamaUrl(String(this.env.OLLAMA_BASE_URL || 'http://127.0.0.1:11434').trim()); } catch { /* Do not expose malformed configuration. */ }
 
     return {
       providers: {
@@ -363,7 +363,7 @@ export class LlmRouter {
         anthropic: { configured: anthropicConfigured },
         gemini: { configured: geminiConfigured },
         openrouter: { configured: openrouterConfigured },
-        ollama: { configured: Boolean(this.env.OLLAMA_BASE_URL || this.env.OLLAMA_MODEL), baseUrl: ollamaUrl },
+        ollama: { configured: Boolean(ollamaUrl && (this.env.OLLAMA_BASE_URL || this.env.OLLAMA_MODEL)), baseUrl: ollamaUrl },
       },
       roles: {
         fast: parseProviderModel(this.env.OPENAI_FAST_MODEL || 'gpt-4.1-mini'),
@@ -406,6 +406,7 @@ export class LlmRouter {
       const payload = buildAnthropicPayload(redactedBody);
       const response = await this.fetchImpl('https://api.anthropic.com/v1/messages', {
         method: 'POST',
+        redirect: 'error',
         headers: {
           'x-api-key': key,
           'anthropic-version': '2023-06-01',
@@ -431,6 +432,7 @@ export class LlmRouter {
       const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
       const response = await this.fetchImpl(endpoint, {
         method: 'POST',
+        redirect: 'error',
         headers: {
           'x-goog-api-key': key,
           'Content-Type': 'application/json',
@@ -454,6 +456,7 @@ export class LlmRouter {
       const payload = buildChatCompletionsPayload(redactedBody);
       const response = await this.fetchImpl('https://openrouter.ai/api/v1/chat/completions', {
         method: 'POST',
+        redirect: 'error',
         headers: {
           Authorization: `Bearer ${key}`,
           'Content-Type': 'application/json',
@@ -478,10 +481,10 @@ export class LlmRouter {
       const payload = { ...buildChatCompletionsPayload({ ...redactedBody, provider: 'ollama' }), stream: false };
       const response = await this.fetchImpl(`${baseUrl}/api/chat`, {
         method: 'POST',
+        redirect: 'error',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
         signal: combinedSignal,
-        redirect: 'error',
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) {

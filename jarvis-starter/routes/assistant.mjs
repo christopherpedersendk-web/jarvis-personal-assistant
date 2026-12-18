@@ -1,3 +1,4 @@
+import { localProvidersOnly, requireCloudProvider } from '../privacy.mjs';
 import { evaluateChatPrivacy } from '../local-privacy-router.mjs';
 import { createHash } from 'node:crypto';
 
@@ -899,6 +900,10 @@ export function createAssistantRoutes({
     }
 
     if (req.method === 'POST' && path === '/api/realtime') {
+      if (localProvidersOnly()) {
+        json(res, 503, { code: 'LOCAL_ONLY_BLOCKED', error: 'Direkte tale kræver en skytjeneste. Brug lokal tekstchat.' });
+        return true;
+      }
       const voiceScope = providerControl.current();
       try {
         providerControl.assertAllowed(voiceScope);
@@ -955,7 +960,9 @@ export function createAssistantRoutes({
       form.set('session', JSON.stringify(redactSecrets(session, knownSecrets())));
       const leaseId = await voiceSessions.reserve(voiceScope, tokenDigest.toString('hex'));
       const { upstream, answer } = await providerControl.controlled(async signal => {
+        requireCloudProvider();
         const upstream = await fetch('https://api.openai.com/v1/realtime/calls', {
+          redirect: 'error',
           method: 'POST',
           headers: {
             Authorization: `Bearer ${apiKey}`,

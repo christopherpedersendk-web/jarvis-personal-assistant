@@ -1163,14 +1163,9 @@ export function createSettingsAndIntegrationsRoutes({
         const deviceId = params.get('deviceId') || '';
         const board = params.get('board') || 'guition-4848s040';
         const device = deviceId ? configVault.getKioskDeviceInternal(deviceId) : null;
-        const trustProxy = process.env.JARVIS_TRUST_PROXY === 'yes';
-        const proto = String((trustProxy ? req.headers['x-forwarded-proto'] : '') || 'http').split(',')[0].trim();
-        const hostHeader = String((trustProxy ? req.headers['x-forwarded-host'] : '') || req.headers.host || '192.168.1.10:8787').split(',')[0].trim();
-        const lanPort = Number(process.env.ASTINUS_KIOSK_LAN_PORT || 0);
-        const defaultUrl = lanPort > 0
-          ? `http://${hostHeader.replace(/:\d+$/, '')}:${lanPort}`
-          : `${proto}://${hostHeader}`;
-        const serverUrl = params.get('serverUrl') || defaultUrl;
+        // Device credentials must only go to the server's configured TLS endpoint.
+        if (params.has('serverUrl')) throw new Error('Kioskadressen styres af ASTINUS_KIOSK_HTTPS_ORIGIN på serveren.');
+        const serverUrl = process.env.ASTINUS_KIOSK_HTTPS_ORIGIN;
         const friendlyName = device?.name || 'ASTINUS 4" Display';
         const slug = `astinus-${friendlyName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'kiosk'}`.slice(0, 32);
         const yaml = renderEspHomeYaml({
