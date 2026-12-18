@@ -2683,9 +2683,16 @@ function dailyPreview(mode) {
 }
 
 async function sendDaily(briefing) {
+  const scope = providerControl.current();
+  const canSend = () => {
+    try { providerControl.assertAllowed(scope); return true; }
+    catch { return false; }
+  };
   const delivery = await deliverBriefing(briefing, {
-    push: payload => webPush.sendAll(payload),
-    discord: state.settings.discordAlertsEnabled === true ? text => discord.notifyOwner(text) : null,
+    push: payload => webPush.sendBriefing(payload, {
+      allowRetry: process.env.ASTINUS_BRIEFING_PUSH_RETRY === 'yes', canSend,
+    }),
+    discord: state.settings.discordAlertsEnabled === true && canSend() ? text => discord.notifyOwner(text) : null,
     inbox: item => mutateV5(['inbox'], () => secretary.addInbox(item)),
   });
   await mutateV5(['briefingHistory'], async () => {

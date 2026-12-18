@@ -13,3 +13,9 @@ Indbakke combines the secretary messages and approval cards. Marking a message r
 The LAN summary reports connected, degraded, offline or unconfigured from the five requests it already makes. Endpoint failures suppress stale device controls. Connection status describes API responses, not physical device operation.
 
 Background presence checks are optional. Set ASTINUS_PRESENCE_MEMBERS to a comma-separated list such as person.first,person.second and restart. Leave it empty to disable background presence updates. The existing five-minute home health check reuses the Home Assistant snapshot. Away requires a complete set of fresh, timestamped people. Missing timestamps, missing people or unavailable trackers suppress away suggestions. This feature stores only the latest aggregate and never starts devices. Previous snapshots expire after 15 minutes.
+
+## Briefing recovery
+
+Set ASTINUS_BRIEFING_PUSH_RETRY=yes and restart to enable one extra push attempt for a manual or scheduled daily briefing. Every recipient must have returned HTTP 429 with a single digit Retry-After value from 0 to 5 seconds. The longest delay wins, with a minimum of one second. A changed subscription set or stop invalidates the retry. No replay occurs for partial delivery, timeout, server errors, expired subscriptions, long delays or missing instructions.
+
+The retry runs in memory. It never repeats Discord or inbox writes and does not create a durable outbox. The history records the final channel outcomes and a pushRetried flag when a second attempt occurred. It contains no endpoint, keys or report body. Under I dag, the latest delivery includes recovery guidance when applicable. Manual send still creates an independent delivery to all enabled channels.

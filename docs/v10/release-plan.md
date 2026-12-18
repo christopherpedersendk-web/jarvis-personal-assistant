@@ -11,7 +11,9 @@ Updated 18 December 2026. Keep v9.6.0 and existing tags unchanged during stabili
 
 ## 2. Reliability and shared decisions
 
-Prioritise confirmed delivery retries, proactive follow-up and continuity between Discord and web. Verify one decision receipt across both interfaces. Rehearse update activation and rollback in staging with a deliberately unsuccessful health check.
+Keep ASTINUS_BRIEFING_PUSH_RETRY unset by default. In staging, simulate HTTP 429 on every push destination, then verify one retry and a single inbox entry. Repeat with partial acceptance, a timeout and an owner stop. None should retry. Disable recovery by removing the setting and restarting. No queued send survives a restart.
+
+Next, prioritise proactive follow-up and continuity between Discord and web. Verify one decision receipt across both interfaces. Rehearse update activation and rollback in staging with a deliberately unsuccessful health check.
 
 ## 3. Usability and controlled expansion
 
