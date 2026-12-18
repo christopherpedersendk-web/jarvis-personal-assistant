@@ -73,14 +73,13 @@
           <summary id="attention-label">Indbakke</summary>
           <div class="stack-sm">
             <div class="row-actions">
-              <label for="inbox-filter">Vis</label>
-              <select id="inbox-filter">
-                <option value="all">Alle</option>
-                <option value="actions">Kræver handling</option>
-                <option value="unread">Ulæste beskeder</option>
-                <option value="read">Læste beskeder</option>
-                <option value="briefings">Briefinger</option>
-              </select>
+              <div id="inbox-filter" class="row-actions" role="group" aria-label="Vis i indbakken">
+                <button type="button" data-inbox="all" aria-pressed="true" class="secondary compact-btn">Alle</button>
+                <button type="button" data-inbox="actions" aria-pressed="false" class="secondary compact-btn">Kræver handling</button>
+                <button type="button" data-inbox="unread" aria-pressed="false" class="secondary compact-btn">Ulæste</button>
+                <button type="button" data-inbox="read" aria-pressed="false" class="secondary compact-btn">Læste</button>
+                <button type="button" data-inbox="briefings" aria-pressed="false" class="secondary compact-btn">Briefinger</button>
+              </div>
               <button type="button" class="secondary compact-btn" id="inbox-refresh">Opdater indbakke</button>
             </div>
             <div id="approvals-list" class="stack-sm"></div>
@@ -145,8 +144,8 @@
             </div>
           </div>
           <div id="daily-briefing-body" class="stack-sm"></div>
-          <details id="briefing-controls">
-            <summary>Plan og seneste leveringer</summary>
+          <button type="button" id="briefing-toggle" aria-expanded="false" aria-controls="briefing-controls" class="secondary compact-btn">Plan og seneste leveringer</button>
+          <div id="briefing-controls" class="hidden">
             <form id="briefing-plan" class="stack-sm">
               <label><input id="briefing-enabled" type="checkbox" disabled> Send automatisk til indbakke, push og Discord, hvor de er tilsluttet</label>
               <div class="row-actions">
@@ -163,7 +162,7 @@
             </form>
             <h3>Seneste leveringer</h3>
             <div id="briefing-history" class="stack-sm"></div>
-          </details>
+          </div>
         </section>
       </section>
 

@@ -152,6 +152,39 @@ try {
       await checkLayout(page, `${name}-${width}-home`);
       await page.screenshot({ caret: 'initial', path: join(artifacts, `${name}-${width}-home.png`), fullPage: true });
 
+      // Only synthetic accounts are available. Keep automatic delivery disabled.
+      await page.locator('#briefing-toggle').click();
+      await page.waitForSelector('#briefing-save:enabled');
+      const morning = page.locator('#briefing-morning');
+      await morning.fill('08:45');
+      const refreshed = page.waitForResponse(r => r.url() === origin + '/api/briefing/daily');
+      await page.locator('#daily-briefing-refresh-btn').click();
+      await refreshed;
+      assert.equal(await morning.inputValue(), '08:45', 'Polling preserves unsaved time edits');
+      assert.equal(await page.locator('#briefing-enabled').isChecked(), false);
+      await page.locator('#briefing-save').click();
+      await page.waitForFunction(() => document.getElementById('briefing-result').textContent.includes('slået fra'), null, { timeout: 5000 });
+      await page.locator('#briefing-reset').click();
+      await page.waitForSelector('#briefing-save:enabled');
+      assert.equal(await morning.inputValue(), '08:45');
+      await page.locator('#daily-briefing-send-btn').click();
+      await page.locator('#briefing-history').getByText(/Indbakke: gemt/).first().waitFor({ timeout: 5000 });
+      await page.locator('#attention-label').click();
+      await page.locator('[data-inbox="briefings"]').click();
+      const entry = page.locator('#inbox-items .inbox-title').first();
+      await entry.waitFor({ timeout: 5000 });
+      assert.match(await entry.innerText(), /Ulæst/);
+      await entry.click();
+      await checkLayout(page, name + '-' + width + '-inbox');
+      const marked = page.waitForResponse(r => r.url().endsWith('/read') && r.request().method() === 'POST');
+      await page.getByRole('button', { name: 'Markér som læst' }).first().click();
+      assert.equal((await marked).status(), 200);
+      await page.waitForFunction(() => !document.querySelector('#inbox-items .inbox-title')?.textContent.includes('Ulæst'), null, { timeout: 5000 });
+      await page.locator('[data-inbox="actions"]').click();
+      assert.equal(await page.locator('#inbox-items .inbox-title').count(), 0);
+      await page.locator('#attention-label').click();
+      await page.locator('#briefing-toggle').click();
+
       // View 2: Food & Shopping + all 3 sub-tabs + inline-form button single-line check
       await page.locator('.conversation-header [data-view="agents"]').click();
       await page.locator('a[data-view="food"]:visible').first().click();

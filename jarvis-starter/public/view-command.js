@@ -851,6 +851,8 @@
     let inboxRows = [];
     let inboxAvailable = false;
     let inboxSignature;
+    let activeFilter = 'all';
+    const expanded = new Set();
     const inboxFilter = byId('inbox-filter');
     const formatDate = at => Number.isFinite(Date.parse(at))
       ? new Date(at).toLocaleString('da-DK', { timeZone: zone, dateStyle: 'short', timeStyle: 'short' }) : '';
@@ -859,7 +861,9 @@
       const host = byId('inbox-items');
       const list = byId('approvals-list');
       if (!host || !list) return;
-      const filter = inboxFilter?.value || 'all';
+      const filter = activeFilter;
+      inboxFilter?.querySelectorAll('[data-inbox]').forEach(button =>
+        button.setAttribute('aria-pressed', String(button.dataset.inbox === filter)));
       list.classList.toggle('hidden', !['all', 'actions'].includes(filter));
       const signature = JSON.stringify([filter, inboxRows, inboxAvailable, list.childElementCount]);
       if (signature === inboxSignature) return;
@@ -874,7 +878,6 @@
       }
       const rows = inboxRows.filter(item => filter === 'all' || (filter === 'read' && item.read)
         || (filter === 'unread' && !item.read) || (filter === 'briefings' && item.kind === 'daily-briefing'));
-      const expanded = new Set([...host.querySelectorAll('details[open]')].map(node => node.dataset.itemId));
       host.replaceChildren(...rows.map(item => {
         const button = item.read ? null : el('button', { type: 'button', className: 'secondary compact-btn',
           text: 'Markér som læst', onClick: async () => {
@@ -885,16 +888,33 @@
             } catch (error) { toast(error.message); }
             finally { button.disabled = false; }
           } });
-        return el('details', { className: 'approval-item', dataset: { itemId: item.id }, open: expanded.has(item.id) },
-          el('summary', { text: (item.read ? '' : 'Ulæst · ') + item.title + ' · ' + formatDate(item.at) }),
+        const body = el('div', { className: expanded.has(item.id) ? '' : 'hidden' },
           el('p', { className: 'inbox-copy', text: item.text || '' }), button);
+        const title = el('button', { type: 'button', className: 'ghost inbox-title',
+          'aria-expanded': String(expanded.has(item.id)),
+          text: (item.read ? '' : 'Ulæst · ') + item.title + ' · ' + formatDate(item.at),
+          onClick: () => {
+            if (expanded.has(item.id)) expanded.delete(item.id);
+            else expanded.add(item.id);
+            body.classList.toggle('hidden', !expanded.has(item.id));
+            title.setAttribute('aria-expanded', String(expanded.has(item.id)));
+          } });
+        return el('article', { className: 'approval-item' }, title, body);
       }));
       if (!rows.length && !(filter === 'all' && list.childElementCount)) host.textContent = 'Ingen beskeder i denne visning.';
     }
-    inboxFilter?.addEventListener('change', renderInbox);
+    inboxFilter?.addEventListener('click', event => {
+      if (!event.target.dataset.inbox) return;
+      activeFilter = event.target.dataset.inbox;
+      renderInbox();
+    });
+    byId('briefing-toggle')?.addEventListener('click', event => {
+      const hidden = byId('briefing-controls').classList.toggle('hidden');
+      event.currentTarget.setAttribute('aria-expanded', String(!hidden));
+    });
     byId('approvals-panel')?.addEventListener('toggle', event => {
       if (!event.currentTarget.open && inboxFilter) {
-        inboxFilter.value = 'all';
+        activeFilter = 'all';
         renderInbox();
       }
     });
@@ -1219,7 +1239,10 @@
       inboxSignature = null;
       inboxRows = [];
       inboxAvailable = false;
-      if (inboxFilter) inboxFilter.value = 'all';
+      activeFilter = 'all';
+      expanded.clear();
+      byId('briefing-controls')?.classList.add('hidden');
+      byId('briefing-toggle')?.setAttribute('aria-expanded', 'false');
       for (const id of ['inbox-items', 'briefing-history', 'briefing-result', 'decision-items']) byId(id)?.replaceChildren();
       if (byId('attention-label')) byId('attention-label').textContent = 'Indbakke';
       stopVoice();
