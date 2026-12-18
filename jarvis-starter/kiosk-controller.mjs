@@ -1204,6 +1204,14 @@ http_request:
   verify_ssl: true
   ca_certificate_path: ubuntu-ca.pem
 
+time:
+  - platform: sntp
+    id: kiosk_clock
+    timezone: Europe/Copenhagen
+    on_time_sync:
+      then:
+        - script.execute: poll_astinus_snapshot
+
 ${boardHardwareYaml(boardProfile.id)}
 
 lvgl:
@@ -1303,10 +1311,11 @@ script:
     then:
       - http_request.get:
           url: "\${astinus_url}/api/kiosk/snapshot"
-          headers:
+          request_headers:
             Authorization: !secret astinus_kiosk_bearer
             Accept: "application/json"
           capture_response: true
+          max_response_buffer_size: 32kB
           on_response:
             then:
               - lambda: |-
@@ -1354,12 +1363,14 @@ ${boardProfile.id === 'generic-480x320' ? '                    // Backlight LED 
     parameters:
       tile_index: int
     then:
-      - lambda: |-
-          if (tile_index < 0 || tile_index >= (int)id(tile_actions).size()) return;
-          if (id(tile_actions)[tile_index].empty()) return;
+      - if:
+          condition:
+            lambda: 'return tile_index < 0 || tile_index >= (int)id(tile_actions).size() || id(tile_actions)[tile_index].empty();'
+          then:
+            - script.stop: trigger_tile_action
       - http_request.post:
           url: "\${astinus_url}/api/kiosk/action"
-          headers:
+          request_headers:
             Authorization: !secret astinus_kiosk_bearer
             Content-Type: "application/json"
           body: !lambda 'return id(tile_actions)[tile_index];'

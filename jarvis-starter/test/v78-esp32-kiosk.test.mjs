@@ -227,11 +227,11 @@ test('v7.8.0 ESPHome companion YAML generator emits 2x2 and 3x2 LVGL blueprints 
   const yaml2 = renderEspHomeYaml({
     deviceName: 'astinus-koekken',
     friendlyName: 'Køkken 4"',
-    serverUrl: 'http://192.168.1.25:3000',
+    serverUrl: 'https://192.168.1.25:3000',
     layout: defaultKioskLayout('balanced'),
   });
   assert.match(yaml2, /friendly_name: 'Køkken 4"'/);
-  assert.match(yaml2, /astinus_url: "http:\/\/192\.168\.1\.25:3000"/);
+  assert.match(yaml2, /astinus_url: "https:\/\/192\.168\.1\.25:3000"/);
   assert.match(yaml2, /Authorization: !secret astinus_kiosk_bearer/);
   assert.match(yaml2, /id: tile_3/);
   assert.doesNotMatch(yaml2, /id: tile_5/);
@@ -239,7 +239,7 @@ test('v7.8.0 ESPHome companion YAML generator emits 2x2 and 3x2 LVGL blueprints 
   const yaml3 = renderEspHomeYaml({
     deviceName: 'astinus-stue',
     friendlyName: 'Stue 4"',
-    serverUrl: 'http://192.168.1.25:3000',
+    serverUrl: 'https://192.168.1.25:3000',
     layout: defaultKioskLayout('smarthome'),
   });
   assert.match(yaml3, /grid_columns: "3"/);

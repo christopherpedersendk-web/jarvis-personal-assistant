@@ -1,3 +1,4 @@
+import { localProvidersOnly, requireCloudProvider } from '../privacy.mjs';
 import { conversationHistory } from '../conversation-context.mjs';
 import {discordDevelopmentReply} from '../codex-bridge.mjs';
 import {discordChannelReply} from '../discord-channels.mjs';
@@ -21,7 +22,7 @@ function fixture({ response, save = async () => {}, configured = true } = {}) {
   const tool = { type: 'function', name: 'create_collection', parameters: { type: 'object', properties: { text: { type: 'string' } }, required: [] } };
   const handler = async (name, args) => { effects.push({ name, args }); return name === 'search_web' ? { sources: [{ url: 'https://example.org/menu' }] } : name === 'get_maps_link' ? { url: 'https://www.google.com/maps/search/?api=1&query=Test' } : { saved: true }; };
   const result = vm.runInNewContext(source.slice(from, to) + '\n({ processTextMessage, discord, classifyChatFailure })', {
-    JSON, assistantTools, voiceExtraTools, validateAssistantTool, secretaryTools, secretaryWrites, providerControl, invokeControlledTool,
+    localProvidersOnly: () => localProvidersOnly({}), JSON, assistantTools, voiceExtraTools, validateAssistantTool, secretaryTools, secretaryWrites, providerControl, invokeControlledTool,
     conversationHistory, save, mutateV5: async (_keys, change) => change(), state: { history }, process: { env: {} }, validApiKey: configured, planningTools,
     organizerTools: [tool], knowledgeTools: [], homeTools: [],
     instructions: async () => 'Synthetic instructions', outputText: value => value.text || '',
@@ -86,6 +87,7 @@ test('history publication failure cannot be advertised as no_actions', async () 
 test('OpenAI transport preserves error status/code for classification without exposing the API body publicly', async () => {
   const begin = source.indexOf('async function openaiJson('), end = source.indexOf('\nasync function backgroundResearch(', begin);
   const openaiJson = vm.runInNewContext(source.slice(begin, end) + '\nopenaiJson', {
+    requireCloudProvider: () => requireCloudProvider({}),
     fetch: async () => ({ ok: false, status: 429, json: async () => ({ error: { code: 'insufficient_quota', message: 'synthetic private API fragment' } }) }),
     providerControl, AbortSignal, apiKey: 'synthetic', knownSecrets: () => [], redactSecrets: value => value,
   });
@@ -115,4 +117,25 @@ test('web resumes an owner DM using the previous turn and guild chat stays separ
   assert.equal(f.calls[1].input[1].content, 'Weekendlisten er gemt.');
   await f.discord.onMessage('Hej', { ownerId:'owner', channelId:'kanal', guildId:'server' });
   assert.equal(f.calls[2].input.length, 1);
+});
+
+test('direct OpenAI transport rechecks local-only mode before fetch', async () => {
+  const begin = source.indexOf('async function rawOpenaiFetch(');
+  const end = source.indexOf('\nasync function rawOpenaiJson(', begin);
+  let calls = 0;
+  const env = { ASTINUS_PRIVACY_MODE: 'local_only' };
+  const send = vm.runInNewContext(source.slice(begin, end) + '\nrawOpenaiFetch', {
+    requireCloudProvider: () => requireCloudProvider(env),
+    fetch: async (_, init) => {
+      calls++;
+      assert.equal(init.redirect, 'error');
+      return { ok: true, json: async () => ({}) };
+    },
+    AbortSignal, apiKey: 'fixture',
+  });
+  await assert.rejects(send('/responses'), { code: 'LOCAL_ONLY_BLOCKED' });
+  assert.equal(calls, 0);
+  delete env.ASTINUS_PRIVACY_MODE;
+  await send('/responses');
+  assert.equal(calls, 1);
 });

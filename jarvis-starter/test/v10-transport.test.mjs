@@ -22,6 +22,13 @@ test('kiosk export verifies the CA and rejects unsafe origins', () => {
   for (const setting of ['verify_ssl: true', 'follow_redirects: false', 'ca_certificate_path: ubuntu-ca.pem']) {
     assert.ok(yaml.includes(setting));
   }
+  const landscape = renderEspHomeYaml({ board: 'generic-480x320' });
+  assert.ok(landscape.includes('display_height: "320"'));
+  for (const profile of [yaml, landscape]) {
+    assert.equal(profile.match(/request_headers:/g).length, 2);
+    assert.ok(profile.includes('platform: sntp'));
+    assert.ok(profile.includes('verify_ssl: true'));
+  }
   assert.equal(yaml.match(/Authorization: !secret astinus_kiosk_bearer/g).length, 2);
   assert.doesNotMatch(yaml, /http:\/\/|Hall \$/);
   for (const serverUrl of ['http://home', 'https://u:p@home', 'https://home/path', 'https://home?x', 'https://home#x', 'https://home:65536', 'https://home\nfoo', '']) {
@@ -95,4 +102,19 @@ test('provider fetches reject redirects and malformed Ollama settings stay priva
     await assert.rejects(router.responses({ body: { model: provider + ':sample', input: 'hej' } }), /test stop/);
   }
   assert.deepEqual(seen, Array(4).fill('error'));
+});
+
+test('local-only web chat skips master dispatch even without a private flag', async t => {
+  setEnv(t, 'ASTINUS_PRIVACY_MODE', 'local_only');
+  const seen = [];
+  const route = createAssistantRoutes({
+    bodyJson: async () => ({ message: '!web test' }), json() {}, headers: v => v,
+    redactSecrets: v => v, knownSecrets: () => [], handleMasterMessage: () => assert.fail('master'),
+    processTextMessage: (_, channel, scope, options) => { seen.push(options.privateLocal); return 'ok'; },
+    logError: (_, error) => { throw error; },
+  });
+  for (const path of ['/api/message', '/api/message/stream']) {
+    await route({ method: 'POST' }, { writeHead() {}, write() {}, end() {} }, path);
+  }
+  assert.deepEqual(seen, [true, true]);
 });

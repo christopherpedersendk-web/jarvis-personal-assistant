@@ -123,7 +123,7 @@ import { UpdateManager } from './update-manager.mjs';
 import { PersonalKnowledge } from './personal-knowledge.mjs';
 import { LocalSemanticProvider } from './local-semantic-provider.mjs';
 import { IncrementalSemanticIndex } from './semantic-index.mjs';
-import { redactSecrets, rejectSecrets, requireCloudProvider } from './privacy.mjs';
+import { redactSecrets, rejectSecrets, requireCloudProvider, localProvidersOnly } from './privacy.mjs';
 import { PersonalClaims } from './personal-claims.mjs';
 import { FollowUpCases } from './follow-up-cases.mjs';
 import { PersonalTasks } from './personal-tasks.mjs';
@@ -2030,6 +2030,7 @@ async function textReply(message, channel = 'text', progress = {}, scope = chann
 function processTextMessage(message, channel = 'text', conversationScope = channel === 'text' ? 'owner' : channel, { onProgress = null, privateLocal = false } = {}) {
   // Explicit owner input only, before any model call. Public page text/results
   // never enter general assistant history, tools or personal memory.
+  privateLocal = privateLocal || localProvidersOnly();
   if (!privateLocal && /^!web(?:\s|$)/iu.test(message)) return browserResearch.command(message).catch(error => {
     error.chatFailure = { code: error.code || 'BROWSER_RESEARCH_FAILED', message: error.message, outcome: 'no_actions' };
     throw error;
