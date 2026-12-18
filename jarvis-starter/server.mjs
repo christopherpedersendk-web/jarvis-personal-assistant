@@ -3,7 +3,7 @@ import { readSchedule, updateSchedule } from './briefing-settings.mjs';
 import { approvalSummary } from './approval-summary.mjs';
 import { deliverBriefing } from './briefing-delivery.mjs';
 import { buildDailyBriefing, evaluateScheduledBriefing } from './daily-briefing.mjs';
-import { evaluateCrossModuleTriggers, evaluateHomePresenceFromEntities, freshAway, evaluateResourceWatchdog } from './cross-module-intelligence.mjs';
+import { evaluateCrossModuleTriggers, evaluateHomePresenceFromEntities, householdSnapshot, freshAway, evaluateResourceWatchdog } from './cross-module-intelligence.mjs';
 import { conversationHistory } from './conversation-context.mjs';
 import { ConversationArchive } from './conversation-archive.mjs';
 import { SessionWrapUp } from './session-wrapup.mjs';
@@ -3028,7 +3028,13 @@ async function route(req, res) {
           homeAway: freshAway(state.homePresence),
         });
         const watchdog = evaluateResourceWatchdog();
-        return json(res, 200, { ok: true, ...triggers, watchdog });
+        const snapshot = state.homePresence;
+        const age = Date.now() - Date.parse(snapshot?.observedAt);
+        const presence = snapshot ? {
+          status: age >= 0 && age < 900000 ? snapshot.status || 'unknown' : 'stale',
+          observedAt: snapshot.observedAt,
+        } : null;
+        return json(res, 200, { ok: true, ...triggers, watchdog, presence });
       } catch (error) { return json(res, 500, { error: error.message }); }
     }
     if (req.method === 'POST' && path === '/api/briefing/daily/tick') {
@@ -3041,8 +3047,9 @@ async function route(req, res) {
     if (req.method === 'POST' && path === '/api/presence/sync') {
       try {
         const body = await bodyJson(req, 16_000, true).catch(() => ({}));
-        const snapshot = Array.isArray(body.entities) ? body : await lanAgentClient.homeState().catch(() => null);
-        const presence = evaluateHomePresenceFromEntities(snapshot?.configured === false ? null : snapshot?.entities ?? null);
+        const snapshot = Array.isArray(body?.entities) ? body : await lanAgentClient.homeState().catch(() => null);
+        const presence = householdSnapshot(snapshot, process.env.ASTINUS_PRESENCE_MEMBERS)
+          ?? evaluateHomePresenceFromEntities(snapshot?.configured === false || snapshot?.ok === false ? null : snapshot?.entities ?? null);
         await mutateV5(['homePresence'], async () => {
           state.homePresence = presence;
           await save();

@@ -1,3 +1,4 @@
+import { householdSnapshot } from './cross-module-intelligence.mjs';
 import { randomUUID } from 'node:crypto';
 import { checkStorePrice } from './price-monitor.mjs';
 import { buildHomeNetworkHealth } from './home-network-health.mjs';
@@ -223,7 +224,11 @@ export class HomeHealthMonitor {
     this.busy = true;
     const notifications = [];
     try {
-      const report = await fetchHomeNetworkHealthReport(this.lanAgentClient, this.buildReport);
+      let presence;
+      const report = await fetchHomeNetworkHealthReport(this.lanAgentClient, input => {
+        presence = householdSnapshot(input.homeState, process.env.ASTINUS_PRESENCE_MEMBERS, this.now());
+        return this.buildReport(input);
+      });
 
       const previous = { ...(this.state.homeHealthAlerts || {}) };
       const nextMap = { ...previous };
@@ -245,7 +250,8 @@ export class HomeHealthMonitor {
         };
       }
 
-      await this.transact(['homeHealthAlerts'], async () => {
+      await this.transact(presence ? ['homeHealthAlerts', 'homePresence'] : ['homeHealthAlerts'], async () => {
+        if (presence && !this.control?.isStopped?.()) this.state.homePresence = presence;
         this.state.homeHealthAlerts = nextMap;
         await this.save();
       });

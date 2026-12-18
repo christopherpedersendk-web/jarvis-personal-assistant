@@ -257,6 +257,8 @@ export function buildHomeNetworkHealth({
 
   return {
     configured,
+    lanResponded: Boolean(lanHealth?.ok),
+    homeResponded: Boolean(homeState?.configured && homeState.ok !== false && Array.isArray(homeState.entities)),
     observedAt: new Date(now()).toISOString(),
     overall,
     counts,

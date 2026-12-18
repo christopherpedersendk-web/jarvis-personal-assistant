@@ -114,6 +114,23 @@ export function evaluateCrossModuleTriggers({
 
 const presenceTtl = 15 * 60_000;
 
+// Explicitly selected household members are required for background presence checks.
+// Persist only counts and status, never entity names, location histories or coordinates.
+export function householdSnapshot(snapshot, members, now = new Date()) {
+  const expected = [...new Set(String(members || '').split(',').map(id => id.trim().toLowerCase()).filter(Boolean))];
+  if (!expected.length) return null;
+  if (snapshot?.configured === false || snapshot?.ok === false || !Array.isArray(snapshot?.entities)) {
+    return evaluateHomePresenceFromEntities(null, { now });
+  }
+  const people = snapshot.entities.filter(row => expected.includes(String(row?.entity_id || row?.entityId || '').toLowerCase()));
+  const result = evaluateHomePresenceFromEntities(people, { expected, now });
+  if (result.away && (people.length !== expected.length || people.some(row =>
+    !(row.last_reported || row.last_updated || row.lastUpdated)))) {
+    return { ...result, away: false, status: 'unknown' };
+  }
+  return result;
+}
+
 export function freshAway(snapshot, now = new Date()) {
   const age = now.getTime() - Date.parse(snapshot?.observedAt);
   return snapshot?.status === 'away' && snapshot.away === true && age >= 0 && age < presenceTtl;
