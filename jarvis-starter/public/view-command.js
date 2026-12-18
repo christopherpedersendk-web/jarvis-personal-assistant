@@ -1125,9 +1125,21 @@
     const lockPlan = locked => fields.forEach(field => { if (field) field.disabled = locked; });
     function describeDelivery(delivery) {
       const labels = { saved: 'gemt', accepted: 'accepteret', disabled: 'slået fra', unavailable: 'utilgængelig',
-        partial: 'delvist accepteret', failed: 'fejl', unknown: 'ukendt' };
+        partial: 'delvist accepteret', failed: 'fejl', unknown: 'ukendt',
+        cancelled: 'afbrudt', limited: 'midlertidigt begrænset', expired: 'abonnement udløbet' };
       const status = key => labels[delivery?.[key]] || 'ukendt';
-      return 'Push: ' + status('webPush') + ' · Discord: ' + status('discord') + ' · Indbakke: ' + status('inbox');
+      return 'Push: ' + status('webPush') + (delivery?.pushRetried ? ' (ekstra forsøg)' : '') + ' · Discord: ' + status('discord') + ' · Indbakke: ' + status('inbox');
+    }
+    function recoveryHint(delivery) {
+      const hints = [];
+      if (['unknown', 'partial'].includes(delivery?.webPush) || delivery?.discord === 'unknown') {
+        hints.push('Kontrollér beskederne før du sender igen. Nogle kan være nået frem.');
+      }
+      if (delivery?.webPush === 'expired') hints.push('Aktivér push igen på den berørte enhed.');
+      if (delivery?.webPush === 'limited') hints.push('Vent med at sende igen. Push-tjenesten har bedt om en pause.');
+      if (delivery?.webPush === 'cancelled') hints.push('Kontrollér stopfunktionen og de tilmeldte enheder.');
+      if (delivery?.inbox === 'failed') hints.push('Indbakken kunne ikke gemmes. Kontrollér serverens lagerplads.');
+      return hints.join(' ');
     }
     function showSchedule(schedule) {
       if (!schedule || !plan || planDirty || savingPlan) return;
@@ -1183,6 +1195,8 @@
         if (history) {
           history.replaceChildren(...(res.deliveries || []).map(row => el('p', { className: 'small-text',
             text: formatDate(row.at) + ' · ' + (row.mode === 'evening' ? 'Aften' : 'Morgen') + ' · ' + describeDelivery(row.delivery) })));
+          const hint = recoveryHint(res.deliveries?.[0]?.delivery);
+          if (hint) history.prepend(el('p', { className: 'small-text', text: hint }));
           if (!history.childElementCount) history.textContent = 'Ingen leveringsforsøg endnu.';
         }
         if (statusPill) {

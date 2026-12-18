@@ -22,7 +22,35 @@ async function freePort() {
   return value;
 }
 
-async function fixture(t, { legacy = null, voice = false, kioskLanPort = null, githubHubPort = null, ollamaPort = null } = {}) {
+// Instrument only the disposable local-mode child. No prompt, URL or key is logged.
+const localBoundary = `
+  import { Socket } from 'node:net';
+  import { appendFileSync } from 'node:fs';
+  import { join } from 'node:path';
+  const record = value => appendFileSync(join(process.env.JARVIS_DATA_DIR, 'network.log'), value + '\\n');
+  const allowed = new URL(process.env.OLLAMA_BASE_URL);
+  const connect = Socket.prototype.connect;
+  Socket.prototype.connect = function (...args) {
+    const options = Array.isArray(args[0]) ? args[0][0] : args[0];
+    if (options?.host !== allowed.hostname || String(options?.port) !== allowed.port) {
+      record('blocked-socket');
+      throw new Error('Unexpected connection in isolated test');
+    }
+    record('loopback');
+    return connect.apply(this, args);
+  };
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(input.url || input);
+    if (url.origin !== allowed.origin || !['/api/generate', '/api/tags'].includes(url.pathname)) {
+      record('blocked-fetch');
+      throw new Error('Unexpected fetch in isolated test');
+    }
+    return realFetch(input, init);
+  };
+`;
+
+async function fixture(t, { localOnly = false, legacy = null, voice = false, kioskLanPort = null, githubHubPort = null, ollamaPort = null } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'jarvis-v5-http-'));
   if (legacy) await writeFile(join(dir, 'state.json'), JSON.stringify(legacy));
   let child = null, exit = null, base = '';
@@ -36,8 +64,10 @@ async function fixture(t, { legacy = null, voice = false, kioskLanPort = null, g
   }
   async function start() {
     const port = await freePort(); base = `http://127.0.0.1:${port}`;
-    child = spawn(process.execPath, [...(voice?['--import',`data:text/javascript,${encodeURIComponent(realtimeNetworkFixture)}`]:[]),'server.mjs'], { cwd: appRoot,
-      env: syntheticServerEnv({ dataDir: dir, accessToken: token, port, kioskLanPort, githubHubPort, ollamaPort, ...(voice?{modelKey:'sk-synthetic-voice-http-key-32-characters'}:{}) }),
+    child = spawn(process.execPath, [...((voice || localOnly) ? ['--import', 'data:text/javascript,' + encodeURIComponent(localOnly ? localBoundary : realtimeNetworkFixture)] : []),'server.mjs'], { cwd: appRoot,
+      env: { ...syntheticServerEnv({ dataDir: dir, accessToken: token, port, kioskLanPort, githubHubPort, ollamaPort,
+        ...(voice || localOnly ? { modelKey: 'sk-synthetic-voice-http-key-32-characters' } : {}) }),
+        ...(localOnly ? { ASTINUS_PRIVACY_MODE: 'local_only' } : {}) },
       stdio: ['ignore', 'pipe', 'pipe'] });
     child.stdout.on('data', chunk => logs.push(String(chunk)));
     child.stderr.on('data', chunk => logs.push(String(chunk)));
@@ -1978,3 +2008,36 @@ test('v8.9.0 Multi-Agent Playbooks & !agent Triggers HTTP: create/toggle/delete 
 
 
 
+
+test('local-only server contacts only loopback Ollama during private chat, outage and voice refusal', { timeout: 20000 }, async t => {
+  const { createServer: httpServer } = await import('node:http');
+  let outage = false;
+  let calls = 0;
+  const local = httpServer((req, res) => {
+    req.resume();
+    if (req.url === '/api/generate') calls++;
+    res.writeHead(outage ? 503 : 200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ response: 'lokalt-svar', models: [] }));
+  });
+  await new Promise(resolve => local.listen(0, '127.0.0.1', resolve));
+  t.after(() => local.close());
+  const f = await fixture(t, { localOnly: true, ollamaPort: local.address().port });
+  const reply = await f.api('POST', '/api/message', { message: '!web Find min lokale kvittering' });
+  assert.match(reply.data.answer, /lokalt-svar/);
+  const stream = await fetch(f.base + '/api/message/stream', {
+    method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ message: 'Find mit dokument' }), signal: AbortSignal.timeout(4000),
+  });
+  assert.equal(stream.status, 200);
+  assert.match(await stream.text(), /lokalt-svar/);
+  outage = true;
+  const failure = await f.api('POST', '/api/message', { message: 'Prøv igen' }, 503);
+  assert.equal(failure.data.code, 'LOCAL_PRIVACY_UNAVAILABLE');
+  assert.equal(calls, 3);
+  assert.equal((await f.api('POST', '/api/realtime', {}, 503)).data.code, 'LOCAL_ONLY_BLOCKED');
+  await f.api('POST', '/api/voice-memo', { audioBase64: 'Zml4dHVyZQ==' }, 503);
+  await f.stop();
+  const events = (await readFile(join(f.dir, 'network.log'), 'utf8')).trim().split('\n');
+  assert.ok(events.includes('loopback'));
+  assert.ok(events.every(event => event === 'loopback'), events.join(', '));
+});

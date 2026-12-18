@@ -1,6 +1,7 @@
 // Zero-dependency Native Web Push (RFC 8291 aes128gcm + RFC 8292 VAPID ES256)
 // Built strictly on Node 22 built-in node:crypto and global fetch.
 
+import { setTimeout as delay } from 'node:timers/promises';
 import {
   createCipheriv,
   createECDH,
@@ -259,7 +260,19 @@ export class WebPushService {
     });
   }
 
-  async sendAll({ title = 'ASTINUS', body = '', url = '/?view=home' } = {}) {
+  async sendBriefing(payload, { allowRetry = false, canSend, wait = delay } = {}) {
+    // Capture only the current subscriptions in memory. Never replay a delivery on restart.
+    const audience = () => JSON.stringify(this.#readSubs().map(s => [s.id, s.endpoint, s.keys]));
+    const original = audience();
+    const permitted = () => canSend() && original === audience();
+    const first = await this.sendAll(payload, { permitted });
+    if (!allowRetry || !first.retryAfterMs) return first;
+    await wait(first.retryAfterMs);
+    if (!permitted()) return { ...first, cancelled: true };
+    return { ...await this.sendAll(payload, { permitted }), retried: true };
+  }
+
+  async sendAll({ title = 'ASTINUS', body = '', url = '/?view=home' } = {}, { permitted } = {}) {
     const vapid = this.#resolvedVapid();
     const subs = this.#readSubs();
     if (!vapid || !subs.length) return { sent: 0, failed: 0, pruned: 0 };
@@ -272,9 +285,18 @@ export class WebPushService {
 
     let sent = 0;
     let failed = 0;
-    const expiredIds = [];
+    const expiredIds = new Map();
+    let limited = 0;
+    const retryDelays = [];
+    let uncertain = false;
+    let cancelled = false;
 
     for (const sub of subs) {
+      if (permitted && !permitted()) {
+        cancelled = true;
+        failed = subs.length - sent;
+        break;
+      }
       try {
         const endpointUrl = new URL(sub.endpoint);
         const jwt = signVapidJwt({ audience: endpointUrl.origin, subject: vapid.subject, vapid });
@@ -291,27 +313,43 @@ export class WebPushService {
           redirect: 'error',
           signal: AbortSignal.timeout(15_000),
         });
+        if (permitted && res.status === 429) {
+          limited++;
+          const seconds = res.headers?.get?.('retry-after');
+          if (/^[0-5]$/.test(seconds)) retryDelays.push(Math.max(1, Number(seconds)) * 1000);
+        }
         if (res.status === 404 || res.status === 410) {
-          expiredIds.push(sub.id);
+          expiredIds.set(sub.id, JSON.stringify([sub.endpoint, sub.keys]));
           failed += 1;
         } else if (res.ok || res.status === 201 || res.status === 202) {
           sent += 1;
         } else {
+          if (res.status >= 500 || res.status === 408) uncertain = true;
           failed += 1;
         }
+        if (typeof res.body?.cancel === 'function') void Promise.resolve(res.body.cancel()).catch(() => {});
       } catch {
+        uncertain = true;
         failed += 1;
       }
     }
 
-    if (expiredIds.length) {
+    if (expiredIds.size) {
       await this.#commitSubs(list => {
         for (let i = list.length - 1; i >= 0; i--) {
-          if (expiredIds.includes(list[i].id)) list.splice(i, 1);
+          const current = list[i];
+          if (expiredIds.get(current.id) === JSON.stringify([current.endpoint, current.keys])) list.splice(i, 1);
+          else expiredIds.delete(current.id);
         }
       });
     }
-    return { sent, failed, pruned: expiredIds.length };
+    const result = { sent, failed, pruned: expiredIds.size };
+    if (!permitted) return result;
+    return {
+      ...result, uncertain, cancelled, limited: limited === subs.length,
+      retryAfterMs: retryDelays.length === subs.length && !sent && !uncertain && !cancelled
+        ? Math.max(...retryDelays) : null,
+    };
   }
 }
 

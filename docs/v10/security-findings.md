@@ -19,3 +19,9 @@ These controls do not isolate the process from all networking. Check active sess
 ## SEC-04 · Cost controls
 
 The chat limit includes both message endpoints, voice notes and realtime. Independent cost budgets, endpoint load testing and provider concurrency review remain open.
+
+## SEC-01 verification scope and delivery safeguards
+
+The local-only server fixture permits a loopback model on a single test port and records unexpected fetch or TCP attempts without logging destinations or payloads. Its scope is web messages, streaming, local model outage and new voice requests. Verify other processes, active sessions, background integrations and DNS separately on staging.
+
+Briefing recovery is off by default. A stopped provider scope or changed push audience cancels recovery. A delayed expiry response cannot remove a subscription with refreshed keys. Treat unknown and partial outcomes as possible delivery and check the destination before a manual send.

@@ -20,3 +20,9 @@ For [#131](https://github.com/christopherpedersendk-web/jarvis-personal-assistan
 | SEC-04 | Server guard changed | Full endpoint load tests |
 
 No deployment, physical action or real outbound notification is part of these fixtures.
+
+## Provider isolation and delivery recovery
+
+Run `node --test test/v10-push-recovery.test.mjs` for the five synthetic push cases. The tests exercise encrypted sends with a simulated provider, a bounded delay, disabled recovery, uncertain and partial outcomes, cancellation and subscription renewal. All five passed locally.
+
+Run `node --test --test-name-pattern="local-only server" test/v5-server.test.mjs` for the isolated process. Expect two local answers and one local failure, with zero cloud fallback attempts and both cloud voice routes refused. This check covers Node fetch and TCP in a disposable server process. Independent packet capture, real provider responses, hardware and staging recovery remain open.
