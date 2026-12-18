@@ -1,4 +1,5 @@
 import { createOrganizerToolHandler, createVoiceExtraToolHandler } from './server-tool-dispatch.mjs';
+import { readSchedule, updateSchedule } from './briefing-settings.mjs';
 import { approvalSummary } from './approval-summary.mjs';
 import { deliverBriefing } from './briefing-delivery.mjs';
 import { buildDailyBriefing, evaluateScheduledBriefing } from './daily-briefing.mjs';
@@ -2693,13 +2694,16 @@ async function sendDaily(briefing) {
   return delivery;
 }
 
-function tickDaily(body = {}) {
+function tickDaily(body = {}, automatic = false) {
+  const schedule = readSchedule(state);
+  if (automatic && !schedule.enabled) return Promise.resolve({ fired: false });
   return evaluateScheduledBriefing({
     state,
-    morningTime: body.morningTime || process.env.ASTINUS_MORNING_TIME || '07:15',
-    eveningTime: body.eveningTime || process.env.ASTINUS_EVENING_TIME || '20:30',
+    morningTime: body.morningTime || schedule.morningTime,
+    eveningTime: body.eveningTime || schedule.eveningTime,
     buildBriefing: dailyPreview,
     claim: reserve => mutateV5(['dailyBriefingSchedule'], async () => {
+      if (providerControl.isStopped() || (automatic && readSchedule(state).revision !== schedule.revision)) return false;
       if (!reserve()) return false;
       await save();
       return true;
@@ -2987,6 +2991,16 @@ async function route(req, res) {
         return json(res, 200, { item, pulse: pulseEngine.snapshot() });
       } catch (error) { return json(res, 400, { error: error.message }); }
     }
+    if (req.method === 'POST' && path === '/api/briefing/daily/schedule') {
+      try {
+        const input = await bodyJson(req, 2048);
+        const schedule = await updateSchedule({ state, transact: mutateV5, save }, input);
+        return json(res, 200, { schedule });
+      } catch (error) {
+        const clientError = [400, 409, 413].includes(error.status);
+        return json(res, clientError ? error.status : 500, { error: clientError ? error.message : 'Kunne ikke gemme planen.' });
+      }
+    }
     if ((req.method === 'GET' && path === '/api/briefing/daily') || (req.method === 'POST' && path === '/api/briefing/daily/send')) {
       try {
         const urlObj = new URL(req.url, 'http://localhost');
@@ -2994,7 +3008,12 @@ async function route(req, res) {
         const mode = String(body?.mode || urlObj.searchParams.get('mode') || 'auto');
         const briefing = await dailyPreview(mode);
         if (req.method === 'POST') briefing.delivery = await sendDaily(briefing);
-        else briefing.lastDelivery = state.briefingHistory?.[0] ?? null;
+        else {
+          briefing.lastDelivery = state.briefingHistory?.[0] ?? null;
+          briefing.deliveries = (state.briefingHistory || []).slice(0, 10);
+          briefing.schedule = readSchedule(state);
+          briefing.digestEnabled = proactive.settings().dailyEnabled;
+        }
         return json(res, 200, briefing);
       } catch (error) { return json(res, 500, { error: error.message }); }
     }
@@ -3154,9 +3173,9 @@ const reminderTimer = setInterval(() => reminders.tick().catch(error => logError
 reminderTimer.unref?.();
 reminders.tick().catch(error => logError('Påmindelsesfejl:', error));
 // Optional consolidated report, separate from the existing personal digest.
-if (process.env.ASTINUS_DAILY_BRIEFINGS === 'yes') {
+{
   const run = () => {
-    if (!providerControl.isStopped()) tickDaily().catch(error => logError('Daglig briefing:', error));
+    if (!providerControl.isStopped() && readSchedule(state).enabled) tickDaily({}, true).catch(error => logError('Daglig briefing:', error));
   };
   const timer = setInterval(run, 60_000);
   timer.unref?.();

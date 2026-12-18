@@ -69,7 +69,23 @@
     <main id="main-content" class="main-content" tabindex="-1">
       <!-- View 1: Command Center (I dag) -->
       <section id="view-home" class="view-panel" data-view-panel="home" aria-labelledby="heading-home">
-        <details id="approvals-panel" class="attention hidden"><summary id="attention-label">Afventer dit svar</summary><div id="approvals-list" class="stack-sm"></div></details>
+        <details id="approvals-panel" class="attention">
+          <summary id="attention-label">Indbakke</summary>
+          <div class="stack-sm">
+            <div class="row-actions">
+              <div id="inbox-filter" class="row-actions" role="group" aria-label="Vis i indbakken">
+                <button type="button" data-inbox="all" aria-pressed="true" class="secondary compact-btn">Alle</button>
+                <button type="button" data-inbox="actions" aria-pressed="false" class="secondary compact-btn">Kræver handling</button>
+                <button type="button" data-inbox="unread" aria-pressed="false" class="secondary compact-btn">Ulæste</button>
+                <button type="button" data-inbox="read" aria-pressed="false" class="secondary compact-btn">Læste</button>
+                <button type="button" data-inbox="briefings" aria-pressed="false" class="secondary compact-btn">Briefinger</button>
+              </div>
+              <button type="button" class="secondary compact-btn" id="inbox-refresh">Opdater indbakke</button>
+            </div>
+            <div id="approvals-list" class="stack-sm"></div>
+            <div id="inbox-items" class="stack-sm"></div>
+          </div>
+        </details>
         <details id="decision-log" class="hidden"><summary>Tidligere beslutninger</summary><div id="decision-items"></div></details>
         <div class="command-grid">
           <section id="chat-panel" class="card chat-card" aria-label="Samtale og stemme">
@@ -128,6 +144,25 @@
             </div>
           </div>
           <div id="daily-briefing-body" class="stack-sm"></div>
+          <button type="button" id="briefing-toggle" aria-expanded="false" aria-controls="briefing-controls" class="secondary compact-btn">Plan og seneste leveringer</button>
+          <div id="briefing-controls" class="hidden">
+            <form id="briefing-plan" class="stack-sm">
+              <label><input id="briefing-enabled" type="checkbox" disabled> Send automatisk til indbakke, push og Discord, hvor de er tilsluttet</label>
+              <div class="row-actions">
+                <label>Morgen <input id="briefing-morning" type="time" required max="11:59" disabled></label>
+                <label>Aften <input id="briefing-evening" type="time" required min="12:00" disabled></label>
+              </div>
+              <p class="small-text muted">Dansk tid. Aktivering kan udløse en briefing op til 45 minutter efter det valgte tidspunkt.</p>
+              <p id="briefing-overlap" class="small-text hidden">Din separate morgenrapport er også aktiv. Tjek tiderne under Agenter, hvis du vil undgå to rapporter.</p>
+              <div class="row-actions">
+                <button id="briefing-save" type="submit" class="primary compact-btn" disabled>Gem plan</button>
+                <button id="briefing-reset" type="button" class="secondary compact-btn">Hent plan igen</button>
+              </div>
+              <span id="briefing-result" role="status"></span>
+            </form>
+            <h3>Seneste leveringer</h3>
+            <div id="briefing-history" class="stack-sm"></div>
+          </div>
         </section>
       </section>
 

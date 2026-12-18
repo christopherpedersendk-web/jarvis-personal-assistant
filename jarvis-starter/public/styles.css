@@ -1,3 +1,12 @@
+#approvals-panel { position: static; margin-block-end: 1rem; }
+#inbox-items { overflow-wrap: anywhere; }
+#inbox-items .inbox-title { text-align: left; white-space: normal; overflow-wrap: anywhere; }
+#inbox-filter [aria-pressed="true"] { border-color: var(--accent); text-decoration: underline; text-underline-offset: .25em; }
+#inbox-items .inbox-copy { white-space: pre-wrap; }
+#briefing-plan .row-actions, #approvals-panel .row-actions { flex-wrap: wrap; }
+#briefing-plan input[type="time"], #inbox-filter { width: auto; max-width: 100%; }
+#approvals-panel summary { cursor: pointer; padding-block: .6rem; }
+#briefing-history { overflow-wrap: anywhere; }
 @font-face {
   font-family: 'Cinzel';
   src: url('/fonts/cinzel.woff2') format('woff2');
