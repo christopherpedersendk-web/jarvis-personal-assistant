@@ -1,6 +1,7 @@
 // Repeatable 6-journey Danish token-efficiency scorecard against the real
 // server.mjs conversation loop and local domain services (disposable data,
 // simulated retailer accounts, zero live user credentials).
+import { localProvidersOnly } from '../privacy.mjs';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { execFileSync } from 'node:child_process';
@@ -133,6 +134,7 @@ async function createChatHarness({ serverSource, state, responsePlan, simulatedT
   const to = serverSource.indexOf('\nconst discordAudio=', from);
 
   const vmResult = vm.runInNewContext(serverSource.slice(from, to) + '\n({ processTextMessage, discord, classifyChatFailure })', {
+    localProvidersOnly: () => localProvidersOnly(env),
     JSON, Buffer, Array, Set, Map, Object, String, Number, Boolean, RegExp, Date, Error, Math,
     assistantTools, voiceExtraTools, validateAssistantTool, secretaryTools, secretaryWrites, homeTools, liveTools, planningTools,
     providerControl, invokeControlledTool, conversationHistory, save, mutateV5: transact, state,
