@@ -4,7 +4,7 @@ Formerly JARVIS. Existing installations continue to use the same repository, dat
 
 A Danish-first, security-hardened personal AI assistant built on Node.js (`>=22.6.0` ESM) with **zero runtime npm dependencies** in the core server.
 
-[v10 development and acceptance tracker](docs/v10/development-tracker.md)
+[v10 development roadmap](docs/v10/development-tracker.md) · [Release roadmap](docs/v10/release-plan.md) · [Candidate acceptance](docs/v10/acceptance-register.md)
 
 ## Core Capabilities
 

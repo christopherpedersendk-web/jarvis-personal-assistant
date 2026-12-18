@@ -1,3 +1,4 @@
+import { localProvidersOnly } from '../privacy.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ProviderControl } from '../provider-control.mjs';
@@ -57,6 +58,7 @@ test('Failed read-only lookup escalates follow-up to primary model and returns h
   const env = { OPENAI_TEXT_MODEL: 'gpt-6.1-sol', OPENAI_FAST_MODEL: 'gpt-4.1-mini' };
 
   const ctx = vm.runInNewContext(source.slice(from, to) + '\n({ processTextMessage })', {
+    localProvidersOnly: () => localProvidersOnly(env),
     JSON, Buffer, Array, Set, Map, Object, String, Number, Boolean, RegExp, Date, Error, Math,
     assistantTools, voiceExtraTools, validateAssistantTool, secretaryTools, secretaryWrites, homeTools, liveTools, planningTools,
     providerControl: control, invokeControlledTool, conversationHistory, save: async () => {}, mutateV5: async (_k, fn) => fn(),

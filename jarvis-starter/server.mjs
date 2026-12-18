@@ -123,7 +123,7 @@ import { UpdateManager } from './update-manager.mjs';
 import { PersonalKnowledge } from './personal-knowledge.mjs';
 import { LocalSemanticProvider } from './local-semantic-provider.mjs';
 import { IncrementalSemanticIndex } from './semantic-index.mjs';
-import { redactSecrets, rejectSecrets } from './privacy.mjs';
+import { redactSecrets, rejectSecrets, requireCloudProvider, localProvidersOnly } from './privacy.mjs';
 import { PersonalClaims } from './personal-claims.mjs';
 import { FollowUpCases } from './follow-up-cases.mjs';
 import { PersonalTasks } from './personal-tasks.mjs';
@@ -346,7 +346,7 @@ const browserWorkspace = new BrowserWorkspace({ state, transact: mutateV5, save,
 const voiceSessions = new VoiceSessions({ state, transact: mutateV5, save, control: providerControl, env: process.env,
   hangup: async callId => {
     const response = await fetch(`https://api.openai.com/v1/realtime/calls/${callId}/hangup`, {
-      method: 'POST', headers: { Authorization: `Bearer ${apiKey}` }, signal: AbortSignal.timeout(10000),
+      method: 'POST', redirect: 'error', headers: { Authorization: `Bearer ${apiKey}` }, signal: AbortSignal.timeout(10000),
     });
     await response.body?.cancel(); return response.ok;
   },
@@ -869,8 +869,9 @@ async function openaiJson(path, options = {}) {
 }
 
 async function rawOpenaiFetch(path, { method = 'GET', body, timeoutMs = 30_000, signal } = {}) {
+  requireCloudProvider();
   const response = await fetch(`https://api.openai.com/v1${path}`, {
-    method,
+    method, redirect: 'error',
     headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
     ...(body ? { body: JSON.stringify(redactSecrets(body, knownSecrets())) } : {}),
     signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs),
@@ -2029,6 +2030,7 @@ async function textReply(message, channel = 'text', progress = {}, scope = chann
 function processTextMessage(message, channel = 'text', conversationScope = channel === 'text' ? 'owner' : channel, { onProgress = null, privateLocal = false } = {}) {
   // Explicit owner input only, before any model call. Public page text/results
   // never enter general assistant history, tools or personal memory.
+  privateLocal = privateLocal || localProvidersOnly();
   if (!privateLocal && /^!web(?:\s|$)/iu.test(message)) return browserResearch.command(message).catch(error => {
     error.chatFailure = { code: error.code || 'BROWSER_RESEARCH_FAILED', message: error.message, outcome: 'no_actions' };
     throw error;

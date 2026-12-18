@@ -2,6 +2,14 @@
 
 Use [astinus-discovery-480x320.yaml](astinus-discovery-480x320.yaml) for a direct Wi-Fi connection to Ubuntu. The ESP32 resolves `astinus.local` with mDNS and verifies the server certificate before sending a bearer token. No Windows relay is required. The older [480×320 profile](astinus-kiosk-480x320.yaml) remains available for existing deployments.
 
+## Web-generated ESPHome profiles
+
+The web exporter defaults to `https://astinus.local:8767`. To use another endpoint, set `ASTINUS_KIOSK_HTTPS_ORIGIN` in the Astinus server environment and restart before exporting. Use an HTTPS hostname with an optional port and no path, query, credentials or fragment. Request headers and URL overrides cannot select a destination.
+
+Copy the trusted public `ubuntu-ca.pem` next to the exported YAML. Keep the CA private key off the device. Check the hostname against the certificate and put the device bearer in `secrets.yaml`. Validate and compile the actual export for your board before flashing. The web layout and the standalone discovery profile have separate hardware settings.
+
+Existing installations require a separate flash. Back up the display, test with a new read-only token, confirm a successful refresh after a cold boot and revoke the old token. Verify that an untrusted CA, a hostname mismatch and an HTTP redirect all prevent delivery. Keep the upstream listener private. Avoid the older HTTP profile for new deployments.
+
 ## Hardware
 
 ESP32-S3 N16R8 with 16 MB flash, 8 MB octal PSRAM and a 4-inch ST7796 SPI panel. Leave the panel SDO disconnected. Both VCC and LED use 3.3 V on the tested board. Connect GND to GND.

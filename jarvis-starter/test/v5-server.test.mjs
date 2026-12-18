@@ -1235,10 +1235,12 @@ test('v8.0.0 Dedicated LAN-Only Kiosk listener exposes ONLY /api/kiosk/* + /heal
   })).json();
   assert.equal(ping.ok, true);
 
-  // ESPHome YAML auto-targets the LAN Kiosk port and supports board profile selection
+  // ESPHome YAML uses the verified proxy instead of the upstream LAN port and supports board profile selection
   const espYaml = (await f.api('GET', `/api/config/center/kiosk/esphome?deviceId=${kitchen.device.id}&board=waveshare-4inch-s3`)).data;
   assert.equal(espYaml.ok, true);
-  assert.match(espYaml.yaml, new RegExp(`:${lanPort}"`));
+  assert.ok(espYaml.yaml.includes('astinus_url: "https://astinus.local:8767"'));
+  assert.ok(espYaml.yaml.includes('verify_ssl: true'));
+  assert.doesNotMatch(espYaml.yaml, /http:\/\//);
   assert.match(espYaml.yaml, /tca9554:/);
 });
 

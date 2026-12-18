@@ -32,3 +32,16 @@ export function rejectSecrets(value) {
   if (containsSecret(typeof value === 'string' ? value : JSON.stringify(value)))
     throw new Error('Gem ikke adgangskoder, tokens eller API-nøgler som personlig viden eller instruktioner.');
 }
+
+export function localProvidersOnly(env = process.env) {
+  return [env.ASTINUS_PRIVACY_MODE, env.ASTINUS_EMAIL_PRIVACY_MODE]
+    .some(value => String(value || '').trim().toLowerCase() === 'local_only');
+}
+
+export function requireCloudProvider(env = process.env) {
+  if (localProvidersOnly(env)) {
+    throw Object.assign(new Error('Kun lokale modeller er tilladt i tilstanden local_only.'), {
+      status: 503, code: 'LOCAL_ONLY_BLOCKED',
+    });
+  }
+}

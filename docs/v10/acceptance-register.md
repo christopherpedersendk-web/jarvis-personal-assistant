@@ -4,11 +4,16 @@ Run from jarvis-starter with Node 22.6 or newer.
 
 `node --test test/v10-*.test.mjs test/v9.6-scheduled-briefings-presence.test.mjs test/v9.2-cross-module-intelligence.test.mjs test/v9.1-track2-briefing.test.mjs`
 
-12 targeted tests passed locally during development. Use GitHub Actions for exact commit regression results.
+On 18 December 2026 the combined #130 candidate passed 1,452 Node tests with zero skipped and all five workflows. [Candidate run](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/actions/runs/50267336017). This evidence ends at #130.
+
+For [#131](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/pull/131/checks), run `node --test test/v10-transport.test.mjs`. Six synthetic cases passed locally. Both display sizes parsed as YAML. The chat transport suite separately exercises the raw OpenAI request guard. The [62644bd unit job](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/actions/runs/50269933760/job/155049413587) passed 1,459 tests with none skipped. Its browser job exposed a timing issue when an earlier briefing was already visible. The revised check waits for the current send, refresh and unread state before marking the message read. Use the linked PR checks for the final candidate result.
 
 | Finding | Evidence | Pending |
 |---|---|---|
 | SEC-01 | v10-boundaries tests both message routes, missing Ollama and history | Cloud egress capture, voice device |
+| SEC-01 | #131 blocks cloud dispatch, tests queued transcription, local web routing, redirects and status redaction | Isolated traffic capture, existing sessions and real local transcription |
+| SEC-02 | #131 tests generated TLS settings, invalid origins, forwarded hosts and rejected overrides | Build both profiles, test CA failure, redirects, cold boot and rotation on hardware |
+| REL-06 | #128 schedule revision and inbox, #129 concurrent claims, #130 partial failures and opt-in polling | Simulated staging replay, cross-device state and live LAN |
 | SEC-03, REL-04 | v10-reliability covers stale and unavailable data | Live LAN sync |
 | REL-01–03 | Summer and winter windows, concurrent ticks, failed storage, restart and channel failures | Timed staging delivery |
 | REL-05 | Six review categories and expired items | Cross-device display |

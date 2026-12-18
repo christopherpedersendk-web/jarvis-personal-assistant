@@ -167,19 +167,26 @@ try {
       await page.locator('#briefing-reset').click();
       await page.waitForSelector('#briefing-save:enabled');
       assert.equal(await morning.inputValue(), '08:45');
+      // Viewports reuse the synthetic inbox. Previous history can already say "gemt".
+      const sent = page.waitForResponse(r => r.url() === origin + '/api/briefing/daily/send' && r.request().method() === 'POST');
       await page.locator('#daily-briefing-send-btn').click();
+      assert.equal((await sent).status(), 200);
+      await page.waitForSelector('#daily-briefing-send-btn:enabled', { timeout: 5000 });
       await page.locator('#briefing-history').getByText(/Indbakke: gemt/).first().waitFor({ timeout: 5000 });
       await page.locator('#attention-label').click();
       await page.locator('[data-inbox="briefings"]').click();
       const entry = page.locator('#inbox-items .inbox-title').first();
-      await entry.waitFor({ timeout: 5000 });
+      await page.waitForFunction(() => document.querySelector('#inbox-items .inbox-title')?.textContent.includes('Ulæst'), null, { timeout: 5000 });
       assert.match(await entry.innerText(), /Ulæst/);
       await entry.click();
       await checkLayout(page, name + '-' + width + '-inbox');
       const marked = page.waitForResponse(r => r.url().endsWith('/read') && r.request().method() === 'POST');
       await page.getByRole('button', { name: 'Markér som læst' }).first().click();
       assert.equal((await marked).status(), 200);
-      await page.waitForFunction(() => !document.querySelector('#inbox-items .inbox-title')?.textContent.includes('Ulæst'), null, { timeout: 5000 });
+      await page.waitForFunction(() => {
+        const first = document.querySelector('#inbox-items .inbox-title');
+        return first && !first.textContent.includes('Ulæst');
+      }, null, { timeout: 5000 });
       await page.locator('[data-inbox="actions"]').click();
       assert.equal(await page.locator('#inbox-items .inbox-title').count(), 0);
       await page.locator('#attention-label').click();
