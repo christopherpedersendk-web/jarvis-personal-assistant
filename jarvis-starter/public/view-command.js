@@ -171,7 +171,7 @@
     }
 
     function speakAssistantText(rawText) {
-      if (!speakRepliesEnabled || typeof window === 'undefined' || !('speechSynthesis' in window) || typeof SpeechSynthesisUtterance !== 'function') return;
+      if (privateLocalMode || !speakRepliesEnabled || typeof window === 'undefined' || !('speechSynthesis' in window) || typeof SpeechSynthesisUtterance !== 'function') return;
       const clean = String(rawText || '')
         .replace(/```[\s\S]*?```/g, ' ')
         .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
@@ -200,6 +200,7 @@
     });
 
     let privateLocalMode = false;
+    let privacyEpoch = 0;
     try { privateLocalMode = localStorage.getItem('astinus_chat_private_local') === '1'; } catch { /* ignore */ }
     function syncPrivateToggleUi() {
       const btn = byId('chat-private-toggle');
@@ -211,6 +212,13 @@
     syncPrivateToggleUi();
     byId('chat-private-toggle')?.addEventListener('click', () => {
       privateLocalMode = !privateLocalMode;
+      privacyEpoch++;
+      if (privateLocalMode) {
+        stopVoice();
+        if (memoRecorder) memoRecorder.onstop = memoRecorder.ondataavailable = null;
+        stopMemoStream();
+        window.speechSynthesis?.cancel();
+      }
       try { localStorage.setItem('astinus_chat_private_local', privateLocalMode ? '1' : '0'); } catch { /* ignore */ }
       syncPrivateToggleUi();
       document.dispatchEvent(new CustomEvent('jarvis:refreshed'));
@@ -356,6 +364,7 @@
     }
 
     async function startVoice() {
+      if (privateLocalMode) return toast('Cloudstemme er deaktiveret i privat tilstand.');
       if (startingVoice) return;
       if (!getAiReady()) {
         toast('AI mangler opsætning på serveren.');
@@ -495,6 +504,8 @@
     byId('voice-memo-btn')?.addEventListener('click', async () => {
       const btn = byId('voice-memo-btn');
       const statusEl = byId('voice-status');
+      if (privateLocalMode) return toast('Talenoter kræver ekstern transskription og er slået fra i privat tilstand.');
+      const epoch = privacyEpoch;
       if (!globalThis.MediaRecorder || !navigator.mediaDevices?.getUserMedia) {
         toast('Din browser understøtter ikke lydoptagelse til talenoter.');
         return;
@@ -508,7 +519,9 @@
         return;
       }
       try {
-        memoStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        if (epoch !== privacyEpoch) return stream.getTracks().forEach(track => track.stop());
+        memoStream = stream;
         const mimeType = globalThis.MediaRecorder.isTypeSupported?.('audio/webm;codecs=opus')
           ? 'audio/webm;codecs=opus'
           : (globalThis.MediaRecorder.isTypeSupported?.('audio/ogg;codecs=opus') ? 'audio/ogg;codecs=opus' : '');
@@ -533,6 +546,7 @@
               reader.readAsDataURL(blob);
             });
             if (statusEl) statusEl.textContent = 'Transskriberer talenote …';
+            if (epoch !== privacyEpoch) return;
             const res = await api('/api/voice-memo', {
               method: 'POST',
               body: JSON.stringify({ audioBase64, contentType: recordedType }),
@@ -839,18 +853,19 @@
       const list = byId('approvals-list');
       if (!list || !getToken()) return;
 
-      const [secRes, grocRes, devRes, discordRes] = await Promise.allSettled([
+      const [secRes, grocRes, devRes, discordRes, overview] = await Promise.allSettled([
         api('/api/secretary'),
         api('/api/grocery/status'),
         api('/api/self-development'),
         api('/api/discord/settings'),
+        api('/api/approvals/summary'),
       ]);
 
       const cards = [];
 
       // 1. Secretary pending approvals
       const secApprovals = secRes.status === 'fulfilled'
-        ? (secRes.value.approvals || []).filter(item => item.status === 'pending')
+        ? (secRes.value.approvals || []).filter(item => item.status === 'pending' && !item.expired && (item.expiresAt == null || Date.parse(item.expiresAt) > Date.now()))
         : [];
       for (const item of secApprovals) {
         cards.push(el('article', { className: 'approval-item' },
@@ -961,7 +976,22 @@
 
       if (!getToken() || refreshId !== latestApprovalRefresh) return;
       const discord = discordRes.value;
-      const decisions = secApprovals.length + grocProposals.length + devItems.length;
+      const summary = overview.status === 'fulfilled' ? overview.value : null;
+      const decisions = summary?.total ?? (secApprovals.length + grocProposals.length + devItems.length);
+      for (const [key, title, view, target] of [
+        ['email', 'Mail', 'agents', 'email-accounts-status'],
+        ['calendar', 'Kalender', 'agents', 'calendar-proposals-list'],
+        ['energy', 'Elforslag', 'home-network', 'household-elspot-proposals'],
+      ]) {
+        if (!summary?.[key]) continue;
+        cards.push(el('article', { className: 'approval-item' },
+          el('strong', { text: title + ' · ' + summary[key] + ' afventer' }),
+          el('button', { type: 'button', className: 'secondary compact-btn', text: 'Gennemgå ' + title.toLowerCase(),
+            onClick: () => {
+              navigate(view, view === 'agents' ? { tab: 'integrations' } : {});
+              requestAnimationFrame(() => byId(target)?.scrollIntoView?.({ block: 'center' }));
+            } })));
+      }
       const outcomes = grocRes.value?.proposals || [];
       const uncertain = outcomes.filter(p => ['unknown', 'partial'].includes(p.status));
       for (const p of uncertain) {
@@ -977,7 +1007,7 @@
           el('p', {text: discordLabel + '. Du kan fortsætte her.'}),
           el('button', {type:'button', className:'secondary compact-btn', text:'Se forbindelse', onClick:() => navigate('agents')})));
       }
-      const incomplete = [secRes, grocRes, devRes, discordRes].some(result => result.status === 'rejected');
+      const incomplete = [secRes, grocRes, devRes, discordRes, overview].some(result => result.status === 'rejected');
       if (incomplete) cards.push(el('p', {text: 'Status kunne ikke hentes. Prøv igen om lidt.'}));
       const label = incomplete ? 'Status kunne ikke hentes' : decisions ? decisions + ' afventer dit svar'
         : uncertain.length ? 'Kontrollér kurven' : discordLabel || 'Klar';
@@ -1049,9 +1079,12 @@
       const btn = byId('daily-briefing-send-btn');
       if (btn) btn.disabled = true;
       try {
-        await api('/api/briefing/daily/send', { method: 'POST', body: '{}' });
+        const { delivery } = await api('/api/briefing/daily/send', { method: 'POST', body: '{}' });
         await refreshDailyBriefing();
-        toast('Daglig briefing sendt til iPhone & Discord.');
+        const labels = { saved: 'gemt', accepted: 'accepteret', disabled: 'slået fra', unavailable: 'utilgængelig',
+          partial: 'delvist accepteret', failed: 'fejl', unknown: 'ukendt' };
+        const status = key => labels[delivery?.[key]] || 'ukendt';
+        toast('Push: ' + status('webPush') + ' · Discord: ' + status('discord') + ' · Indbakke: ' + status('inbox'));
       } catch (err) {
         toast(err.message);
       } finally {

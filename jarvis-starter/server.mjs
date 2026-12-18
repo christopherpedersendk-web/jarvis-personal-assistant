@@ -1,6 +1,8 @@
 import { createOrganizerToolHandler, createVoiceExtraToolHandler } from './server-tool-dispatch.mjs';
+import { approvalSummary } from './approval-summary.mjs';
+import { deliverBriefing } from './briefing-delivery.mjs';
 import { buildDailyBriefing, evaluateScheduledBriefing } from './daily-briefing.mjs';
-import { evaluateCrossModuleTriggers, evaluateHomePresenceFromEntities, evaluateResourceWatchdog } from './cross-module-intelligence.mjs';
+import { evaluateCrossModuleTriggers, evaluateHomePresenceFromEntities, freshAway, evaluateResourceWatchdog } from './cross-module-intelligence.mjs';
 import { conversationHistory } from './conversation-context.mjs';
 import { ConversationArchive } from './conversation-archive.mjs';
 import { SessionWrapUp } from './session-wrapup.mjs';
@@ -2026,7 +2028,7 @@ async function textReply(message, channel = 'text', progress = {}, scope = chann
 function processTextMessage(message, channel = 'text', conversationScope = channel === 'text' ? 'owner' : channel, { onProgress = null, privateLocal = false } = {}) {
   // Explicit owner input only, before any model call. Public page text/results
   // never enter general assistant history, tools or personal memory.
-  if (/^!web(?:\s|$)/iu.test(message)) return browserResearch.command(message).catch(error => {
+  if (!privateLocal && /^!web(?:\s|$)/iu.test(message)) return browserResearch.command(message).catch(error => {
     error.chatFailure = { code: error.code || 'BROWSER_RESEARCH_FAILED', message: error.message, outcome: 'no_actions' };
     throw error;
   });
@@ -2643,8 +2645,71 @@ const apiRouteHandlers = [
   }),
 ];
 
+function pendingOverview() {
+  return approvalSummary({
+    secretary: state.approvals,
+    groceries: groceryMcp.status().proposals,
+    development: selfDevelopment.rows(),
+    email: emailAssistant.status(),
+    calendar: googleCalendar.listProposals(),
+    energy: state.elspotProposals,
+  });
+}
+
+function getPendingApprovalsCount() {
+  return pendingOverview().total;
+}
+
+function dailyPreview(mode) {
+  const todayIso = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Copenhagen' }).format(new Date());
+  return buildDailyBriefing({
+    mode,
+    getDeadlines: () => householdAutomation.getOpenDeadlines(),
+    getElspotStatus: () => householdAutomation.status(),
+    getDinnerToday: () => {
+      const activeId = meals.activePlanId?.();
+      const plan = (state.mealPlans || []).find(p => p.id === activeId) || (state.mealPlans || [])[0];
+      if (!plan) return null;
+      const dish = (plan.dishes || []).find(d => d.date === todayIso && !d.skip);
+      return dish ? { dish: dish.title || dish.name || '', dayLabel: dish.date === todayIso ? 'I aften' : (dish.date || '') } : null;
+    },
+    getOpenTasks: () => personalTasks.list({ includeArchived: false }).filter(t => t.status !== 'completed'),
+    getPendingApprovalsCount,
+    getFinanceAlerts: () => (state.financeRadar?.priceHikes || []).slice(0, 3),
+  });
+}
+
+async function sendDaily(briefing) {
+  const delivery = await deliverBriefing(briefing, {
+    push: payload => webPush.sendAll(payload),
+    discord: state.settings.discordAlertsEnabled === true ? text => discord.notifyOwner(text) : null,
+    inbox: item => mutateV5(['inbox'], () => secretary.addInbox(item)),
+  });
+  await mutateV5(['briefingHistory'], async () => {
+    state.briefingHistory = [{ at: new Date().toISOString(), mode: briefing.mode, delivery },
+      ...(state.briefingHistory || [])].slice(0, 60);
+    await save();
+  });
+  return delivery;
+}
+
+function tickDaily(body = {}) {
+  return evaluateScheduledBriefing({
+    state,
+    morningTime: body.morningTime || process.env.ASTINUS_MORNING_TIME || '07:15',
+    eveningTime: body.eveningTime || process.env.ASTINUS_EVENING_TIME || '20:30',
+    buildBriefing: dailyPreview,
+    claim: reserve => mutateV5(['dailyBriefingSchedule'], async () => {
+      if (!reserve()) return false;
+      await save();
+      return true;
+    }),
+    onDeliver: sendDaily,
+  });
+}
+
 async function buildLiveKioskSnapshot({ device = null, layout = null } = {}) {
-  const todayIso = new Date().toISOString().slice(0, 10);
+  const todayIso = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Copenhagen' }).format(new Date());
   return await buildKioskSnapshot({
     layout: layout || configVault.kioskLayout(),
     device,
@@ -2672,14 +2737,7 @@ async function buildLiveKioskSnapshot({ device = null, layout = null } = {}) {
       const plan = (state.mealPlans || []).find(p => p.id === activeId) || (state.mealPlans || [])[0];
       return (plan?.shoppingList || []).filter(i => !i.checked);
     },
-    getPendingApprovalsCount: () => {
-      const base = (state.approvals || []).filter(a => a.status === 'pending').length;
-      const emailStatus = emailAssistant?.status?.() || {};
-      const emailPending = (emailStatus.pendingBatches?.length || 0) + (emailStatus.pendingDrafts?.length || 0);
-      const calPending = (googleCalendar?.listProposals?.() || []).filter(p => p.status === 'pending').length;
-      const elspotPending = (state.elspotProposals || []).filter(p => p.status === 'pending').length;
-      return base + emailPending + calPending + elspotPending;
-    },
+    getPendingApprovalsCount,
     getTransit: async () => {
       if (!rejseplanenClient?.configured?.()) return null;
       return await rejseplanenClient.nextNear({ maxDepartures: 2 });
@@ -2885,7 +2943,7 @@ async function route(req, res) {
       securityAudit.record('csrf_origin_blocked', { path, method: req.method }, { severity: 'high', ip: clientIpKey(req) });
       return json(res, 403, { error: 'Cross-origin anmodning afvist af sikkerhedshensyn.' });
     }
-    if (req.method === 'POST' && path === '/api/chat') {
+    if (req.method === 'POST' && ['/api/chat', '/api/message', '/api/message/stream', '/api/realtime', '/api/voice-memo'].includes(path)) {
       const chatLimit = checkRateLimit('chat', clientIpKey(req), 30, 60 * 1000);
       if (!chatLimit.allowed) {
         return json(res, 429, { error: 'For mange chatanmodninger. Vent et øjeblik og prøv igen.' }, { 'Retry-After': String(chatLimit.retryAfterSec) });
@@ -2893,6 +2951,9 @@ async function route(req, res) {
       chatLimit.record();
     }
     if (deferredHomeRoute(path)) return json(res, 409, { code: 'CAPABILITY_DEFERRED', error: 'Smart Home afventer den lokale netværksagent. Ingen enhed er kontaktet.' });
+    if (req.method === 'GET' && path === '/api/approvals/summary') {
+      return json(res, 200, pendingOverview());
+    }
     if (req.method === 'GET' && path === '/api/pulse') {
       return json(res, 200, { pulse: pulseEngine.snapshot() });
     }
@@ -2931,29 +2992,9 @@ async function route(req, res) {
         const urlObj = new URL(req.url, 'http://localhost');
         const body = req.method === 'POST' ? await bodyJson(req, 8000, true).catch(() => ({})) : {};
         const mode = String(body?.mode || urlObj.searchParams.get('mode') || 'auto');
-        const todayIso = new Date().toISOString().slice(0, 10);
-        const briefing = await buildDailyBriefing({
-          mode,
-          getDeadlines: () => householdAutomation.getOpenDeadlines(),
-          getElspotStatus: () => householdAutomation.status(),
-          getDinnerToday: () => {
-            const activeId = meals.activePlanId?.();
-            const plan = (state.mealPlans || []).find(p => p.id === activeId) || (state.mealPlans || [])[0];
-            if (!plan) return null;
-            const dish = (plan.dishes || []).find(d => d.date === todayIso && !d.skip) || (plan.dishes || []).find(d => !d.skip);
-            return dish ? { dish: dish.title || dish.name || '', dayLabel: dish.date === todayIso ? 'I aften' : (dish.date || '') } : null;
-          },
-          getOpenTasks: () => personalTasks.list({ includeArchived: false }).filter(t => t.status !== 'completed'),
-          getPendingApprovalsCount: () => (state.approvals || []).filter(a => a.status === 'pending').length + (state.elspotProposals || []).filter(p => p.status === 'pending').length,
-          getFinanceAlerts: () => (state.financeRadar?.priceHikes || []).slice(0, 3),
-        });
-        if (req.method === 'POST') {
-          await Promise.allSettled([
-            webPush?.sendToAll?.({ title: briefing.title, body: briefing.sections.map(s => `${s.title}: ${s.summary}`).join(' · ').slice(0, 220), url: '/?view=home' }),
-            notifyDiscord?.(briefing.title, briefing.text),
-            secretary?.addInbox?.({ title: briefing.title, kind: 'daily-briefing', text: briefing.text }),
-          ]);
-        }
+        const briefing = await dailyPreview(mode);
+        if (req.method === 'POST') briefing.delivery = await sendDaily(briefing);
+        else briefing.lastDelivery = state.briefingHistory?.[0] ?? null;
         return json(res, 200, briefing);
       } catch (error) { return json(res, 500, { error: error.message }); }
     }
@@ -2965,7 +3006,7 @@ async function route(req, res) {
           financeHikes: state.financeRadar?.priceHikes || [],
           deadlines: householdAutomation.getOpenDeadlines(),
           elspotCurrentDkk: currentDkk,
-          homeAway: Boolean(state.homePresence?.away),
+          homeAway: freshAway(state.homePresence),
         });
         const watchdog = evaluateResourceWatchdog();
         return json(res, 200, { ok: true, ...triggers, watchdog });
@@ -2974,39 +3015,19 @@ async function route(req, res) {
     if (req.method === 'POST' && path === '/api/briefing/daily/tick') {
       try {
         const body = await bodyJson(req, 8000, true).catch(() => ({}));
-        const result = await evaluateScheduledBriefing({
-          state,
-          morningTime: body?.morningTime || '07:15',
-          eveningTime: body?.eveningTime || '20:30',
-          buildBriefing: mode => buildDailyBriefing({
-            mode,
-            getDeadlines: () => householdAutomation.getOpenDeadlines(),
-            getElspotStatus: () => householdAutomation.status(),
-            getOpenTasks: () => personalTasks.list({ includeArchived: false }).filter(t => t.status !== 'completed'),
-            getPendingApprovalsCount: () => (state.approvals || []).filter(a => a.status === 'pending').length + (state.elspotProposals || []).filter(p => p.status === 'pending').length,
-            getFinanceAlerts: () => (state.financeRadar?.priceHikes || []).slice(0, 3),
-          }),
-          onDeliver: async briefing => {
-            await Promise.allSettled([
-              webPush?.sendToAll?.({ title: briefing.title, body: briefing.sections.map(s => `${s.title}: ${s.summary}`).join(' · ').slice(0, 220), url: '/?view=home' }),
-              notifyDiscord?.(briefing.title, briefing.text),
-              secretary?.addInbox?.({ title: briefing.title, kind: 'daily-briefing', text: briefing.text }),
-            ]);
-          },
-        });
-        if (result.fired) await save();
+        const result = await tickDaily(body || {});
         return json(res, 200, result);
       } catch (error) { return json(res, 500, { error: error.message }); }
     }
     if (req.method === 'POST' && path === '/api/presence/sync') {
       try {
         const body = await bodyJson(req, 16_000, true).catch(() => ({}));
-        const entities = Array.isArray(body?.entities)
-          ? body.entities
-          : ((await lanAgentClient?.listHomeEntities?.().catch(() => null))?.entities || []);
-        const presence = evaluateHomePresenceFromEntities(entities);
-        state.homePresence = presence;
-        await save();
+        const snapshot = Array.isArray(body.entities) ? body : await lanAgentClient.homeState().catch(() => null);
+        const presence = evaluateHomePresenceFromEntities(snapshot?.configured === false ? null : snapshot?.entities ?? null);
+        await mutateV5(['homePresence'], async () => {
+          state.homePresence = presence;
+          await save();
+        });
         return json(res, 200, { ok: true, presence });
       } catch (error) { return json(res, 500, { error: error.message }); }
     }
@@ -3132,6 +3153,16 @@ scheduler.unref?.();
 const reminderTimer = setInterval(() => reminders.tick().catch(error => logError('Påmindelsesfejl:', error)), 15 * 60_000);
 reminderTimer.unref?.();
 reminders.tick().catch(error => logError('Påmindelsesfejl:', error));
+// Optional consolidated report, separate from the existing personal digest.
+if (process.env.ASTINUS_DAILY_BRIEFINGS === 'yes') {
+  const run = () => {
+    if (!providerControl.isStopped()) tickDaily().catch(error => logError('Daglig briefing:', error));
+  };
+  const timer = setInterval(run, 60_000);
+  timer.unref?.();
+  backgroundTimers.push(timer);
+  run();
+}
 const proactiveTimer = setInterval(() => proactive.tick().catch(error => logError('Proaktivt overblik:', error)), 60_000);
 proactiveTimer.unref?.();
 proactive.tick().catch(error => logError('Proaktivt overblik:', error));

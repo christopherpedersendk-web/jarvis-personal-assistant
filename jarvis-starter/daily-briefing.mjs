@@ -193,16 +193,14 @@ export async function evaluateScheduledBriefing({
   windowMinutes = 45,
   buildBriefing = null,
   onDeliver = null,
+  claim = null,
 } = {}) {
   const { dateKey, minutesOfDay } = copenhagenClock(now);
   const morningStart = parseClockMinutes(morningTime, 7 * 60 + 15);
   const eveningStart = parseClockMinutes(eveningTime, 20 * 60 + 30);
   const span = Math.max(5, Math.min(180, Number(windowMinutes) || 45));
 
-  if (!state.dailyBriefingSchedule || typeof state.dailyBriefingSchedule !== 'object') {
-    state.dailyBriefingSchedule = { lastMorningDate: null, lastEveningDate: null };
-  }
-  const sched = state.dailyBriefingSchedule;
+  const sched = state.dailyBriefingSchedule || {};
 
   let dueMode = null;
   if (minutesOfDay >= morningStart && minutesOfDay <= morningStart + span && sched.lastMorningDate !== dateKey) {
@@ -219,13 +217,16 @@ export async function evaluateScheduledBriefing({
     ? await buildBriefing(dueMode)
     : await buildDailyBriefing({ mode: dueMode, now });
 
-  if (typeof onDeliver === 'function') {
-    await onDeliver(briefing);
-  }
-
-  if (dueMode === 'morning') sched.lastMorningDate = dateKey;
-  else sched.lastEveningDate = dateKey;
-
-  return { ok: true, fired: true, dateKey, mode: dueMode, briefing };
+  const key = dueMode === 'morning' ? 'lastMorningDate' : 'lastEveningDate';
+  const reserve = () => {
+    if (state.dailyBriefingSchedule?.[key] === dateKey) return false;
+    state.dailyBriefingSchedule = { ...state.dailyBriefingSchedule, [key]: dateKey };
+    return true;
+  };
+  // Persist the claim before external effects. Never replay an ambiguous send.
+  const reserved = claim ? await claim(reserve) : reserve();
+  if (!reserved) return { ok: true, fired: false, dateKey, mode: null };
+  const delivery = typeof onDeliver === 'function' ? await onDeliver(briefing) : null;
+  return { ok: true, fired: true, dateKey, mode: dueMode, briefing, delivery };
 }
 

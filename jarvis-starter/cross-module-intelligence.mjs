@@ -112,20 +112,34 @@ export function evaluateCrossModuleTriggers({
   };
 }
 
-/**
- * Sync Home Assistant `person.*` entities into a fail-closed household away state (v9.6.0).
- * Returns `away: true` ONLY when at least one `person.*` entity exists and ZERO are `home`.
- */
-export function evaluateHomePresenceFromEntities(entities = [], { now = new Date() } = {}) {
-  const list = Array.isArray(entities) ? entities : [];
-  const persons = list.filter(e => String(e?.entity_id || e?.entityId || '').toLowerCase().startsWith('person.'));
-  const homeCount = persons.filter(p => String(p?.state || '').trim().toLowerCase() === 'home').length;
-  const away = persons.length > 0 && homeCount === 0;
-  return {
-    away,
-    homeCount,
-    totalPersons: persons.length,
-    observedAt: now.toISOString(),
-  };
+const presenceTtl = 15 * 60_000;
+
+export function freshAway(snapshot, now = new Date()) {
+  const age = now.getTime() - Date.parse(snapshot?.observedAt);
+  return snapshot?.status === 'away' && snapshot.away === true && age >= 0 && age < presenceTtl;
 }
 
+export function evaluateHomePresenceFromEntities(entities = [], { now = new Date(), zones = ['work'], expected = [] } = {}) {
+  const persons = (Array.isArray(entities) ? entities : []).filter(e =>
+    /^person\.[a-z0-9_]+$/i.test(e?.entity_id || e?.entityId || ''));
+  const ids = new Set(persons.map(p => p.entity_id || p.entityId));
+  const awayStates = new Set(['not_home', ...zones]);
+  const states = persons.map(p => {
+    const stamp = p.last_reported ?? p.last_updated ?? p.lastUpdated;
+    if (stamp != null) {
+      const age = now.getTime() - Date.parse(stamp);
+      if (!(age >= 0 && age < presenceTtl)) return 'stale';
+    }
+    const value = String(p.state || '').trim().toLowerCase();
+    if (value === 'home') return 'home';
+    if (!value || ['unknown', 'unavailable'].includes(value)) return 'unknown';
+    return awayStates.has(value) ? 'away' : 'unknown';
+  });
+  const homeCount = states.filter(s => s === 'home').length;
+  let status = 'unknown';
+  if (!Array.isArray(entities)) status = 'offline';
+  else if (homeCount) status = 'home';
+  else if (states.includes('stale')) status = 'stale';
+  else if (states.length && expected.every(id => ids.has(id)) && states.every(s => s === 'away')) status = 'away';
+  return { status, away: status === 'away', homeCount, totalPersons: persons.length, observedAt: now.toISOString() };
+}

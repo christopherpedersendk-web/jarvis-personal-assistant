@@ -1,3 +1,4 @@
+import { evaluateChatPrivacy } from '../local-privacy-router.mjs';
 import { createHash } from 'node:crypto';
 
 export function createAssistantRoutes({
@@ -741,7 +742,7 @@ export function createAssistantRoutes({
     if (req.method === 'POST' && path === '/api/message') {
       const input = await bodyJson(req);
       const message = typeof input.message === 'string' ? input.message.trim() : '';
-      const privateLocal = Boolean(input.privateLocal);
+      const privateLocal = Boolean(input.privateLocal) || evaluateChatPrivacy(message).forcedLocal;
       if (!message || message.length > 5000) {
         json(res, 400, { error: 'Skriv mellem 1 og 5.000 tegn.' });
         return true;
@@ -779,7 +780,7 @@ export function createAssistantRoutes({
     if (req.method === 'POST' && path === '/api/message/stream') {
       const input = await bodyJson(req);
       const message = typeof input.message === 'string' ? input.message.trim() : '';
-      const privateLocal = Boolean(input.privateLocal);
+      const privateLocal = Boolean(input.privateLocal) || evaluateChatPrivacy(message).forcedLocal;
       if (!message || message.length > 5000) {
         json(res, 400, { error: 'Skriv mellem 1 og 5.000 tegn.' });
         return true;
