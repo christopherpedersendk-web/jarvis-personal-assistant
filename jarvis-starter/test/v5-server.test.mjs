@@ -65,9 +65,8 @@ async function fixture(t, { localOnly = false, legacy = null, voice = false, kio
   async function start() {
     const port = await freePort(); base = `http://127.0.0.1:${port}`;
     child = spawn(process.execPath, [...((voice || localOnly) ? ['--import', 'data:text/javascript,' + encodeURIComponent(localOnly ? localBoundary : realtimeNetworkFixture)] : []),'server.mjs'], { cwd: appRoot,
-      env: { ...syntheticServerEnv({ dataDir: dir, accessToken: token, port, kioskLanPort, githubHubPort, ollamaPort,
+      env: syntheticServerEnv({ dataDir: dir, accessToken: token, port, kioskLanPort, githubHubPort, ollamaPort, localOnly,
         ...(voice || localOnly ? { modelKey: 'sk-synthetic-voice-http-key-32-characters' } : {}) }),
-        ...(localOnly ? { ASTINUS_PRIVACY_MODE: 'local_only' } : {}) },
       stdio: ['ignore', 'pipe', 'pipe'] });
     child.stdout.on('data', chunk => logs.push(String(chunk)));
     child.stderr.on('data', chunk => logs.push(String(chunk)));
