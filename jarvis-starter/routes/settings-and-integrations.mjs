@@ -393,7 +393,7 @@ export function createSettingsAndIntegrationsRoutes({
       if (!lanStatus.configured) {
         json(res, 200, {
           ok: true,
-          status: lanStatus,
+          status: { ...lanStatus, connection: 'unconfigured', unavailable: [] },
           config: null,
           devices: { total: 0, unknownCount: 0, devices: [] },
           pushed: { items: [], blockedDomains: [] },
@@ -402,16 +402,24 @@ export function createSettingsAndIntegrationsRoutes({
         });
         return true;
       }
-      const [devices, pushed, cfgRes, homeState, pihole] = await Promise.all([
-        lanAgentClient.lanDevices().catch(() => ({ total: 0, unknownCount: 0, devices: [] })),
-        lanAgentClient.listPushedItems().catch(() => ({ items: [], blockedDomains: [] })),
-        lanAgentClient.getConfig().catch(() => null),
-        lanAgentClient.homeState().catch(() => ({ configured: false, entities: [] })),
-        lanAgentClient.piholeSummary().catch(() => ({ configured: false, summary: null, blockedDomains: [] })),
-      ]);
+      const probes = [
+        ['devices', () => lanAgentClient.lanDevices(), { total: 0, unknownCount: 0, devices: [] }],
+        ['pushed', () => lanAgentClient.listPushedItems(), { items: [], blockedDomains: [] }],
+        ['config', () => lanAgentClient.getConfig(), null],
+        ['home', () => lanAgentClient.homeState(), { configured: false, entities: [] }],
+        ['pihole', () => lanAgentClient.piholeSummary(), { configured: false, summary: null, blockedDomains: [] }],
+      ];
+      const results = await Promise.allSettled(probes.map(async ([, read]) => read()));
+      const unavailable = [];
+      const [devices, pushed, cfgRes, homeState, pihole] = results.map((result, index) => {
+        if (result.status === 'fulfilled' && result.value && result.value.ok !== false) return result.value;
+        unavailable.push(probes[index][0]);
+        return probes[index][2];
+      });
+      const connection = unavailable.length === probes.length ? 'offline' : unavailable.length ? 'degraded' : 'connected';
       json(res, 200, {
         ok: true,
-        status: lanStatus,
+        status: { ...lanStatus, connection, unavailable, checkedAt: new Date().toISOString() },
         config: cfgRes?.config || null,
         devices,
         pushed,

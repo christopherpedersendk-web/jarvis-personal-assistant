@@ -63,7 +63,7 @@
               className: 'muted small-text',
               text: haConnected
                 ? 'Forbundet via Home Assistant — styr lys (Hue), lyd (Sonos) og scener direkte nedenfor eller i chatten.'
-                : 'Konfigurér Home Assistant nedenfor for 1-klik styring af Philips Hue, Sonos og øvrige enheder.',
+                : 'Home Assistant svarer ikke eller er ikke sat op. Kontrollér forbindelsen nedenfor.',
             }),
           ),
           pill(haConnected ? 'green' : 'neutral', haConnected ? 'Home Assistant aktiv' : 'Styres via Home Assistant'),
@@ -140,7 +140,7 @@
               }),
             ),
           ),
-          pill(overall === 'unknown' ? 'neutral' : overall, report?.configured ? 'LAN-agent forbundet' : 'LAN-agent ikke opsat'),
+          pill(overall === 'unknown' ? 'neutral' : overall, !report ? 'Status ukendt' : !report.configured ? 'LAN-agent ikke opsat' : report.lanResponded ? 'LAN-agent forbundet' : 'LAN-agent svarer ikke'),
         );
       }
 
@@ -177,7 +177,7 @@
         }
       }
 
-      const haConnected = Boolean(report?.home?.indicators?.some(i => i && i.status === 'green'));
+      const haConnected = Boolean(report?.homeResponded);
       renderQuickControls(smartHome, haConnected);
       renderEvents(smartHome?.events || []);
       await Promise.all([refreshLanBridge(), refreshDocuments(), refreshHouseholdAutomation()]);
@@ -355,11 +355,13 @@
       const status = data?.status || { configured: false, writeConfigured: false };
       const cfg = data?.config || null;
       const pillEl = byId('home-lan-bridge-pill');
+      const missing = new Set(status.unavailable || []);
       if (pillEl) {
-        pillEl.textContent = status.configured
-          ? (status.writeConfigured ? 'Forbundet · Skub aktiv' : 'Forbundet · Kun læsning')
-          : 'Ikke forbundet';
-        pillEl.className = `pill ${status.configured ? (status.writeConfigured ? 'pill-green' : 'pill-yellow') : 'pill-neutral'}`;
+        const labels = { unconfigured: 'Ikke opsat', offline: 'Ingen forbindelse', degraded: 'Delvis forbindelse',
+          connected: status.writeConfigured ? 'Forbundet · Skub aktiv' : 'Forbundet · Kun læsning' };
+        pillEl.textContent = labels[status.connection] || 'Status ukendt';
+        const color = status.connection === 'connected' ? 'green' : status.connection === 'unconfigured' ? 'neutral' : 'yellow';
+        pillEl.className = 'pill pill-' + color;
       }
 
       if (cfg) {
@@ -378,14 +380,16 @@
       const statusLine = byId('home-lan-config-status');
       if (statusLine) {
         const piSum = data?.pihole?.summary;
-        const piTxt = data?.pihole?.configured && piSum
+        const piTxt = missing.has('pihole') ? 'Pi-hole svarer ikke' : data?.pihole?.configured && piSum
           ? `Pi-hole: ${piSum.queries ?? 0} forespørgsler · ${piSum.blocked ?? 0} blokeret (${piSum.percentBlocked ?? 0}%)`
           : (cfg?.piholeConfigured ? 'Pi-hole URL gemt (afventer forbindelse)' : 'Pi-hole ikke opsat');
         const haEntCount = Array.isArray(data?.homeState?.entities) ? data.homeState.entities.length : 0;
-        const haTxt = data?.homeState?.configured
+        const haTxt = missing.has('home') ? 'Home Assistant svarer ikke' : data?.homeState?.configured
           ? `Home Assistant: forbundet (${haEntCount} enheder)`
           : (cfg?.hasHomeAssistantToken ? 'Home Assistant gemt' : 'Home Assistant mangler token');
-        statusLine.textContent = `${haTxt} · ${piTxt}`;
+        const checked = status.checkedAt ? ' · Kontrolleret ' + formatTime(status.checkedAt) : '';
+        statusLine.textContent = [haTxt, piTxt, missing.has('config') ? 'Opsætning utilgængelig' : '',
+          missing.has('pushed') ? 'Beskeder utilgængelige' : ''].filter(Boolean).join(' · ') + checked;
       }
 
       const haHost = byId('home-ha-entities-list');
@@ -412,16 +416,21 @@
             el('button', {
               type: 'button',
               className: 'secondary compact-btn',
+              disabled: !status.writeConfigured || missing.has('config') || !data?.homeState?.configured || cfg?.allowHomeWrites === false || !ent.state || ['unknown','unavailable'].includes(ent.state),
               text: actionBtn.label,
-              onClick: async () => {
+              onClick: async event => {
+                const button = event.currentTarget;
+                if (button.disabled) return;
+                button.disabled = true;
                 try {
-                  await api('/api/home-network/action', {
+                  const result = await api('/api/home-network/action', {
                     method: 'POST',
                     body: JSON.stringify({ domain, service: actionBtn.service, entityId: ent.entityId }),
                   });
-                  toast(`${ent.friendlyName || ent.entityId}: ${actionBtn.label} udført.`);
-                  await refreshLanBridge();
+                  toast(result?.ok === false ? 'Home Assistant afviste handlingen.' :
+                    (ent.friendlyName || ent.entityId) + ' · Anmodning sendt. Kontrollér enhedens status.');
                 } catch (error) { toast(error.message); }
+                finally { await refreshLanBridge(); }
               },
             }),
           ));
@@ -477,6 +486,8 @@
         const devs = Array.isArray(data?.devices?.devices) ? data.devices.devices : [];
         if (!status.configured) {
           devHost.append(el('span', { className: 'muted small-text', text: 'Kør bootstrap-local-server.sh på din lokale server for at aktivere den lokale LAN-agent.' }));
+        } else if (missing.has('devices')) {
+          devHost.append(el('span', { className: 'muted small-text', text: 'Enhedslisten kunne ikke hentes.' }));
         } else if (!devs.length) {
           devHost.append(el('span', { className: 'muted small-text', text: 'Ingen LAN-enheder observeret i ARP-tabellen endnu.' }));
         } else {
@@ -512,7 +523,7 @@
         const res = await api('/api/home-network/lan');
         renderLanBridge(res);
       } catch {
-        // Keep view resilient if LAN bridge endpoint is unavailable
+        renderLanBridge({ status: { configured: true, connection: 'offline', unavailable: ['home','pihole','config','devices','pushed'] } });
       }
     }
 
@@ -851,6 +862,11 @@
         }
         if (ramDetail && wd) {
           ramDetail.textContent = `${wd.advice} · Node RSS ${wd.process?.rssMb ?? '?'} MB / Heap ${wd.process?.heapMb ?? '?'} MB`;
+        }
+        if (ramDetail && wd && res.presence) {
+          const states = { home: 'hjemme', away: 'ude', unknown: 'ukendt', stale: 'forældede data', offline: 'offline' };
+          ramDetail.textContent += ' · Husstand: ' + (states[res.presence.status] || 'ukendt') +
+            (res.presence.observedAt ? ' (' + formatTime(res.presence.observedAt) + ')' : '');
         }
         const insights = Array.isArray(res?.insights) ? res.insights : [];
         if (!insights.length) {
