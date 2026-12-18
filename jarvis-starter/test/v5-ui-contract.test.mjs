@@ -46,7 +46,8 @@ test('Danish 4-view UI contract: zero duplicate IDs, zero legacy forms/dropdowns
   const scripts = [...html.matchAll(/<script\s+defer\s+src="\/([^"]+)"><\/script>/g)].map(x => x[1]);
   const styles = [...html.matchAll(/<link\s+rel="stylesheet"\s+href="\/([^"]+)">/g)].map(x => x[1]);
   assert.equal(styles.length, 3, 'expected 3 modular CSS files');
-  assert.equal(scripts.length, 10, 'expected 10 modular JS files (incl. agents-kiosk.js & agents-hub.js)');
+  assert.equal(scripts.length, 11, 'expected 11 modular JS files');
+  assert.ok(scripts.includes('movia.js'), 'Movia settings must load with the app');
   for (const asset of [...styles, ...scripts]) {
     assert.ok((await stat(join(publicDir, asset))).isFile(), `missing static asset ${asset}`);
   }

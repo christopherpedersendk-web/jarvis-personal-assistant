@@ -1196,6 +1196,61 @@
             </div>
             <div id="config-center-badges" class="row-actions"></div>
 
+            <button type="button" class="secondary" id="movia-toggle" aria-expanded="false" aria-controls="movia-panel">Offentlig transport · Movia</button>
+            <section id="movia-panel" class="stack-md hidden" aria-labelledby="movia-toggle">
+              <p id="movia-state" class="muted" aria-live="polite"></p>
+              <div class="stack-md">
+                <h3>1. Køreplan og stoppested</h3>
+                <p>Hent NeTEx fra <a href="https://du-portal-ui.dataudveksler.app.vd.dk/data/242/overview" target="_blank" rel="noopener noreferrer">Dataudveksleren 242</a>. Køreplanen virker uden live-adgang.</p>
+                <label>NeTEx ZIP (højst 512 MB)<input id="movia-zip" type="file" accept=".zip"></label>
+                <label>Stoppested eller ID<input id="movia-query" placeholder="Skriv mindst to tegn"></label>
+                <div class="row-actions">
+                  <button type="button" class="secondary" data-movia="search">Søg i køreplan</button>
+                </div>
+                <div id="movia-choice" class="stack-sm" role="group" aria-label="Stoppested og retning"></div>
+                <div class="fields-grid">
+                  <label>Stoppested<input id="movia-name"></label>
+                  <label>Mod<input id="movia-destination"></label>
+                  <label>Linje på skærmen<input id="movia-label" placeholder="5C"></label>
+                  <label>Linje-ID<input id="movia-line"></label>
+                  <label>Stop-ID<input id="movia-stop"></label>
+                  <label>Perron-ID (Quay)<input id="movia-quay"></label>
+                  <label>Retning i NeTEx<input id="movia-direction"></label>
+                </div>
+                <div class="row-actions">
+                  <button type="button" class="primary" data-movia="import">Importér køreplan</button>
+                  <button type="button" class="secondary" data-movia="preview">Forhåndsvisning</button>
+                </div>
+                <output id="movia-preview"></output>
+                <h3>2. Live-adgang (valgfri)</h3>
+                <p>Opret en servicekonto og abonnér på hændelser i <a href="https://du-portal-ui.dataudveksler.app.vd.dk/data/788/overview" target="_blank" rel="noopener noreferrer">datasæt 788</a>. Tomme felter bevarer gemte værdier. Ændringer slår live fra.</p>
+                <div class="fields-grid">
+                  <label>Tenant ID<input id="movia-tenant" autocomplete="off"></label>
+                  <label>Client ID<input id="movia-client" autocomplete="off"></label>
+                  <label>Client secret<input id="movia-secret" type="password" autocomplete="new-password"></label>
+                  <label>AMQP-værtsnavn<input id="movia-namespace" placeholder="navn.servicebus.windows.net" autocomplete="off"></label>
+                  <label>Topic<input id="movia-topic" autocomplete="off"></label>
+                  <label>Subscription<input id="movia-subscription" autocomplete="off"></label>
+                </div>
+                <div class="row-actions">
+                  <button type="button" class="primary" data-movia="save">Gem krypteret</button>
+                  <button type="button" class="secondary" data-movia="connect">Test forbindelse</button>
+                  <button type="button" class="ghost" data-movia="clear">Slet adgang</button>
+                </div>
+                <h3>3. Bekræft afgang</h3>
+                <p>Brug kun kontrollerede ID’er fra samme afgang og perron. Angiv én kobling pr. linje med seks felter adskilt af |.</p>
+                <label>NeTEx-rejse | driftsdato | mønsterpunkt | SIRI-rejse | SIRI-stop | rækkefølge
+                  <textarea id="movia-mapping" rows="3" placeholder="ServiceJourney | ÅÅÅÅ-MM-DD | StopPointInJourneyPattern | DatedVehicleJourneyRef | StopPointRef | Order"></textarea>
+                </label>
+                <div class="row-actions">
+                  <button type="button" class="secondary" data-movia="match">Test live-data</button>
+                  <button type="button" class="primary" data-movia="enable" disabled>Aktivér live-data</button>
+                  <button type="button" class="secondary" data-movia="disable">Slå live fra</button>
+                </div>
+                <output id="movia-result" role="status"></output>
+              </div>
+            </section>
+
             <form id="cfg-llm-form" class="stack-sm">
               <h3>AI-udbydere &amp; Modelrouting</h3>
               <div class="fields-grid">
@@ -1499,6 +1554,7 @@
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
   <script defer src="/api.js"></script>
+  <script defer src="/movia.js"></script>
   <script defer src="/gui-navigation.js"></script>
   <script defer src="/chat-draft.js"></script>
   <script defer src="/view-command.js"></script>

@@ -450,6 +450,7 @@ function normalizeVaultConfig(raw) {
     backupOffsite,
     agentPeers,
     githubHub: normalizeGithubHubConfig(raw.githubHub),
+    movia: raw.movia || {},
     sentinel: {
       hibpApiKey: cleanSecret(raw.sentinel?.hibpApiKey),
       xposedOrNotEnabled: raw.sentinel?.xposedOrNotEnabled !== undefined ? Boolean(raw.sentinel.xposedOrNotEnabled) : true,
@@ -1094,6 +1095,14 @@ export class EncryptedConfigVault {
     });
   }
 
+  moviaInternal() {
+    return structuredClone(this.config.movia || {});
+  }
+
+  async setMovia(settings) {
+    await this.#mutate(next => { next.movia = structuredClone(settings); });
+  }
+
   githubHubConfigInternal() {
     return structuredClone(normalizeGithubHubConfig(this.config.githubHub));
   }
@@ -1179,6 +1188,7 @@ export class EncryptedConfigVault {
       c.voice.siriToken,
       c.calendar.clientSecret,
       c.limits.rejseplanenApiKey,
+      c.movia?.secret,
       c.limits.lanReadToken,
       c.limits.lanWriteToken,
       c.backupOffsite?.password,

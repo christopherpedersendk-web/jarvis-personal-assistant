@@ -27,6 +27,8 @@ def publish(path, data):
 
 def records(archive, tags):
     # Keep only the current entity, even for national timetable files.
+    if len(archive.infolist()) > 100000 or sum(m.file_size for m in archive.infolist()) > 16 * 1024**3:
+        raise ValueError("Archive too large")
     for member in archive.infolist():
         if not member.filename.lower().endswith(".xml"):
             continue
@@ -292,6 +294,8 @@ def listen(directory, settings):
     delay = 1
     while True:
         board = json.loads((directory / "bus.json").read_text())
+        if settings.get("board", board["version"]) != board["version"]:
+            raise ValueError("Revalidate board")
         index = crosswalk(board, settings["mapping"])
         if not index:
             raise ValueError("Empty mapping")
@@ -308,13 +312,91 @@ def listen(directory, settings):
             delay = reconnect(path, state, delay, time.monotonic() - start)
 
 
+
+def inspect_stops(source, query):
+    """Offer only physical stops and directions from the uploaded network."""
+    names, quays, routes, lines, patterns = {}, {}, {}, {}, set()
+    tags = {"ScheduledStopPoint", "PassengerStopAssignment", "JourneyPattern",
+            "ServiceJourneyPattern", "Line", "Route"}
+    with zipfile.ZipFile(source) as archive:
+        for e in records(archive, tags):
+            key = e.get("id")
+            if e.tag == "ScheduledStopPoint":
+                names[key] = e.findtext("Name") or key
+            elif e.tag == "PassengerStopAssignment":
+                quays.setdefault(ref(e, "ScheduledStopPointRef"), set()).add(ref(e, "QuayRef"))
+            elif e.tag == "Line":
+                lines[key] = e.findtext("PublicCode") or e.findtext("Name") or key
+            elif e.tag == "Route":
+                routes[key] = (ref(e, "LineRef"), ref(e, "DirectionRef") or e.findtext("DirectionType"))
+            else:
+                for point in e.findall(".//StopPointInJourneyPattern"):
+                    if point.findtext("ForBoarding") not in ("false", "0"):
+                        patterns.add((ref(point, "ScheduledStopPointRef"), ref(e, "RouteRef"),
+                                      ref(e, "DirectionRef") or e.findtext("DirectionType"), ref(e, "LineRef")))
+    choices = []
+    for stop, route, direction, line in patterns:
+        if not stop or len(quays.get(stop, [])) != 1:
+            continue
+        name = names.get(stop, stop)
+        quay = next(iter(quays[stop]))
+        route_line, route_direction = routes.get(route, ("", ""))
+        line = line or route_line
+        direction = direction or route_direction
+        if not quay or not direction or query.casefold() not in f"{name} {stop} {quay}".casefold():
+            continue
+        option = dict(stop=stop, quay=quay, direction=direction, line=line or "",
+                      name=name, label=lines.get(line, ""))
+        if option not in choices:
+            choices.append(option)
+        if len(choices) >= 100:
+            break
+    return sorted(choices, key=lambda x: (x["name"], x["label"], x["direction"]))
+
+
+def probe(directory, settings, match):
+    # Peek leaves delivery and settlement to the listener.
+    import logging
+    logging.disable(logging.CRITICAL)
+    try:
+        from azure.identity import ClientSecretCredential
+        from azure.servicebus import ServiceBusClient
+    except ImportError:
+        return {"missing": True}
+    with ClientSecretCredential(settings["tenant"], settings["client"], settings["secret"]) as auth:
+        with ServiceBusClient(settings["namespace"], auth, retry_total=0) as client:
+            with client.get_subscription_receiver(settings["topic"], settings["subscription"]) as receiver:
+                messages = receiver.peek_messages(max_message_count=50 if match else 1, timeout=15)
+                if not match:
+                    return {"connected": True}
+                board = json.loads((directory / "bus.json").read_text())
+                index = crosswalk(board, settings["mapping"])
+                state = {"updates": {}}
+                now = int(time.time())
+                for message in messages:
+                    replay(b"".join(message.body), index, state, now)
+                for row, (stamp, status, expected) in state["updates"].items():
+                    planned = board["rows"][int(row)][3]
+                    if status == "expected" and now - stamp <= 180 and expected >= now and abs(planned-expected) <= 3600:
+                        return {"matched": True, "planned": planned, "expected": expected,
+                                "version": board["version"], "stamp": stamp}
+                return {"matched": False}
+
+
 if __name__ == "__main__":
     try:
         # import CONFIG ZIP BOARD or listen SETTINGS DIRECTORY
         mode, filename, *args = sys.argv[1:]
-        settings = json.loads(Path(filename).read_text())
+        settings = json.load(sys.stdin) if filename == "-" else json.loads(Path(filename).read_text())
+        if filename == "-" and mode in ("inspect", "import") and sys.platform == "linux":
+            import resource
+            resource.setrlimit(resource.RLIMIT_AS, (1536 * 1024**2, 1536 * 1024**2))
         if mode == "import":
             refresh(args[0], settings, Path(args[1]))
+        elif mode == "inspect":
+            print(json.dumps(inspect_stops(args[0], settings["query"])))
+        elif mode in ("connect", "match"):
+            print(json.dumps(probe(Path(args[0]), settings, mode == "match")))
         elif mode == "verify":
             verify(settings, Path(args[0]), Path(args[1]))
         elif mode == "listen":
