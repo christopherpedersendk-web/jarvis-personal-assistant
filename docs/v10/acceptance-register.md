@@ -38,3 +38,7 @@ Run `node --test --test-name-pattern="local-only server" test/v5-server.test.mjs
 | scripts/gui-visual-smoke.mjs | Open the inbox, create a future local case, snooze it and dismiss it using Chromium and WebKit across the viewport matrix. |
 
 Live Discord, actual calendar writes, production activation and long-running staging checks are outside these tests.
+
+## P0 · Movia single-stop departures · 18 December 2026
+
+[Setup and smoke test](movia.md). Implemented the opt-in dataset 242 cache, dataset 788 replay adapter and shared bus/train kiosk tile. Nine local Node tests passed including five Python replay cases. **Live acceptance open** — validate a current national ZIP, physical quay and service calendar, authorized AMQP delivery, dated call mapping, cancellation and reconnection on staging. Keep live disabled until a real Movia prediction matches. No deployment or firmware change.

@@ -734,12 +734,12 @@
       const transitCard = el('article', { className: 'glance-card' },
         el('div', { className: 'card-head' },
           el('span', { className: 'glance-title', text: transit?.stops?.[0]?.name || 'Emdrup St.' }),
-          pill(deps.length ? 'green' : 'neutral', deps.length ? 'Live' : 'Ikke opsat'),
+          pill(deps.length ? 'green' : 'neutral', transit?.mode === 'movia' ? 'Afgange' : deps.length ? 'Live' : 'Ikke opsat'),
         ));
       if (deps.length) {
         const ul = el('ul', { className: 'clean-list' });
         for (const dep of deps.slice(0, 3)) {
-          const delay = dep.cancelled ? ' AFLYST' : dep.delayMinutes > 0 ? ` (+${dep.delayMinutes}m)` : '';
+          const delay = dep.label ? ' ' + dep.label + (dep.stale ? ' · Live forældet' : '') : dep.cancelled ? ' AFLYST' : dep.delayMinutes > 0 ? ` (+${dep.delayMinutes}m)` : '';
           ul.append(el('li', { className: 'small-text' },
             `${dep.line} → ${dep.direction} · `,
             el('strong', { text: `${dep.effectiveTime}${delay}` }),
@@ -747,7 +747,7 @@
         }
         transitCard.append(ul);
       } else {
-        transitCard.append(el('p', { className: 'muted small-text', text: 'Rejseplanen mangler API-nøgle i .env.' }));
+        transitCard.append(el('p', { className: 'muted small-text', text: transit?.mode === 'movia' ? 'Ingen afgange i køreplanen.' : 'Rejseplanen mangler API-nøgle i .env.' }));
       }
       grid.append(transitCard);
 

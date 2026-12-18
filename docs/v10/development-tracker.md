@@ -40,3 +40,7 @@ Updated 18 December 2026. Package baseline v9.7.0 (#133). Follow the [release ro
 | P2 | M11–14 acceptance | Complete comparison, deployment evidence and release review. |
 
 Keep external actions owner-controlled. A passing build alone does not establish hardware or production readiness.
+
+## P0 · Movia single-stop departures · 18 December 2026
+
+[Setup and smoke test](movia.md). Implemented the opt-in dataset 242 cache, dataset 788 replay adapter and shared bus/train kiosk tile. Nine local Node tests passed including five Python replay cases. **Live acceptance open** — validate a current national ZIP, physical quay and service calendar, authorized AMQP delivery, dated call mapping, cancellation and reconnection on staging. Keep live disabled until a real Movia prediction matches. No deployment or firmware change.

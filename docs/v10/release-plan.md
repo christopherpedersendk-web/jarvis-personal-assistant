@@ -29,3 +29,7 @@ Simplify settings and navigation, then verify inventory, transport and planning 
 ## Rollback
 
 Stop new scheduled and device work before restoring the previous build. Preserve the durable claims and reconcile uncertain deliveries before retrying. Disable saved briefing schedules in the web UI and clear ASTINUS_PRESENCE_MEMBERS if needed. Keep the HTTPS proxy and CA intact. Never revert to forwarding bearer tokens over HTTP. Disable commitment reminders before rollback. Retain the follow-up records and their remindedFor markers. No schema migration is required for #134.
+
+## P0 · Movia single-stop departures · 18 December 2026
+
+[Setup and smoke test](movia.md). Implemented the opt-in dataset 242 cache, dataset 788 replay adapter and shared bus/train kiosk tile. Nine local Node tests passed including five Python replay cases. **Live acceptance open** — validate a current national ZIP, physical quay and service calendar, authorized AMQP delivery, dated call mapping, cancellation and reconnection on staging. Keep live disabled until a real Movia prediction matches. No deployment or firmware change.
