@@ -1,0 +1,8 @@
+secrets.yaml
+.esphome/
+*.pem
+*.key
+*.bin
+*.elf
+__pycache__/
+*.csr
