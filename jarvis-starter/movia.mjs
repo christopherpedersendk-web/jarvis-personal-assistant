@@ -40,7 +40,7 @@ export function departures(board, live, now, category = 'Bus') {
   return result.sort((a, b) => a.epoch - b.epoch);
 }
 
-export function withMovia(provider, dir = process.env.ASTINUS_MOVIA_DIR, liveEnabled = process.env.ASTINUS_MOVIA_LIVE === '1') {
+export function withMovia(provider, dir = process.env.ASTINUS_MOVIA_DIR, liveEnabled = process.env.ASTINUS_MOVIA_LIVE === '1', railDir = dir) {
   if (!dir) return provider;
   return {
     ...provider,
@@ -50,7 +50,7 @@ export function withMovia(provider, dir = process.env.ASTINUS_MOVIA_DIR, liveEna
         return provider.nextNear(options);
       }
       const [bus, rail, overlay, legacy] = await Promise.all([
-        cache(dir, 'bus'), cache(dir, 'train'), liveEnabled ? cache(dir, 'live') : null,
+        cache(dir, 'bus'), cache(railDir, 'train'), liveEnabled ? cache(dir, 'live') : null,
         provider.status().configured ? provider.nextNear({ maxDepartures: 12 }).catch(() => null) : null,
       ]);
       const now = Math.floor(Date.now() / 1000);

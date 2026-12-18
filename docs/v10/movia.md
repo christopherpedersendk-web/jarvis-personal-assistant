@@ -4,7 +4,19 @@
 
 Sources and attribution — Rejsekort & Rejseplan A/S on behalf of Movia for [SIRI-ET events, dataset 788](https://du-portal-ui.dataudveksler.app.vd.dk/data/788/overview), [Rejseplanen NeTEx, dataset 242](https://du-portal-ui.dataudveksler.app.vd.dk/data/242/overview), [source overview](https://labs.rejseplan.dk/hc/da/articles/24750139021341-Oversigt-over-udstillede-data). Review the licences and retain attribution when distributing results.
 
-## Planned service
+## Web setup (recommended)
+
+Open **Agenter → Indstillinger → Krypteret Konfigurationscenter → Offentlig transport · Movia** using the owner account over HTTPS. The manual setup below remains available. Do not run both listeners against the same subscription.
+
+1. Choose a trusted dataset 242 ZIP (up to 512 MiB) and search by stop name or ID. Select the physical stop and direction, confirm the platform, line ID, short label and destination and choose **Importér køreplan**. If the export lacks names or route links, use the exact IDs described below. Search and import run on the server and can take several minutes. Only the latest uploaded archive is retained. A failed parse keeps the last board. Refresh with a new ZIP before its calendar expires.
+2. **Forhåndsvisning** renders the Morgen transit tile, even when your default layout has no transit widget. A successful web import takes precedence for buses. Existing rail sources and explicit provider lookups remain available.
+3. For live service follow the subscription steps below. Enter tenant and client UUIDs, client secret, Azure Service Bus hostname (no scheme, port or path), topic and subscription. Choose **Gem krypteret**, then **Test forbindelse**. Blank fields retain existing values. Save resets live verification. **Slet adgang** clears the web credentials and disables its listener, retaining the planned board. The web API returns flags only for credentials. Secrets go to the server worker via stdin and never to the kiosk.
+4. Enter reviewed mappings as six pipe-separated fields per line in the order below. Use **Test live-data** on a dedicated test subscription. It peeks at up to 50 messages without settling them and requires a fresh expected departure matched to the imported board. Check the displayed times against the actual journey. Only then choose **Aktivér live-data** within five minutes. The listener consumes the dedicated subscription. **Slå live fra** stops it. A change to credentials or timetable requires re-verification. Track dated mappings and refresh them before the next service day.
+5. The web path manages the listener itself. No manual JSON, ASTINUS_MOVIA_DIR or ASTINUS_MOVIA_LIVE setting is needed. Python 3.11+ with tzdata must be installed. For live tests and listening the server interpreter must also have azure-identity and azure-servicebus 7.x. A server administrator can select a prepared virtual environment via ASTINUS_MOVIA_PYTHON. The app does not install packages. The web board and ZIP are private server files under the data directory in movia-web. Credentials use the existing encrypted vault.
+
+Local regression includes the encrypted vault round trip, secret suppression, failed activation, streaming upload, synthetic stop search/import and preservation of the prior board. Real AMQP access, the provider’s exact identifiers, a national ZIP and hardware acceptance remain outstanding.
+
+## Planned service (manual alternative)
 
 1. Sign in at [Dataudveksleren](https://du-portal-ui.dataudveksler.app.vd.dk/guides) with the appropriate organisation identity. Open 242, choose **Modtag adgang**, select NeTEx and download the ZIP to private server storage. Only use trusted portal downloads. Do not unpack into the web root.
 2. In the XML, find the Movia line and outbound journey pattern. Trace the exact ScheduledStopPointRef through PassengerStopAssignment to a unique QuayRef. Check boarding, DirectionRef or DirectionType, LineRef and the corresponding passing time. Do not use station names, GTFS IDs or guessed codes. Save a private stop.json using actual values in place of these placeholders.

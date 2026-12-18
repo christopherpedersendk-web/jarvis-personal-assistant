@@ -15,7 +15,7 @@ import { LlmRouter, parseProviderModel } from './llm-router.mjs';
 import { summarizeProviderCosts } from './cost-analytics.mjs';
 import { PlaybookDraftsService } from './playbook-drafts.mjs';
 import { SubagentWorkerService } from './subagent-worker.mjs';
-import { withMovia } from './movia.mjs';
+import { createMoviaSettings } from './movia-settings.mjs';
 import { buildKioskSnapshot, renderEspHomeYaml } from './kiosk-controller.mjs';
 import { EncryptedBackupService } from './encrypted-backup.mjs';
 import { OffsiteBackupSyncService } from './offsite-backup.mjs';
@@ -639,7 +639,11 @@ const reminders = new ProactiveReminders({ state, organizer, save, transact: mut
 },
   enabled: () => state.settings.remindersEnabled !== false });
 const lanAgentClient = createLanAgentClient({ control: providerControl });
-const rejseplanenClient = withMovia(createRejseplanenClient({ control: providerControl }));
+const moviaSettings = createMoviaSettings({
+  vault: configVault, dir: join(dirname(dataPath), 'movia-web'),
+  provider: createRejseplanenClient({ control: providerControl }), stopped: () => providerControl.isStopped(),
+});
+const rejseplanenClient = moviaSettings.transit;
 const energyWeatherClient = createEnergyWeatherClient({ control: providerControl });
 const priceWatchService = new PriceWatchService({
   state,
@@ -2977,6 +2981,17 @@ async function route(req, res) {
       }
       chatLimit.record();
     }
+    if (path.startsWith('/api/movia/')) {
+      const limit = checkRateLimit('movia', clientIpKey(req), 60, 60000);
+      if (!limit.allowed) return json(res, 429, { error: 'Prøv igen om et øjeblik.' });
+      limit.record();
+      return moviaSettings.handle(req, res, path.slice('/api/movia/'.length), {
+        json, bodyJson, preview: async () => {
+          const snap = await buildLiveKioskSnapshot({ layout: { preset: 'morning' } });
+          return snap.layout.pages[0].tiles.find(tile => tile.type === 'transit_next');
+        },
+      });
+    }
     if (deferredHomeRoute(path)) return json(res, 409, { code: 'CAPABILITY_DEFERRED', error: 'Smart Home afventer den lokale netværksagent. Ingen enhed er kontaktet.' });
     if (req.method === 'GET' && path === '/api/approvals/history') {
       return json(res, 200, decisionFeed(state));
@@ -3094,7 +3109,7 @@ async function route(req, res) {
   for (const asset of [
     'styles.css', 'layout.css', 'components.css',
     'fonts/cinzel.woff2', 'fonts/inter.woff2', 'fonts/jetbrains-mono.woff2',
-    'api.js', 'gui-navigation.js', 'chat-draft.js',
+    'api.js', 'movia.js', 'gui-navigation.js', 'chat-draft.js',
     'view-command.js', 'view-food.js', 'view-home.js', 'agents-kiosk.js', 'agents-hub.js', 'view-agents.js', 'app.js',
     'manifest.json', 'sw.js', 'icon.svg',
   ]) files[`/${asset}`] = asset;
@@ -3168,6 +3183,7 @@ for (const signal of ['SIGTERM', 'SIGINT']) {
   process.on(signal, () => {
     if (shuttingDown) return;
     shuttingDown = true;
+    moviaSettings.stop();
     for (const timer of backgroundTimers) {
       try { clearInterval(timer); } catch {}
     }
@@ -3332,7 +3348,9 @@ const householdAutomationTimer = setInterval(() => {
 }, 15 * 60_000);
 householdAutomationTimer.unref?.();
 
+moviaSettings.sync();
 backgroundTimers.push(
+  setInterval(moviaSettings.sync, 5000).unref(),
   scheduler,
   reminderTimer,
   proactiveTimer,

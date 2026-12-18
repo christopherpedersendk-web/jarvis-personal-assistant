@@ -7,6 +7,7 @@ const SHELL_ASSETS = [
   '/layout.css',
   '/components.css',
   '/api.js',
+  '/movia.js',
   '/gui-navigation.js',
   '/chat-draft.js',
   '/view-command.js',

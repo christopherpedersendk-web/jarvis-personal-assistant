@@ -500,3 +500,10 @@ summary {
     display: none;
   }
 }
+
+#movia-panel { min-width: 0; overflow-wrap: anywhere; }
+#movia-panel :is(label, input, textarea, button) { min-width: 0; max-width: 100%; }
+#movia-panel :is(input, textarea) { width: 100%; }
+#movia-panel button { white-space: normal; }
+#movia-choice { max-height: 16rem; overflow: auto; }
+#movia-result, #movia-preview { font-weight: 600; }

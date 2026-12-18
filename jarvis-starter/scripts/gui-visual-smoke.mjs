@@ -248,6 +248,25 @@ try {
         await checkLayout(page, `${name}-${width}-agents-${tab}`);
       }
 
+      // Isolated server vault. No connection to an external subscription.
+      await page.locator('#movia-toggle').click();
+      await page.locator('#movia-state').filter({ hasText: 'Ingen gemt adgang' }).waitFor();
+      await checkLayout(page, name + '-' + width + '-movia');
+      assert.ok(await page.locator('[data-movia="enable"]').isDisabled());
+      for (const [field, value] of Object.entries({
+        tenant: '11111111-1111-1111-1111-111111111111', client: '22222222-2222-2222-2222-222222222222',
+        namespace: 'fixture.servicebus.windows.net', topic: 'events', subscription: 'fixture', secret: 'synthetic-only',
+      })) await page.locator('#movia-' + field).fill(value);
+      await page.locator('[data-movia="save"]').click();
+      await page.locator('#movia-state').filter({ hasText: 'Adgang gemt krypteret' }).waitFor();
+      assert.equal(await page.locator('#movia-secret').inputValue(), '');
+      await page.locator('[data-movia="preview"]').click();
+      await page.locator('#movia-preview').filter({ hasText: 'Næste afgang' }).waitFor();
+      page.once('dialog', dialog => dialog.accept());
+      await page.locator('[data-movia="clear"]').click();
+      await page.locator('#movia-state').filter({ hasText: 'Ingen gemt adgang' }).waitFor();
+      await page.locator('#movia-toggle').click();
+
       // Contrast spot-check on primary heading & settings submit button
       const contrast = await page.evaluate(renderedAccessibilityReport, [
         { name: 'Agents heading', selector: '#heading-agents', kind: 'text' },
