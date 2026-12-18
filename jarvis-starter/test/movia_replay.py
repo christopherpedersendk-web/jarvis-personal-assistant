@@ -6,9 +6,9 @@ from pathlib import Path
 from zipfile import ZipFile
 from datetime import date
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, MagicMock, patch
 
-from movia import crosswalk, instant, refresh, replay, consume, scheduled_epoch, reconnect, verify
+from movia import probe, crosswalk, instant, refresh, replay, consume, scheduled_epoch, reconnect, verify
 
 TODAY = date(2026, 12, 18)
 NOW = instant("2026-12-18T08:10:00+01:00")
@@ -95,6 +95,20 @@ class Replay(unittest.TestCase):
         self.assertEqual(self.state["updates"]["0"][1], "skipped")
         replay(event(stamp="12", cancel="true"), self.index, self.state, NOW + 120)
         self.assertEqual(self.state["updates"]["0"][1], "cancelled")
+
+    def test_web_probe_only_peeks_and_requires_a_fresh_unambiguous_prediction(self):
+        modules = {k: MagicMock() for k in ("azure", "azure.servicebus", "azure.identity")}
+        with patch.dict("sys.modules", modules), patch("movia.time.time", return_value=NOW):
+            client = modules["azure.servicebus"].ServiceBusClient.return_value.__enter__.return_value
+            receiver = client.get_subscription_receiver.return_value.__enter__.return_value
+            settings = dict.fromkeys(("tenant", "client", "secret", "namespace", "topic", "subscription"), "test")
+            settings["mapping"] = [ENTRY]
+            for body, expected in [(event(CALL), True), (event(cancel="true"), False),
+                                   (event(CALL, "05"), False), (event(CALL + CALL), False)]:
+                receiver.peek_messages.return_value = [SimpleNamespace(body=[body])]
+                self.assertEqual(probe(self.path.parent, settings, True)["matched"], expected)
+            receiver.complete_message.assert_not_called()
+            receiver.receive_messages.assert_not_called()
 
     def test_verify_and_reconnect(self):
         sample = self.path.with_suffix(".xml")

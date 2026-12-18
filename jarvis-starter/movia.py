@@ -294,6 +294,8 @@ def listen(directory, settings):
     delay = 1
     while True:
         board = json.loads((directory / "bus.json").read_text())
+        if settings.get("board", board["version"]) != board["version"]:
+            raise ValueError("Revalidate board")
         index = crosswalk(board, settings["mapping"])
         if not index:
             raise ValueError("Empty mapping")
