@@ -6,7 +6,7 @@ Run from jarvis-starter with Node 22.6 or newer.
 
 On 18 December 2026 the combined #130 candidate passed 1,452 Node tests with zero skipped and all five workflows. [Candidate run](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/actions/runs/50267336017). This evidence ends at #130.
 
-For [#131](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/pull/131/checks), run `node --test test/v10-transport.test.mjs`. Six synthetic cases passed locally. Both display sizes parsed as YAML. The chat transport suite separately exercises the raw OpenAI request guard. Use the linked checks for the exact candidate result.
+For [#131](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/pull/131/checks), run `node --test test/v10-transport.test.mjs`. Six synthetic cases passed locally. Both display sizes parsed as YAML. The chat transport suite separately exercises the raw OpenAI request guard. The [62644bd unit job](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/actions/runs/50269933760/job/155049413587) passed 1,459 tests with none skipped. Its browser job exposed a timing issue when an earlier briefing was already visible. The revised check waits for the current send, refresh and unread state before marking the message read. Use the linked PR checks for the final candidate result.
 
 | Finding | Evidence | Pending |
 |---|---|---|
