@@ -189,6 +189,22 @@ try {
       }, null, { timeout: 5000 });
       await page.locator('[data-inbox="actions"]').click();
       assert.equal(await page.locator('#inbox-items .inbox-title').count(), 0);
+      await page.locator('#commitment-label').click();
+      const awaiting = 'Svar fra værkstedet ' + name + ' ' + width;
+      await page.locator('#commitment-title').fill(awaiting);
+      await page.locator('#commitment-time').fill('2099-12-01T12:00');
+      assert.equal(await page.locator('#commitment-dm').isChecked(), false);
+      await page.locator('#commitment-save').click();
+      const caseCard = page.locator('#commitment-list article').filter({ hasText: awaiting });
+      await caseCard.waitFor({ timeout: 5000 });
+      await checkLayout(page, name + '-' + width + '-commitments');
+      const before = await caseCard.innerText();
+      await caseCard.getByRole('button', { name: 'Udsæt 24 t' }).click();
+      await page.waitForFunction(() => document.getElementById('commitment-result').textContent.includes('Udsæt'), null, { timeout: 5000 });
+      await page.waitForFunction(text => !document.querySelector('#commitment-list article')?.innerText.includes(text),
+        before, { timeout: 5000 });
+      await caseCard.getByRole('button', { name: 'Afvis', exact: true }).click();
+      await caseCard.waitFor({ state: 'detached', timeout: 5000 });
       await page.locator('#attention-label').click();
       await page.locator('#briefing-toggle').click();
 

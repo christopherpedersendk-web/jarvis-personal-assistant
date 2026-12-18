@@ -303,14 +303,15 @@ export class GoogleCalendarReadOnly {
     return { status: 'pending_approval', proposal, writeScopeEnabled: this.allowWrite };
   }
 
-  async approveProposal(id) {
+  async approveProposal(id, channel = 'web') {
     const ts = new Date(this.now()).toISOString();
     const target = await this.#commitProposals(list => {
       const item = list.find(p => p.id === id);
       if (!item) throw Object.assign(new Error('Kalenderforslaget blev ikke fundet.'), { status: 404 });
       if (item.status !== 'pending') throw Object.assign(new Error('Kalenderforslaget er allerede behandlet.'), { status: 409 });
-      if (Date.parse(item.expiresAt) <= this.now()) {
+      if (!(Date.parse(item.expiresAt) > this.now())) {
         item.status = 'expired';
+        item.decisionChannel = channel;
         item.decidedAt = ts;
         throw Object.assign(new Error('Kalenderforslaget er udløbet.'), { status: 409 });
       }
@@ -318,6 +319,7 @@ export class GoogleCalendarReadOnly {
         throw Object.assign(new Error('Google Kalender er i skrivebeskyttet tilstand. Sæt GOOGLE_CALENDAR_WRITE=yes i .env og forbind igen for at oprette aftaler.'), { status: 409 });
       }
       item.status = 'executing';
+      item.decisionChannel = channel;
       item.decidedAt = ts;
       return structuredClone(item);
     });
@@ -363,13 +365,15 @@ export class GoogleCalendarReadOnly {
     }
   }
 
-  async rejectProposal(id) {
+  async rejectProposal(id, channel = 'web') {
     const ts = new Date(this.now()).toISOString();
     return this.#commitProposals(list => {
       const item = list.find(p => p.id === id);
       if (!item) throw Object.assign(new Error('Kalenderforslaget blev ikke fundet.'), { status: 404 });
       if (item.status !== 'pending') throw Object.assign(new Error('Kalenderforslaget er allerede behandlet.'), { status: 409 });
+      if (!(Date.parse(item.expiresAt) > this.now())) throw Object.assign(new Error('Forslaget er udløbet.'), { status: 409 });
       item.status = 'rejected';
+      item.decisionChannel = channel;
       item.decidedAt = ts;
       return structuredClone(item);
     });

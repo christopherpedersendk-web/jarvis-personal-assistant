@@ -1,3 +1,4 @@
+import { createOwnerReview, decisionFeed } from './owner-review.mjs';
 import { createOrganizerToolHandler, createVoiceExtraToolHandler } from './server-tool-dispatch.mjs';
 import { readSchedule, updateSchedule } from './briefing-settings.mjs';
 import { approvalSummary } from './approval-summary.mjs';
@@ -539,6 +540,12 @@ const semanticIndex = semanticProvider ? new IncrementalSemanticIndex({ embedBat
 const knowledge = new PersonalKnowledge({ state, semanticScorer: semanticIndex?.score.bind(semanticIndex) });
 const claims = new PersonalClaims({ state, save });
 const followUps = new FollowUpCases({ state, save });
+const ownerReview = createOwnerReview({
+  state, followUps, secretary, transact: mutateV5, save,
+  canRun: () => !providerControl.isStopped() && state.settings?.remindersEnabled !== false,
+  notify: text => discord.notifyOwner(text),
+});
+
 const personalTasks = new PersonalTasks({ state, save });
 const llmRouter = new LlmRouter({
   env: process.env,
@@ -1150,7 +1157,7 @@ async function handleLiveTool(name, args, { scope = 'owner' } = {}) {
           id: proposal.id,
           title: `Indkøbskurv · ${proposal.storeLabel}`,
           description: `${lines}${proposal.additions.length > 8 ? `\n…og ${proposal.additions.length - 8} flere varer.` : ''}`,
-          cartUrl: proposal.cartUrl,
+          cartUrl: proposal.cartUrl, expiresAt: proposal.expiresAt,
         }, { prefix: 'grocery' }).catch(error => logError('Discord kurvkort:', error));
       }
       return { proposal };
@@ -1301,7 +1308,7 @@ async function handleLiveTool(name, args, { scope = 'owner' } = {}) {
         const title = `MCP · ${outcome.approval.serverName || args.serverId} · ${outcome.approval.toolName}`;
         const desc = `Argumenter: ${JSON.stringify(outcome.approval.arguments || {}).slice(0, 600)}`;
         if (typeof discord?.notifyOwnerApproval === 'function') {
-          discord.notifyOwnerApproval({ id: outcome.approval.id, title, description: desc }, { prefix: 'mcp' }).catch(() => {});
+          discord.notifyOwnerApproval({ id: outcome.approval.id, expiresAt: outcome.approval.expiresAt, title, description: desc }, { prefix: 'mcp' }).catch(() => {});
         }
         notifyApprovalPush(title, desc, '/?view=agents#mcp-approvals-list');
       }
@@ -1377,7 +1384,7 @@ async function handleLiveTool(name, args, { scope = 'owner' } = {}) {
         const preview = outcome.batch.moves.slice(0, 6).map(m => `• ${m.folder}: ${m.subject || m.from}`).join('\n');
         const desc = `${preview}${outcome.batch.moves.length > 6 ? `\n… +${outcome.batch.moves.length - 6} flere` : ''}`;
         if (typeof discord?.notifyOwnerApproval === 'function') {
-          discord.notifyOwnerApproval({ id: outcome.batch.id, title, description: desc }, { prefix: 'email_sort' }).catch(() => {});
+          discord.notifyOwnerApproval({ id: outcome.batch.id, expiresAt: outcome.batch.expiresAt, title, description: desc }, { prefix: 'email_sort' }).catch(() => {});
         }
         notifyApprovalPush(title, desc, '/?view=agents#email-sort-batches-list');
       }
@@ -1399,7 +1406,7 @@ async function handleLiveTool(name, args, { scope = 'owner' } = {}) {
         const title = `Send mail (${outcome.draft.account}) → ${outcome.draft.to}`;
         const desc = `Emne: ${outcome.draft.subject}\n\n${String(outcome.draft.body || '').slice(0, 800)}`;
         if (typeof discord?.notifyOwnerApproval === 'function') {
-          discord.notifyOwnerApproval({ id: outcome.draft.id, title, description: desc }, { prefix: 'email_send' }).catch(() => {});
+          discord.notifyOwnerApproval({ id: outcome.draft.id, expiresAt: outcome.draft.expiresAt, title, description: desc }, { prefix: 'email_send' }).catch(() => {});
         }
         notifyApprovalPush(title, desc, '/?view=agents#email-drafts-list');
       }
@@ -1420,7 +1427,7 @@ async function handleLiveTool(name, args, { scope = 'owner' } = {}) {
         const title = `Kalenderaftale · ${outcome.proposal.summary}`;
         const desc = `Tid: ${outcome.proposal.start} → ${outcome.proposal.end}${outcome.proposal.location ? `\nSted: ${outcome.proposal.location}` : ''}`;
         if (typeof discord?.notifyOwnerApproval === 'function') {
-          discord.notifyOwnerApproval({ id: outcome.proposal.id, title, description: desc }, { prefix: 'calendar' }).catch(() => {});
+          discord.notifyOwnerApproval({ id: outcome.proposal.id, expiresAt: outcome.proposal.expiresAt, title, description: desc }, { prefix: 'calendar' }).catch(() => {});
         }
         notifyApprovalPush(title, desc, '/?view=agents#calendar-proposals-list');
       }
@@ -2123,6 +2130,10 @@ function processTextMessage(message, channel = 'text', conversationScope = chann
 }
 
 async function handleMasterMessage(message,metadata){
+  if (/^!(beslutninger|opfølg)(?:\s|$)/iu.test(message)) {
+    providerControl.assertAllowed();
+    return ownerReview.command(message, metadata);
+  }
   if(/^!stamdata(?:\s|$)/iu.test(message)){
     providerControl.assertAllowed();
     if(metadata.guildId)return 'Stamdata redigeres privat under Indstillinger → Om dig og hukommelse → Kontakt og adresser. Jeg viser ingen adresse i serverkanalen.';
@@ -2154,28 +2165,28 @@ const discord = new DiscordGateway({
     }
     if (kind === 'mcp') {
       return decision === 'approve'
-        ? mcpRegistry.approveToolCall(approvalId)
-        : mcpRegistry.rejectToolCall(approvalId);
+        ? mcpRegistry.approveToolCall(approvalId, 'discord')
+        : mcpRegistry.rejectToolCall(approvalId, 'discord');
     }
     if (kind === 'playbook') {
       return decision === 'approve'
-        ? playbookDrafts.approve(approvalId)
-        : playbookDrafts.remove(approvalId);
+        ? playbookDrafts.approve(approvalId, 'discord')
+        : playbookDrafts.reject(approvalId, 'discord');
     }
     if (kind === 'email_send') {
       return decision === 'approve'
-        ? emailAssistant.approveSend(approvalId)
-        : emailAssistant.rejectSend(approvalId);
+        ? emailAssistant.approveSend(approvalId, 'discord')
+        : emailAssistant.rejectSend(approvalId, 'discord');
     }
     if (kind === 'email_sort') {
       return decision === 'approve'
-        ? emailAssistant.approveSortBatch(approvalId)
-        : emailAssistant.rejectSortBatch(approvalId);
+        ? emailAssistant.approveSortBatch(approvalId, {}, 'discord')
+        : emailAssistant.rejectSortBatch(approvalId, 'discord');
     }
     if (kind === 'calendar') {
       return decision === 'approve'
-        ? googleCalendar.approveProposal(approvalId)
-        : googleCalendar.rejectProposal(approvalId);
+        ? googleCalendar.approveProposal(approvalId, 'discord')
+        : googleCalendar.rejectProposal(approvalId, 'discord');
     }
     return secretary.decideAction(approvalId, decision, 'discord');
   },
@@ -2656,6 +2667,8 @@ function pendingOverview() {
     email: emailAssistant.status(),
     calendar: googleCalendar.listProposals(),
     energy: state.elspotProposals,
+    mcp: state.mcpRegistry?.approvals || [],
+    playbook: state.playbookDrafts || [],
   });
 }
 
@@ -2964,6 +2977,9 @@ async function route(req, res) {
       chatLimit.record();
     }
     if (deferredHomeRoute(path)) return json(res, 409, { code: 'CAPABILITY_DEFERRED', error: 'Smart Home afventer den lokale netværksagent. Ingen enhed er kontaktet.' });
+    if (req.method === 'GET' && path === '/api/approvals/history') {
+      return json(res, 200, decisionFeed(state));
+    }
     if (req.method === 'GET' && path === '/api/approvals/summary') {
       return json(res, 200, pendingOverview());
     }
@@ -3191,6 +3207,7 @@ reminders.tick().catch(error => logError('Påmindelsesfejl:', error));
 // Optional consolidated report, separate from the existing personal digest.
 {
   const run = () => {
+    ownerReview.tick().catch(error => logError('Opfølgning:', error));
     if (!providerControl.isStopped() && readSchedule(state).enabled) tickDaily({}, true).catch(error => logError('Daglig briefing:', error));
   };
   const timer = setInterval(run, 60_000);
@@ -3242,7 +3259,7 @@ const emailAssistantTimer = setInterval(() => {
       const desc = `${preview}${batch.moves.length > 6 ? `\n… +${batch.moves.length - 6} flere` : ''}`;
       await secretary.addInbox({ title, kind: 'email-sort', text: desc });
       if (typeof discord?.notifyOwnerApproval === 'function') {
-        await discord.notifyOwnerApproval({ id: batch.id, title, description: desc }, { prefix: 'email_sort' }).catch(() => {});
+        await discord.notifyOwnerApproval({ id: batch.id, expiresAt: batch.expiresAt, title, description: desc }, { prefix: 'email_sort' }).catch(() => {});
       }
       notifyApprovalPush(title, desc, '/?view=agents#email-sort-batches-list');
     },

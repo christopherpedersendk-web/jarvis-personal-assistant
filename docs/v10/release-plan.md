@@ -1,6 +1,6 @@
 # Release roadmap
 
-Updated 18 December 2026. Keep v9.6.0 and existing tags unchanged during stabilisation. Track implementation in the [development tracker](development-tracker.md) and evidence in the [acceptance register](acceptance-register.md).
+Updated 18 December 2026. Keep v9.7.0 and existing tags unchanged during stabilisation. Track implementation in the [development tracker](development-tracker.md) and evidence in the [acceptance register](acceptance-register.md).
 
 ## 1. Security and recovery gate before a patch candidate
 
@@ -13,7 +13,14 @@ Updated 18 December 2026. Keep v9.6.0 and existing tags unchanged during stabili
 
 Keep ASTINUS_BRIEFING_PUSH_RETRY unset by default. In staging, simulate HTTP 429 on every push destination, then verify one retry and a single inbox entry. Repeat with partial acceptance, a timeout and an owner stop. None should retry. Disable recovery by removing the setting and restarting. No queued send survives a restart.
 
-Next, prioritise proactive follow-up and continuity between Discord and web. Verify one decision receipt across both interfaces. Rehearse update activation and rollback in staging with a deliberately unsuccessful health check.
+### M3 and M6 acceptance
+
+- Use an owner-only test account. Review the same non-executing proposal on web and Discord. Compare the ID, outcome and channel in both histories. Attempt a second review and verify the outcome stays unchanged. Test an expired item and check that marking an inbox message read never approves a proposal.
+- Create a synthetic follow-up under I dag → Indbakke → Opfølgninger with Discord off. Confirm one inbox reminder after the deadline and none after restarting with the same state. Snooze, confirm a single reminder at the next deadline, then dismiss it.
+- Separately enable Discord alerts and opt one test case into private notices. Check one DM for that deadline. Verify that a stale command, a guild message or a stopped assistant cannot produce an extra notification. No external actions or live sends are part of CI.
+- Existing cases have reminders off. The new 24-hour expiry applies to newly created secretary proposals. Approval does not execute them. The other domains keep their own rules.
+
+Rehearse update activation and rollback in staging with a deliberately unsuccessful health check.
 
 ## 3. Usability and controlled expansion
 
@@ -21,4 +28,4 @@ Simplify settings and navigation, then verify inventory, transport and planning 
 
 ## Rollback
 
-Stop new scheduled and device work before restoring the previous build. Preserve the durable claims and reconcile uncertain deliveries before retrying. Disable saved briefing schedules in the web UI and clear ASTINUS_PRESENCE_MEMBERS if needed. Keep the HTTPS proxy and CA intact. Never revert to forwarding bearer tokens over HTTP. No schema migration is required for #126–131.
+Stop new scheduled and device work before restoring the previous build. Preserve the durable claims and reconcile uncertain deliveries before retrying. Disable saved briefing schedules in the web UI and clear ASTINUS_PRESENCE_MEMBERS if needed. Keep the HTTPS proxy and CA intact. Never revert to forwarding bearer tokens over HTTP. Disable commitment reminders before rollback. Retain the follow-up records and their remindedFor markers. No schema migration is required for #134.

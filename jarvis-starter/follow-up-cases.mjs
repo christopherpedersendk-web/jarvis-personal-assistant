@@ -45,6 +45,7 @@ export class FollowUpCases {
     if (this.list().length >= 200) throw new Error('Højst 200 aktive opfølgningssager.');
     const record = { id: randomUUID(), revision: 1, awaiting, source: source(input.source),
       nextCheckAt, stopCondition, status: 'open', observations: [],
+      reminderEnabled: input.reminderEnabled === true, discordReminder: input.reminderEnabled === true && input.discordReminder === true,
       lastDecision: 'created', createdAt: this.now().toISOString(), updatedAt: this.now().toISOString() };
     this.state.followUpCases.push(record);
     await this.save();
@@ -57,8 +58,14 @@ export class FollowUpCases {
     if (record.revision !== expectedRevision) throw new Error('Opfølgningssagen er ændret; genindlæs revisionen.');
     if (record.status !== 'open') throw new Error('Afsluttede eller annullerede sager kan ikke genåbnes automatisk.');
     const at = this.now().toISOString();
-    if (action === 'snooze') {
-      record.nextCheckAt = time(changes.nextCheckAt, 'Næste kontrol');
+    if (action === 'reminders') {
+      if (typeof changes.reminderEnabled !== 'boolean') throw new Error('Vælg påmindelse til eller fra.');
+      record.reminderEnabled = changes.reminderEnabled;
+      record.discordReminder = record.reminderEnabled && changes.discordReminder === true;
+    } else if (action === 'snooze') {
+      const next = time(changes.nextCheckAt, 'Næste kontrol');
+      if (record.reminderEnabled && next <= at) throw new Error('Vælg en fremtidig påmindelse.');
+      record.nextCheckAt = next;
     } else if (action === 'observe') {
       const observation = normalizeObservation(changes.observation, this.now());
       const nextCheckAt = changes.nextCheckAt === undefined ? record.nextCheckAt : time(changes.nextCheckAt, 'Næste kontrol');

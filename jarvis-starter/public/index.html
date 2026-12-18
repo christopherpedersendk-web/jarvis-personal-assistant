@@ -84,9 +84,26 @@
             </div>
             <div id="approvals-list" class="stack-sm"></div>
             <div id="inbox-items" class="stack-sm"></div>
+            <button type="button" class="secondary compact-btn" id="commitment-label" aria-expanded="false" aria-controls="commitments">Opfølgninger</button>
+            <div class="stack-sm hidden" id="commitments">
+            <form id="commitment-form" class="stack-sm">
+              <label for="commitment-title">Hvad venter du på?</label>
+              <input id="commitment-title" maxlength="500" required placeholder="Fx svar fra håndværkeren">
+              <label for="commitment-time">Påmind mig i indbakken (lokal tid på enheden)</label>
+              <input type="datetime-local" id="commitment-time" required>
+              <label><input id="commitment-dm" type="checkbox"> Send også en privat Discord-påmindelse, hvis Discord-beskeder er slået til</label>
+              <div class="row-actions">
+                <button id="commitment-save" type="submit" class="primary compact-btn">Opret opfølgning</button>
+                <button id="commitment-refresh" type="button" class="secondary compact-btn">Opdater</button>
+              </div>
+            </form>
+            <p class="muted small-text">Listen viser dansk tid. Brug !opfølg i en privat besked til ASTINUS.</p>
+            <p role="status" id="commitment-result"></p>
+            <div class="stack-sm" id="commitment-list"></div>
+            </div>
           </div>
         </details>
-        <details id="decision-log" class="hidden"><summary>Tidligere beslutninger</summary><div id="decision-items"></div></details>
+        <details id="decision-log" class="hidden"><summary>Beslutninger og kvitteringer</summary><div id="decision-items"></div></details>
         <div class="command-grid">
           <section id="chat-panel" class="card chat-card" aria-label="Samtale og stemme">
             <div class="card-head">

@@ -313,7 +313,7 @@ export class SecretaryCore {
     if (typeof description !== 'string' || !description.trim() || description.length > 2000) throw new Error('Angiv en beskrivelse på højst 2.000 tegn.');
     if (url && (typeof url !== 'string' || !/^https:\/\//i.test(url) || url.length > 500)) throw new Error('Brug kun gyldige HTTPS-links.');
     const item = { id: randomUUID(), kind, title: title.trim(), description: description.trim(), url,
-      status: 'pending', createdAt: this.now().toISOString() };
+      status: 'pending', createdAt: this.now().toISOString(), expiresAt: new Date(this.now().getTime() + 86400000).toISOString() };
     this.state.approvals.unshift(item);
     this.state.approvals = this.state.approvals.slice(0, 100);
     await this.save();
@@ -323,6 +323,9 @@ export class SecretaryCore {
   async decideAction(id, decision, channel = 'web') {
     const item = this.state.approvals.find(x => x.id === id && x.status === 'pending');
     if (!item) throw new Error('Handlingen findes ikke eller er allerede behandlet.');
+    if (item.expired || (item.expiresAt != null && !(Date.parse(item.expiresAt) > this.now().getTime()))) {
+      throw Object.assign(new Error('Forslaget er udløbet.'), { status: 409 });
+    }
     if (!['approve', 'reject'].includes(decision)) throw new Error('Ugyldig beslutning.');
     // Approval is explicitly NOT execution; a future browser adapter must re-check authorization.
     item.status = decision === 'approve' ? 'approved_not_executed' : 'rejected';

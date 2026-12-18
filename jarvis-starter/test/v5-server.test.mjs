@@ -2040,3 +2040,34 @@ test('local-only server contacts only loopback Ollama during private chat, outag
   assert.ok(events.includes('loopback'));
   assert.ok(events.every(event => event === 'loopback'), events.join(', '));
 });
+
+test('M3 and M6 owner HTTP actions and private commands share durable identifiers', { timeout: 15000 }, async t => {
+  const f = await fixture(t);
+  const history = '/api/approvals/history';
+  await f.api('GET', history, undefined, 401, false);
+  const created = (await f.api('POST', '/api/approvals', {
+    title: 'Review', description: 'private fixture', kind: 'other',
+  }, 201)).data.action;
+  const id = 'approval:' + created.id;
+  const pending = (await f.api('GET', history)).data.pending.find(row => row.id === id);
+  assert.equal(pending.expiresAt, created.expiresAt);
+  await f.api('POST', '/api/approvals/' + created.id + '/decision', { decision: 'approve' });
+  const reply = (await f.api('POST', '/api/message', { message: '!beslutninger' })).data.answer;
+  assert.ok(reply.includes(id));
+  assert.doesNotMatch(reply, /private fixture/);
+  const follow = (await f.api('POST', '/api/follow-ups', {
+    awaiting: 'Svar', nextCheckAt: '2099-11-06T12:00:00+01:00', stopCondition: 'Slut',
+    reminderEnabled: true, source: { kind: 'owner', id: 'web' },
+  }, 201)).data.case;
+  const key = follow.id.slice(0, 8) + '-1';
+  await f.api('POST', '/api/message', { message: '!opfølg færdig ' + key });
+  const result = (await f.api('GET', '/api/follow-ups')).data.cases.find(row => row.id === follow.id);
+  assert.equal(result.status, 'completed');
+  await f.api('PATCH', '/api/follow-ups/' + follow.id, { action: 'cancel', expectedRevision: 1 }, 409);
+  await f.stop();
+  await f.start();
+  const receipts = (await f.api('GET', history)).data.receipts.filter(row => row.id === id);
+  assert.equal(receipts.length, 1);
+  assert.equal(receipts[0].channel, 'web');
+  assert.equal(receipts[0].status, 'approved_not_executed');
+});

@@ -1,6 +1,6 @@
 # ASTINUS v10 development
 
-Updated 18 December 2026. Package baseline v9.6.0. Follow the [release roadmap](release-plan.md), [acceptance register](acceptance-register.md), [architecture](architecture.md) and [security findings](security-findings.md).
+Updated 18 December 2026. Package baseline v9.7.0 (#133). Follow the [release roadmap](release-plan.md), [acceptance register](acceptance-register.md), [architecture](architecture.md) and [security findings](security-findings.md).
 
 ## Delivered in the repository
 
@@ -12,8 +12,16 @@ Updated 18 December 2026. Package baseline v9.6.0. Follow the [release roadmap](
 | Transactional Home Assistant approvals, price and reminder deduplication | #129 | Simulated devices only |
 | Partial LAN outage reporting and opt-in aggregate presence | #130 | Synthetic LAN only |
 | Verified HTTPS exports, local-only model and audio controls | #131 | See the acceptance register for remaining checks |
+| Briefing recovery and local provider checks | #132 | Staging checks remain open |
 
-## Current increment
+## M3 and M6 · [PR #134](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/pull/134)
+
+| Milestone | Implemented | Remaining acceptance |
+|---|---|---|
+| M3 decisions | Shared identifiers, channel, expiry and outcomes in the web history and private !beslutninger command. Existing handlers still authorise writes. | Check a private Discord card against a web decision on staging. Confirm stale buttons cannot execute again. |
+| M6 commitments | Owner-created follow-ups, opt-in inbox reminders, optional Discord notices, snooze, completion and dismissal. Settings and deadline claims survive restart. | Verify a real timed reminder and private DM on staging, including a stop and restart. |
+
+## Previous increment
 
 - **M1** adds an isolated server test for local chat, streaming, local model failure and cloud voice refusal. The test records outbound fetch and TCP attempts in the disposable process.
 - **M2** adds opt-in Web Push recovery for briefings, Danish recovery advice in delivery history and protection for renewed subscriptions. See [recovery settings](architecture.md#briefing-recovery).
@@ -26,9 +34,8 @@ Updated 18 December 2026. Package baseline v9.6.0. Follow the [release roadmap](
 | P0 | M1 privacy | Repeat network checks outside the Node process on isolated staging during local chat, Discord, documents, voice and background work. Verify no cloud model requests, including on failure. |
 | P0 | M1 kiosk | Build both generated profiles with a test CA. Reject invalid certificates and redirects. Migrate one display, rotate its old token and verify cold boot, refresh and outage recovery. |
 | P1 | M2 reliability | Extend recovery advice to other integrations. Require a confirmed rejection before considering any Discord retry. Reconcile digest and briefing schedules. Verify restart and daylight saving transitions. |
-| P1 | M3 decisions | Unify decision IDs, expiry and receipts across Discord and web. Prove simultaneous reviews execute once and read status stays independent. |
 | P1 | M11–14 operations | Rehearse approval through activation, health check, failed update and rollback on staging. Record the running build and last successful restore. |
-| P1 | M6–10 assistant features | Start with opt-in commitment follow-up. Prove one reminder per deadline across channels, including snooze and dismissal. Inventory, transport, local routing and controlled planning follow. |
+| P1 | M7–10 assistant features | Inventory, transport, local routing and controlled planning. Preserve opt-in follow-up and owner review. |
 | P2 | M4–5 navigation | Extract domains, preserve deep links and simplify settings. Test keyboard access and small-screen navigation. |
 | P2 | M11–14 acceptance | Complete comparison, deployment evidence and release review. |
 

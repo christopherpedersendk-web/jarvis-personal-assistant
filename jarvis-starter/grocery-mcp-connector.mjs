@@ -634,6 +634,7 @@ export class GroceryMcpService {
       if (!proposal || proposal.status !== 'pending') {
         throw new Error('Kurvforslaget kan ikke afvises.');
       }
+      this.#pending(id);
       proposal.status = 'declined';
       proposal.decisionChannel = channel;
       proposal.declinedAt = this.now().toISOString();

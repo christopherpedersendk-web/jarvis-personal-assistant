@@ -134,12 +134,25 @@ export class PlaybookDraftsService {
     });
   }
 
-  async approve(id) {
+  async reject(id, channel = 'web') {
+    return this.#commit(list => {
+      const row = list.find(item => item.id === id);
+      if (row?.status !== 'draft') throw Object.assign(new Error('Kladden er allerede behandlet.'), { status: 409 });
+      row.status = 'rejected';
+      row.decisionChannel = channel;
+      row.decidedAt = this.now().toISOString();
+      return structuredClone(row);
+    });
+  }
+
+  async approve(id, channel = 'web') {
     const ts = this.now().toISOString();
     return this.#commit(list => {
       const target = list.find(p => p.id === id);
       if (!target) throw Object.assign(new Error('Playbook-kladden blev ikke fundet.'), { status: 404 });
       if (target.status === 'approved') return structuredClone(target);
+      if (target.status !== 'draft') throw Object.assign(new Error('Kladden er allerede behandlet.'), { status: 409 });
+      target.decisionChannel = channel;
       // Supersede older approved versions with the same playbook slug
       for (const other of list) {
         if (other.id !== target.id && other.name === target.name && other.status === 'approved') {

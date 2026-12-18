@@ -26,3 +26,15 @@ No deployment, physical action or real outbound notification is part of these fi
 Run `node --test test/v10-push-recovery.test.mjs` for the five synthetic push cases. The tests exercise encrypted sends with a simulated provider, a bounded delay, disabled recovery, uncertain and partial outcomes, cancellation and subscription renewal. All five passed locally.
 
 Run `node --test --test-name-pattern="local-only server" test/v5-server.test.mjs` for the isolated process. The [initial isolated test](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/actions/runs/50271682112/job/155055383156) recorded two local answers and one local failure, with zero cloud fallback attempts and both cloud voice routes refused. The same run flagged the fixture setup, so the local-only flag now comes from the shared synthetic environment helper. See [PR checks](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/pull/132/checks) for the combined result. This check covers Node fetch and TCP in a disposable server process. Independent packet capture, real provider responses, hardware and staging recovery remain open.
+
+## M3 and M6
+
+[Candidate checks for #134](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/pull/134/checks) cover the following cases.
+
+| Check | Evidence sought |
+|---|---|
+| test/v10-owner-review.test.mjs | Race two channels against a mock calendar and observe one write after the durable claim. Verify expiry, read independence, no duplicate reminder after failed storage or restart, and stale command rejection. |
+| test/v5-server.test.mjs | Owner authentication, shared web and command identifiers, cross-channel completion, stale revision refusal and history after server restart. |
+| scripts/gui-visual-smoke.mjs | Open the inbox, create a future local case, snooze it and dismiss it using Chromium and WebKit across the viewport matrix. |
+
+Live Discord, actual calendar writes, production activation and long-running staging checks are outside these tests.
