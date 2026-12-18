@@ -1336,7 +1336,7 @@ export class EmailAssistantService {
     return { status: 'pending_approval', batch };
   }
 
-  async approveSortBatch(batchId, { excludedUids = [], overrides = {} } = {}) {
+  async approveSortBatch(batchId, { excludedUids = [], overrides = {} } = {}, channel = 'web') {
     if (this.control?.isStopped?.()) throw Object.assign(new Error('ASTINUS er stoppet.'), { code: 'ASSISTANT_STOPPED' });
     const ts = this.now().toISOString();
     const excludedSet = new Set(Array.isArray(excludedUids) ? excludedUids.map(u => String(u || '').trim()).filter(Boolean) : []);
@@ -1348,8 +1348,9 @@ export class EmailAssistantService {
       const item = data.sortBatches.find(b => b.id === batchId);
       if (!item) throw Object.assign(new Error('Sorteringsbatchen blev ikke fundet.'), { status: 404 });
       if (item.status !== 'pending') throw Object.assign(new Error('Sorteringsbatchen er allerede behandlet.'), { status: 409 });
-      if (Date.parse(item.expiresAt) <= this.now().getTime()) {
+      if (!(Date.parse(item.expiresAt) > this.now().getTime())) {
         item.status = 'expired';
+        item.decisionChannel = channel;
         item.decidedAt = ts;
         throw Object.assign(new Error('Sorteringsbatchen er udløbet. Opret en ny skanning.'), { status: 409 });
       }
@@ -1397,6 +1398,7 @@ export class EmailAssistantService {
         if (keys.length > 500) for (const k of keys.slice(0, keys.length - 500)) delete data.localCategories[k];
         item.status = 'completed';
         item.executionMode = 'local_only';
+        item.decisionChannel = channel;
         item.decidedAt = ts;
         item.movedCount = 0;
         item.failedCount = 0;
@@ -1404,6 +1406,7 @@ export class EmailAssistantService {
         return { ...structuredClone(item), __localOnly: true };
       }
       item.status = 'executing';
+      item.decisionChannel = channel;
       item.decidedAt = ts;
       return structuredClone(item);
     });
@@ -1753,13 +1756,15 @@ export class EmailAssistantService {
     return { status: 'pending_approval', batch };
   }
 
-  async rejectSortBatch(batchId) {
+  async rejectSortBatch(batchId, channel = 'web') {
     const ts = this.now().toISOString();
     return this.#commit(data => {
       const item = data.sortBatches.find(b => b.id === batchId);
       if (!item) throw Object.assign(new Error('Sorteringsbatchen blev ikke fundet.'), { status: 404 });
       if (item.status !== 'pending') throw Object.assign(new Error('Sorteringsbatchen er allerede behandlet.'), { status: 409 });
+      if (!(Date.parse(item.expiresAt) > this.now().getTime())) throw Object.assign(new Error('Forslaget er udløbet.'), { status: 409 });
       item.status = 'rejected';
+      item.decisionChannel = channel;
       item.decidedAt = ts;
       return structuredClone(item);
     });
@@ -1813,15 +1818,16 @@ export class EmailAssistantService {
     return { status: 'pending_approval', draft };
   }
 
-  async approveSend(draftId) {
+  async approveSend(draftId, channel = 'web') {
     if (this.control?.isStopped?.()) throw Object.assign(new Error('ASTINUS er stoppet.'), { code: 'ASSISTANT_STOPPED' });
     const ts = this.now().toISOString();
     const draft = await this.#commit(data => {
       const item = data.drafts.find(d => d.id === draftId);
       if (!item) throw Object.assign(new Error('E-mailudkastet blev ikke fundet.'), { status: 404 });
       if (item.status !== 'pending') throw Object.assign(new Error('E-mailudkastet er allerede behandlet.'), { status: 409 });
-      if (Date.parse(item.expiresAt) <= this.now().getTime()) {
+      if (!(Date.parse(item.expiresAt) > this.now().getTime())) {
         item.status = 'expired';
+        item.decisionChannel = channel;
         item.decidedAt = ts;
         throw Object.assign(new Error('E-mailudkastet er udløbet. Opret et nyt udkast.'), { status: 409 });
       }
@@ -1830,6 +1836,7 @@ export class EmailAssistantService {
         throw Object.assign(new Error(`SMTP er ikke konfigureret for kontoen '${item.account}'.`), { status: 409 });
       }
       item.status = 'executing';
+      item.decisionChannel = channel;
       item.decidedAt = ts;
       return structuredClone(item);
     });
@@ -1879,13 +1886,15 @@ export class EmailAssistantService {
     }
   }
 
-  async rejectSend(draftId) {
+  async rejectSend(draftId, channel = 'web') {
     const ts = this.now().toISOString();
     return this.#commit(data => {
       const item = data.drafts.find(d => d.id === draftId);
       if (!item) throw Object.assign(new Error('E-mailudkastet blev ikke fundet.'), { status: 404 });
       if (item.status !== 'pending') throw Object.assign(new Error('E-mailudkastet er allerede behandlet.'), { status: 409 });
+      if (!(Date.parse(item.expiresAt) > this.now().getTime())) throw Object.assign(new Error('Forslaget er udløbet.'), { status: 409 });
       item.status = 'rejected';
+      item.decisionChannel = channel;
       item.decidedAt = ts;
       return structuredClone(item);
     });

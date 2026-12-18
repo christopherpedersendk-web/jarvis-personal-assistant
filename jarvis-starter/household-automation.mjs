@@ -532,6 +532,8 @@ export class HouseholdAutomationService {
         throw Object.assign(new Error('Lokal LAN-agent (Home Assistant) er ikke konfigureret.'), { status: 503 });
       }
       current.status = 'executing';
+      current.decisionChannel = automaticRule ? 'automatic' : 'web';
+      current.decidedAt = this.now().toISOString();
       return { ...current };
     });
     if (!proposal) throw Object.assign(new Error('Elspot-forslaget er udløbet.'), { status: 409 });
@@ -566,6 +568,8 @@ export class HouseholdAutomationService {
       if (proposal.status !== 'pending') {
         throw Object.assign(new Error(`Forslaget kan ikke afvises (status: ${proposal.status}).`), { status: 409 });
       }
+      if (!(Date.parse(proposal.expiresAt) > this.now().getTime())) throw Object.assign(new Error('Forslaget er udløbet.'), { status: 409 });
+      proposal.decisionChannel = 'web';
       proposal.status = 'declined';
       proposal.declinedAt = this.now().toISOString();
       return { ok: true, proposal: { ...proposal } };

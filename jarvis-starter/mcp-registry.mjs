@@ -575,7 +575,7 @@ export class McpRegistryService {
     };
   }
 
-  async approveToolCall(approvalId) {
+  async approveToolCall(approvalId, channel = 'web') {
     if (this.control?.isStopped?.()) {
       throw Object.assign(new Error('ASTINUS er stoppet. MCP-godkendelse kan ikke udføres.'), { code: 'ASSISTANT_STOPPED' });
     }
@@ -587,14 +587,16 @@ export class McpRegistryService {
       if (record.status !== 'pending') {
         throw Object.assign(new Error(`MCP-godkendelsen er allerede behandlet (${record.status}).`), { status: 409 });
       }
-      if (Date.parse(record.expiresAt) <= nowMs) {
+      if (!(Date.parse(record.expiresAt) > this.now().getTime())) {
         record.status = 'expired';
+        record.decisionChannel = channel;
         record.decidedAt = new Date(nowMs).toISOString();
         throw Object.assign(new Error('MCP-godkendelsen er udløbet.'), { status: 409 });
       }
       const server = data.servers.find(s => s.id === record.serverId && s.enabled);
       if (!server) throw Object.assign(new Error('MCP-serveren er ikke længere aktiv.'), { status: 409 });
       record.status = 'executing';
+      record.decisionChannel = channel;
       record.decidedAt = new Date(nowMs).toISOString();
       return { approval: structuredClone(record), server: structuredClone(server) };
     });
@@ -626,7 +628,7 @@ export class McpRegistryService {
     }
   }
 
-  async rejectToolCall(approvalId) {
+  async rejectToolCall(approvalId, channel = 'web') {
     const ts = this.now().toISOString();
     return this.#commit(data => {
       const record = data.approvals.find(a => a.id === approvalId);
@@ -634,7 +636,9 @@ export class McpRegistryService {
       if (record.status !== 'pending') {
         throw Object.assign(new Error(`MCP-godkendelsen er allerede behandlet (${record.status}).`), { status: 409 });
       }
+      if (!(Date.parse(record.expiresAt) > this.now().getTime())) throw Object.assign(new Error('Forslaget er udløbet.'), { status: 409 });
       record.status = 'rejected';
+      record.decisionChannel = channel;
       record.decidedAt = ts;
       return { ok: true, approval: structuredClone(record) };
     });

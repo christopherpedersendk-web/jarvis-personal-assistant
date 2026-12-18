@@ -298,12 +298,15 @@ export function createAssistantRoutes({
     }
 
     if (req.method === 'GET' && path === '/api/follow-ups') {
-      json(res, 200, { cases: followUps.list({ includeClosed: true }), due: followUps.due() });
+      json(res, 200, { cases: followUps.list({ includeClosed: true }), due: followUps.due(),
+        remindersEnabled: state.settings?.remindersEnabled !== false && !providerControl.isStopped(),
+        discordEnabled: state.settings?.discordAlertsEnabled === true });
       return true;
     }
     if (req.method === 'POST' && path === '/api/follow-ups') {
       try {
         const input = await bodyJson(req);
+        if (input.reminderEnabled === true) rejectSecrets(input.awaiting);
         const record = await mutateV5(['followUpCases'], () => followUps.create(input));
         json(res, 201, { case: record });
       } catch (error) {
@@ -1386,14 +1389,14 @@ export function createAssistantRoutes({
       return true;
     }
 
-    const playbookApprove = path.match(/^\/api\/playbooks\/([0-9a-f-]{36})\/approve$/);
+    const playbookApprove = path.match(/^\/api\/playbooks\/([0-9a-f-]{36})\/(approve|reject)$/);
     if (req.method === 'POST' && playbookApprove) {
       if (!playbookDrafts) {
         json(res, 503, { error: 'Playbook-modulet er ikke tilgængeligt.' });
         return true;
       }
       try {
-        const playbook = await playbookDrafts.approve(playbookApprove[1]);
+        const playbook = playbookApprove[2] === 'reject' ? await playbookDrafts.reject(playbookApprove[1]) : await playbookDrafts.approve(playbookApprove[1]);
         json(res, 200, { playbook, playbooks: playbookDrafts.list() });
       } catch (error) {
         json(res, error.status || 400, { error: error.message });

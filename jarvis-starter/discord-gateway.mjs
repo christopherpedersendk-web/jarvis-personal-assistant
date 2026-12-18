@@ -765,7 +765,9 @@ export class DiscordGateway {
       `**ASTINUS · Afventer din godkendelse**`,
       `**${String(approval.title || approval.storeLabel || 'Handling').slice(0, 140)}**`,
       String(approval.description || '').slice(0, 1200),
-      '_Godkendelse registrerer kun beslutningen — ASTINUS gennemfører aldrig betaling automatisk._',
+      prefix + ':' + approval.id,
+      approval.expiresAt ? 'Udløber ' + new Date(approval.expiresAt).toLocaleString('da-DK', { timeZone: 'Europe/Copenhagen' }) : '',
+      prefix === 'approval' ? 'Godkendelse registrerer kun din beslutning.' : 'Godkend kun, hvis du ønsker handlingen udført. Ingen automatisk betaling.',
     ].filter(Boolean);
     const content = redactSecrets(lines.join('\n'), [token]).slice(0, 1900);
     const dmRes = await this.fetcher('https://discord.com/api/v10/users/@me/channels', {
@@ -781,7 +783,7 @@ export class DiscordGateway {
     const sendRes = await this.fetcher(`https://discord.com/api/v10/channels/${channel.id}/messages`, {
       method: 'POST',
       headers: { Authorization: `Bot ${token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ content, components: buildApprovalComponents(approval, { prefix }) }),
+      body: JSON.stringify({ content, allowed_mentions: { parse: [] }, components: buildApprovalComponents(approval, { prefix }) }),
       signal: AbortSignal.timeout(20_000),
     });
     return sendRes.ok;
@@ -870,10 +872,10 @@ export class DiscordGateway {
                   ? '✅ Batch-sortering godkendt og udført'
                   : parsed.kind === 'calendar'
                     ? '✅ Kalenderaftale godkendt og oprettet'
-                    : '✅ Godkendt (uden automatisk betaling)')
+                    : '✅ Godkendt (uden automatisk betaling) · ikke udført')
         : '❌ Afvist';
       const base = parsed.messageContent || `**${action?.title || action?.storeLabel || 'Handling'}**`;
-      const updated = `${base}\n\n**Beslutning:** ${statusLabel}`.slice(0, 1950);
+      const updated = `${base.slice(0, 1700)}\n\n**Beslutning:** ${statusLabel}\n${parsed.kind}:${parsed.approvalId}`;
       await respond(7, {
         content: updated,
         components: buildApprovalComponents(action || { id: parsed.approvalId }, { disabled: true, prefix: parsed.kind }),

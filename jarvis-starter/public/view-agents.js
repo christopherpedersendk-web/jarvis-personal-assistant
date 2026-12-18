@@ -1174,7 +1174,7 @@
       }
       for (const pb of items) {
         const statusLevel = pb.status === 'approved' ? 'green' : pb.status === 'draft' ? 'yellow' : 'neutral';
-        const statusText = pb.status === 'approved' ? 'Godkendt' : pb.status === 'draft' ? 'Kladde (inaktiv)' : 'Erstattet';
+        const statusText = pb.status === 'approved' ? 'Godkendt' : pb.status === 'draft' ? 'Kladde (inaktiv)' : pb.status === 'rejected' ? 'Afvist' : 'Erstattet';
         host.append(el('div', { className: 'list-row' },
           el('div', { className: 'stack-sm' },
             el('div', { className: 'row-actions' },
@@ -1213,6 +1213,16 @@
                   const res = await api(`/api/playbooks/${encodeURIComponent(pb.id)}/approve`, { method: 'POST', body: '{}' });
                   renderPlaybooks(res.playbooks);
                   toast(`Playbook godkendt og aktiveret: ${pb.title || pb.name}`);
+                } catch (error) { toast(error.message); }
+              },
+            }) : null,
+            pb.status === 'draft' ? el('button', {
+              type: 'button', className: 'secondary compact-btn', text: 'Afvis',
+              onClick: async () => {
+                try {
+                  const res = await api('/api/playbooks/' + encodeURIComponent(pb.id) + '/reject', { method: 'POST', body: '{}' });
+                  renderPlaybooks(res.playbooks);
+                  toast('Kladden er afvist.');
                 } catch (error) { toast(error.message); }
               },
             }) : null,

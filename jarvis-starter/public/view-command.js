@@ -925,12 +925,14 @@
       const list = byId('approvals-list');
       if (!list || !getToken()) return;
 
-      const [secRes, grocRes, devRes, discordRes, overview] = await Promise.allSettled([
+      const [secRes, grocRes, devRes, discordRes, overview, history, cases] = await Promise.allSettled([
         api('/api/secretary'),
         api('/api/grocery/status'),
         api('/api/self-development'),
         api('/api/discord/settings'),
         api('/api/approvals/summary'),
+        api('/api/approvals/history'),
+        api('/api/follow-ups'),
       ]);
 
       const cards = [];
@@ -1099,19 +1101,99 @@
         );
       }
 
-      const receipts = [...(secRes.value?.approvals || []), ...(grocRes.value?.proposals || [])]
-        .filter(row => row.decidedAt || row.approvedAt || row.declinedAt || row.status === 'expired')
-        .map(row => {
-          const at = row.decidedAt || row.approvedAt || row.declinedAt || row.expiresAt || row.createdAt || '';
-          const labels = {declined: 'Afvist', rejected: 'Afvist', unknown: 'Ukendt udfald – kontrollér kurven',
-            partial: 'Delvist opdateret – kontrollér kurven', expired: 'Udløbet – bed om et nyt forslag',
-            applying: 'Kurven opdateres', completed: row.store ? 'Kurven er opdateret' : 'Godkendt'};
-          const label = labels[row.status] || 'Godkendt';
-          const origin = row.decisionChannel === 'discord' ? ' i Discord' : row.decisionChannel === 'web' ? ' på web' : '';
-          return { at, text: (row.title || row.storeLabel || 'Kurv') + ' · ' + label + origin + ' · ' + new Date(at).toLocaleString('da-DK') };
-        }).sort((a, b) => b.at.localeCompare(a.at));
-      byId('decision-log').classList.toggle('hidden', !receipts.length);
-      byId('decision-items').replaceChildren(...receipts.map(row => el('p', {text: row.text})));
+      const log = byId('decision-items');
+      const decisionsData = history.value;
+      const rows = [...(decisionsData?.pending || []), ...(decisionsData?.receipts || [])];
+      byId('decision-log').classList.toggle('hidden', !rows.length && history.status === 'fulfilled');
+      const channel = { web: 'web', discord: 'Discord', automatic: 'automatisk' };
+      log.replaceChildren(...rows.map(row => {
+        const when = row.status === 'pending'
+          ? row.expiresAt ? 'Udløber ' + formatDate(row.expiresAt) : 'Ingen tidsfrist'
+          : formatDate(row.at);
+        return el('article', { className: 'approval-item' },
+          el('strong', { text: [row.label, row.title, row.result].filter(Boolean).join(' · ') }),
+          el('p', { className: 'small-text', text: [when, channel[row.channel], row.id].filter(Boolean).join(' · ') }));
+      }));
+      if (history.status === 'rejected') log.textContent = 'Beslutninger kunne ikke hentes. Opdater indbakken.';
+      renderCommitments(cases.value);
+    }
+
+    const commitments = byId('commitment-list');
+    const caseResult = byId('commitment-result');
+    let caseBusy = false;
+    let caseSignature;
+    async function changeCase(path, method, data, message) {
+      if (caseBusy || !getToken()) return;
+      const epoch = sessionEpoch;
+      caseBusy = true;
+      byId('commitment-save').disabled = true;
+      try {
+        await api(path, { method, body: JSON.stringify(data) });
+        if (epoch !== sessionEpoch) return;
+        caseResult.textContent = message;
+        if (method === 'POST') byId('commitment-form').reset();
+      } catch (error) {
+        if (epoch === sessionEpoch) caseResult.textContent = error.message;
+      } finally {
+        if (epoch === sessionEpoch) {
+          caseBusy = false;
+          byId('commitment-save').disabled = false;
+          await refreshApprovals();
+        }
+      }
+    }
+    byId('commitment-label')?.addEventListener('click', event => {
+      const closed = byId('commitments').classList.toggle('hidden');
+      event.currentTarget.setAttribute('aria-expanded', String(!closed));
+      if (!closed) refreshApprovals();
+    });
+    byId('commitment-refresh')?.addEventListener('click', refreshApprovals);
+    byId('commitment-form')?.addEventListener('submit', event => {
+      event.preventDefault();
+      const awaiting = byId('commitment-title').value.trim();
+      const time = new Date(byId('commitment-time').value);
+      if (!awaiting || !(time.getTime() > Date.now())) {
+        caseResult.textContent = 'Angiv en beskrivelse og et tidspunkt i fremtiden.';
+        return;
+      }
+      changeCase('/api/follow-ups', 'POST', {
+        awaiting, nextCheckAt: time.toISOString(), stopCondition: 'Afslut eller afvis',
+        source: { kind: 'owner', id: 'web' }, reminderEnabled: true, discordReminder: byId('commitment-dm').checked,
+      }, 'Opfølgningen er oprettet.');
+    });
+    function renderCommitments(data) {
+      if (!commitments) return;
+      if (!data?.cases) {
+        caseSignature = null;
+        commitments.textContent = 'Kunne ikke hente opfølgninger. Prøv igen.';
+        return;
+      }
+      const open = data.cases.filter(row => row.status === 'open');
+      const due = new Set((data.due || []).map(row => row.id));
+      const signature = JSON.stringify([open, [...due], data.remindersEnabled, data.discordEnabled]);
+      if (caseSignature === signature) return;
+      caseSignature = signature;
+      byId('commitment-label').textContent = 'Opfølgninger · ' + open.length + ' åbne' + (due.size ? ' · ' + due.size + ' nu' : '');
+      commitments.replaceChildren(...open.map(row => {
+        const button = (text, action, changes = () => ({})) => el('button', {
+          type: 'button', className: 'secondary compact-btn', text,
+          onClick: () => changeCase('/api/follow-ups/' + encodeURIComponent(row.id), 'PATCH',
+            { expectedRevision: row.revision, action, ...changes() }, text + ' · gemt'),
+        });
+        const status = !row.reminderEnabled ? 'Påmindelse slået fra' : row.remindedFor === row.nextCheckAt
+          ? 'Gemt i indbakken' : !data.remindersEnabled ? 'Påmindelser på pause' : 'Påmindelse aktiv';
+        return el('article', { className: 'approval-item' },
+          el('strong', { text: row.awaiting }),
+          el('p', { text: [due.has(row.id) ? 'Forfalden' : '', formatDate(row.nextCheckAt), status,
+            row.discordReminder && !data.discordEnabled ? 'Discord er slået fra' : ''].filter(Boolean).join(' · ') }),
+          el('div', { className: 'row-actions' },
+            button('Udsæt 24 t', 'snooze', () => ({ nextCheckAt: new Date(Math.max(Date.now(), Date.parse(row.nextCheckAt)) + 86400000).toISOString() })),
+            button('Afslut', 'complete'), button('Afvis', 'cancel'),
+            button(row.reminderEnabled ? 'Slå fra' : 'Påmind mig', 'reminders', () => ({ reminderEnabled: !row.reminderEnabled })),
+            row.reminderEnabled ? button(row.discordReminder ? 'Fjern Discord' : 'Tilføj Discord', 'reminders',
+              () => ({ reminderEnabled: true, discordReminder: !row.discordReminder })) : null));
+      }));
+      if (!open.length) commitments.textContent = 'Ingen åbne opfølgninger.';
     }
 
     let planDirty = false;
@@ -1244,6 +1326,15 @@
 
     function clearState() {
       sessionEpoch++;
+      caseBusy = false;
+      caseSignature = null;
+      byId('commitment-form')?.reset();
+      byId('commitments')?.classList.add('hidden');
+      byId('commitment-label')?.setAttribute('aria-expanded', 'false');
+      if (byId('commitment-save')) byId('commitment-save').disabled = false;
+      if (caseResult) caseResult.textContent = '';
+      if (commitments) commitments.replaceChildren();
+      if (byId('commitment-label')) byId('commitment-label').textContent = 'Opfølgninger';
       briefingRequest++;
       latestApprovalRefresh++;
       planRevision = null;
