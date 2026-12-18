@@ -68,6 +68,21 @@ function copenhagenDateKey(now = new Date()) {
   return `${byType.year}-${byType.month}-${byType.day}`;
 }
 
+// Require the entire configured span to be priced and current for unattended execution.
+function currentWindow(hours, span, now) {
+  if (!Number.isInteger(span) || span < 1 || hours.length < span) return false;
+  const zone = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Copenhagen',
+    year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23' });
+  const start = Math.floor(now.getTime() / 3600000) * 3600000;
+  return hours.slice(0, span).every((row, i) => {
+    const ms = start + i * 3600000;
+    const local = zone.format(new Date(ms)).replace(' ', 'T');
+    return String(row?.hourDK).slice(0, 13) === local &&
+      (row.hourUTC == null || Date.parse(row.hourUTC) === ms) &&
+      typeof row.priceDkkPerKwh === 'number' && Number.isFinite(row.priceDkkPerKwh);
+  });
+}
+
 /** Find the cheapest contiguous window of `durationHours` across hourly DK2 spot prices. */
 export function findCheapestElspotWindow(hours = [], { durationHours = 2, kwhEstimate = 1.0 } = {}) {
   const list = (Array.isArray(hours) ? hours : [])
@@ -107,7 +122,7 @@ export function findCheapestElspotWindow(hours = [], { durationHours = 2, kwhEst
 export function resolveDeadlineReminderStage(dueDate, { now = new Date() } = {}) {
   const dueMs = Date.parse(`${String(dueDate || '').slice(0, 10)}T00:00:00Z`);
   if (!Number.isFinite(dueMs)) return null;
-  const nowDayMs = Date.parse(`${now.toISOString().slice(0, 10)}T00:00:00Z`);
+  const nowDayMs = Date.parse(`${copenhagenDateKey(now)}T00:00:00Z`);
   const daysRemaining = Math.round((dueMs - nowDayMs) / (24 * 60 * 60_000));
   if (daysRemaining < 0) return { stage: 'overdue', daysRemaining, label: 'Overskredet frist' };
   if (daysRemaining <= 1) return { stage: '1d', daysRemaining, label: daysRemaining === 0 ? 'Frist i dag' : 'Frist i morgen' };
@@ -287,16 +302,16 @@ export class HouseholdAutomationService {
       return { ok: true, dryRun, triggered: dueNotifications };
     }
 
-    await this.#mutate(['danishDeadlines'], () => {
-      for (const n of dueNotifications) {
-        const target = (this.state.danishDeadlines || []).find(d => d.id === n.deadlineId);
-        if (!target) continue;
-        if (!Array.isArray(target.notifiedStages)) target.notifiedStages = [];
-        if (!target.notifiedStages.includes(n.stage)) target.notifiedStages.push(n.stage);
-      }
-    });
+    const claimed = await this.#mutate(['danishDeadlines'], () => dueNotifications.filter(n => {
+      const target = (this.state.danishDeadlines || []).find(d => d.id === n.deadlineId);
+      if (!target || target.status === 'completed' || target.dueDate !== n.dueDate) return false;
+      if (!Array.isArray(target.notifiedStages)) target.notifiedStages = [];
+      if (target.notifiedStages.includes(n.stage)) return false;
+      target.notifiedStages.push(n.stage);
+      return true;
+    }));
 
-    for (const n of dueNotifications) {
+    for (const n of claimed) {
       const pushTitle = `${n.label}: ${n.title}`;
       const pushBody = `Frist ${n.dueDate}${n.categoryLabel ? ` (${n.categoryLabel})` : ''}. Åbn ASTINUS for detaljer.`;
       const url = '/?view=food&tab=receipts';
@@ -306,7 +321,7 @@ export class HouseholdAutomationService {
         this.secretary?.addInbox?.({ title: pushTitle, kind: 'deadline-reminder', text: pushBody }),
       ]);
     }
-    return { ok: true, dryRun: false, triggered: dueNotifications };
+    return { ok: true, dryRun: false, triggered: claimed };
   }
 
   /** B2: Save or update an Elspot appliance rule. */
@@ -386,6 +401,7 @@ export class HouseholdAutomationService {
       return { ok: true, available: true, dryRun, windows, triggered: matched.map(m => ({ ruleId: m.rule.id, name: m.rule.name, window: m.window })), proposals: this.getProposals() };
     }
 
+    const claimedRules = new Set();
     const createdProposals = await this.#mutate(['elspotRules', 'elspotProposals'], () => {
       if (!Array.isArray(this.state.elspotRules) || !this.state.elspotRules.length) {
         this.state.elspotRules = DEFAULT_ELSPOT_RULES.map(r => ({ ...r, lastTriggeredDate: null }));
@@ -395,7 +411,10 @@ export class HouseholdAutomationService {
       const created = [];
       for (const { rule, window: win } of matched) {
         const storedRule = this.state.elspotRules.find(r => r.id === rule.id);
-        if (storedRule) storedRule.lastTriggeredDate = todayKey;
+        if (!storedRule?.enabled || storedRule.lastTriggeredDate === todayKey) continue;
+        if (JSON.stringify(storedRule) !== JSON.stringify(rule)) continue;
+        storedRule.lastTriggeredDate = todayKey;
+        claimedRules.add(rule.id);
         if (rule.haEntityId) {
           const domain = rule.haEntityId.split('.')[0].toLowerCase();
           const proposal = {
@@ -428,9 +447,11 @@ export class HouseholdAutomationService {
       if (!entry) continue;
       const { rule, window: win } = entry;
       const maxAuto = Number.isFinite(Number(rule.autoExecuteMaxDkk)) ? Number(rule.autoExecuteMaxDkk) : 0.5;
-      if (rule.autoExecute === true && win.avgDkkPerKwh <= maxAuto && typeof this.lanAgentClient?.homeAction === 'function') {
+      if (rule.autoExecute === true && ['turn_on', 'turn_off'].includes(proposal.service)
+          && ['switch', 'light', 'fan'].includes(proposal.domain)
+          && currentWindow(hours, rule.durationHours, this.now()) && win.avgDkkPerKwh <= maxAuto && typeof this.lanAgentClient?.homeAction === 'function') {
         try {
-          const res = await this.approveElspotProposal(proposal.id);
+          const res = await this.approveElspotProposal(proposal.id, rule);
           await this.#mutate(['elspotProposals'], () => {
             const p = (this.state.elspotProposals || []).find(x => x.id === proposal.id);
             if (p) p.autoExecuted = true;
@@ -450,16 +471,17 @@ export class HouseholdAutomationService {
 
     const autoExecutedIds = new Set(autoExecuted.map(a => a.proposalId));
     for (const { rule, window: win } of matched) {
-      if (!rule.notifyPush) continue;
+      if (!claimedRules.has(rule.id) || !rule.notifyPush) continue;
       const prop = createdProposals.find(p => p.ruleId === rule.id);
       const wasAuto = Boolean(prop && autoExecutedIds.has(prop.id));
-      const pushTitle = wasAuto
-        ? `Auto-startet (${win.avgDkkPerKwh} kr/kWh) · ${rule.name}`
+      const failed = prop && this.state.elspotProposals.find(p => p.id === prop.id)?.status === 'failed';
+      const pushTitle = failed ? 'Kontrollér enheden · ' + rule.name : wasAuto
+        ? `Automatisk handling accepteret (${win.avgDkkPerKwh} kr/kWh) · ${rule.name}`
         : `Billig strøm nu (${win.avgDkkPerKwh} kr/kWh) · ${rule.name}`;
-      const pushBody = wasAuto
-        ? `${win.label} (spar ~${win.savingsDkk} kr.). ${rule.haEntityId} blev startet automatisk (under grænse ${rule.autoExecuteMaxDkk} kr/kWh).`
+      const pushBody = failed ? 'Handlingen kunne ikke bekræftes. Kontrollér enheden i Home Assistant.' : wasAuto
+        ? `${win.label} (spar ~${win.savingsDkk} kr.). Home Assistant accepterede ${rule.haService} for ${rule.haEntityId} (under grænse ${rule.autoExecuteMaxDkk} kr/kWh).`
         : rule.haEntityId
-          ? `${win.label} (spar ~${win.savingsDkk} kr.). Godkend start af ${rule.haEntityId} i ASTINUS.`
+          ? `${win.label} (spar ~${win.savingsDkk} kr.). Gennemgå ${rule.haService} for ${rule.haEntityId} i ASTINUS.`
           : `${win.label} — ca. ${win.estimatedCostDkk} kr. for ${rule.kwhEstimate} kWh (spar ~${win.savingsDkk} kr.).`;
       const url = '/?view=home-network';
       await Promise.allSettled([
@@ -474,56 +496,67 @@ export class HouseholdAutomationService {
       available: true,
       dryRun: false,
       windows,
-      triggered: matched.map(m => ({ ruleId: m.rule.id, name: m.rule.name, window: m.window })),
-      createdProposals,
+      triggered: matched.filter(m => claimedRules.has(m.rule.id)).map(m => ({ ruleId: m.rule.id, name: m.rule.name, window: m.window })),
+      createdProposals: createdProposals.map(p => this.state.elspotProposals.find(row => row.id === p.id) || p),
       autoExecuted,
       proposals: this.getProposals(),
     };
   }
 
   /** B4: Owner-approved Home Assistant execution for a pending Elspot proposal. */
-  async approveElspotProposal(id) {
-    const nowMs = this.now().getTime();
-    const proposal = (this.state.elspotProposals || []).find(p => p.id === id);
-    if (!proposal) throw Object.assign(new Error('Elspot-forslaget blev ikke fundet.'), { status: 404 });
-    if (proposal.status !== 'pending') {
-      throw Object.assign(new Error(`Forslaget kan ikke godkendes (status: ${proposal.status}).`), { status: 409 });
-    }
-    if (proposal.expiresAt && Date.parse(proposal.expiresAt) < nowMs) {
-      await this.#mutate(['elspotProposals'], () => { proposal.status = 'expired'; });
-      throw Object.assign(new Error('Elspot-forslaget er udløbet.'), { status: 409 });
-    }
-    if (!SAFE_HA_DOMAINS.has(proposal.domain) || !SAFE_HA_SERVICES.has(proposal.service) || !SAFE_ENTITY_RE.test(proposal.haEntityId)) {
-      throw Object.assign(new Error('Home Assistant-handlingen er blokeret af sikkerhedspolitikken.'), { status: 403 });
-    }
-    if (typeof this.lanAgentClient?.homeAction !== 'function') {
-      throw Object.assign(new Error('Lokal LAN-agent (Home Assistant) er ikke konfigureret.'), { status: 503 });
-    }
-
-    await this.#mutate(['elspotProposals'], () => { proposal.status = 'executing'; });
+  async approveElspotProposal(id, automaticRule = null) {
+    const lookup = () => (this.state.elspotProposals || []).find(p => p.id === id);
+    const proposal = await this.#mutate(['elspotProposals'], () => {
+      const current = lookup();
+      if (!current) throw Object.assign(new Error('Elspot-forslaget blev ikke fundet.'), { status: 404 });
+      if (current.status !== 'pending') {
+        throw Object.assign(new Error('Forslaget kan ikke godkendes (status: ' + current.status + ').'), { status: 409 });
+      }
+      if (automaticRule) {
+        const rule = this.state.elspotRules?.find(r => r.id === current.ruleId);
+        if (!rule?.enabled || !rule.autoExecute || rule.haEntityId !== current.haEntityId ||
+            rule.haService !== current.service || rule.autoExecuteMaxDkk !== automaticRule.autoExecuteMaxDkk ||
+            rule.maxPriceDkk !== automaticRule.maxPriceDkk || rule.durationHours !== automaticRule.durationHours) {
+          throw Object.assign(new Error('Elspot-reglen er ændret.'), { status: 409 });
+        }
+      }
+      if (!(Date.parse(current.expiresAt) > this.now().getTime())) {
+        current.status = 'expired';
+        return null;
+      }
+      if (!SAFE_HA_DOMAINS.has(current.domain) || !SAFE_HA_SERVICES.has(current.service)
+          || !SAFE_ENTITY_RE.test(current.haEntityId) || current.haEntityId.split('.')[0] !== current.domain) {
+        throw Object.assign(new Error('Home Assistant-handlingen er blokeret af sikkerhedspolitikken.'), { status: 403 });
+      }
+      if (typeof this.lanAgentClient?.homeAction !== 'function') {
+        throw Object.assign(new Error('Lokal LAN-agent (Home Assistant) er ikke konfigureret.'), { status: 503 });
+      }
+      current.status = 'executing';
+      return { ...current };
+    });
+    if (!proposal) throw Object.assign(new Error('Elspot-forslaget er udløbet.'), { status: 409 });
+    // The device request runs only after the claim commits. Re-read the draft on every transition.
+    const finish = changes => this.#mutate(['elspotProposals'], () => {
+      const current = lookup();
+      if (current?.status !== 'executing') throw Object.assign(new Error('Forslagets status er ændret.'), { status: 409 });
+      Object.assign(current, changes);
+      return { ...current };
+    });
+    let haResult;
     try {
-      const haResult = await this.lanAgentClient.homeAction({
-        domain: proposal.domain,
-        service: proposal.service,
-        entityId: proposal.haEntityId,
+      haResult = await this.lanAgentClient.homeAction({
+        domain: proposal.domain, service: proposal.service, entityId: proposal.haEntityId,
       });
-      await this.#mutate(['elspotProposals'], () => {
-        proposal.status = 'executed';
-        proposal.executedAt = this.now().toISOString();
-      });
-      this.securityAudit?.record?.('elspot_ha_proposal_approved', {
-        proposalId: proposal.id,
-        entityId: proposal.haEntityId,
-        service: `${proposal.domain}.${proposal.service}`,
-      });
-      return { ok: true, proposal: { ...proposal }, haResult };
+      if (!haResult || haResult.ok === false) throw new Error('Home Assistant afviste handlingen.');
     } catch (error) {
-      await this.#mutate(['elspotProposals'], () => {
-        proposal.status = 'failed';
-        proposal.error = cleanStr(error?.message || 'HA fejl', 200);
-      });
+      await finish({ status: 'failed', error: cleanStr(error?.message || 'HA fejl', 200) });
       throw error;
     }
+    const completed = await finish({ status: 'executed', executedAt: this.now().toISOString() });
+    this.securityAudit?.record?.('elspot_ha_proposal_approved', {
+      proposalId: id, entityId: proposal.haEntityId, service: proposal.domain + '.' + proposal.service,
+    });
+    return { ok: true, proposal: completed, haResult };
   }
 
   async declineElspotProposal(id) {
