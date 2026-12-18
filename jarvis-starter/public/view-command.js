@@ -1053,6 +1053,8 @@
       const summary = overview.status === 'fulfilled' ? overview.value : null;
       const decisions = summary?.total ?? (secApprovals.length + grocProposals.length + devItems.length);
       for (const [key, title, view, target] of [
+        ['mcp', 'MCP', 'agents', 'mcp-approvals-list'],
+        ['playbook', 'Playbooks', 'agents', 'playbooks-list'],
         ['email', 'Mail', 'agents', 'email-accounts-status'],
         ['calendar', 'Kalender', 'agents', 'calendar-proposals-list'],
         ['energy', 'Elforslag', 'home-network', 'household-elspot-proposals'],
@@ -1062,7 +1064,7 @@
           el('strong', { text: title + ' · ' + summary[key] + ' afventer' }),
           el('button', { type: 'button', className: 'secondary compact-btn', text: 'Gennemgå ' + title.toLowerCase(),
             onClick: () => {
-              navigate(view, view === 'agents' ? { tab: 'integrations' } : {});
+              navigate(view, view === 'agents' ? { tab: key === 'playbook' ? 'overview' : 'integrations' } : {});
               requestAnimationFrame(() => byId(target)?.scrollIntoView?.({ block: 'center' }));
             } })));
       }
@@ -1104,6 +1106,17 @@
       const log = byId('decision-items');
       const decisionsData = history.value;
       const rows = [...(decisionsData?.pending || []), ...(decisionsData?.receipts || [])];
+      // The cart endpoint may be newer than the history snapshot, or history may be offline.
+      for (const cart of uncertain) {
+        const id = cart.id ? 'grocery:' + cart.id : '';
+        const index = id ? rows.findIndex(row => row.id === id) : -1;
+        if (index >= 0 && rows[index].status !== 'pending' && rows[index].status !== 'applying') continue;
+        const fallback = { id, label: cart.storeLabel || cart.store || 'Indkøb', channel: cart.decisionChannel,
+          at: cart.approvedAt, status: cart.status,
+          result: cart.status === 'unknown' ? 'Ukendt udfald – kontrollér kurven' : 'Delvist opdateret – kontrollér kurven' };
+        if (index === -1) rows.push(fallback);
+        else rows[index] = fallback;
+      }
       byId('decision-log').classList.toggle('hidden', !rows.length && history.status === 'fulfilled');
       const channel = { web: 'web', discord: 'Discord', automatic: 'automatisk' };
       log.replaceChildren(...rows.map(row => {
@@ -1114,7 +1127,7 @@
           el('strong', { text: [row.label, row.title, row.result].filter(Boolean).join(' · ') }),
           el('p', { className: 'small-text', text: [when, channel[row.channel], row.id].filter(Boolean).join(' · ') }));
       }));
-      if (history.status === 'rejected') log.textContent = 'Beslutninger kunne ikke hentes. Opdater indbakken.';
+      if (history.status === 'rejected') log.append(el('p', { text: 'Historikken er ufuldstændig. Opdater indbakken.' }));
       renderCommitments(cases.value);
     }
 
@@ -1163,7 +1176,7 @@
     });
     function renderCommitments(data) {
       if (!commitments) return;
-      if (!data?.cases) {
+      if (!Array.isArray(data?.cases)) {
         caseSignature = null;
         commitments.textContent = 'Kunne ikke hente opfølgninger. Prøv igen.';
         return;
@@ -1184,6 +1197,7 @@
           ? 'Gemt i indbakken' : !data.remindersEnabled ? 'Påmindelser på pause' : 'Påmindelse aktiv';
         return el('article', { className: 'approval-item' },
           el('strong', { text: row.awaiting }),
+          el('p', { className: 'small-text', text: row.id.slice(0, 8) + '-' + row.revision + ' · ' + row.stopCondition }),
           el('p', { text: [due.has(row.id) ? 'Forfalden' : '', formatDate(row.nextCheckAt), status,
             row.discordReminder && !data.discordEnabled ? 'Discord er slået fra' : ''].filter(Boolean).join(' · ') }),
           el('div', { className: 'row-actions' },

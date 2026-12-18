@@ -114,3 +114,33 @@ test('old cases stay silent, owner opt-in and stop apply, guild commands never m
   await f.command('!opfølg færdig ' + row.id.slice(0, 8) + '-2', {});
   assert.equal(f.state.followUpCases[0].status, 'completed');
 });
+
+test('receipt identities stay distinct across domains and never include mail, tool or device payloads', () => {
+  const prior = { id: 'same', status: 'pending', expiresAt: new Date(start - 1).toISOString(), body: 'private' };
+  const reviewed = { id: 'same', status: 'rejected', decisionChannel: 'web', decidedAt: new Date(start).toISOString() };
+  const feed = decisionFeed({
+    emailAssistant: { drafts: [prior], sortBatches: [{ ...reviewed, moves: ['private'] }] },
+    calendarProposals: [{ ...prior, summary: 'private' }],
+    mcpRegistry: { approvals: [{ ...reviewed, arguments: { secret: 'private' } }] },
+    playbookDrafts: [{ ...reviewed, body: 'private' }],
+    elspotProposals: [{ ...reviewed, haEntityId: 'private' }],
+    groceryProposals: [{ ...reviewed, status: 'unknown', additions: ['private'] }],
+  }, start);
+  assert.equal(feed.pending.length, 0);
+  assert.equal(new Set(feed.receipts.map(row => row.id)).size, 7);
+  assert.equal(feed.receipts.filter(row => row.status === 'expired').length, 2);
+  assert.doesNotMatch(JSON.stringify(feed), /private/);
+});
+
+test('completed tasks and disabled Discord suppress external delivery', async () => {
+  const f = await fixture({ settings: { discordAlertsEnabled: false }, personalTasks: [{ id: 'task', status: 'completed' }] });
+  for (const kind of ['personal-task', 'owner']) {
+    await f.transact(['followUpCases'], () => f.followUps.create({
+      awaiting: 'Svar', nextCheckAt: new Date(start).toISOString(), stopCondition: 'Stop',
+      source: { kind, id: 'task' }, reminderEnabled: true, discordReminder: true,
+    }));
+  }
+  assert.equal(await f.tick(), 1);
+  assert.equal(f.messages.length, 0);
+  assert.equal(f.state.inbox.length, 1);
+});

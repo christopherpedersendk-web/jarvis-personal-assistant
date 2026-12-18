@@ -63,7 +63,9 @@ export class FollowUpCases {
       record.reminderEnabled = changes.reminderEnabled;
       record.discordReminder = record.reminderEnabled && changes.discordReminder === true;
     } else if (action === 'snooze') {
-      record.nextCheckAt = time(changes.nextCheckAt, 'Næste kontrol');
+      const next = time(changes.nextCheckAt, 'Næste kontrol');
+      if (record.reminderEnabled && next <= at) throw new Error('Vælg en fremtidig påmindelse.');
+      record.nextCheckAt = next;
     } else if (action === 'observe') {
       const observation = normalizeObservation(changes.observation, this.now());
       const nextCheckAt = changes.nextCheckAt === undefined ? record.nextCheckAt : time(changes.nextCheckAt, 'Næste kontrol');

@@ -2667,6 +2667,8 @@ function pendingOverview() {
     email: emailAssistant.status(),
     calendar: googleCalendar.listProposals(),
     energy: state.elspotProposals,
+    mcp: state.mcpRegistry?.approvals || [],
+    playbook: state.playbookDrafts || [],
   });
 }
 
