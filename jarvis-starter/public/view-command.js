@@ -848,6 +848,58 @@
 
     // Inline one-click Approval Cards
     let latestApprovalRefresh = 0;
+    let inboxRows = [];
+    let inboxAvailable = false;
+    let inboxSignature;
+    const inboxFilter = byId('inbox-filter');
+    const formatDate = at => Number.isFinite(Date.parse(at))
+      ? new Date(at).toLocaleString('da-DK', { timeZone: zone, dateStyle: 'short', timeStyle: 'short' }) : '';
+
+    function renderInbox() {
+      const host = byId('inbox-items');
+      const list = byId('approvals-list');
+      if (!host || !list) return;
+      const filter = inboxFilter?.value || 'all';
+      list.classList.toggle('hidden', !['all', 'actions'].includes(filter));
+      const signature = JSON.stringify([filter, inboxRows, inboxAvailable, list.childElementCount]);
+      if (signature === inboxSignature) return;
+      inboxSignature = signature;
+      if (filter === 'actions') {
+        host.textContent = list.childElementCount ? '' : 'Intet kræver din handling lige nu.';
+        return;
+      }
+      if (!inboxAvailable) {
+        host.textContent = 'Beskeder kunne ikke hentes. Prøv at opdatere indbakken.';
+        return;
+      }
+      const rows = inboxRows.filter(item => filter === 'all' || (filter === 'read' && item.read)
+        || (filter === 'unread' && !item.read) || (filter === 'briefings' && item.kind === 'daily-briefing'));
+      const expanded = new Set([...host.querySelectorAll('details[open]')].map(node => node.dataset.itemId));
+      host.replaceChildren(...rows.map(item => {
+        const button = item.read ? null : el('button', { type: 'button', className: 'secondary compact-btn',
+          text: 'Markér som læst', onClick: async () => {
+            button.disabled = true;
+            try {
+              await api('/api/inbox/' + encodeURIComponent(item.id) + '/read', { method: 'POST', body: '{}' });
+              await refreshApprovals();
+            } catch (error) { toast(error.message); }
+            finally { button.disabled = false; }
+          } });
+        return el('details', { className: 'approval-item', dataset: { itemId: item.id }, open: expanded.has(item.id) },
+          el('summary', { text: (item.read ? '' : 'Ulæst · ') + item.title + ' · ' + formatDate(item.at) }),
+          el('p', { className: 'inbox-copy', text: item.text || '' }), button);
+      }));
+      if (!rows.length && !(filter === 'all' && list.childElementCount)) host.textContent = 'Ingen beskeder i denne visning.';
+    }
+    inboxFilter?.addEventListener('change', renderInbox);
+    byId('approvals-panel')?.addEventListener('toggle', event => {
+      if (!event.currentTarget.open && inboxFilter) {
+        inboxFilter.value = 'all';
+        renderInbox();
+      }
+    });
+    byId('inbox-refresh')?.addEventListener('click', () => refreshApprovals().catch(error => toast(error.message)));
+
     async function refreshApprovals() {
       const refreshId = ++latestApprovalRefresh;
       const list = byId('approvals-list');
@@ -1012,10 +1064,11 @@
       const label = incomplete ? 'Status kunne ikke hentes' : decisions ? decisions + ' afventer dit svar'
         : uncertain.length ? 'Kontrollér kurven' : discordLabel || 'Klar';
       list.replaceChildren(...cards);
-      const panel = byId('approvals-panel');
-      panel.classList.toggle('hidden', !cards.length);
-      byId('attention-label').textContent = label;
-      if (!cards.length) panel.open = false;
+      inboxAvailable = secRes.status === 'fulfilled' && Array.isArray(secRes.value.inbox);
+      inboxRows = inboxAvailable ? secRes.value.inbox : [];
+      const unread = inboxRows.filter(item => !item.read).length;
+      byId('attention-label').textContent = ['Indbakke', unread ? unread + ' ulæste' : '', cards.length ? label : ''].filter(Boolean).join(' · ');
+      renderInbox();
       const statusPill = byId('astinus-status-pill');
       if (statusPill) {
         const pending = cards.length > 0;
@@ -1041,13 +1094,77 @@
       byId('decision-items').replaceChildren(...receipts.map(row => el('p', {text: row.text})));
     }
 
+    let planDirty = false;
+    let savingPlan = false;
+    let planRevision = null;
+    let briefingRequest = 0;
+    let sessionEpoch = 0;
+    const plan = byId('briefing-plan');
+    const fields = ['briefing-enabled', 'briefing-morning', 'briefing-evening', 'briefing-save'].map(byId);
+    const planResult = byId('briefing-result');
+    const lockPlan = locked => fields.forEach(field => { if (field) field.disabled = locked; });
+    function describeDelivery(delivery) {
+      const labels = { saved: 'gemt', accepted: 'accepteret', disabled: 'slået fra', unavailable: 'utilgængelig',
+        partial: 'delvist accepteret', failed: 'fejl', unknown: 'ukendt' };
+      const status = key => labels[delivery?.[key]] || 'ukendt';
+      return 'Push: ' + status('webPush') + ' · Discord: ' + status('discord') + ' · Indbakke: ' + status('inbox');
+    }
+    function showSchedule(schedule) {
+      if (!schedule || !plan || planDirty || savingPlan) return;
+      planRevision = schedule.revision;
+      fields[0].checked = schedule.enabled;
+      fields[1].value = schedule.morningTime;
+      fields[2].value = schedule.eveningTime;
+      lockPlan(false);
+    }
+    plan?.addEventListener('input', () => { planDirty = true; planResult.textContent = 'Ikke gemt'; });
+    byId('briefing-reset')?.addEventListener('click', () => {
+      if (savingPlan) return;
+      planDirty = false;
+      planRevision = null;
+      lockPlan(true);
+      planResult.textContent = '';
+      refreshDailyBriefing();
+    });
+    plan?.addEventListener('submit', async event => {
+      event.preventDefault();
+      if (savingPlan || planRevision === null) return;
+      const epoch = sessionEpoch;
+      savingPlan = true;
+      lockPlan(true);
+      briefingRequest++;
+      try {
+        const { schedule } = await api('/api/briefing/daily/schedule', { method: 'POST', body: JSON.stringify({
+          enabled: fields[0].checked, morningTime: fields[1].value, eveningTime: fields[2].value, revision: planRevision,
+        }) });
+        if (epoch !== sessionEpoch) return;
+        planDirty = false;
+        planRevision = schedule.revision;
+        planResult.textContent = schedule.enabled ? 'Plan gemt. Automatisk levering er aktiv.' : 'Automatisk levering er slået fra.';
+      } catch (error) {
+        if (epoch === sessionEpoch) planResult.textContent = error.message;
+      } finally {
+        if (epoch === sessionEpoch) { savingPlan = false; lockPlan(false); briefingRequest++; }
+      }
+    });
+
     async function refreshDailyBriefing() {
       if (!getToken()) return;
+      const request = ++briefingRequest;
       const bodyHost = byId('daily-briefing-body');
       const statusPill = byId('daily-briefing-pill');
       if (!bodyHost) return;
       try {
         const res = await api('/api/briefing/daily');
+        if (request !== briefingRequest || !getToken()) return;
+        showSchedule(res.schedule);
+        byId('briefing-overlap')?.classList.toggle('hidden', !res.digestEnabled);
+        const history = byId('briefing-history');
+        if (history) {
+          history.replaceChildren(...(res.deliveries || []).map(row => el('p', { className: 'small-text',
+            text: formatDate(row.at) + ' · ' + (row.mode === 'evening' ? 'Aften' : 'Morgen') + ' · ' + describeDelivery(row.delivery) })));
+          if (!history.childElementCount) history.textContent = 'Ingen leveringsforsøg endnu.';
+        }
         if (statusPill) {
           statusPill.textContent = res?.mode === 'evening' ? 'Aften' : 'Morgen';
           statusPill.className = 'pill pill-green mono-data';
@@ -1064,6 +1181,8 @@
           ),
         )));
       } catch {
+        if (request !== briefingRequest) return;
+        if (planResult && planRevision === null) planResult.textContent = 'Planen kunne ikke hentes. Prøv igen.';
         if (statusPill) {
           statusPill.textContent = 'Fejl';
           statusPill.className = 'pill pill-neutral mono-data';
@@ -1080,11 +1199,8 @@
       if (btn) btn.disabled = true;
       try {
         const { delivery } = await api('/api/briefing/daily/send', { method: 'POST', body: '{}' });
-        await refreshDailyBriefing();
-        const labels = { saved: 'gemt', accepted: 'accepteret', disabled: 'slået fra', unavailable: 'utilgængelig',
-          partial: 'delvist accepteret', failed: 'fejl', unknown: 'ukendt' };
-        const status = key => labels[delivery?.[key]] || 'ukendt';
-        toast('Push: ' + status('webPush') + ' · Discord: ' + status('discord') + ' · Indbakke: ' + status('inbox'));
+        toast(describeDelivery(delivery));
+        await Promise.allSettled([refreshDailyBriefing(), refreshApprovals()]);
       } catch (err) {
         toast(err.message);
       } finally {
@@ -1093,6 +1209,19 @@
     });
 
     function clearState() {
+      sessionEpoch++;
+      briefingRequest++;
+      latestApprovalRefresh++;
+      planRevision = null;
+      savingPlan = planDirty = false;
+      plan?.reset();
+      lockPlan(true);
+      inboxSignature = null;
+      inboxRows = [];
+      inboxAvailable = false;
+      if (inboxFilter) inboxFilter.value = 'all';
+      for (const id of ['inbox-items', 'briefing-history', 'briefing-result', 'decision-items']) byId(id)?.replaceChildren();
+      if (byId('attention-label')) byId('attention-label').textContent = 'Indbakke';
       stopVoice();
       historySnapshot = { items: [], revision: null, total: 0, nextCursor: null };
       renderHistory([]);
