@@ -484,12 +484,26 @@ function resolveTile(widget, ctx, scopes) {
       };
     }
     case 'transit_next': {
+      if (transit?.mode === 'movia') {
+        const { next, train, cancelled, feed } = transit;
+        const busText = next && [next.line, next.effectiveTime].join(' ');
+        const trainText = train && [train.line || 'Tog', train.effectiveTime].join(' ');
+        const stale = next?.stale || ['offline', 'stale'].includes(feed);
+        const warning = feed === 'offline' ? 'Live afbrudt' : 'Live forældet';
+        return {
+          id: widget.id, type: widget.type, action: null,
+          title: cancelled ? cleanStr('Aflyst ' + cancelled.line + ' ' + cancelled.scheduledTime, 32) : widget.title,
+          value: cleanStr([busText, trainText].filter(Boolean).join(' · ') || 'Ingen afgange', 32),
+          sub: cleanStr([next?.label || 'Ingen bus', stale && warning].filter(Boolean).join(' · '), 44),
+          level: cancelled || stale ? 'amber' : 'neutral',
+        };
+      }
       const dep = transit?.departures?.[0] || null;
       return {
         id: widget.id,
         type: widget.type,
         title: widget.title,
-        value: dep ? cleanStr(`${dep.line || dep.name || ''} ${dep.time || ''}`.trim(), 28) : 'Ingen data',
+        value: dep ? cleanStr(`${dep.line || dep.name || ''} ${dep.effectiveTime || dep.time || ''}`.trim(), 28) : 'Ingen data',
         sub: dep ? cleanStr(dep.direction || dep.stop || '', 44) : 'Rejseplanen ikke aktiv',
         level: 'neutral',
         action: null,

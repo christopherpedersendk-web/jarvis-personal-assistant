@@ -15,6 +15,7 @@ import { LlmRouter, parseProviderModel } from './llm-router.mjs';
 import { summarizeProviderCosts } from './cost-analytics.mjs';
 import { PlaybookDraftsService } from './playbook-drafts.mjs';
 import { SubagentWorkerService } from './subagent-worker.mjs';
+import { withMovia } from './movia.mjs';
 import { buildKioskSnapshot, renderEspHomeYaml } from './kiosk-controller.mjs';
 import { EncryptedBackupService } from './encrypted-backup.mjs';
 import { OffsiteBackupSyncService } from './offsite-backup.mjs';
@@ -638,7 +639,7 @@ const reminders = new ProactiveReminders({ state, organizer, save, transact: mut
 },
   enabled: () => state.settings.remindersEnabled !== false });
 const lanAgentClient = createLanAgentClient({ control: providerControl });
-const rejseplanenClient = createRejseplanenClient({ control: providerControl });
+const rejseplanenClient = withMovia(createRejseplanenClient({ control: providerControl }));
 const energyWeatherClient = createEnergyWeatherClient({ control: providerControl });
 const priceWatchService = new PriceWatchService({
   state,
@@ -2765,7 +2766,7 @@ async function buildLiveKioskSnapshot({ device = null, layout = null } = {}) {
     },
     getPendingApprovalsCount,
     getTransit: async () => {
-      if (!rejseplanenClient?.configured?.()) return null;
+      if (!rejseplanenClient.status().configured) return null;
       return await rejseplanenClient.nextNear({ maxDepartures: 2 });
     },
     getOpenDeadlines: () => householdAutomation.getOpenDeadlines(),

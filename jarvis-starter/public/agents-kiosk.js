@@ -90,7 +90,7 @@
         const valText = liveTile?.value || (meta.interactive ? 'Tryk' : 'Live data');
         const subText = liveTile?.sub || kioskTargetValue(w) || meta.label;
         grid.append(el('div', { className: 'kiosk-preview-tile' },
-          el('span', { className: 'kiosk-preview-tile-title', text: w.title || meta.defaultTitle }),
+          el('span', { className: 'kiosk-preview-tile-title', text: w.type === 'transit_next' && liveTile?.title || w.title || meta.defaultTitle }),
           el('span', { className: 'kiosk-preview-tile-val', text: valText }),
           el('span', { className: 'kiosk-preview-tile-sub', text: subText }),
         ));
