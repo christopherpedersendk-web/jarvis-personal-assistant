@@ -192,15 +192,25 @@ def crosswalk(board, mappings):
     return index
 
 
-def replay(body, index, state, now):
+def skipped_call(call):
+    return (call.findtext("Cancellation") in ("true", "1") or
+            call.findtext("DepartureStatus") in ("cancelled", "noService", "skipped") or
+            call.findtext("DepartureBoardingActivity") == "noBoarding")
+
+
+def journeys(body):
     if len(body) > 4000000 or b"\x00" in body or "<!" in body.decode("utf-8"):
         raise ValueError("Unsupported XML")
     root = ET.fromstring(body)
     for e in root.iter():
         e.tag = e.tag.rsplit("}", 1)[-1]
+    return root.iter("EstimatedVehicleJourney")
+
+
+def replay(body, index, state, now):
     changes = {}
     seen = False
-    for journey in root.iter("EstimatedVehicleJourney"):
+    for journey in journeys(body):
         stamp = instant(journey.findtext("RecordedAtTime"))
         if stamp > now:
             raise ValueError("Future event")
@@ -220,9 +230,7 @@ def replay(body, index, state, now):
                 status, expected = "cancelled", None
             elif len(matches) == 1:
                 call = matches[0]
-                skipped = (call.findtext("Cancellation") in ("true", "1") or
-                           call.findtext("DepartureStatus") in ("cancelled", "noService", "skipped") or
-                           call.findtext("DepartureBoardingActivity") == "noBoarding")
+                skipped = skipped_call(call)
                 value = call.findtext("ExpectedDepartureTime")
                 if not skipped and not value:
                     continue
@@ -354,6 +362,55 @@ def inspect_stops(source, query):
     return sorted(choices, key=lambda x: (x["name"], x["label"], x["direction"]))
 
 
+def mapping_choices(board, bodies, now):
+    """Show independent lists. The owner selects both identifiers explicitly."""
+    planned = [{"ids": row[:3], "time": row[3]} for row in board["rows"]
+               if now - 3600 <= row[3] <= now + 3600][:50]
+    days = {p["ids"][1] for p in planned}
+    options = {}
+    cancellations = {}
+    for body in bodies:
+        for journey in journeys(body):
+            frame = "FramedVehicleJourneyRef/"
+            service = journey.findtext(frame + "DataFrameRef")
+            key = journey.findtext(frame + "DatedVehicleJourneyRef")
+            stamp = instant(journey.findtext("RecordedAtTime"))
+            if service not in days or not key or not 0 <= now - stamp <= 180:
+                continue
+            if journey.findtext("Cancellation") in ("true", "1"):
+                cancellations[service, key] = max(stamp, cancellations.get((service, key), 0))
+                continue
+            seen = set()
+            for call in journey.findall("EstimatedCalls/EstimatedCall"):
+                ids = (key, call.findtext("StopPointRef"), call.findtext("Order"))
+                if not all(ids):
+                    continue
+                identity = (service, *ids)
+                value = call.findtext("ExpectedDepartureTime")
+                option = None
+                if value and not skipped_call(call):
+                    option = dict(service=service, ids=ids, time=instant(value),
+                                  line=journey.findtext("LineRef", "")[:80],
+                                  destination=journey.findtext("DestinationName", "")[:80])
+                previous = options.get(identity)
+                duplicate = identity in seen
+                seen.add(identity)
+                if previous and previous[0] == stamp and (duplicate or previous[1] != option):
+                    options[identity] = (stamp, None)
+                elif not previous or stamp > previous[0]:
+                    options[identity] = (stamp, option)
+    live = []
+    for identity, (stamp, option) in options.items():
+        if stamp <= cancellations.get(identity[:2], 0):
+            continue
+        if not option or option["time"] < now:
+            continue
+        if not all(len(s) <= 180 and not any(c in s for c in "|\r\n") for s in identity):
+            continue
+        live.append(option)
+    return dict(planned=planned, calls=sorted(live, key=lambda x: x["time"])[:150])
+
+
 def probe(directory, settings, match):
     # Peek leaves delivery and settlement to the listener.
     import logging
@@ -370,17 +427,21 @@ def probe(directory, settings, match):
                 if not match:
                     return {"connected": True}
                 board = json.loads((directory / "bus.json").read_text())
+                if match == "choices":
+                    return mapping_choices(board, (b"".join(m.body) for m in messages), int(time.time()))
                 index = crosswalk(board, settings["mapping"])
                 state = {"updates": {}}
                 now = int(time.time())
                 for message in messages:
                     replay(b"".join(message.body), index, state, now)
-                for row, (stamp, status, expected) in state["updates"].items():
+                matches = []
+                for row in index.values():
+                    stamp, status, expected = state["updates"].get(row, (0, None, None))
                     planned = board["rows"][int(row)][3]
-                    if status == "expected" and now - stamp <= 180 and expected >= now and abs(planned-expected) <= 3600:
-                        return {"matched": True, "planned": planned, "expected": expected,
-                                "version": board["version"], "stamp": stamp}
-                return {"matched": False}
+                    if status != "expected" or now - stamp > 180 or expected < now or abs(planned-expected) > 3600:
+                        return {"matched": False}
+                    matches.append(dict(planned=planned, expected=expected))
+                return {"matched": bool(matches), "matches": matches, "version": board["version"]}
 
 
 if __name__ == "__main__":
@@ -395,8 +456,8 @@ if __name__ == "__main__":
             refresh(args[0], settings, Path(args[1]))
         elif mode == "inspect":
             print(json.dumps(inspect_stops(args[0], settings["query"])))
-        elif mode in ("connect", "match"):
-            print(json.dumps(probe(Path(args[0]), settings, mode == "match")))
+        elif mode in ("connect", "match", "choices"):
+            print(json.dumps(probe(Path(args[0]), settings, mode if mode != "connect" else False)))
         elif mode == "verify":
             verify(settings, Path(args[0]), Path(args[1]))
         elif mode == "listen":

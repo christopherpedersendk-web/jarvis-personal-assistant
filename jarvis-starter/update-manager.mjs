@@ -242,7 +242,11 @@ export class UpdateManager {
       }, { environment: this.environment });
       if (!endpoint.ok) throw new Error(endpoint.reason);
       const docker = (args, options) => this.command('docker', ['--host', endpoint.host, ...args], { ...options, env: dockerEnv });
-      await docker(['image', 'inspect', 'node:22-alpine'], { timeout: 10_000 });
+      // A release may request a known runtime, never an arbitrary image name.
+      const runtime = releaseMetadata.astinusTestRuntime;
+      if (runtime !== undefined && runtime !== 'node22-python3') throw new Error('Ukendt testmiljø.');
+      const image = runtime ? 'astinus-release-test:node22-python3' : 'node:22-alpine';
+      await docker(['image', 'inspect', image], { timeout: 10_000 });
       const mountPaths = await checkedReleaseCheckout(this.stagingDirectory, folder);
       await this.assertCheckoutUnmodified(folder, release.sha, 'Releasekandidaten er ændret eller indeholder ignoreret/ikke-sporet input før test.');
       await checkedReleaseCheckout(this.stagingDirectory, folder, { scanTree: false });
@@ -253,7 +257,7 @@ export class UpdateManager {
           '--security-opt', 'no-new-privileges', '--pids-limit', '64', '--memory', '512m', '--cpus', '2',
           '--user', '65534:65534', '--tmpfs', '/tmp:rw,noexec,nosuid,size=32m',
           '--mount', `type=bind,source=${mountPaths.application},target=/workspace,readonly`,
-          '--workdir', '/workspace', 'node:22-alpine', 'node', '--test',
+          '--workdir', '/workspace', image, 'node', '--test',
         ], { timeout: 240_000, maxBuffer: 1024 * 1024 });
       } catch (error) {
         // Killing a Docker CLI does not necessarily stop its container. Only
