@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { mkdir, open, readFile, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -6,7 +7,8 @@ import { cleanProcessEnvironment, runBoundedProcess } from './subprocess-safety.
 import { withMovia } from './movia.mjs';
 
 const script = fileURLToPath(new URL('./movia.py', import.meta.url));
-const binary = process.env.ASTINUS_MOVIA_PYTHON || 'python3';
+const provisioned = '/opt/astinus/shared/movia-runtime/current/bin/python';
+const binary = process.env.ASTINUS_MOVIA_PYTHON || (existsSync(provisioned) ? provisioned : 'python3');
 const args = (mode, ...files) => ['-I', script, mode, '-', ...files];
 const env = () => cleanProcessEnvironment();
 const maxZip = 512 * 1024 ** 2;
@@ -143,9 +145,14 @@ export function createMoviaSettings({ vault, dir, provider, stopped, run = worke
         await vault.setMovia({ ...config(), board: version });
         return { imported: true };
       });
-    } else if (name === 'connect' || name === 'match') {
+    } else if (['connect', 'match', 'choices'].includes(name)) {
       check(!stopped(), 'ASTINUS er stoppet.');
       const access = credentials({}, c);
+      if (name === 'choices') {
+        check(c.board && !c.enabled, 'Importér køreplanen og slå live fra før valg.');
+        const { planned, calls } = await run('choices', access, dir);
+        return { planned, calls };
+      }
       if (name === 'connect') {
         check((await run(name, access, dir)).connected, 'Ingen forbindelse.');
       } else {
@@ -157,7 +164,7 @@ export function createMoviaSettings({ vault, dir, provider, stopped, run = worke
         const match = await run(name, { ...access, mapping }, dir);
         check(match.matched && match.version === c.board, 'Ingen frisk, entydig afgang i de første 50 beskeder.');
         proof = { mapping, expires: Date.now() + 300000 };
-        return { ...status(), planned: match.planned, expected: match.expected };
+        return { ...status(), matches: match.matches };
       }
     } else if (name === 'enable') {
       check(!stopped() && proof?.expires > Date.now(), 'Test live-data igen før aktivering.');

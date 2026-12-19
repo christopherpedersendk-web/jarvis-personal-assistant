@@ -1,7 +1,8 @@
 {
   "name": "jarvis-personal-assistant-starter",
 
-  "version": "9.7.0",
+  "version": "9.8.0",
+  "astinusTestRuntime": "node22-python3",
   "jarvisSchemaVersion": 1,
   "jarvisReadableSchemaFrom": 0,
   "private": true,
@@ -9,6 +10,7 @@
   "description": "A personal assistant with reviewed memory, personal planning, household meals and owner-gated shopping",
   "scripts": {
     "setup": "node scripts/setup.mjs",
+    "movia:install": "bash deploy/movia/install.sh",
     "provision": "node scripts/provision-local-server.mjs",
     "start": "node --env-file-if-exists=.env server.mjs",
     "doctor": "node --env-file-if-exists=.env scripts/doctor.mjs",

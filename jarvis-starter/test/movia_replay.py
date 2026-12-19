@@ -8,7 +8,7 @@ from datetime import date
 from types import SimpleNamespace
 from unittest.mock import Mock, MagicMock, patch
 
-from movia import probe, crosswalk, instant, refresh, replay, consume, scheduled_epoch, reconnect, verify
+from movia import mapping_choices, probe, crosswalk, instant, refresh, replay, consume, scheduled_epoch, reconnect, verify
 
 TODAY = date(2026, 12, 18)
 NOW = instant("2026-12-18T08:10:00+01:00")
@@ -96,6 +96,16 @@ class Replay(unittest.TestCase):
         replay(event(stamp="12", cancel="true"), self.index, self.state, NOW + 120)
         self.assertEqual(self.state["updates"]["0"][1], "cancelled")
 
+    def test_guided_choices_do_not_infer_ids(self):
+        result = mapping_choices(self.board, [event(CALL), event(CALL)], NOW)
+        self.assertEqual(len(result["planned"]), 2)
+        self.assertEqual(len(result["calls"]), 1)
+        self.assertEqual(list(result["calls"][0]["ids"]), ENTRY[3:])
+        self.assertNotIn("mapping", result)
+        for bodies in ([event(CALL + CALL)], [event(CALL), event(cancel="true")],
+                       [event(CALL, "05")], [event(CALL).replace(b"Ref>2026-12-18", b"Ref>2026-12-19")]):
+            self.assertEqual(mapping_choices(self.board, bodies, NOW)["calls"], [])
+
     def test_web_probe_only_peeks_and_requires_a_fresh_unambiguous_prediction(self):
         modules = {k: MagicMock() for k in ("azure", "azure.servicebus", "azure.identity")}
         with patch.dict("sys.modules", modules), patch("movia.time.time", return_value=NOW):
@@ -107,6 +117,9 @@ class Replay(unittest.TestCase):
                                    (event(CALL, "05"), False), (event(CALL + CALL), False)]:
                 receiver.peek_messages.return_value = [SimpleNamespace(body=[body])]
                 self.assertEqual(probe(self.path.parent, settings, True)["matched"], expected)
+            receiver.peek_messages.return_value = [SimpleNamespace(body=[event(CALL)])]
+            settings["mapping"].append(["k", str(TODAY), "p", "other", "platform", "4"])
+            self.assertFalse(probe(self.path.parent, settings, True)["matched"])
             receiver.complete_message.assert_not_called()
             receiver.receive_messages.assert_not_called()
 

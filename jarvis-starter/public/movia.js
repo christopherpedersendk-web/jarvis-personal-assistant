@@ -37,6 +37,42 @@
     } else if (status.imported) field('result').textContent = 'Køreplanen er klar. Kontrollér forhåndsvisningen.';
   }
 
+  function showChoices({ planned, calls }) {
+    const box = field('options');
+    const list = el('div', { className: 'stack-sm' });
+    const describe = row => [local(row.time), row.line, row.destination, ...row.ids].filter(Boolean).join(' · ');
+    const button = (text, onclick) => el('button', { type: 'button', className: 'secondary', text, onclick });
+    box.replaceChildren(el('strong', { text: 'Vælg en planlagt afgang' }), list);
+    if (!planned.length || !calls.length) {
+      box.textContent = 'Ingen afgange til sammenligning lige nu. Prøv igen senere.';
+      return;
+    }
+    for (const plan of planned) list.append(button(describe(plan), () => {
+      const search = el('input', { type: 'search', placeholder: 'Filtrér på linje, stop eller retning',
+        'aria-label': 'Filtrér SIRI-afgange' });
+      const results = el('div', { className: 'stack-sm' });
+      const renderCalls = () => {
+        results.replaceChildren();
+        for (const call of calls) {
+          if (call.service !== plan.ids[1] || !describe(call).toLowerCase().includes(search.value.toLowerCase())) continue;
+          results.append(button(describe(call), () => {
+            const row = [...plan.ids, ...call.ids].join(' | ');
+            field('mapping').value = [field('mapping').value.trim(), row].filter(Boolean).join('\n');
+            panel.querySelector('[data-movia="enable"]').disabled = true;
+            box.textContent = 'Kontrollér ID’er, driftsdato og stoppested før test.';
+            field('mapping').focus();
+          }));
+        }
+        if (!results.childElementCount) results.textContent = 'Ingen matchende kald på denne driftsdato.';
+      };
+      search.addEventListener('input', renderCalls);
+      list.replaceChildren(el('span', { text: describe(plan) }), button('Vælg en anden afgang', () => showChoices({ planned, calls })),
+        el('strong', { text: 'Vælg det tilsvarende SIRI-kald' }), search, results);
+      renderCalls();
+      search.focus();
+    }));
+  }
+
   async function perform(name) {
     if (busy) return;
     if (name === 'clear' && !confirm('Slet gemt Movia-adgang og slå live fra?')) return;
@@ -45,6 +81,11 @@
     panel.setAttribute('aria-busy', 'true');
     field('result').textContent = 'Arbejder …';
     try {
+      if (name === 'choices') {
+        showChoices(await post(name));
+        field('result').textContent = '';
+        return;
+      }
       if (name === 'preview') {
         const tile = await api('/api/movia/preview');
         field('preview').textContent = [tile.title, tile.value, tile.sub].join(' · ');
@@ -62,14 +103,16 @@
           mapping: field('mapping').value.trim().split(/\r?\n/).map(line => line.split('|').map(v => v.trim())),
         } : {};
       const status = name === 'status' ? await api('/api/movia/status') : await post(name, data);
+      if (['save', 'clear', 'import'].includes(name)) field('options').replaceChildren();
       if (name === 'save' || name === 'clear') access.forEach(k => { field(k).value = ''; });
       field('result').textContent = '';
       render(status);
       const message = { save: 'Adgang gemt.', clear: 'Adgang slettet.', connect: 'Forbindelse bekræftet.',
         disable: 'Live slået fra.', enable: 'Live aktiveret.' }[name];
       if (message) { field('result').textContent = message; toast(message); }
-      if (name === 'match') field('result').textContent = 'Planlagt ' + local(status.planned) +
-        ' · Forventet ' + local(status.expected) + '. Kontrollér afgangen og aktivér inden fem minutter.';
+      if (name === 'match') field('result').textContent = status.matches.map(m =>
+        'Planlagt ' + local(m.planned) + ' · Forventet ' + local(m.expected)).join(' / ') +
+        '. Kontrollér og aktivér inden fem minutter.';
     } catch (error) {
       field('result').textContent = error.message;
       toast(error.message);
@@ -88,6 +131,7 @@
   document.getElementById('logout-settings')?.addEventListener('click', () => {
     clearTimeout(timer);
     panel.querySelectorAll('input, textarea').forEach(node => { node.value = ''; });
+    field('options').replaceChildren();
     panel.classList.add('hidden');
     field('toggle').setAttribute('aria-expanded', 'false');
   });

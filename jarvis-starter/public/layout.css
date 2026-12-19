@@ -507,3 +507,4 @@ summary {
 #movia-panel button { white-space: normal; }
 #movia-choice { max-height: 16rem; overflow: auto; }
 #movia-result, #movia-preview { font-weight: 600; }
+#movia-options .stack-sm { max-height: 22rem; overflow: auto; }
