@@ -262,6 +262,29 @@ try {
       assert.equal(await page.locator('#movia-secret').inputValue(), '');
       await page.locator('[data-movia="preview"]').click();
       await page.locator('#movia-preview').filter({ hasText: 'Næste afgang' }).waitFor();
+      // Supply only the broker fixture before service-worker interception.
+      // All vault, preview, authentication and removal requests use the real local server.
+      await page.evaluate(() => {
+        const original = window.fetch;
+        window.fetch = async (url, opts) => {
+          if (url !== '/api/movia/choices') return original.call(window, url, opts);
+          window.fetch = original;
+          return new Response(JSON.stringify({
+            planned: [{ ids: ['trip', '2026-12-19', 'point'], time: 1797664320 }],
+            calls: [{ ids: ['dated', 'physical', '4'], service: '2026-12-19', line: '5C', time: 1797664560 }],
+          }), { headers: { 'Content-Type': 'application/json' } });
+        };
+      });
+      await page.locator('#movia-panel:not([aria-busy])').waitFor();
+      await page.locator('[data-movia="choices"]').click();
+      await page.locator('#movia-panel:not([aria-busy])').waitFor();
+      assert.match(await page.locator('#movia-options').textContent(), /trip/,
+        name + '-' + width + ' ' + await page.locator('#movia-result').textContent());
+      await page.locator('#movia-options button').filter({ hasText: 'trip' }).click();
+      await page.locator('#movia-options input').fill('physical');
+      await page.locator('#movia-options button').filter({ hasText: 'dated' }).click();
+      assert.equal(await page.locator('#movia-mapping').inputValue(), 'trip | 2026-12-19 | point | dated | physical | 4');
+      assert.ok(await page.locator('[data-movia="enable"]').isDisabled());
       page.once('dialog', dialog => dialog.accept());
       await page.locator('[data-movia="clear"]').click();
       await page.locator('#movia-state').filter({ hasText: 'Ingen gemt adgang' }).waitFor();

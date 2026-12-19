@@ -66,6 +66,7 @@ export function generateHardenedEnv({
     `JARVIS_HOST=${cleanValue(host, '127.0.0.1')}`,
     `JARVIS_PORT=${safePort}`,
     `JARVIS_DATA_DIR=${cleanValue(dataDir, '/opt/astinus/shared/data')}`,
+    `JARVIS_UPDATE_STAGING=${join(cleanValue(dataDir, '/opt/astinus/shared/data'), 'update-staging')}`,
     '',
     '# Separated high-entropy keys (master login, AES-256-GCM config vault, encrypted .astbak backups)',
     `JARVIS_ACCESS_TOKEN=${accessToken}`,
@@ -181,6 +182,10 @@ sudo -u astinus node "\${INSTALL_DIR}/jarvis-starter/scripts/provision-local-ser
   --ollama-model "\${OLLAMA_MODEL}"
 chmod 600 "\${ENV_FILE}" "\${SHARED_DIR}/lan-agent.env"
 chown astinus:astinus "\${ENV_FILE}" "\${SHARED_DIR}/lan-agent.env"
+
+if [[ "\${ASTINUS_INSTALL_MOVIA:-0}" == "1" ]]; then
+  sudo -u astinus bash "\${INSTALL_DIR}/jarvis-starter/deploy/movia/install.sh" "\${SHARED_DIR}/movia-runtime"
+fi
 
 echo "[4/7] Installerer hærdede systemd-tjenester (astinus + lokal LAN-agent + ugentlig doctor-timer) ..."
 cp "\${INSTALL_DIR}/jarvis-starter/deploy/systemd/astinus.service" /etc/systemd/system/astinus.service
