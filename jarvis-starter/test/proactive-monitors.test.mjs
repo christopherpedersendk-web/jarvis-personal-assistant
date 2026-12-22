@@ -20,7 +20,7 @@ async function createState(initial = {}) {
 }
 
 test('validates all live Discord/voice assistant tools and rejects unsafe domains', () => {
-  assert.equal(liveTools.length, 63);
+  assert.equal(liveTools.length, 71);
   validateAssistantTool('list_connected_agents', {});
   validateAssistantTool('delegate_agent_task', { targetAgent: 'antigravity', title: 'Test', instructions: 'Kør test' });
   validateAssistantTool('run_agent_collaboration', { goal: 'Samlet plan', repo: 'owner/demo', steps: [{ agent: 'gemini', instructions: 'Research' }] });
