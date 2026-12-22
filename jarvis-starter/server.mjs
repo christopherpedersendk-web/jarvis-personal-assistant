@@ -1,3 +1,4 @@
+import { ownerDay, reviewCommitment, formatOwnerDay } from './owner-day.mjs';
 import { changeRecommendation } from './recommendation-controls.mjs';
 import { buildTodayOverview, planningInsights } from './planning-advisor.mjs';
 import { createOwnerReview, decisionFeed } from './owner-review.mjs';
@@ -112,7 +113,7 @@ import { fileURLToPath } from 'node:url';
 import { timingSafeEqual, createHash, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { TaskEngine } from './task-engine.mjs';
-import { PulseEngine, normalizePulseState } from './pulse-engine.mjs';
+import { PulseEngine, normalizePulseState, allowNudgeDM } from './pulse-engine.mjs';
 import { notificationConfig, notificationsEnabled, sendPushover, taskNotification } from './notifications.mjs';
 import { CodeAgent, EDITABLE_FILES } from './code-agent.mjs';
 import { ProjectAgent, installNpmPackages } from './project-agent.mjs';
@@ -2709,6 +2710,11 @@ async function textReply(message, channel = 'text', progress = {}, scope = chann
 function processTextMessage(message, channel = 'text', conversationScope = channel === 'text' ? 'owner' : channel, { onProgress = null, privateLocal = false } = {}) {
   // Explicit owner input only, before any model call. Public page text/results
   // never enter general assistant history, tools or personal memory.
+  if (/^(?:!dagsplan|hvad skal jeg være opmærksom på i dag[?]?)$/iu.test(message.trim())) {
+    if (conversationScope !== 'owner') return Promise.resolve('Brug en privat besked til din dagsplan.');
+    providerControl.assertAllowed();
+    return Promise.resolve(formatOwnerDay(currentOwnerDay()));
+  }
   privateLocal = privateLocal || localProvidersOnly();
   if (conversationScope === 'owner' && !privateLocal && /^!web(?:\s|$)/iu.test(message)) return browserResearch.command(message).catch(error => {
     error.chatFailure = { code: error.code || 'BROWSER_RESEARCH_FAILED', message: error.message, outcome: 'no_actions' };
@@ -3403,6 +3409,13 @@ function tickDaily(body = {}, automatic = false) {
   });
 }
 
+// Reuse existing observations. Opening a plan must never poll an external provider.
+let dayTransit = null, dayWeather = null;
+const projectToday = now => buildTodayOverview({ state, now, calendarSnapshot: googleCalendar.cached(), inventory: meals.inventory() });
+function currentOwnerDay(now = new Date(), overview = projectToday(now)) {
+  return ownerDay({ scope: 'owner', state, now, overview, weather: dayWeather, transit: dayTransit, secrets: knownSecrets() });
+}
+
 async function buildLiveKioskSnapshot({ device = null, layout = null } = {}) {
   const todayIso = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Copenhagen' }).format(new Date());
   return await buildKioskSnapshot({
@@ -3434,8 +3447,18 @@ async function buildLiveKioskSnapshot({ device = null, layout = null } = {}) {
     },
     getPendingApprovalsCount,
     getTransit: async () => {
-      if (!rejseplanenClient.status().configured) return null;
-      return await rejseplanenClient.nextNear({ maxDepartures: 2 });
+      if (!rejseplanenClient.status().configured) return (dayTransit = null);
+      const readAt = new Date().toISOString();
+      try {
+        const result = await rejseplanenClient.nextNear({ maxDepartures: 2 });
+        if (!dayTransit || dayTransit.readAt <= readAt) {
+          dayTransit = { readAt, next: result?.next, train: result?.train };
+        }
+        return result;
+      } catch (error) {
+        if (dayTransit && dayTransit.readAt <= readAt) dayTransit = null;
+        throw error;
+      }
     },
     getOpenDeadlines: () => householdAutomation.getOpenDeadlines(),
     getElspotWindow: async () => {
@@ -3723,7 +3746,22 @@ async function route(req, res) {
         return json(res, 200, briefing);
       } catch (error) { return json(res, 500, { error: error.message }); }
     }
-    const projectToday = now => buildTodayOverview({ state, now, calendarSnapshot: googleCalendar.cached(), inventory: meals.inventory() });
+    if (req.method === 'GET' && path === '/api/intelligence/day') {
+      return json(res, 200, currentOwnerDay());
+    }
+    if (req.method === 'POST' && path === '/api/intelligence/commitments') {
+      try {
+        const input = await bodyJson(req, 2048);
+        const result = await reviewCommitment({ state, followUps, transact: mutateV5, secrets: knownSecrets(), save: async () => {
+          providerControl.assertAllowed();
+          await save();
+        } }, input);
+        return json(res, 200, result);
+      } catch (error) {
+        const status = [400, 409].includes(error.status) ? error.status : 503;
+        return json(res, status, { error: status === 409 ? 'Forslaget er ændret. Hent dagsplanen igen.' : 'Valget kunne ikke gemmes.' });
+      }
+    }
     if (req.method === 'POST' && path === '/api/intelligence/recommendations') {
       try {
         const input = await bodyJson(req, 2048);
@@ -3751,9 +3789,11 @@ async function route(req, res) {
           status: age >= 0 && age < 900000 ? snapshot.status || 'unknown' : 'stale',
           observedAt: snapshot.observedAt,
         } : null;
-        const overview = projectToday(new Date());
+        dayWeather = ew ? { observedAt: ew.observedAt, weather: { current: ew.weather?.current } } : null;
+        const now = new Date();
+        const overview = projectToday(now);
         const insights = [...triggers.insights, ...planningInsights(null, overview)];
-        return json(res, 200, { ...triggers, insights, hiddenRecommendations: overview.hiddenRecommendations, count: insights.length, watchdog, presence });
+        return json(res, 200, { ...triggers, insights, plan: currentOwnerDay(now, overview), hiddenRecommendations: overview.hiddenRecommendations, count: insights.length, watchdog, presence });
       } catch (error) { return json(res, 500, { error: error.message }); }
     }
     if (req.method === 'POST' && path === '/api/briefing/daily/tick') {
@@ -3982,22 +4022,24 @@ passwordSentinelTimer.unref?.();
 
 async function runPulseCheckIn() {
   const snap = pulseEngine.snapshot();
-  if (!snap.enabled) return;
+  if (!snap.enabled || providerControl.isStopped()) return;
   const due = await pulseEngine.dueCheckIn();
   if (!due.length) return;
   const lines = due.map(item => `• ${item.title}${item.notes ? ` — ${item.notes}` : ''}`).join('\n');
   const focusNote = snap.context.focus ? `Fokus: ${snap.context.focus}\n` : '';
   const body = `${focusNote}${lines}`;
-  if (snap.channels.web) {
+  if (snap.channels.web && !providerControl.isStopped() && pulseEngine.snapshot().channels.web) {
     await secretary.addInbox({ title: 'ASTINUS Pulse · Opfølgning', kind: 'pulse', text: body });
   }
-  if (snap.channels.discord) {
+  const livePulse = pulseEngine.snapshot();
+  if (snap.channels.discord && livePulse.channels.discord && livePulse.enabled &&
+      !providerControl.isStopped() && allowNudgeDM(state)) {
     const headline = `**ASTINUS Pulse · Opfølgning**\n${body}`;
     let sentInteractive = false;
     try {
       sentInteractive = await discord.sendPulseCheckIn(due[0], headline);
-    } catch { sentInteractive = false; }
-    if (!sentInteractive) {
+    } catch { return; }
+    if (!sentInteractive && !providerControl.isStopped() && allowNudgeDM(state)) {
       await notifyDiscord('ASTINUS Pulse · Opfølgning', body);
     }
   }

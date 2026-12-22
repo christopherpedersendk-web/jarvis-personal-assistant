@@ -69,16 +69,41 @@ export function claimConflicts(state, now = new Date()) {
       revision: claim.revision, value: claim.value, source: structuredClone(claim.source) })) }));
 }
 
-const styleSubject = 'astinus_svarlaengde';
-export const replyStyles = Object.freeze({
-  concise: 'Jeg foretrækker korte svar med konklusionen først.',
-  detailed: 'Jeg foretrækker udførlige svar med forklaringer og eksempler.',
+export const preferenceGroups = Object.freeze({
+  reply: { subject: 'astinus_svarlaengde', source: 'agent-hub:reply-style', label: 'Svarlængde i din chat',
+    reason: 'Dit valg i Agent Hub tilpasser længden af svar i din egen chat.',
+    choices: { concise: 'Jeg foretrækker korte svar med konklusionen først.',
+      detailed: 'Jeg foretrækker udførlige svar med forklaringer og eksempler.' } },
+  focus: { subject: 'astinus_dagsplan', source: 'agent-hub:focus', label: 'Fokus i dagsplanen',
+    reason: 'Dit valg i Agent Hub prioriterer almindelige forslag uden at nedprioritere hastesager.',
+    choices: { tasks: 'Vis almindelige opgaver først i min dagsplan.',
+      household: 'Vis mad og husstand først i min dagsplan.' } },
+  nudges: { subject: 'astinus_paamindelser', source: 'agent-hub:nudges', label: 'Færre påmindelser',
+    reason: 'Dit valg i Agent Hub begrænser Pulse og opfølgninger. Sikkerhedsvarsler og godkendelser påvirkes ikke.',
+    choices: { important: 'Vis kun Pulse-påmindelser med høj prioritet.',
+      inbox: 'Undlad Discord-beskeder for Pulse og opfølgninger.' } },
 });
+export const replyStyles = preferenceGroups.reply.choices;
+const reserved = subject => Object.values(preferenceGroups).some(group => group.subject === subject);
+
+export function reviewedPreference(claim) {
+  if (claim?.category !== 'preference' || claim.source?.kind !== 'user' || claim.source.channel !== 'manual') return null;
+  for (const [group, spec] of Object.entries(preferenceGroups)) {
+    if (claim.subject !== spec.subject || claim.source.id !== spec.source) continue;
+    const choice = Object.keys(spec.choices).find(key => spec.choices[key] === claim.value);
+    if (choice) return { group, choice };
+  }
+  return null;
+}
 
 export function reviewedStyle(claim) {
-  if (claim?.subject !== styleSubject || claim.category !== 'preference' ||
-      claim.source?.kind !== 'user' || claim.source?.id !== 'agent-hub:reply-style') return null;
-  return Object.keys(replyStyles).find(key => replyStyles[key] === claim.value) || null;
+  const match = reviewedPreference(claim);
+  return match?.group === 'reply' ? match.choice : null;
+}
+
+export function ownerChoice(state, group, now) {
+  const active = (state.personalClaims || []).filter(c => currentClaim(c, now) && c.subject === preferenceGroups[group].subject);
+  return active.length === 1 ? reviewedPreference(active[0])?.choice : undefined;
 }
 
 export class PersonalClaims {
@@ -93,21 +118,23 @@ export class PersonalClaims {
   conflicts() { return claimConflicts(this.state, this.now()); }
 
   async changeReplyStyle(input) {
-    const invalid = () => { throw Object.assign(new Error('Vælg en gyldig svarlængde og handling.'), { status: 400 }); };
-    const { action, choice, id, expectedRevision } = input || {};
+    const invalid = () => { throw Object.assign(new Error('Vælg en gyldig præference og handling.'), { status: 400 }); };
+    const { action, choice, id, expectedRevision, group = 'reply' } = input || {};
+    if (typeof group !== 'string' || !Object.hasOwn(preferenceGroups, group)) invalid();
+    const { subject, choices: values, source } = preferenceGroups[group];
     const keys = { propose: ['action', 'choice'], edit: ['action', 'choice', 'id', 'expectedRevision'],
       delete: ['action', 'id', 'expectedRevision'] };
     if (typeof action !== 'string' || !Object.hasOwn(keys, action) ||
-        Object.keys(input).some(k => !keys[action].includes(k))) invalid();
-    if (action !== 'delete' && (typeof choice !== 'string' || !Object.hasOwn(replyStyles, choice))) invalid();
+        Object.keys(input).some(k => k !== 'group' && !keys[action].includes(k))) invalid();
+    if (action !== 'delete' && (typeof choice !== 'string' || !Object.hasOwn(values, choice))) invalid();
     const records = this.state.personalClaims;
     if (action === 'propose') {
-      if (records.some(c => c.subject === styleSubject && ['proposed', 'confirmed'].includes(c.status)))
-        conflict('Gennemgå eller slet først den eksisterende svarlængde.');
-      return this.#insert({ subject: styleSubject, category: 'preference', value: replyStyles[choice],
-        source: { kind: 'user', channel: 'manual', id: 'agent-hub:reply-style' } });
+      if (records.some(c => c.subject === subject && ['proposed', 'confirmed'].includes(c.status)))
+        conflict('Gennemgå eller slet først den eksisterende præference.');
+      return this.#insert({ subject, category: 'preference', value: values[choice],
+        source: { kind: 'user', channel: 'manual', id: source } });
     }
-    const index = records.findIndex(c => c.id === id && c.subject === styleSubject);
+    const index = records.findIndex(c => c.id === id && c.subject === subject);
     if (index < 0) conflict('Præferencen findes ikke længere.');
     const record = records[index];
     validateRevision(record, expectedRevision);
@@ -116,11 +143,11 @@ export class PersonalClaims {
       await this.save();
       return { id, deleted: true };
     }
-    return this.update(id, { expectedRevision, value: replyStyles[choice] });
+    return this.update(id, { expectedRevision, value: values[choice] });
   }
 
   async propose(input) {
-    if (input?.subject === styleSubject) conflict('Svarlængde kræver et eksplicit valg i Agent Hub.');
+    if (reserved(input?.subject)) conflict('Denne præference kræver et eksplicit valg i Agent Hub.');
     return this.#insert(input);
   }
 
@@ -162,9 +189,10 @@ export class PersonalClaims {
     if (!record) throw new Error('Oplysningen findes ikke.');
     validateRevision(record, input.expectedRevision);
     if (record.status !== 'proposed') conflict('Bekræftede oplysninger rettes med et nyt forslag, så den gennemgåede historik bevares.');
-    if (record.subject === styleSubject && (!Object.values(replyStyles).includes(input.value) ||
+    const spec = Object.values(preferenceGroups).find(group => record.subject === group.subject);
+    if (spec && (!Object.values(spec.choices).includes(input.value) ||
         Object.keys(input).some(k => !['value', 'expectedRevision'].includes(k))))
-      conflict('Rediger svarlængden i Agent Hub.');
+      conflict('Rediger præferencen i Agent Hub.');
     const fields = contents({ ...record, ...input });
     const provenance = source({ kind: 'user', channel: 'manual', ...(Object.hasOwn(input, 'sourceId')
       ? { id: input.sourceId } : record.source.id ? { id: record.source.id } : {}) });

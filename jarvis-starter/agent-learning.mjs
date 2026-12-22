@@ -7,7 +7,7 @@
 // decision lands in PersonalClaims as status='proposed' (or PlaybookDrafts as status='draft') for owner review.
 
 import { containsSecret, redactSecrets } from './privacy.mjs';
-import { currentClaim, reviewedStyle, replyStyles } from './personal-claims.mjs';
+import { currentClaim, reviewedStyle, replyStyles, reviewedPreference, preferenceGroups } from './personal-claims.mjs';
 import { extractClaimCandidatesFromText, extractCommitmentsFromText } from './session-wrapup.mjs';
 
 const MAX_IMPORT_TURNS = 120;
@@ -436,16 +436,18 @@ export class AgentLearningBridge {
       value: this.#redact(c.value),
       category: c.category,
       status: c.status,
-      ...(reviewedStyle(c) ? { replyStyle: reviewedStyle(c),
-        reason: 'Dit valg i Agent Hub tilpasser længden af svar i din egen chat.' } : {}),
+      ...(reviewedStyle(c) ? { replyStyle: reviewedStyle(c) } : {}),
+      ...(reviewedPreference(c) ? { preference: reviewedPreference(c),
+        reason: preferenceGroups[reviewedPreference(c).group].reason } : {}),
       sourceId: c.source?.id || c.source?.channel || 'manual',
       updatedAt: c.updatedAt || c.createdAt || null,
     });
-    const byNewest = (a, b) => Number(Boolean(b.replyStyle)) - Number(Boolean(a.replyStyle)) ||
+    const byNewest = (a, b) => Number(Boolean(b.preference)) - Number(Boolean(a.preference)) ||
       String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''));
     const proposed = all.filter(c => c.status === 'proposed').map(toCompact).sort(byNewest).slice(0, 30);
     const confirmed = all.filter(c => currentClaim(c, now)).map(toCompact).sort(byNewest).slice(0, 25);
-    return { proposed, confirmed };
+    return { proposed, confirmed, preferenceGroups };
+
   }
 
   buildProfileBriefing() {

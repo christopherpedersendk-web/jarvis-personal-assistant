@@ -874,16 +874,72 @@
       });
     }
 
+    let dayExpiry;
+    function renderOwnerDay(plan) {
+      clearTimeout(dayExpiry);
+      const host = byId('owner-day');
+      if (!host) return;
+      if (!plan) { host.replaceChildren(); return; }
+      const token = getToken();
+      function decision(row, action, text) {
+        return el('button', { type: 'button', text, className: 'secondary compact-btn',
+          'aria-label': text + ' · ' + row.title,
+          onClick: async event => {
+            if (!token || getToken() !== token || savingRecommendation) return;
+            const button = event.currentTarget;
+            savingRecommendation = true;
+            button.disabled = true;
+            try {
+              await api('/api/intelligence/commitments', { method: 'POST',
+                body: JSON.stringify({ action, id: row.id, basis: row.basis }) });
+              if (token === getToken()) toast(action === 'follow' ? 'Opfølgning om 24 timer. Kun indbakke.' : 'Forslag afvist.');
+            } catch (error) {
+              if (token === getToken()) toast(error.message);
+            } finally {
+              button.disabled = false;
+              savingRecommendation = false;
+              if (token === getToken()) await refreshCrossModuleIntelligence();
+            }
+          } });
+      }
+      const card = row => el('div', { className: 'stack-sm' },
+        el('strong', { text: row.title }),
+        el('span', { text: row.reason }),
+        el('span', { className: 'muted small-text',
+          text: row.source + (row.priority === 'important' ? ' · Vigtigt' : '') + ' · Gælder til ' + formatTime(row.expiresAt) }));
+      const items = plan.items || [];
+      const expires = Math.min(...items.map(item => Date.parse(item.expiresAt)),
+        ...plan.suggestions.map(item => Date.parse(item.expiresAt)));
+      if (Number.isFinite(expires)) {
+        dayExpiry = setTimeout(() => {
+          if (getToken() === token) host.replaceChildren(el('span', { className: 'muted small-text',
+            text: 'Dagsplanen er udløbet. Vælg Opdater for at hente en aktuel plan.' }));
+        }, Math.max(0, expires - Date.now()));
+      }
+      host.replaceChildren(el('div', { className: 'card-head' },
+        el('h3', { text: 'Din dagsplan' }),
+        el('span', { className: 'muted small-text', text: 'Beregnet ' + formatTime(plan.generatedAt) })),
+        ...items.slice(0, 3).map(card),
+        ...(items.length > 3 ? [el('details', {}, el('summary', { text: 'Flere punkter (' + (items.length - 3) + ')' }),
+          ...items.slice(3).map(card))] : []),
+        ...plan.hints.map(text => el('span', { text, className: 'muted small-text' })),
+        ...plan.suggestions.map(row => el('div', { className: 'stack-sm' },
+          el('strong', { text: 'Mulig forpligtelse fra samtale · ' + row.title }),
+          el('div', { className: 'row-actions' }, decision(row, 'follow', 'Påmind mig om 24 timer i indbakken'),
+            decision(row, 'dismiss', 'Afvis')))));
+    }
+
     async function refreshCrossModuleIntelligence() {
       if (!getToken()) return;
       const ramPill = byId('cross-module-ram-pill');
       const ramDetail = byId('cross-module-ram-detail');
       const listHost = byId('cross-module-insights-list');
       if (!listHost) return;
+      const request = ++insightsRequest, token = getToken();
       try {
-        const request = ++insightsRequest, token = getToken();
         const res = await api('/api/intelligence/cross-module');
         if (request !== insightsRequest || getToken() !== token) return;
+        renderOwnerDay(res?.plan);
         const wd = res?.watchdog;
         if (ramPill && wd) {
           ramPill.textContent = `RAM ${wd.freePct}% fri (${wd.freeMb}/${wd.totalMb} MB)`;
@@ -919,6 +975,8 @@
             el('span', { text: item.title + ' · skjult indtil ' + formatTime(item.until) }),
             recommendationButton('Fortryd', 'undo', item)))));
       } catch {
+        if (request !== insightsRequest || getToken() !== token) return;
+        renderOwnerDay(null);
         if (ramPill) {
           ramPill.textContent = 'Utilgængelig';
           ramPill.className = 'pill pill-neutral mono-data';

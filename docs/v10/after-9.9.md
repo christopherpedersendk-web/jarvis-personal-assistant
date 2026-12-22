@@ -2,9 +2,16 @@
 
 22 December 2026 · Proposed milestones · [Acceptance evidence](acceptance-register.md)
 
-## 9.10.0 integration candidate
+## 9.11.0 · One candidate for C15–C19
 
-[PR #158](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/pull/158) builds on merged C8–C10 and Antigravity's capability discovery through #157. This is a staging candidate. Verify the running build separately.
+[Combined staging checklist](v9.11-staging.md) · [Acceptance evidence](acceptance-register.md)
+
+The owner day plan connects local context and deadline estimates (C15–16). Review detected commitments and choose local follow-up in Hjem (C17). Review planning focus and reminder preferences in Agent Hub (C18). Pulse applies priority, channel limits, deduplication and quiet hours (C19). One release candidate covers all five. No schema migration or new external service is required. Stage once and verify actual host recovery before promotion.
+
+## 9.10.0 baseline
+
+
+[PR #158](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/pull/158) builds on merged C8–C10 and Antigravity's capability discovery through #157. Merged into main. Verify the running build separately.
 
 - C8–C10 · [Check recommendation controls and local routing](c8-c9.md) and [review reply preferences](c10-reviewed-learning.md).
 - C11 · Ordinary shared Discord text uses channel history only. Owner instructions and model tools are excluded. Use owner DMs for private requests. Dedicated voice, administration and development commands have their own policies.
@@ -16,7 +23,7 @@
 
 | Target | Work remaining | Completion check |
 | --- | --- | --- |
-| 9.11 | C15–19 permission-aware context, daily planning, commitments, reviewed preferences and notification priority | Each recommendation has an attributable source and expiry. Revocation and quiet hours survive restart. |
+| 9.11 | C15–19 implemented for integrated review | Each recommendation has an attributable source and expiry. Revocation and quiet hours survive restart. |
 | 9.12 | C20–23 persistent task execution, local model measurements, deployment diagnostics and modularisation | Resume a stopped task safely, verify its outcome, and demonstrate update rollback on staging. |
 | 10.0 RC | Cross-channel acceptance, installation and recovery evidence | Full regression on the release commit, independent local-only traffic checks, restore rehearsal and seven days of staging observation. Keep unverified integrations disabled. |
 

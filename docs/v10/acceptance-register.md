@@ -1,8 +1,12 @@
 # Candidate acceptance
 
+## 9.11.0 · C15–C19
+
+Ten new synthetic checks in test/v10-owner-day.test.mjs cover owner scope, combined rankings, deadline estimates, stale data, commitment review, durable storage failure, restart, duplicate actions, preferences, notification controls and a simulated Danish button interaction. Check the integrated PR workflows for final counts. [One Ubuntu acceptance pass](v9.11-staging.md) remains outstanding. No live mailbox, provider, hardware, backup restore or deployment result is implied.
+
 ## 9.10.0 consolidated candidate
 
-[PR #158 checks](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/pull/158/checks) are authoritative for the current candidate. A local subset of 84 tests passed on Node 24, including six new synthetic checks in test/v10-release-readiness.test.mjs. Earlier branch totals below describe separate commits.
+[PR #158 checks](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/pull/158/checks) apply to the 9.10.0 candidate. A local subset of 84 tests passed on Node 24, including six new synthetic checks in test/v10-release-readiness.test.mjs. Earlier branch totals below describe separate commits.
 
 1. With disposable owner data, compare owner web and DM chat with a guild. Verify a guild request cannot retrieve private information or submit model tools. Check dedicated command and voice permissions separately.
 2. Interrupt a simulated scheduled delivery after one provider accepts. Restart with the saved state. Confirm the same attempt ID, known channel result and unknown remaining outcomes. Verify no second send, including during the repeated Copenhagen hour. A manual send should have its own ID.
