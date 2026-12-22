@@ -27,3 +27,15 @@ export async function updateSchedule({ state, transact, save }, input) {
     return readSchedule(state);
   });
 }
+
+// These are separate reports with different content. Warn without changing preferences.
+export function scheduleOverlap(schedule, digest) {
+  if (!schedule.enabled || !digest.dailyEnabled) return [];
+  const minute = time => Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
+  const start = minute(digest.dailyTime);
+  return ['morning', 'evening'].filter(mode => {
+    const other = minute(schedule[mode + 'Time']);
+    return start <= other + 45 && other <= start + 120;
+  }).map(mode => ({ mode, digestTime: digest.dailyTime, briefingTime: schedule[mode + 'Time'],
+    warning: 'Tidsrummene for dagens overblik og briefing overlapper. Begge rapporter er aktive.' }));
+}

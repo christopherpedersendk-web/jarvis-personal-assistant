@@ -1,6 +1,6 @@
 import { createOwnerReview, decisionFeed } from './owner-review.mjs';
 import { createOrganizerToolHandler, createVoiceExtraToolHandler } from './server-tool-dispatch.mjs';
-import { readSchedule, updateSchedule } from './briefing-settings.mjs';
+import { readSchedule, updateSchedule, scheduleOverlap } from './briefing-settings.mjs';
 import { approvalSummary } from './approval-summary.mjs';
 import { deliverBriefing } from './briefing-delivery.mjs';
 import { buildDailyBriefing, evaluateScheduledBriefing } from './daily-briefing.mjs';
@@ -779,14 +779,15 @@ const passwordSentinelAgent = new PasswordSentinelAgent({
 passwordSentinelAgentRef = passwordSentinelAgent;
 await passwordSentinelAgent.load();
 const proactive = new ProactivePlanner({
+  isStopped: () => providerControl.isStopped(),
   state,
   organizer,
   save,
   transact: mutateV5,
-  notify: async (title, detail) => {
+  notify: async (title, detail, stillAllowed) => {
     const res = await notifyDiscord(title, detail, { report: true, url: '/?view=home' });
     const digestTo = String(process.env.ASTINUS_MAIL_MORNING_DIGEST_TO || '').trim();
-    if (digestTo && emailAssistant?.proposeSend) {
+    if (digestTo && stillAllowed() && emailAssistant?.proposeSend) {
       await emailAssistant.proposeSend({
         account: 'assistant',
         to: digestTo,
@@ -2735,7 +2736,13 @@ function tickDaily(body = {}, automatic = false) {
       await save();
       return true;
     }),
-    onDeliver: sendDaily,
+    onDeliver: briefing => {
+      const current = readSchedule(state);
+      if (providerControl.isStopped() || (automatic && (!current.enabled || current.revision !== schedule.revision))) {
+        return { webPush: 'cancelled', discord: 'cancelled', inbox: 'cancelled' };
+      }
+      return sendDaily(briefing);
+    },
   });
 }
 
@@ -3036,7 +3043,7 @@ async function route(req, res) {
       try {
         const input = await bodyJson(req, 2048);
         const schedule = await updateSchedule({ state, transact: mutateV5, save }, input);
-        return json(res, 200, { schedule });
+        return json(res, 200, { schedule, scheduleOverlap: scheduleOverlap(schedule, proactive.settings()) });
       } catch (error) {
         const clientError = [400, 409, 413].includes(error.status);
         return json(res, clientError ? error.status : 500, { error: clientError ? error.message : 'Kunne ikke gemme planen.' });
@@ -3054,6 +3061,7 @@ async function route(req, res) {
           briefing.deliveries = (state.briefingHistory || []).slice(0, 10);
           briefing.schedule = readSchedule(state);
           briefing.digestEnabled = proactive.settings().dailyEnabled;
+          briefing.scheduleOverlap = scheduleOverlap(briefing.schedule, proactive.settings());
         }
         return json(res, 200, briefing);
       } catch (error) { return json(res, 500, { error: error.message }); }
