@@ -1,3 +1,4 @@
+import { conflict as mealConflict } from './meal-review.mjs';
 import { randomUUID } from 'node:crypto';
 
 export const MEMORY_CATEGORIES = Object.freeze(['preference', 'household', 'food', 'project', 'fact']);
@@ -117,7 +118,8 @@ export const DEFAULT_PLAYBOOK = `# JARVIS – sekretærens arbejdsinstruktioner
 `;
 
 export class SecretaryCore {
-  constructor({ state, save = async () => {}, now = () => new Date() }) {
+  constructor({ state, save = async () => {}, now = () => new Date(), mealPreview = null }) {
+    this.mealPreview = mealPreview;
     this.state = state;
     this.save = save;
     this.now = now;
@@ -307,13 +309,33 @@ export class SecretaryCore {
     return item;
   }
 
-  async proposeAction({ kind, title, description, url = '' }) {
+  async requestMealReview({ planId, basis } = {}) {
+    const preview = this.mealPreview?.(planId);
+    if (!preview || preview.basis !== basis) throw mealConflict();
+    const existing = this.state.approvals.find(item => item.mealReview?.basis === basis &&
+      !item.expired && Date.parse(item.expiresAt) > this.now().getTime());
+    if (existing) return existing;
+    const list = preview.shoppingList.map(i => [i.quantity, i.unit, i.name].join(' ')).join(', ');
+    const description = [
+      'Kun gennemgang. Der købes, bestilles eller gemmes ingen varer.',
+      ...preview.dishes.map(d => d.date + ' · ' + d.title),
+      'Foreslået liste: ' + (list || 'Ingen varer'),
+    ].join('\n');
+    return this.#storeAction({ kind: 'other', title: 'Gennemgå madplan og indkøbsforslag', description }, preview);
+  }
+
+  async proposeAction(input) {
+    return this.#storeAction(input);
+  }
+
+  async #storeAction({ kind, title, description, url = '' }, mealReview = null) {
     if (!['booking', 'purchase', 'message', 'other'].includes(kind)) throw new Error('Ugyldig handlingstype.');
     if (typeof title !== 'string' || !title.trim() || title.length > 120) throw new Error('Angiv en titel på højst 120 tegn.');
     if (typeof description !== 'string' || !description.trim() || description.length > 2000) throw new Error('Angiv en beskrivelse på højst 2.000 tegn.');
     if (url && (typeof url !== 'string' || !/^https:\/\//i.test(url) || url.length > 500)) throw new Error('Brug kun gyldige HTTPS-links.');
     const item = { id: randomUUID(), kind, title: title.trim(), description: description.trim(), url,
       status: 'pending', createdAt: this.now().toISOString(), expiresAt: new Date(this.now().getTime() + 86400000).toISOString() };
+    if (mealReview) item.mealReview = mealReview;
     this.state.approvals.unshift(item);
     this.state.approvals = this.state.approvals.slice(0, 100);
     await this.save();
@@ -327,6 +349,10 @@ export class SecretaryCore {
       throw Object.assign(new Error('Forslaget er udløbet.'), { status: 409 });
     }
     if (!['approve', 'reject'].includes(decision)) throw new Error('Ugyldig beslutning.');
+    if (decision === 'approve' && item.mealReview) {
+      const current = this.mealPreview?.(item.mealReview.planId);
+      if (!current || current.basis !== item.mealReview.basis) throw mealConflict();
+    }
     // Approval is explicitly NOT execution; a future browser adapter must re-check authorization.
     item.status = decision === 'approve' ? 'approved_not_executed' : 'rejected';
     item.decisionChannel = channel;
