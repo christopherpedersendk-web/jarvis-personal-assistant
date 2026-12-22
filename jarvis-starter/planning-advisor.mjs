@@ -1,3 +1,4 @@
+import { recommendation, visibleRecommendation } from './recommendation-controls.mjs';
 import { activeMealPlan } from './meal-plan-selection.mjs';
 // Evidence-backed local suggestions. No network access, external writes, calendar
 // title interpretation, or implicit approvals are performed by this module.
@@ -268,7 +269,8 @@ function taskConflict(task, busy, now, date) {
   if (from >= until) return null;
   const event = busy.find(item => item.start < until && item.end > from);
   if (!event) return null;
-  return { start: new Date(Math.max(from, event.start)).toISOString(), source: event.source };
+  return { start: new Date(Math.max(start, event.start)).toISOString(), source: event.source,
+    end: new Date(Math.min(until, event.end)).toISOString() };
 }
 
 function expiringStock(inventory, date) {
@@ -282,26 +284,38 @@ function expiringStock(inventory, date) {
   if (!near.length) return null;
   const urgent = near[0].expiresAt === date;
   const detail = near.slice(0, 3).map(item => item.name + ' (' + item.expiresAt + ')').join(' · ');
-  return todayRow('inventory:expiry', 'Tjek varer med kort holdbarhed',
+  const row = todayRow('inventory:expiry', 'Tjek varer med kort holdbarhed',
     detail + '. Kontrollér dato og beholdning, før du planlægger indkøb.',
     { kind: 'meal-inventory', revision: inventory.revision, count: near.length },
     'meal-inventory:expiry', 'meals', urgent ? 'high' : 'normal', urgent ? 75 : 35);
+  // Copenhagen midnight is 22:00 or 23:00 UTC on the preceding UTC date.
+  const summer = Date.parse(date + 'T22:00:00Z');
+  const midnight = localDay(new Date(summer)) === date ? summer + 3600000 : summer;
+  row.recommendation = recommendation(row.id, [date, near.map(x =>
+    [x.name, x.unit, x.availableQuantity, x.expiresAt])], midnight);
+  return row;
 }
 
 /** Dashboard-only projection. It never calls an integration, saves, schedules a
  * job or changes ProactivePlanner/digest delivery scope. */
 export function buildTodayOverview({ state, now = new Date(), calendarSnapshot = null, inventory = null, validateMealSources } = {}) {
-  const date = localDay(now), priorities = [], busy = [];
+  const date = localDay(now), priorities = [], busy = [], hiddenRecommendations = [];
   const calendar = calendarToday(calendarSnapshot, date, now, busy);
   busy.sort((a, b) => a.start - b.start);
   const stock = expiringStock(inventory, date);
-  if (stock && safeTodayRow(stock)) priorities.push(stock);
+  if (stock && safeTodayRow(stock) && visibleRecommendation(state, stock.recommendation, now, hiddenRecommendations, stock.title))
+    priorities.push(stock);
   for (const task of personalTaskRecords(state)) {
     if (!task?.id || !['pending', 'in_progress', 'blocked'].includes(task.status)) continue;
     const candidates = [['deadline', 'Frist'], ['nextFollowUpAt', 'Personlig opfølgning'], ['plannedStart', 'Lokalt planlagt start']]
       .map(([key, label]) => ({ key, label, value: task[key], time: readInstant(task[key]) }))
       .filter(item => item.time !== null && localDay(new Date(item.time)) <= date);
-    const conflict = taskConflict(task, busy, now, date);
+    let conflict = taskConflict(task, busy, now, date);
+    const control = conflict && recommendation('personal-task:' + task.id,
+      [task.lockedStart ?? task.plannedStart, task.durationMinutes, conflict.source.calendarId,
+        conflict.source.eventId, conflict.start, conflict.end], conflict.end);
+    if (conflict && !containsSecret(task.title) &&
+        !visibleRecommendation(state, control, now, hiddenRecommendations, task.title)) conflict = null;
     if (!candidates.length && !conflict) continue;
     const next = candidates.sort((a, b) => a.time - b.time)[0] ||
       { value: task.lockedStart, time: readInstant(task.lockedStart), label: 'Fast start' };
@@ -311,6 +325,7 @@ export function buildTodayOverview({ state, now = new Date(), calendarSnapshot =
       + `${overdue ? ' Tidspunktet er passeret; opgaven er ikke registreret afsluttet.' : ''} Ingen kalenderaftale oprettes.`,
       source, `personal-task:${task.id}`, 'plan', overdue || task.status === 'blocked' ? 'high' : 'normal', overdue ? 90 : 40, next.value);
     if (conflict) {
+      row.recommendation = control;
       row.conflict = conflict;
       row.priority = 'high';
       row.rank = Math.max(row.rank, 85);
@@ -336,7 +351,7 @@ export function buildTodayOverview({ state, now = new Date(), calendarSnapshot =
     monitor.status === 'unknown' ? 'high' : 'normal', monitor.status === 'unknown' ? 100 : 60, monitor.at));
   priorities.sort((a, b) => b.rank - a.rank || (readInstant(a.dueAt) || 0) - (readInstant(b.dueAt) || 0) || a.id.localeCompare(b.id));
   const meals = mealsToday(state, date, validateMealSources);
-  return { date, timeZone: 'Europe/Copenhagen', priorities: priorities.slice(0, 24), priorityCount: priorities.length,
+  return { date, timeZone: 'Europe/Copenhagen', hiddenRecommendations, priorities: priorities.slice(0, 24), priorityCount: priorities.length,
     household: householdToday(state, date), meals: meals.slice(0, 12), mealCount: meals.length,
     // Persisted domain flag only, not a second shopping-validity calculation.
     // It lets the dashboard clarify retained legacy insights without changing
@@ -346,12 +361,12 @@ export function buildTodayOverview({ state, now = new Date(), calendarSnapshot =
 }
 
 // Cross-module cards intentionally omit event titles, raw calendar data and action tokens.
-export function planningInsights(input) {
-  return buildTodayOverview(input).priorities
+export function planningInsights(input, overview = buildTodayOverview(input)) {
+  return overview.priorities
     .filter(row => row.conflict || row.id === 'inventory:expiry')
     .slice(0, 5)
     .map(row => ({
-      id: row.id, kind: row.conflict ? 'calendar_task_overlap' : 'inventory_expiry',
+      recommendation: row.recommendation, id: row.id, kind: row.conflict ? 'calendar_task_overlap' : 'inventory_expiry',
       severity: row.priority === 'high' ? 'high' : 'medium', title: row.title, detail: row.detail,
     }));
 }

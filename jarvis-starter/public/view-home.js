@@ -847,6 +847,33 @@
       }
     });
 
+    let insightsRequest = 0;
+    let savingRecommendation = false;
+    function recommendationButton(label, action, item) {
+      return el('button', { type: 'button', className: 'secondary compact-btn', text: label,
+        'aria-label': label + ' · ' + item.title,
+        onClick: async event => {
+          if (!getToken() || savingRecommendation) return;
+          const button = event.currentTarget;
+          const token = getToken();
+          savingRecommendation = true;
+          button.disabled = true;
+          try {
+            const { id, basis, decisionId } = item.recommendation || item;
+            await api('/api/intelligence/recommendations', { method: 'POST',
+              body: JSON.stringify({ id, basis, decisionId, action }) });
+            if (getToken() === token) toast(action === 'undo' ? 'Forslaget vises igen.' : 'Forslaget er skjult.');
+          } catch (error) {
+            if (getToken() === token) toast(error.message || 'Valget kunne ikke gemmes.');
+          } finally {
+            savingRecommendation = false;
+            button.disabled = false;
+            if (token === getToken()) await refreshCrossModuleIntelligence();
+          }
+        },
+      });
+    }
+
     async function refreshCrossModuleIntelligence() {
       if (!getToken()) return;
       const ramPill = byId('cross-module-ram-pill');
@@ -854,7 +881,9 @@
       const listHost = byId('cross-module-insights-list');
       if (!listHost) return;
       try {
+        const request = ++insightsRequest, token = getToken();
         const res = await api('/api/intelligence/cross-module');
+        if (request !== insightsRequest || getToken() !== token) return;
         const wd = res?.watchdog;
         if (ramPill && wd) {
           ramPill.textContent = `RAM ${wd.freePct}% fri (${wd.freeMb}/${wd.totalMb} MB)`;
@@ -869,7 +898,8 @@
             (res.presence.observedAt ? ' (' + formatTime(res.presence.observedAt) + ')' : '');
         }
         const insights = Array.isArray(res?.insights) ? res.insights : [];
-        if (!insights.length) {
+        const hidden = Array.isArray(res?.hiddenRecommendations) ? res.hiddenRecommendations : [];
+        if (!insights.length && !hidden.length) {
           listHost.replaceChildren(el('span', { className: 'muted small-text', text: 'Ingen aktive tværmodul-advarsler lige nu.' }));
           return;
         }
@@ -877,9 +907,17 @@
           el('div', { className: 'stack-sm' },
             el('strong', { text: item.title || 'Indsigt' }),
             el('span', { className: 'muted small-text', text: item.detail || '' }),
+            item.recommendation && el('div', { className: 'row-actions' },
+              recommendationButton('Udsæt op til 1 time', 'snooze', item),
+              recommendationButton('Skjul forslaget', 'dismiss', item)),
           ),
           pill(item.severity === 'high' ? 'red' : 'yellow', item.severity === 'high' ? 'Høj' : 'Bemærk'),
         )));
+        if (hidden.length) listHost.append(el('details', {},
+          el('summary', { text: 'Skjulte forslag (' + hidden.length + ')' }),
+          ...hidden.map(item => el('div', { className: 'list-row' },
+            el('span', { text: item.title + ' · skjult indtil ' + formatTime(item.until) }),
+            recommendationButton('Fortryd', 'undo', item)))));
       } catch {
         if (ramPill) {
           ramPill.textContent = 'Utilgængelig';
