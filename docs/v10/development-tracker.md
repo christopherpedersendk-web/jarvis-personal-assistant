@@ -4,7 +4,7 @@ Updated 22 December 2026. Candidate v9.8.0 builds on v9.7.0 (#133). Follow the [
 
 ## Parallel development
 
-Use the [Codex and Antigravity work queues](parallel-development.md) for proposed assignments, acceptance checks and handoffs. Start with a synthetic backup restore and the Danish inventory editor. Keep the v9.8.0 candidate pinned during separate host and Movia acceptance.
+Use the [Codex and Antigravity work queues](parallel-development.md) for proposed assignments, acceptance checks and handoffs. [C1 recovery #139](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/pull/139) passed four synthetic restore checks. [C2 privacy #140](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/pull/140) passed 26 targeted checks, including six new privacy cases. Both are open for review. The unchanged OpenClaw dependency audit blocks both with three high and four moderate findings. Track dependency remediation separately. Host restore and independent network observation remain open. Keep the v9.8.0 candidate pinned during separate host and Movia acceptance.
 
 ## Delivered in the repository
 

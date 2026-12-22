@@ -4,9 +4,13 @@
 
 Keep v9.8.0 acceptance pinned to [2b1b891](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/commit/2b1b891a6754821475ef7d09435fcd111f6c4fe3). The operator reported a successful staging health response on 19 December. That establishes the version at that time only. The existing Ubuntu helper clones the tip of main and checks it against that SHA. After main advances, use a detached checkout of the recorded SHA for any new rehearsal. Do not overwrite the existing staging tree.
 
+## Review status · 22 December
+
+[C1 recovery #139](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/pull/139) passed four synthetic restore checks. [C2 privacy #140](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/pull/140) passed 26 targeted checks, including six new privacy cases. Both are open for review. The unchanged OpenClaw dependency audit blocks both with three high and four moderate findings. Track dependency remediation separately. Host restore and independent network observation remain open.
+
 ## Working agreement
 
-- Start C1 and A1 together. The M7–10 assignments below are proposed subdivisions of the existing grouped roadmap. All items below are queued, with no implementation assumed. The rows are priorities within each queue. Neither person needs to wait for the other to finish a row.
+- Start C1 and A1 together. The M7–10 assignments below are proposed subdivisions of the existing grouped roadmap. See the development tracker for current status. The rows are priorities within each queue. Neither person needs to wait for the other to finish a row.
 - Codex owns server modules, routes, persistence, release tooling, focused Node tests and shared roadmap updates. Antigravity owns the Danish browser UI, styles, keyboard behavior and browser smoke scripts. Keep new UI code in existing modules where practical. Both may read everything.
 - Use separate clones or worktrees. Start each independent PR from current main. Assign a short ID in the PR title and branch, for example `codex/c1-restore` or `antigravity/a1-lager`. Check for a matching open PR before starting. Keep one task in progress per tool. If pending review, park the PR and start an independent task from main.
 - The PR description is the handoff. Record base and head SHA, changed behavior, tests and results, remaining risk, next ID. Include one screenshot per changed viewport class for UI work. Codex only updates the tracker after reviewing evidence. Do not paste raw logs, credentials or full diffs into the other tool.
