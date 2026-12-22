@@ -1279,7 +1279,7 @@ async function handleLiveTool(name, args, { scope = 'owner' } = {}) {
       return await screenDocumentMatches(
         documentVault.search(args.query, { category: args.category || null, limit: args.limit }),
         {
-          mode: emailPrivacyFirewall.mode(),
+          mode: localProvidersOnly() ? 'local_only' : emailPrivacyFirewall.mode(),
           ollamaClient,
           extraSecrets: knownSecrets(),
           onAudit: (ev, detail) => securityAudit.record(ev, detail),
@@ -2064,9 +2064,10 @@ function processTextMessage(message, channel = 'text', conversationScope = chann
             message: privacyEval.cleanPrompt,
             history: conversationHistory(state.history, conversationScope, { includePrivate: true }),
             ollamaClient,
-            knowledge,
-            documentVault,
-            receiptVault,
+            // Shared Discord channels must never inherit owner-only retrieval.
+            knowledge: conversationScope === 'owner' ? knowledge : null,
+            documentVault: conversationScope === 'owner' ? documentVault : null,
+            receiptVault: conversationScope === 'owner' ? receiptVault : null,
             knownSecrets,
             onProgress,
             onAudit: (ev, detail) => securityAudit.record(ev, detail),
@@ -2106,6 +2107,9 @@ function processTextMessage(message, channel = 'text', conversationScope = chann
     const safeCloudMessage = privacyEval.autoDetectedSensitive ? privacyEval.redactedPrompt : message;
     return chatWorkQueue.enqueue(`Assistent · ${channel}`, () => providerControl.run(async () => {
       try {
+        // Privacy may have changed while waiting for the chat queue.
+        if (localProvidersOnly()) throw Object.assign(new Error('Privatlivstilstand ændret. Send beskeden igen lokalt.'),
+          { code: 'LOCAL_ONLY_BLOCKED', noActionTaken: true });
         const answer = await textReply(safeCloudMessage, channel, progress, conversationScope, onProgress);
         progress.effectsPossible = true; // A failed history save may already be published.
         await mutateV5(['history'], async () => {
@@ -2196,6 +2200,10 @@ const discord = new DiscordGateway({
     return secretary.decideAction(approvalId, decision, 'discord');
   },
   onMessage: async (message, metadata = {}) => {
+  if (typeof evaluateChatPrivacy === 'function' && evaluateChatPrivacy(message.trimStart()).forcedLocal) {
+    if (metadata.mediaCount || metadata.voiceMemos?.length) return 'Privat lokal chat understøtter kun tekst. Send teksten uden vedhæftninger.';
+    return processTextMessage(message.trimStart(), 'discord', metadata.guildId ? 'guild:' + metadata.channelId : 'owner', { privateLocal: true });
+  }
   const developmentAnswer=await discordDevelopmentReply(codexBridge,message,metadata);if(developmentAnswer!==null)return developmentAnswer;
   const masterAnswer=await handleMasterMessage(message,metadata);if(masterAnswer!==null)return masterAnswer;
   if(/^!medie(?:\s|$)/i.test(message)){
