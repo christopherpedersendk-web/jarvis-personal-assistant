@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 
 // Kun versionsstyrede, gennemgåede procedurer; ikke eksterne eller brugerskrevne filer.
-const BUILTIN_SKILLS = ['daily-briefing', 'personal-follow-up', 'gift-planning', 'meal-planning'];
+const LEGACY_VERSIONED_SKILLS = ['daily-briefing', 'personal-follow-up', 'gift-planning', 'meal-planning'];
+const CURRENT_ONLY_SKILLS = ['password-breach-triage', 'mailbox-inventory-cleanup', 'network-security-audit'];
 const CURRENT_VERSION = '1.1.0';
 const CONTRACT_FIELDS = ['schemaVersion', 'purpose', 'inputs', 'outputs', 'sources', 'tools', 'budget', 'unknownPolicy', 'examples', 'tests'];
 const plain = value => Boolean(value && typeof value === 'object' && !Array.isArray(value));
@@ -70,10 +71,14 @@ export function skillContentHash(skill) {
 
 export async function loadBundledSkills(root) {
   const result = [];
-  for (const name of BUILTIN_SKILLS) {
+  const specs = [
+    ...LEGACY_VERSIONED_SKILLS.map(name => ({ name, versions: ['1.0.0', CURRENT_VERSION] })),
+    ...CURRENT_ONLY_SKILLS.map(name => ({ name, versions: [CURRENT_VERSION] })),
+  ];
+  for (const { name, versions } of specs) {
     // The original 1.0.0 path remains byte-for-byte historical. New procedures
     // are separate, allowlisted files; no filesystem scan may load new skills.
-    for (const version of ['1.0.0', CURRENT_VERSION]) {
+    for (const version of versions) {
       const segments = version === '1.0.0' ? [] : ['versions', version];
       const path = join(root, 'skills', name, ...segments, 'SKILL.md');
       const info = await lstat(path);

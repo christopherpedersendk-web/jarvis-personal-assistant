@@ -1,5 +1,15 @@
 # Candidate acceptance
 
+## 9.10.0 consolidated candidate
+
+[PR #158 checks](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/pull/158/checks) are authoritative for the current candidate. A local subset of 84 tests passed on Node 24, including six new synthetic checks in test/v10-release-readiness.test.mjs. Earlier branch totals below describe separate commits.
+
+1. With disposable owner data, compare owner web and DM chat with a guild. Verify a guild request cannot retrieve private information or submit model tools. Check dedicated command and voice permissions separately.
+2. Interrupt a simulated scheduled delivery after one provider accepts. Restart with the saved state. Confirm the same attempt ID, known channel result and unknown remaining outcomes. Verify no second send, including during the repeated Copenhagen hour. A manual send should have its own ID.
+3. Set briefing times to 07:00 and 20:30. A noon digest should show no overlap. A 20:15 digest overlaps the evening only. Disable the schedule and check again.
+4. Test Ollama absent, reachable with missing model, installed without generation, successful generation, failed generation and cooldown. Keep network traffic observation separate from these fixtures.
+5. Before promotion record the installed version, staged restore, failed activation and rollback. Validate both kiosk profiles, Movia mapping and live provider behavior independently. No production deployment is part of these checks.
+
 ## 9.10.0 development candidates · 22 December 2026
 
 | Candidate | Exact head | GitHub Node regression | Browser regression |

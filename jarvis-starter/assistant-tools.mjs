@@ -1067,6 +1067,79 @@ export const liveTools = [
       additionalProperties: false,
     },
   },
+  {
+    type: 'function',
+    name: 'discover_capabilities',
+    description: 'Skrivebeskyttet live-statusmatrix over ASTINUS indbyggede kapabiliteter, integrationer (e-mail, Discord, Password Sentinel, LAN/sikkerhed, Movia/Kalender, MCP, OpenClaw, skills, playbooks, lokal-kun tilstand) og eksakte sikkerheds- og godkendelsesgrænser uden hemmeligheder.',
+    parameters: {
+      type: 'object',
+      properties: {
+        includeDisabled: { type: 'boolean', description: 'Medtag deaktiverede/ikke-konfigurerede integrationer (standard: true)' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    type: 'function',
+    name: 'list_skills',
+    description: 'Skrivebeskyttet oversigt over alle tilgængelige ASTINUS-skills på tværs af bundtede versionerede procedurer (aktuelle og historiske med contentHash), personlige playbooks (approved, draft, superseded) og OpenClaw-manifestet.',
+    parameters: {
+      type: 'object',
+      properties: {
+        layer: { type: 'string', enum: ['all', 'bundled', 'playbooks', 'openclaw'] },
+        includeHistorical: { type: 'boolean', description: 'Medtag historiske 1.0.0-versioner af bundtede skills (standard: true)' },
+        includeDrafts: { type: 'boolean', description: 'Medtag ikke-godkendte/erstattede playbooks (standard: true)' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    type: 'function',
+    name: 'get_skill',
+    description: 'Indlæs fuld proceduretekst, kontrakt, version, contentHash og status for en specifik bundtet skill (inkl. eksplicit historisk version), personlig playbook (id eller slug) eller OpenClaw-skill. Giver aldrig udvidede rettigheder.',
+    parameters: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', minLength: 1, maxLength: 100 },
+        source: { type: 'string', enum: ['auto', 'bundled', 'playbook', 'openclaw'] },
+        version: { type: 'string', pattern: '^\\d+\\.\\d+\\.\\d+$', maxLength: 32 },
+      },
+      required: ['id'],
+      additionalProperties: false,
+    },
+  },
+  {
+    type: 'function',
+    name: 'run_openclaw_skill',
+    description: 'Kør en aktiveret, gennemgået OpenClaw-skill fra manifestet gennem OpenClawSkillPolicy (kun offentlig HTTPS og read-only; afviser deaktiverede skills, forbudte værktøjer, private IP/localhost, hemmeligheder og lokal-kun tilstand).',
+    parameters: {
+      type: 'object',
+      properties: {
+        skillId: { type: 'string', minLength: 1, maxLength: 80 },
+        tool: { type: 'string', enum: ['web_search', 'contained_product_read'] },
+        query: { type: 'string', minLength: 1, maxLength: 240 },
+        count: { type: 'integer', minimum: 1, maximum: 5 },
+        url: { type: 'string', minLength: 8, maxLength: 2048 },
+        store: { type: 'string', minLength: 2, maxLength: 40 },
+      },
+      required: ['skillId', 'tool'],
+      additionalProperties: false,
+    },
+  },
+  {
+    type: 'function',
+    name: 'list_pending_approvals',
+    description: 'Skrivebeskyttet visning af afventende ejergodkendelser og seneste beslutningskvitteringer på tværs af alle ASTINUS-domæner (mail, kalender, indkøb, MCP, playbooks, m.fl.). Kan aldrig selvgodkende eller ændre tilstand.',
+    parameters: {
+      type: 'object',
+      properties: {
+        kind: { type: 'string', enum: ['all', 'approval', 'grocery', 'email_send', 'email_sort', 'calendar', 'mcp', 'playbook', 'energy', 'development'] },
+        includeReceipts: { type: 'boolean', description: 'Medtag seneste afgjorte kvitteringer (standard: true)' },
+        limit: { type: 'integer', minimum: 1, maximum: 50 },
+      },
+      additionalProperties: false,
+    },
+  },
 ];
 
 export const assistantTools = Object.freeze(availableAssistantTools([...knowledgeTools, ...organizerTools, ...homeTools, ...liveTools, ...planningTools, ...secretaryTools]));

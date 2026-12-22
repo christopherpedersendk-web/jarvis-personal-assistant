@@ -26,12 +26,23 @@ export function reviewedResearchSkills() {
       presentation:{source:'openclaw',category:'research',title:profile.purpose,upstream,examples}};
   });
 }
-const localTitles={'daily-briefing':'Dagens overblik','personal-follow-up':'Opgaver og opfølgning','gift-planning':'Gaveplanlægning','meal-planning':'Madplan'};
+const localTitles={
+  'daily-briefing':'Dagens overblik',
+  'personal-follow-up':'Opgaver og opfølgning',
+  'gift-planning':'Gaveplanlægning',
+  'meal-planning':'Madplan',
+  'password-breach-triage':'Password Sentinel – lækagetriage',
+  'mailbox-inventory-cleanup':'Mailinventar og oprydning',
+  'network-security-audit':'Netværks- og sikkerhedsrevision',
+};
 const localExamples={
  'daily-briefing':['Giv mig et kort overblik over i dag med opgaver og manglende oplysninger.','Hvilke opfølgninger skal jeg tage stilling til denne uge?'],
  'personal-follow-up':['Hjælp mig med at prioritere mine åbne opgaver for i morgen.','Vis mine opfølgninger, og fortæl hvilke der mangler en dato.'],
  'gift-planning':['Hjælp mig med gaveidéer til næste fødselsdag på min liste. Spørg om budget, hvis det mangler.','Find mine gemte gaveidéer og deres kilder.'],
  'meal-planning':['Foreslå en enkel madplan til den kommende uge ud fra mine gemte præferencer. Spørg om hvem der spiser med, hvis det ikke er bekræftet.','Vis den aktive madplan og hjælp mig med at ændre én ret.'],
+ 'password-breach-triage':['Kør en lækageskanning i Password Sentinel og opsummér eventuelle kompromitterede konti.','Hjælp mig med at oprette godkendelseskrævende afhjælpningsforslag for lækkede adgangskoder.'],
+ 'mailbox-inventory-cleanup':['Lav et mailinventar over min indbakke og find gamle nyhedsbreve til oprydning.','Forbered arkivering af ældre mails til ASTINUS/Behandlet til min godkendelse.'],
+ 'network-security-audit':['Lav en samlet netværks- og sikkerhedsrevision af mit hjemmenetværk.','Kør LAN port-audit og sammenhold med ASTINUS sikkerhedsstatus.'],
 };
 export function describeSkill(skill,{openJarvis={},modelConfigured=false,stopped=false,voiceEnabled=false}={}) {
   const hybrid=skill.presentation?.source==='openclaw';
@@ -41,8 +52,9 @@ export function describeSkill(skill,{openJarvis={},modelConfigured=false,stopped
   const historical=skill.current===false;
   const available=!historical&&enabled&&configured&&connected&&!stopped;
   const reason=historical?'Historisk version; vælg den aktuelle til en ny kladde. Eksisterende jobs bevarer deres version.':stopped?'Assistenten er stoppet.':!enabled?'OpenClaw er deaktiveret.':!modelConfigured?'Modeladgang er ikke konfigureret.':!configured?'Kræver den begrænsede gatewaykontrakt.':!connected?(openJarvis.connectionError||'Gatewayforbindelsen er endnu ikke kontrolleret.') : '';
+  const localCategory=skill.name==='meal-planning'?'madplan':['password-breach-triage','network-security-audit'].includes(skill.name)?'sikkerhed':skill.name==='mailbox-inventory-cleanup'?'mail':'personlig';
   return {title:localTitles[skill.name]||skill.presentation?.title||skill.name,
-    source:hybrid?'openclaw':'jarvis',category:hybrid?'research':skill.name==='meal-planning'?'madplan':'personlig',
+    source:hybrid?'openclaw':'jarvis',category:hybrid?'research':localCategory,
     examples:skill.presentation?.examples||localExamples[skill.name]||[],
     channels:['webchat','discord',...(voiceEnabled?['discord-voice']:[])],
     provenance:hybrid?upstream:{product:'Jarvis',license:'repository',integration:'Lokalt versionsstyret procedure'},
