@@ -22,8 +22,10 @@ TOKEN = "a3-decision-history-synthetic-token-2026"
 PENDING_ID = "11111111-1111-4111-8111-111111111111"
 HANDLED_ID = "22222222-2222-4222-8222-222222222222"
 EXPIRED_ID = "33333333-3333-4333-8333-333333333333"
+DUPLICATE_TITLE_APPROVED_ID = "88888888-8888-4888-8888-888888888888"
 INBOX_PENDING_MSG_ID = "44444444-4444-4444-8444-444444444444"
 INBOX_COMMIT_MSG_ID = "55555555-5555-4555-8555-555555555555"
+INBOX_UNLINKED_SAME_TITLE_ID = "99999999-9999-4999-8999-999999999999"
 FOLLOWUP_1_ID = "66666666-6666-4666-8666-666666666666"
 FOLLOWUP_2_ID = "77777777-7777-4777-8777-777777777777"
 
@@ -79,6 +81,14 @@ def seed_state(data_dir: Path):
         "tasks": [],
         "approvals": [
             {
+                "id": DUPLICATE_TITLE_APPROVED_ID,
+                "status": "approved",
+                "title": "Godkend håndværker-aftale",
+                "decisionChannel": "discord",
+                "createdAt": "2026-12-22T07:00:00.000Z",
+                "decidedAt": "2026-12-22T07:30:00.000Z",
+            },
+            {
                 "id": PENDING_ID,
                 "status": "pending",
                 "title": "Godkend håndværker-aftale",
@@ -110,6 +120,14 @@ def seed_state(data_dir: Path):
                 "text": "Ny anmodning modtaget. Læsning godkender ikke.",
                 "taskId": PENDING_ID,
                 "at": "2026-12-22T08:01:00.000Z",
+                "read": False,
+            },
+            {
+                "id": INBOX_UNLINKED_SAME_TITLE_ID,
+                "kind": "approval",
+                "title": "Godkend håndværker-aftale",
+                "text": "Generel note med samme titel uden linket godkendelses-ID.",
+                "at": "2026-12-22T08:02:00.000Z",
                 "read": False,
             },
             {
@@ -240,8 +258,20 @@ def run_engine(playwright, engine_name: str, artifact_dir: Path | None):
             f"Next follow-up missing in inbox trace: {commit_card_text}"
         )
 
-        # 2. Reading a message CANNOT approve the linked pending approval
+        # 1b. Identical approval titles must NEVER surface another approval's outcome
         page.locator(f'[data-inbox-title="{INBOX_PENDING_MSG_ID}"]').click()
+        pending_inbox_text = page.locator(f'[data-inbox-card="{INBOX_PENDING_MSG_ID}"]').text_content()
+        assert "Afventer" in pending_inbox_text, f"{engine_name}: expected Afventer on PENDING_ID inbox item: {pending_inbox_text}"
+        assert "Godkendt" not in pending_inbox_text, f"{engine_name}: duplicate-title approved outcome leaked onto pending item: {pending_inbox_text}"
+
+        page.locator(f'[data-inbox-title="{INBOX_UNLINKED_SAME_TITLE_ID}"]').click()
+        unlinked_inbox_text = page.locator(f'[data-inbox-card="{INBOX_UNLINKED_SAME_TITLE_ID}"]').text_content()
+        assert "Ulæst i indbakken" in unlinked_inbox_text, f"{engine_name}: expected Ulæst i indbakken on unlinked item: {unlinked_inbox_text}"
+        assert "Godkendt" not in unlinked_inbox_text and "Afventer" not in unlinked_inbox_text, (
+            f"{engine_name}: approval outcome leaked onto unlinked same-title inbox item: {unlinked_inbox_text}"
+        )
+
+        # 2. Reading a message CANNOT approve the linked pending approval
         page.locator(f'[data-inbox-read="{INBOX_PENDING_MSG_ID}"]').click()
         page.wait_for_function(
             f"() => !document.querySelector('[data-inbox-read=\"{INBOX_PENDING_MSG_ID}\"]')"

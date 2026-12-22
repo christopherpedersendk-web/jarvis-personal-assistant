@@ -141,34 +141,70 @@
     return colon >= 0 ? str.slice(colon + 1) : str;
   }
 
+  function decisionRowKind(row) {
+    if (row?.kind) return String(row.kind);
+    const str = String(row?.id || '');
+    const colon = str.indexOf(':');
+    return colon > 0 ? str.slice(0, colon) : '';
+  }
+
+  function matchesDecisionId(row, candidateId, expectedKind = '') {
+    const cleanId = String(candidateId || '').trim();
+    if (!row || !cleanId) return false;
+    if (row.id === cleanId) return true;
+    const rawId = rawDecisionId(row.id).trim();
+    if (!rawId || rawId !== cleanId) return false;
+    if (!expectedKind) return true;
+    const rowKind = decisionRowKind(row);
+    return !rowKind || rowKind === expectedKind;
+  }
+
   function linkDecisionToFollowUp(decisionRow, followUpCases = []) {
     if (!decisionRow || !Array.isArray(followUpCases) || !followUpCases.length) return null;
-    const rawId = rawDecisionId(decisionRow.id);
-    const titleNorm = normalizeTraceText(decisionRow.title);
+    const fullId = String(decisionRow.id || '').trim();
+    const rawId = rawDecisionId(fullId).trim();
+    const rowKind = decisionRowKind(decisionRow);
+    if (!fullId && !rawId) return null;
     const openFirst = [...followUpCases].sort((a, b) => (a.status === 'open' ? 0 : 1) - (b.status === 'open' ? 0 : 1));
-    return openFirst.find(c => c && (
-      (rawId && (c.id === rawId || c.source?.id === rawId || c.source?.id === decisionRow.id))
-      || (titleNorm.length >= 4 && normalizeTraceText(c.awaiting).includes(titleNorm))
-    )) || null;
+    return openFirst.find(c => {
+      if (!c) return false;
+      if (fullId && c.source?.id === fullId) return true;
+      if (!rawId) return false;
+      if (c.id === rawId) return true;
+      if (c.source?.id === rawId) {
+        const srcKind = String(c.source?.kind || '').trim();
+        return !srcKind || !rowKind || srcKind === rowKind;
+      }
+      return false;
+    }) || null;
   }
 
   function linkInboxItem(item, decisionRows = [], followUpCases = []) {
     const rows = Array.isArray(decisionRows) ? decisionRows : [];
     const cases = Array.isArray(followUpCases) ? followUpCases : [];
-    const taskId = String(item?.taskId || item?.approvalId || item?.proposalId || item?.decisionId || '').trim();
-    const titleNorm = normalizeTraceText(String(item?.title || '').replace(/^opfølgning\s*[·:-]\s*/i, ''));
-    const bodyNorm = normalizeTraceText(item?.text || '');
+    const taskId = String(item?.taskId || '').trim();
+    const decisionId = String(item?.decisionId || '').trim();
+    const approvalId = String(item?.approvalId || '').trim();
+    const proposalId = String(item?.proposalId || '').trim();
+    const sourceId = String(item?.source?.id || '').trim();
+    const sourceKind = String(item?.source?.kind || '').trim();
 
-    const followUp = cases.find(c => c && (
-      (taskId && (c.id === taskId || c.source?.id === taskId))
-      || (item?.kind === 'commitment' && titleNorm.length >= 3 && normalizeTraceText(c.awaiting) === titleNorm)
-    )) || null;
+    // Link strictly by durable IDs; never infer links from matching titles or body text.
+    const followUp = (taskId && cases.find(c => c && c.id === taskId))
+      || cases.find(c => c && (
+        (decisionId && c.source?.id === decisionId)
+        || (approvalId && c.source?.id === approvalId && (!c.source?.kind || c.source.kind === 'approval'))
+        || (taskId && item?.kind !== 'commitment' && c.source?.id === taskId && (!c.source?.kind || !item?.kind || c.source.kind === item.kind))
+      ))
+      || null;
 
-    const decision = rows.find(row => row && (
-      (taskId && (row.id === taskId || rawDecisionId(row.id) === taskId))
-      || (followUp?.source?.id && (row.id === followUp.source.id || rawDecisionId(row.id) === followUp.source.id))
-      || (titleNorm.length >= 4 && row.title && (normalizeTraceText(row.title) === titleNorm || bodyNorm.includes(normalizeTraceText(row.title))))
-    )) || null;
+    const decision = (decisionId && rows.find(row => matchesDecisionId(row, decisionId)))
+      || (approvalId && rows.find(row => matchesDecisionId(row, approvalId, 'approval')))
+      || (proposalId && rows.find(row => matchesDecisionId(row, proposalId)))
+      || (sourceId && rows.find(row => matchesDecisionId(row, sourceId, sourceKind)))
+      || (taskId && item?.kind !== 'commitment' && rows.find(row => matchesDecisionId(row, taskId, item?.kind === 'approval' ? 'approval' : '')))
+      || (followUp?.source?.id && rows.find(row => matchesDecisionId(row, followUp.source.id, String(followUp.source?.kind || ''))))
+      || null;
 
     const originalRequest = decision
       ? [decision.label, decision.title || decision.id].filter(Boolean).join(' · ')
