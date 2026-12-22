@@ -50,3 +50,7 @@ Live Discord, actual calendar writes, production activation and long-running sta
 ## v9.8.0 candidate · 19 December 2026
 
 [Candidate runbook](../releases/v9.8.0-candidate.md). Guided Movia call selection, per-row verification, opt-in Python provisioning, Python-capable staging and read-only deployment checks. The local rehearsal used simulated Git, Docker and health responses with temporary state. Host acceptance, live mapping, backup restore and actual rollback remain open. No tag, deployment or device change.
+
+## C2 · Local-only work · 22 December 2026
+
+Run `node --test test/v10-private-work.test.mjs test/v5-chat-errors.test.mjs test/v10-transport.test.mjs test/v10-boundaries.test.mjs` from jarvis-starter. All 26 targeted tests passed locally. Synthetic tests cover a local document outage, private Discord failure, guild isolation, queued chat, scheduled topic research and delayed agent/media approval. Local-only skips online topic research, even for forced refreshes. Privacy changes apply at dispatch boundaries and do not recall requests already sent. Discord still transports messages. Independent network observation and host acceptance remain open. No live credentials or deployment.
