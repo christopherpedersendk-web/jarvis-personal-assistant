@@ -492,7 +492,11 @@
         if (current()) planList.textContent = 'Kontrollér indhold og status. Hent planerne igen før et nyt forsøg.';
       }
     }
-    plans?.addEventListener('toggle', () => { if (plans.open) refreshPlans(); });
+    byId('plan-toggle')?.addEventListener('click', () => {
+      plans.hidden = !plans.hidden;
+      byId('plan-toggle').setAttribute('aria-expanded', String(!plans.hidden));
+      if (!plans.hidden) refreshPlans();
+    });
     byId('plan-refresh')?.addEventListener('click', () => refreshPlans());
     byId('plan-create')?.addEventListener('submit', async event => {
       event.preventDefault();
@@ -2100,7 +2104,8 @@
       caseBusy = false;
       caseSignature = null;
       planRequest++;
-      if (plans) plans.open = false;
+      if (plans) plans.hidden = true;
+      byId('plan-toggle')?.setAttribute('aria-expanded', 'false');
       planList?.replaceChildren();
       byId('plan-create')?.reset();
       byId('commitment-form')?.reset();

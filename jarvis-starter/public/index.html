@@ -147,9 +147,9 @@
 
         </div>
 
-        <details id="research-plans" class="card stack-sm">
-          <summary>Research i flere trin</summary>
-          <p>Du starter hvert læsetrin separat. Det kan koste penge og sende målet, trinnet og op til 6.000 tegn af det senest godkendte resultat til en ekstern tjeneste. Undlad følsomme oplysninger.</p>
+        <button type="button" class="secondary" id="plan-toggle" aria-expanded="false" aria-controls="research-plans">Research i flere trin</button>
+        <section id="research-plans" class="card stack-sm" aria-labelledby="plan-toggle" hidden>
+          <p>Hvert trin kan koste penge. Mål, trin og op til 6.000 tegn fra sidste godkendte svar kan sendes eksternt.</p>
           <form id="plan-create" class="stack-sm">
             <label>Titel <input name="title" maxlength="120" required></label>
             <label>Mål <textarea name="prompt" maxlength="800" required></textarea></label>
@@ -158,7 +158,7 @@
           </form>
           <button type="button" class="secondary" id="plan-refresh">Hent planer og resultater</button>
           <div class="stack-sm" id="research-plan-list" aria-live="polite"></div>
-        </details>
+        </section>
 
         <section id="pulse-panel" class="card stack-sm" aria-labelledby="heading-pulse">
           <div class="card-head">
@@ -1530,13 +1530,13 @@
                   <h3>Opdateringer &amp; Dev-status</h3>
                 </div>
                 <p id="update-status" class="muted small-text" role="status">Henter versionsstatus …</p>
-                <details class="stack-sm">
-                  <summary>Drift, lokal AI og gendannelse</summary>
-                  <p id="operations-panel" style="white-space:pre-line"></p>
+                <button type="button" class="secondary" id="operations-toggle" aria-controls="operations-info" aria-expanded="false">Drift, lokal AI og gendannelse</button>
+                <div id="operations-info" class="stack-sm" hidden>
+                  <div id="operations-panel" class="stack-sm"></div>
                   <button type="button" class="secondary" id="recovery-load">Hent backupstatus</button>
-                  <p id="recovery-status" role="status">Prøven bruger en midlertidig mappe og erstatter ingen driftsfiler.</p>
+                  <p id="recovery-status" role="status">Prøven bruger en midlertidig mappe.</p>
                   <button type="button" id="recovery-test" disabled>Prøvegendan seneste backup</button>
-                </details>
+                </div>
                 <div id="updates-controls" class="row-actions">
                   <button id="update-check" type="button" class="secondary">Søg efter opdatering</button>
                   <button id="update-stage" type="button" class="secondary">Hent og test</button>

@@ -1166,6 +1166,11 @@
         if (owner === getToken()) status.textContent = 'Status eller prøve kunne ikke bekræftes. Hent backupstatus igen.';
       } finally { recoveryBusy = false; }
     }
+    byId('operations-toggle')?.addEventListener('click', () => {
+      const info = byId('operations-info');
+      info.hidden = !info.hidden;
+      byId('operations-toggle').setAttribute('aria-expanded', String(!info.hidden));
+    });
     byId('recovery-load')?.addEventListener('click', () => recovery(false));
     byId('recovery-test')?.addEventListener('click', () => recovery(true));
 
@@ -1362,7 +1367,12 @@
       const grid = byId('agents-overview-grid');
       if (!grid) return;
 
-      if (byId('operations-panel')) byId('operations-panel').textContent = JarvisHealth.operations(sysRes, ollamaRes?.routes);
+      const operations = byId('operations-panel');
+      if (operations) operations.replaceChildren(...JarvisHealth.operations(sysRes, ollamaRes?.routes).split('\n').map(text => {
+        const row = document.createElement('p');
+        row.textContent = text;
+        return row;
+      }));
       const healthPres = JarvisHealth.presentation(sysRes || {});
       const pendingCarts = (grocRes?.proposals || []).filter(p => p.status === 'pending').length;
       const enabledOpenClaw = (openclawSkills || []).filter(s => s.enabled).length;

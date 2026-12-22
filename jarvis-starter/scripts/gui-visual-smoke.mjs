@@ -152,6 +152,27 @@ try {
       await checkLayout(page, `${name}-${width}-home`);
       await page.screenshot({ caret: 'initial', path: join(artifacts, `${name}-${width}-home.png`), fullPage: true });
 
+      // Verify a real paused draft without authorizing any research requests.
+      if (width === widths[0]) {
+        const panel = page.locator('#research-plans');
+        await page.locator('#plan-toggle').click();
+        await panel.locator('[name=title]').fill('CI plan ' + name);
+        await panel.locator('[name=prompt]').fill('Syntetisk mål');
+        await panel.locator('[name=steps]').fill('Find kilder\nLæs kilder');
+        const created = page.waitForResponse(r => r.url() === origin + '/api/tasks' && r.request().method() === 'POST');
+        await panel.locator('button[type=submit]').click();
+        const response = await created;
+        assert.equal(response.status(), 201);
+        const { task } = await response.json();
+        assert.equal(task.status, 'paused');
+        assert.equal(task.runs.length, 0);
+        const card = panel.locator('article').filter({ hasText: task.title });
+        await card.getByText('Start kun trin 1').waitFor({ timeout: 5000 });
+        await card.getByText('Arkivér plan').click();
+        await panel.getByText('Ingen planer endnu.').waitFor({ timeout: 5000 });
+        await page.locator('#plan-toggle').click();
+      }
+
       // Only synthetic accounts are available. Keep automatic delivery disabled.
       await page.locator('#briefing-toggle').click();
       await page.waitForSelector('#briefing-save:enabled');
