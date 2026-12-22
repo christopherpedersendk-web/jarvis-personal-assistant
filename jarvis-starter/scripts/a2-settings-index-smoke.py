@@ -157,7 +157,13 @@ def run_engine(playwright, engine_name: str, artifact_dir: Path | None):
         returned_entry = page.evaluate("() => document.activeElement?.dataset?.settingsEntry || ''")
         assert returned_entry == "transport-movia", f"{engine_name}: focus did not return to transport-movia (got {returned_entry})"
 
-        # 3. Secret inputs are NEVER indexed or copied into storage/search
+        # 3. Secret inputs and hidden non-displayed keywords are NEVER indexed or matched
+        for hidden_kw in ["hibp", "emdrup", "doctor"]:
+            search_input.fill(hidden_kw)
+            assert page.locator("#settings-index-results [data-settings-entry]").count() == 0, (
+                f"{engine_name}: hidden keyword {hidden_kw!r} unexpectedly matched settings index!"
+            )
+
         page.locator("#cfg-openai-key").fill(SYNTHETIC_SECRET)
         search_input.fill(SYNTHETIC_SECRET)
         assert page.locator("#settings-index-results [data-settings-entry]").count() == 0, "Secret value matched settings index!"

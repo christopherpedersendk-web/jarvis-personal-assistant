@@ -552,7 +552,6 @@
       targetId: 'discord-form',
       label: 'Discord-forbindelse',
       description: 'Aktiver Discord-bot, bruger-ID, server-ID og rapportkanal for beskeder.',
-      keywords: 'discord bot forbindelse kanal bruger server dm',
     },
     {
       id: 'conn-email-accounts',
@@ -561,7 +560,6 @@
       targetId: 'cfg-email-form',
       label: 'E-mailkonti (Personlig & ASTINUS)',
       description: 'IMAP og SMTP til personlig mailboks, ASTINUS-mail, sortering og betroede afsendere.',
-      keywords: 'mail email imap smtp indbakke konto afsender',
     },
     {
       id: 'conn-llm',
@@ -570,7 +568,6 @@
       targetId: 'cfg-llm-form',
       label: 'AI-udbydere & Modelrouting',
       description: 'Tilslut OpenAI, Anthropic, Gemini, OpenRouter og lokal Ollama-model.',
-      keywords: 'ai llm model openai claude gemini ollama routing udbyder',
     },
     {
       id: 'conn-voice-cal',
@@ -579,7 +576,6 @@
       targetId: 'cfg-voice-cal-form',
       label: 'Stemme (STT), Siri & Google Kalender',
       description: 'Talegenkendelse, Siri-token, Google OAuth og tilladelse til kalenderforslag.',
-      keywords: 'stemme stt whisper siri google kalender oauth forbindelse',
     },
     {
       id: 'conn-system-pushover',
@@ -588,7 +584,6 @@
       targetId: 'settings-form',
       label: 'System, HTTPS & Pushover',
       description: 'HTTPS-adresse, daglig kørselsgrænse, lokale påmindelser og Pushover-notifikationer.',
-      keywords: 'system https pushover notifikationer påmindelser grænse',
     },
     {
       id: 'conn-mcp',
@@ -597,7 +592,6 @@
       targetId: 'mcp-server-form',
       label: 'MCP-servere & Home Assistant',
       description: 'Tilføj MCP-forbindelser som Home Assistant og administrér værktøjspolitik.',
-      keywords: 'mcp home assistant værktøj server integration forbindelse',
     },
     {
       id: 'conn-web-push',
@@ -606,7 +600,6 @@
       targetId: 'web-push-enable-btn',
       label: 'Mobil Web Push & Kalenderforslag',
       description: 'Aktivér VAPID-mobilnotifikationer, test Web Push og gennemgå kalenderforslag.',
-      keywords: 'web push vapid mobil iphone notifikation kalender',
     },
     {
       id: 'conn-agent-hub',
@@ -615,7 +608,6 @@
       targetId: 'agent-hub-peers-card',
       label: 'Agent Hub & Eksterne Agenter',
       description: 'Forbind Antigravity, ChatGPT, Gemini, Google Flow og eksterne A2A-agenter.',
-      keywords: 'agent hub antigravity chatgpt gemini flow a2a mcp',
     },
     {
       id: 'conn-github-broker',
@@ -624,7 +616,6 @@
       targetId: 'agent-hub-github-card',
       label: 'GitHub Projekt-Broker',
       description: 'Delt adgang og tilladte repositories for samarbejdende agenter.',
-      keywords: 'github repo projekt broker forbindelse',
     },
     {
       id: 'conn-proactive',
@@ -633,7 +624,6 @@
       targetId: 'proactive-form',
       label: 'Proaktive Briefinger & Stilletid',
       description: 'Planlæg daglig morgenbriefing, ugentlig opsamling, Discord-levering og stilletid.',
-      keywords: 'briefing morgenrapport stilletid ugentlig proaktiv plan',
     },
     {
       id: 'privacy-email-firewall',
@@ -642,7 +632,6 @@
       targetId: 'email-privacy-pill',
       label: 'Lokal E-mail Privatlivsfirewall (Ollama)',
       description: 'Vælg kun lokal LLM, lokal screenet tilstand eller PII-maskering før analyse af mails.',
-      keywords: 'privatliv privacy firewall lokal ollama pii maskering email strict',
     },
     {
       id: 'privacy-sentinel-vault',
@@ -651,7 +640,6 @@
       targetId: 'sentinel-vault-card',
       label: 'Password Sentinel · Krypteret Boks',
       description: 'Krypteret lokal adgangskodeboks, overvågede e-mails og lækagekontrol.',
-      keywords: 'privatliv sikkerhed password adgangskode boks vault læk hibp',
     },
     {
       id: 'privacy-config-center',
@@ -660,7 +648,6 @@
       targetId: 'config-center-card',
       label: 'Krypteret Konfigurationscenter (AES-256-GCM)',
       description: 'Lokal krypteret lagring af konfiguration uden klartekst i browseren.',
-      keywords: 'privatliv kryptering aes konfiguration nøgler sikkerhed',
     },
     {
       id: 'privacy-passkeys-session',
@@ -669,7 +656,6 @@
       targetId: 'security-hardening-card',
       label: 'Passkeys, Sessioner & Sikkerhedslog',
       description: 'Registrér Face ID / Touch ID, log alle enheder ud og gennemgå sikkerhedsloggen.',
-      keywords: 'privatliv passkey face id touch id session log ud audit sikkerhedslog',
     },
     {
       id: 'privacy-global-stop',
@@ -678,7 +664,6 @@
       targetId: 'assistant-control-stop',
       label: 'Global Stop-knap & Forbrug',
       description: 'Stop automatiske kørsler og eksterne kald med det samme eller genoptag driften.',
-      keywords: 'privatliv stop nødstop forbrug kontrol pause',
     },
     {
       id: 'backup-local',
@@ -687,7 +672,6 @@
       targetId: 'security-backup-now-btn',
       label: 'Krypterede Backups (AES-256-GCM)',
       description: 'Tag en lokal krypteret sikkerhedskopi nu og gennemgå tidligere backup-arkiver.',
-      keywords: 'backup backups sikkerhedskopi krypteret aes lokal gendan',
     },
     {
       id: 'backup-offsite',
@@ -696,7 +680,6 @@
       targetId: 'offsite-backup-form',
       label: 'Offsite Krypteret Backup (WebDAV / NAS)',
       description: 'Konfigurér WebDAV eller NAS og automatisk natlig synkronisering af krypterede backups.',
-      keywords: 'backup backups offsite webdav nas synkronisering natlig',
     },
     {
       id: 'backup-recovery',
@@ -705,16 +688,14 @@
       targetId: 'recovery-drill-btn',
       label: 'Genoprettelsestest & Nød-kit',
       description: 'Kør genoprettelsestest, server-diagnose, LAN port-audit og hent Nød-kit.',
-      keywords: 'backup genoprettelse restore nød-kit diagnose doctor test',
     },
     {
       id: 'kiosk-layout',
       category: 'kiosk',
       tab: 'kiosk',
       targetId: 'kiosk-controller-card',
-      label: '4" ESP32 Hus-display & Layout',
-      description: 'Tilpas skærmlayout, tema, natdæmpning, sider, widgets og forhåndsvisning (480×320 / 480×480).',
-      keywords: 'kiosk display skærm esp32 layout 480x320 480x480 entré forhåndsvisning widgets',
+      label: '4" ESP32 Hus-display & Kiosk-layout',
+      description: 'Tilpas kiosk-skærmlayout, tema, natdæmpning, sider, widgets og forhåndsvisning (480×320 / 480×480).',
     },
     {
       id: 'kiosk-devices',
@@ -722,8 +703,7 @@
       tab: 'kiosk',
       targetId: 'kiosk-device-form',
       label: 'Tilsluttede 4" ESP32-skærme & ESPHome YAML',
-      description: 'Opret og rotér skærm-tokens, sæt tilladelser og vis ESPHome YAML-opsætning.',
-      keywords: 'kiosk esp32 esphome yaml skærm enhed token',
+      description: 'Opret og rotér kiosk-skærm-tokens, sæt tilladelser og vis ESPHome YAML-opsætning.',
     },
     {
       id: 'transport-movia',
@@ -733,7 +713,6 @@
       expandToggleId: 'movia-toggle',
       label: 'Offentlig transport · Movia (NeTEx & SIRI-ET)',
       description: 'Importér køreplan (datasæt 242), vælg stoppested/perron, forhåndsvisning og valgfri live-adgang (788).',
-      keywords: 'transport movia bus tog s-tog netex siri køreplan stoppested perron afgang',
     },
     {
       id: 'transport-rejseplanen',
@@ -742,7 +721,6 @@
       targetId: 'cfg-rejseplanen-key',
       label: 'Rejseplanen API-opsætning',
       description: 'Valgfri Rejseplanen-forbindelse til afgangstavle under Stemme, Kalender & Tjenester.',
-      keywords: 'transport rejseplanen bus tog afgange stoppested emdrup',
     },
   ]);
 
@@ -763,18 +741,13 @@
       if (cleanCategory !== 'all' && entry.category !== cleanCategory) continue;
       const labelNorm = normalizeSearchText(entry.label);
       const descNorm = normalizeSearchText(entry.description);
-      const catNorm = normalizeSearchText(SETTINGS_CATEGORIES[entry.category] || '');
-      const tabNorm = normalizeSearchText(SETTINGS_TAB_LABELS[entry.tab] || '');
-      const kwNorm = normalizeSearchText(entry.keywords || '');
-      const searchable = `${labelNorm} ${descNorm} ${catNorm} ${tabNorm} ${kwNorm}`;
+      const searchable = `${labelNorm} ${descNorm}`;
       if (terms.length && !terms.every(term => searchable.includes(term))) continue;
       let score = 0;
       if (cleanQuery) {
         if (labelNorm.startsWith(cleanQuery)) score += 100;
         else if (labelNorm.includes(cleanQuery)) score += 60;
-        if (catNorm.includes(cleanQuery)) score += 40;
         if (descNorm.includes(cleanQuery)) score += 25;
-        if (kwNorm.includes(cleanQuery)) score += 15;
       }
       matches.push({ entry, score });
     }

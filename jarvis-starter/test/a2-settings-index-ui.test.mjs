@@ -33,8 +33,12 @@ test('JarvisSettingsIndex: covers all 5 required Danish domains and every target
   }
 });
 
-test('JarvisSettingsIndex: searches Danish labels and descriptions only, resolves hashes cleanly', () => {
+test('JarvisSettingsIndex: searches visible Danish labels and descriptions only, no hidden keywords, resolves hashes cleanly', () => {
   const index = loadSettingsIndex();
+
+  for (const entry of index.ENTRIES) {
+    assert.equal('keywords' in entry, false, `entry ${entry.id} must not contain hidden keywords`);
+  }
 
   const moviaHits = index.search('movia');
   assert.ok(moviaHits.some(e => e.id === 'transport-movia'));
@@ -45,8 +49,19 @@ test('JarvisSettingsIndex: searches Danish labels and descriptions only, resolve
   const privacyHits = index.search('privatlivsfirewall');
   assert.ok(privacyHits.some(e => e.id === 'privacy-email-firewall'));
 
-  const kioskHits = index.search('480x320');
+  const kioskHits = index.search('480×320');
   assert.ok(kioskHits.some(e => e.id === 'kiosk-layout'));
+  assert.ok(index.search('kiosk').some(e => e.id === 'kiosk-layout'));
+
+  // Hidden/non-displayed keywords and synonyms must NEVER match
+  for (const hiddenTerm of ['hibp', 'emdrup', 'strict', 'doctor', 'whisper', 'nødstop', '480x320']) {
+    assert.equal(index.search(hiddenTerm).length, 0, `unexpected match for hidden term "${hiddenTerm}"`);
+  }
+
+  // Category/tab names that do not appear in an entry's visible label or description must not match it
+  const backupWordHits = index.search('backups');
+  assert.ok(backupWordHits.every(e => `${e.label} ${e.description}`.toLocaleLowerCase('da-DK').includes('backups')));
+  assert.equal(backupWordHits.some(e => e.id === 'backup-recovery'), false);
 
   // Never matches arbitrary secret values
   assert.equal(index.search('sk-synthetic-secret-value-9999').length, 0);
@@ -57,3 +72,4 @@ test('JarvisSettingsIndex: searches Danish labels and descriptions only, resolve
   assert.equal(index.findByHash('#kiosk-controller-card')?.tab, 'kiosk');
   assert.equal(index.findByHash('#nonexistent'), null);
 });
+
