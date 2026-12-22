@@ -223,6 +223,84 @@
             </div>
           </section>
 
+          <section id="meal-inventory-card" class="card stack-md" aria-labelledby="heading-meal-inventory">
+            <div class="card-head">
+              <div>
+                <h2 id="heading-meal-inventory">Lager</h2>
+                <span id="inventory-meta" class="muted small-text">Henter lagerstatus …</span>
+              </div>
+              <div class="row-actions">
+                <span id="inventory-status-pill" class="pill pill-neutral">Henter…</span>
+                <button id="inventory-reload-btn" type="button" class="ghost compact-btn">Genindlæs</button>
+              </div>
+            </div>
+            <div id="inventory-state-banner" class="inventory-notice small-text" role="status" aria-live="polite"></div>
+            <div class="inventory-recalc-note muted small-text">
+              Redigering af lageret kan kræve, at du genberegner indkøbslisten for din aktive madplan. Lageret ændrer aldrig kurvforslag eller betaling automatisk.
+            </div>
+            <div id="inventory-conflict-banner" class="inventory-conflict-box stack-sm hidden" role="alert"></div>
+            <div id="inventory-error-banner" class="inventory-error-box stack-sm hidden" role="alert"></div>
+
+            <form id="inventory-add-form" class="inventory-add-grid" novalidate>
+              <label class="field">
+                <span>Vare</span>
+                <input id="inventory-add-name" type="text" maxlength="100" placeholder="Fx ris, havregryn, mælk" required>
+              </label>
+              <label class="field">
+                <span>Antal</span>
+                <input id="inventory-add-qty" type="number" step="any" min="0" max="1000000" value="1" required>
+              </label>
+              <label class="field">
+                <span>Enhed</span>
+                <input id="inventory-add-unit" type="text" list="inventory-units-list" value="stk" maxlength="16" placeholder="g, ml, stk …" required>
+              </label>
+              <label class="field">
+                <span>Udløbsdato (valgfri)</span>
+                <input id="inventory-add-expiry" type="date">
+              </label>
+              <div class="inventory-add-action">
+                <button id="inventory-add-submit" type="submit" class="secondary compact-btn">+ Tilføj til kladde</button>
+              </div>
+            </form>
+            <datalist id="inventory-units-list">
+              <option value="g"></option>
+              <option value="kg"></option>
+              <option value="ml"></option>
+              <option value="l"></option>
+              <option value="dl"></option>
+              <option value="cl"></option>
+              <option value="stk"></option>
+              <option value="fed"></option>
+              <option value="tsk"></option>
+              <option value="spsk"></option>
+              <option value="pakke"></option>
+            </datalist>
+
+            <div id="inventory-items-list" class="stack-sm"></div>
+
+            <div id="inventory-actions-bar" class="card-head inventory-actions-bar">
+              <span id="inventory-draft-summary" class="muted small-text" role="status" aria-live="polite">Ingen ugemte ændringer.</span>
+              <div class="row-actions">
+                <button id="inventory-configure-empty-btn" type="button" class="secondary compact-btn hidden">Gem som tomt lager</button>
+                <button id="inventory-discard-btn" type="button" class="ghost compact-btn hidden">Fortryd kladde</button>
+                <button id="inventory-review-btn" type="button" class="primary compact-btn" disabled>Gennemse ændringer</button>
+              </div>
+            </div>
+
+            <div id="inventory-review-panel" class="inventory-preview-box stack-sm hidden" aria-live="polite">
+              <div class="card-head">
+                <strong>Foreslået ændring før gem</strong>
+                <span id="inventory-review-rev" class="pill pill-neutral mono-data"></span>
+              </div>
+              <div id="inventory-review-list" class="stack-xs"></div>
+              <span class="muted small-text">Når du gemmer, indsendes hele den redigerbare lagerliste med aktuel revision. Aktiv indkøbsliste kan kræve genberegning bagefter.</span>
+              <div class="row-actions">
+                <button id="inventory-confirm-save-btn" type="button" class="primary compact-btn">Bekræft og gem lager</button>
+                <button id="inventory-cancel-review-btn" type="button" class="ghost compact-btn">Tilbage til redigering</button>
+              </div>
+            </div>
+          </section>
+
           <section class="card stack-md">
             <div class="card-head">
               <h2>HandleMCP · 3-butikssammenligning</h2>
