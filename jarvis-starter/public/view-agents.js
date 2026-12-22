@@ -524,6 +524,278 @@
   globalThis.JarvisHealth = JarvisHealth;
   globalThis.JarvisSettings = JarvisSettings;
 
+  const SETTINGS_CATEGORIES = Object.freeze({
+    all: 'Alle',
+    connections: 'Forbindelser',
+    privacy: 'Privatliv',
+    backups: 'Backups',
+    kiosk: 'Kiosk',
+    transport: 'Transport',
+  });
+
+  const SETTINGS_TAB_LABELS = Object.freeze({
+    overview: 'Agenter',
+    hub: 'Agent Hub',
+    integrations: 'Mail & Tjenester',
+    kiosk: '4" Display',
+    security: 'Sikkerhed & Backup',
+    settings: 'Indstillinger',
+  });
+
+  // Declarative Danish metadata index: labels and descriptions only.
+  // Never reads secret input values or duplicates settings storage.
+  const SETTINGS_INDEX_ENTRIES = Object.freeze([
+    {
+      id: 'conn-discord',
+      category: 'connections',
+      tab: 'settings',
+      targetId: 'discord-form',
+      label: 'Discord-forbindelse',
+      description: 'Aktiver Discord-bot, bruger-ID, server-ID og rapportkanal for beskeder.',
+      keywords: 'discord bot forbindelse kanal bruger server dm',
+    },
+    {
+      id: 'conn-email-accounts',
+      category: 'connections',
+      tab: 'settings',
+      targetId: 'cfg-email-form',
+      label: 'E-mailkonti (Personlig & ASTINUS)',
+      description: 'IMAP og SMTP til personlig mailboks, ASTINUS-mail, sortering og betroede afsendere.',
+      keywords: 'mail email imap smtp indbakke konto afsender',
+    },
+    {
+      id: 'conn-llm',
+      category: 'connections',
+      tab: 'settings',
+      targetId: 'cfg-llm-form',
+      label: 'AI-udbydere & Modelrouting',
+      description: 'Tilslut OpenAI, Anthropic, Gemini, OpenRouter og lokal Ollama-model.',
+      keywords: 'ai llm model openai claude gemini ollama routing udbyder',
+    },
+    {
+      id: 'conn-voice-cal',
+      category: 'connections',
+      tab: 'settings',
+      targetId: 'cfg-voice-cal-form',
+      label: 'Stemme (STT), Siri & Google Kalender',
+      description: 'Talegenkendelse, Siri-token, Google OAuth og tilladelse til kalenderforslag.',
+      keywords: 'stemme stt whisper siri google kalender oauth forbindelse',
+    },
+    {
+      id: 'conn-system-pushover',
+      category: 'connections',
+      tab: 'settings',
+      targetId: 'settings-form',
+      label: 'System, HTTPS & Pushover',
+      description: 'HTTPS-adresse, daglig kørselsgrænse, lokale påmindelser og Pushover-notifikationer.',
+      keywords: 'system https pushover notifikationer påmindelser grænse',
+    },
+    {
+      id: 'conn-mcp',
+      category: 'connections',
+      tab: 'integrations',
+      targetId: 'mcp-server-form',
+      label: 'MCP-servere & Home Assistant',
+      description: 'Tilføj MCP-forbindelser som Home Assistant og administrér værktøjspolitik.',
+      keywords: 'mcp home assistant værktøj server integration forbindelse',
+    },
+    {
+      id: 'conn-web-push',
+      category: 'connections',
+      tab: 'integrations',
+      targetId: 'web-push-enable-btn',
+      label: 'Mobil Web Push & Kalenderforslag',
+      description: 'Aktivér VAPID-mobilnotifikationer, test Web Push og gennemgå kalenderforslag.',
+      keywords: 'web push vapid mobil iphone notifikation kalender',
+    },
+    {
+      id: 'conn-agent-hub',
+      category: 'connections',
+      tab: 'hub',
+      targetId: 'agent-hub-peers-card',
+      label: 'Agent Hub & Eksterne Agenter',
+      description: 'Forbind Antigravity, ChatGPT, Gemini, Google Flow og eksterne A2A-agenter.',
+      keywords: 'agent hub antigravity chatgpt gemini flow a2a mcp',
+    },
+    {
+      id: 'conn-github-broker',
+      category: 'connections',
+      tab: 'hub',
+      targetId: 'agent-hub-github-card',
+      label: 'GitHub Projekt-Broker',
+      description: 'Delt adgang og tilladte repositories for samarbejdende agenter.',
+      keywords: 'github repo projekt broker forbindelse',
+    },
+    {
+      id: 'conn-proactive',
+      category: 'connections',
+      tab: 'settings',
+      targetId: 'proactive-form',
+      label: 'Proaktive Briefinger & Stilletid',
+      description: 'Planlæg daglig morgenbriefing, ugentlig opsamling, Discord-levering og stilletid.',
+      keywords: 'briefing morgenrapport stilletid ugentlig proaktiv plan',
+    },
+    {
+      id: 'privacy-email-firewall',
+      category: 'privacy',
+      tab: 'integrations',
+      targetId: 'email-privacy-pill',
+      label: 'Lokal E-mail Privatlivsfirewall (Ollama)',
+      description: 'Vælg kun lokal LLM, lokal screenet tilstand eller PII-maskering før analyse af mails.',
+      keywords: 'privatliv privacy firewall lokal ollama pii maskering email strict',
+    },
+    {
+      id: 'privacy-sentinel-vault',
+      category: 'privacy',
+      tab: 'security',
+      targetId: 'sentinel-vault-card',
+      label: 'Password Sentinel · Krypteret Boks',
+      description: 'Krypteret lokal adgangskodeboks, overvågede e-mails og lækagekontrol.',
+      keywords: 'privatliv sikkerhed password adgangskode boks vault læk hibp',
+    },
+    {
+      id: 'privacy-config-center',
+      category: 'privacy',
+      tab: 'settings',
+      targetId: 'config-center-card',
+      label: 'Krypteret Konfigurationscenter (AES-256-GCM)',
+      description: 'Lokal krypteret lagring af konfiguration uden klartekst i browseren.',
+      keywords: 'privatliv kryptering aes konfiguration nøgler sikkerhed',
+    },
+    {
+      id: 'privacy-passkeys-session',
+      category: 'privacy',
+      tab: 'security',
+      targetId: 'security-hardening-card',
+      label: 'Passkeys, Sessioner & Sikkerhedslog',
+      description: 'Registrér Face ID / Touch ID, log alle enheder ud og gennemgå sikkerhedsloggen.',
+      keywords: 'privatliv passkey face id touch id session log ud audit sikkerhedslog',
+    },
+    {
+      id: 'privacy-global-stop',
+      category: 'privacy',
+      tab: 'settings',
+      targetId: 'assistant-control-stop',
+      label: 'Global Stop-knap & Forbrug',
+      description: 'Stop automatiske kørsler og eksterne kald med det samme eller genoptag driften.',
+      keywords: 'privatliv stop nødstop forbrug kontrol pause',
+    },
+    {
+      id: 'backup-local',
+      category: 'backups',
+      tab: 'security',
+      targetId: 'security-backup-now-btn',
+      label: 'Krypterede Backups (AES-256-GCM)',
+      description: 'Tag en lokal krypteret sikkerhedskopi nu og gennemgå tidligere backup-arkiver.',
+      keywords: 'backup backups sikkerhedskopi krypteret aes lokal gendan',
+    },
+    {
+      id: 'backup-offsite',
+      category: 'backups',
+      tab: 'security',
+      targetId: 'offsite-backup-form',
+      label: 'Offsite Krypteret Backup (WebDAV / NAS)',
+      description: 'Konfigurér WebDAV eller NAS og automatisk natlig synkronisering af krypterede backups.',
+      keywords: 'backup backups offsite webdav nas synkronisering natlig',
+    },
+    {
+      id: 'backup-recovery',
+      category: 'backups',
+      tab: 'security',
+      targetId: 'recovery-drill-btn',
+      label: 'Genoprettelsestest & Nød-kit',
+      description: 'Kør genoprettelsestest, server-diagnose, LAN port-audit og hent Nød-kit.',
+      keywords: 'backup genoprettelse restore nød-kit diagnose doctor test',
+    },
+    {
+      id: 'kiosk-layout',
+      category: 'kiosk',
+      tab: 'kiosk',
+      targetId: 'kiosk-controller-card',
+      label: '4" ESP32 Hus-display & Layout',
+      description: 'Tilpas skærmlayout, tema, natdæmpning, sider, widgets og forhåndsvisning (480×320 / 480×480).',
+      keywords: 'kiosk display skærm esp32 layout 480x320 480x480 entré forhåndsvisning widgets',
+    },
+    {
+      id: 'kiosk-devices',
+      category: 'kiosk',
+      tab: 'kiosk',
+      targetId: 'kiosk-device-form',
+      label: 'Tilsluttede 4" ESP32-skærme & ESPHome YAML',
+      description: 'Opret og rotér skærm-tokens, sæt tilladelser og vis ESPHome YAML-opsætning.',
+      keywords: 'kiosk esp32 esphome yaml skærm enhed token',
+    },
+    {
+      id: 'transport-movia',
+      category: 'transport',
+      tab: 'settings',
+      targetId: 'movia-panel',
+      expandToggleId: 'movia-toggle',
+      label: 'Offentlig transport · Movia (NeTEx & SIRI-ET)',
+      description: 'Importér køreplan (datasæt 242), vælg stoppested/perron, forhåndsvisning og valgfri live-adgang (788).',
+      keywords: 'transport movia bus tog s-tog netex siri køreplan stoppested perron afgang',
+    },
+    {
+      id: 'transport-rejseplanen',
+      category: 'transport',
+      tab: 'settings',
+      targetId: 'cfg-rejseplanen-key',
+      label: 'Rejseplanen API-opsætning',
+      description: 'Valgfri Rejseplanen-forbindelse til afgangstavle under Stemme, Kalender & Tjenester.',
+      keywords: 'transport rejseplanen bus tog afgange stoppested emdrup',
+    },
+  ]);
+
+  function normalizeSearchText(value) {
+    return String(value || '')
+      .normalize('NFKC')
+      .toLocaleLowerCase('da-DK')
+      .trim()
+      .replace(/\s+/g, ' ');
+  }
+
+  function searchSettingsIndex(query = '', { category = 'all' } = {}) {
+    const cleanCategory = Object.hasOwn(SETTINGS_CATEGORIES, category) ? category : 'all';
+    const cleanQuery = normalizeSearchText(query);
+    const terms = cleanQuery ? cleanQuery.split(' ').filter(Boolean) : [];
+    const matches = [];
+    for (const entry of SETTINGS_INDEX_ENTRIES) {
+      if (cleanCategory !== 'all' && entry.category !== cleanCategory) continue;
+      const labelNorm = normalizeSearchText(entry.label);
+      const descNorm = normalizeSearchText(entry.description);
+      const catNorm = normalizeSearchText(SETTINGS_CATEGORIES[entry.category] || '');
+      const tabNorm = normalizeSearchText(SETTINGS_TAB_LABELS[entry.tab] || '');
+      const kwNorm = normalizeSearchText(entry.keywords || '');
+      const searchable = `${labelNorm} ${descNorm} ${catNorm} ${tabNorm} ${kwNorm}`;
+      if (terms.length && !terms.every(term => searchable.includes(term))) continue;
+      let score = 0;
+      if (cleanQuery) {
+        if (labelNorm.startsWith(cleanQuery)) score += 100;
+        else if (labelNorm.includes(cleanQuery)) score += 60;
+        if (catNorm.includes(cleanQuery)) score += 40;
+        if (descNorm.includes(cleanQuery)) score += 25;
+        if (kwNorm.includes(cleanQuery)) score += 15;
+      }
+      matches.push({ entry, score });
+    }
+    if (cleanQuery) matches.sort((a, b) => b.score - a.score);
+    return matches.map(m => m.entry);
+  }
+
+  function findSettingsEntryByHash(hash) {
+    const clean = String(hash || '').replace(/^#/, '').trim();
+    if (!clean) return null;
+    return SETTINGS_INDEX_ENTRIES.find(item => item.targetId === clean || item.expandToggleId === clean) || null;
+  }
+
+  globalThis.JarvisSettingsIndex = Object.freeze({
+    CATEGORIES: SETTINGS_CATEGORIES,
+    TAB_LABELS: SETTINGS_TAB_LABELS,
+    ENTRIES: SETTINGS_INDEX_ENTRIES,
+    search: searchSettingsIndex,
+    findByHash: findSettingsEntryByHash,
+  });
+
   if (typeof document === 'undefined') return;
 
   function mount({ navigate, onStopVoice }) {
@@ -537,7 +809,7 @@
     let updateBusy = false;
     let controlBusy = false;
 
-    function setTab(tab, { silent = false } = {}) {
+    function setTab(tab, { silent = false, preserveHash = false } = {}) {
       activeTab = AGENTS_TABS.includes(tab) ? tab : 'overview';
       const tabButtons = typeof document.querySelectorAll === 'function'
         ? document.querySelectorAll('[data-agents-tab]')
@@ -550,7 +822,19 @@
       for (const name of AGENTS_TABS) {
         byId(`agents-tab-${name}`)?.classList?.toggle('hidden', name !== activeTab);
       }
-      if (!silent) navigate('agents', { tab: activeTab });
+      if (!silent) {
+        if (!preserveHash && typeof window !== 'undefined' && window.location?.hash) {
+          const hashEntry = findSettingsEntryByHash(window.location.hash);
+          const hashNode = document.getElementById(window.location.hash.slice(1));
+          const hashTab = hashEntry?.tab || hashNode?.closest?.('[data-agents-tab-panel]')?.dataset?.agentsTabPanel || null;
+          if (hashTab && hashTab !== activeTab && window.history?.replaceState) {
+            const cleanUrl = new URL(window.location.href);
+            cleanUrl.hash = '';
+            window.history.replaceState(window.history.state, '', cleanUrl);
+          }
+        }
+        navigate('agents', { tab: activeTab });
+      }
     }
 
     if (typeof document.querySelectorAll === 'function') {
@@ -558,6 +842,277 @@
         btn.addEventListener('click', () => setTab(btn.dataset.agentsTab));
       }
     }
+
+    // --- A2: Searchable Danish Settings Index (labels & descriptions only) ---
+    let settingsQuery = '';
+    let settingsCategory = 'all';
+    let lastSettingsJump = null;
+    let highlightedTarget = null;
+    let highlightTimer = null;
+
+    function clearTargetHighlight() {
+      if (highlightedTarget) {
+        highlightedTarget.classList.remove('settings-jump-highlight');
+        highlightedTarget = null;
+      }
+      if (highlightTimer) {
+        clearTimeout(highlightTimer);
+        highlightTimer = null;
+      }
+    }
+
+    function returnToSettingsIndex() {
+      const origin = lastSettingsJump;
+      const resultsHost = byId('settings-index-results');
+      const input = byId('settings-index-input');
+      if (origin && resultsHost && !resultsHost.classList.contains('hidden')) {
+        const matchBtn = resultsHost.querySelector(`[data-settings-entry="${origin.entryId}"]`);
+        if (matchBtn) {
+          matchBtn.scrollIntoView?.({ block: 'nearest' });
+          matchBtn.focus();
+          return;
+        }
+      }
+      if (input) {
+        input.scrollIntoView?.({ block: 'nearest' });
+        input.focus();
+      }
+    }
+
+    function focusSettingTarget(entry, { recordOrigin = false, updateHash = false } = {}) {
+      if (!entry) return;
+      if (entry.tab && activeTab !== entry.tab) {
+        setTab(entry.tab, { preserveHash: true });
+      } else if (updateHash) {
+        setTab(entry.tab, { preserveHash: true });
+      }
+
+      if (updateHash && typeof window !== 'undefined' && window.history?.replaceState) {
+        const nextUrl = new URL(window.location.href);
+        nextUrl.searchParams.set('view', 'agents');
+        nextUrl.searchParams.set('tab', entry.tab);
+        nextUrl.hash = `#${entry.targetId}`;
+        window.history.replaceState(window.history.state, '', nextUrl);
+      }
+
+      if (entry.expandToggleId) {
+        const toggleBtn = document.getElementById(entry.expandToggleId);
+        if (toggleBtn && toggleBtn.getAttribute('aria-expanded') === 'false') {
+          toggleBtn.click();
+        }
+      }
+
+      const target = document.getElementById(entry.targetId);
+      if (!target) return;
+
+      if (recordOrigin) {
+        lastSettingsJump = { entryId: entry.id, label: entry.label, targetId: entry.targetId };
+        const returnBar = byId('settings-index-return-bar');
+        const returnLabel = byId('settings-index-return-label');
+        if (returnLabel) returnLabel.textContent = `Hoppede til: ${entry.label} (${SETTINGS_TAB_LABELS[entry.tab] || entry.tab})`;
+        if (returnBar) returnBar.classList.remove('hidden');
+      }
+
+      const isNativelyFocusable = target.matches?.('a[href], button, input, textarea, [tabindex]');
+      if (!isNativelyFocusable && !target.hasAttribute('tabindex')) {
+        target.setAttribute('tabindex', '-1');
+      }
+      clearTargetHighlight();
+      target.classList.add('settings-jump-highlight');
+      highlightedTarget = target;
+      highlightTimer = setTimeout(clearTargetHighlight, 4000);
+
+      const doFocus = () => {
+        target.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+        target.focus?.();
+      };
+      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(doFocus);
+      else doFocus();
+    }
+
+    function renderSettingsIndex() {
+      const resultsHost = byId('settings-index-results');
+      const statusEl = byId('settings-index-status');
+      const clearBtn = byId('settings-index-clear');
+      const catBar = byId('settings-index-categories');
+      if (!resultsHost) return;
+
+      if (catBar) {
+        for (const btn of catBar.querySelectorAll('[data-settings-cat]')) {
+          const active = btn.dataset.settingsCat === settingsCategory;
+          btn.classList.toggle('active', active);
+          btn.setAttribute('aria-pressed', String(active));
+        }
+      }
+
+      const activeFilter = Boolean(settingsQuery.trim() || settingsCategory !== 'all');
+      if (clearBtn) clearBtn.classList.toggle('hidden', !activeFilter);
+
+      if (!activeFilter) {
+        resultsHost.classList.add('hidden');
+        resultsHost.replaceChildren();
+        if (statusEl) {
+          statusEl.textContent = `Søg i ${SETTINGS_INDEX_ENTRIES.length} indstillinger (etiketter og beskrivelser — aldrig gemte nøgler).`;
+        }
+        return;
+      }
+
+      const hits = searchSettingsIndex(settingsQuery, { category: settingsCategory });
+      resultsHost.classList.remove('hidden');
+      resultsHost.replaceChildren();
+      if (statusEl) {
+        statusEl.textContent = hits.length
+          ? `${hits.length} ${hits.length === 1 ? 'indstilling fundet' : 'indstillinger fundet'}. Brug piletaster og Enter for at hoppe til feltet.`
+          : 'Ingen matchende indstillinger i etiketter eller beskrivelser.';
+      }
+
+      if (!hits.length) {
+        resultsHost.append(el('span', {
+          className: 'muted small-text',
+          text: 'Ingen indstillinger matchede søgningen. Prøv fx forbindelser, privatliv, backup, kiosk eller Movia.',
+        }));
+        return;
+      }
+
+      hits.forEach(entry => {
+        const catLabel = SETTINGS_CATEGORIES[entry.category] || entry.category;
+        const tabLabel = SETTINGS_TAB_LABELS[entry.tab] || entry.tab;
+        const btn = el('button', {
+          type: 'button',
+          role: 'listitem',
+          className: 'settings-index-item',
+          dataset: { settingsEntry: entry.id, settingsTab: entry.tab, settingsTarget: entry.targetId },
+          onClick: () => focusSettingTarget(entry, { recordOrigin: true, updateHash: true }),
+          onKeydown: event => {
+            const buttons = [...resultsHost.querySelectorAll('[data-settings-entry]')];
+            const idx = buttons.indexOf(btn);
+            if (event.key === 'ArrowDown') {
+              event.preventDefault();
+              buttons[(idx + 1) % buttons.length]?.focus();
+            } else if (event.key === 'ArrowUp') {
+              event.preventDefault();
+              if (idx <= 0) byId('settings-index-input')?.focus();
+              else buttons[idx - 1]?.focus();
+            } else if (event.key === 'Home') {
+              event.preventDefault();
+              buttons[0]?.focus();
+            } else if (event.key === 'End') {
+              event.preventDefault();
+              buttons[buttons.length - 1]?.focus();
+            } else if (event.key === 'Escape') {
+              event.preventDefault();
+              byId('settings-index-input')?.focus();
+            }
+          },
+        },
+          el('span', { className: 'settings-index-item-copy' },
+            el('strong', { text: entry.label }),
+            el('span', { className: 'muted small-text', text: entry.description }),
+          ),
+          el('span', { className: 'settings-index-item-meta' },
+            pill('neutral', catLabel),
+            el('span', { className: 'tiny-badge', text: tabLabel }),
+          ),
+        );
+        resultsHost.append(btn);
+      });
+    }
+
+    byId('settings-index-input')?.addEventListener('input', event => {
+      settingsQuery = String(event.target?.value || '');
+      renderSettingsIndex();
+    });
+
+    byId('settings-index-input')?.addEventListener('keydown', event => {
+      const resultsHost = byId('settings-index-results');
+      if (event.key === 'ArrowDown') {
+        if (resultsHost?.classList.contains('hidden')) {
+          if (!settingsQuery.trim() && settingsCategory === 'all') {
+            settingsCategory = 'connections';
+            renderSettingsIndex();
+          }
+        }
+        const first = resultsHost?.querySelector('[data-settings-entry]');
+        if (first) {
+          event.preventDefault();
+          first.focus();
+        }
+      } else if (event.key === 'Escape') {
+        if (settingsQuery || settingsCategory !== 'all') {
+          event.preventDefault();
+          settingsQuery = '';
+          settingsCategory = 'all';
+          const input = byId('settings-index-input');
+          if (input) input.value = '';
+          renderSettingsIndex();
+        }
+      }
+    });
+
+    byId('settings-index-form')?.addEventListener('submit', event => {
+      event.preventDefault();
+      const hits = searchSettingsIndex(settingsQuery, { category: settingsCategory });
+      if (hits.length) {
+        renderSettingsIndex();
+        focusSettingTarget(hits[0], { recordOrigin: true, updateHash: true });
+      }
+    });
+
+    byId('settings-index-clear')?.addEventListener('click', () => {
+      settingsQuery = '';
+      settingsCategory = 'all';
+      const input = byId('settings-index-input');
+      if (input) {
+        input.value = '';
+        input.focus();
+      }
+      renderSettingsIndex();
+    });
+
+    byId('settings-index-categories')?.addEventListener('click', event => {
+      const btn = event.target?.closest?.('[data-settings-cat]');
+      if (!btn) return;
+      settingsCategory = btn.dataset.settingsCat || 'all';
+      renderSettingsIndex();
+    });
+
+    byId('settings-index-return-btn')?.addEventListener('click', () => {
+      returnToSettingsIndex();
+    });
+
+    document.addEventListener?.('keydown', event => {
+      const agentsPanel = byId('view-agents');
+      if (!agentsPanel || agentsPanel.classList.contains('hidden') || !lastSettingsJump) return;
+      const target = document.getElementById(lastSettingsJump.targetId);
+      const onJumpedTarget = Boolean(target && (document.activeElement === target || target.contains?.(document.activeElement)));
+      if ((event.key === 'Escape' && document.activeElement === target) || (event.altKey && event.key === 'ArrowLeft' && onJumpedTarget)) {
+        event.preventDefault();
+        returnToSettingsIndex();
+      }
+    });
+
+    let lastAppliedHash = '';
+    function syncDeepLinkHash({ force = false } = {}) {
+      if (typeof window === 'undefined' || !window.location?.hash) {
+        lastAppliedHash = '';
+        return;
+      }
+      const agentsPanel = byId('view-agents');
+      if (!agentsPanel || agentsPanel.classList.contains('hidden')) return;
+      const hash = window.location.hash;
+      if (!force && hash === lastAppliedHash) return;
+      const entry = findSettingsEntryByHash(hash);
+      if (entry) {
+        lastAppliedHash = hash;
+        focusSettingTarget(entry, { recordOrigin: false, updateHash: false });
+      }
+    }
+
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('hashchange', () => syncDeepLinkHash({ force: true }));
+    }
+
+    renderSettingsIndex();
 
     function agentCard({ title, level, badge, metric, actionLabel, onAction }) {
       return el('article', { className: 'agent-card' },
@@ -738,6 +1293,7 @@
 
     async function refresh() {
       if (!getToken()) return;
+      syncDeepLinkHash();
 
       const [
         discordRes, sysRes, controlRes, grocRes, transitRes, energyRes,
