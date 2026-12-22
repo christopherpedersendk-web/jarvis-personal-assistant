@@ -830,3 +830,62 @@ textarea::placeholder {
   border-radius: var(--radius-md, 8px);
   align-self: flex-start;
 }
+
+/* Hallway kiosk preview replay & accessible status (A4) */
+.kiosk-sim-banner {
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--status-yellow-bg);
+  border: 1px solid var(--status-yellow);
+  color: var(--text);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.kiosk-a11y-status {
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.kiosk-preview-tile.kiosk-tile-green {
+  border-color: rgba(74, 222, 128, 0.5);
+  border-left: 3px solid var(--status-green);
+}
+
+.kiosk-preview-tile.kiosk-tile-amber,
+.kiosk-preview-tile.kiosk-tile-yellow {
+  border-color: rgba(250, 204, 21, 0.55);
+  border-left: 3px solid var(--status-yellow);
+}
+
+.kiosk-preview-tile.kiosk-tile-red {
+  border-color: rgba(248, 113, 113, 0.6);
+  border-left: 3px solid var(--status-red);
+}
+
+.kiosk-preview-header > span,
+.kiosk-preview-footer > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 520px) {
+  .kiosk-preview-frame,
+  .kiosk-preview-480x320 {
+    aspect-ratio: auto;
+    min-height: 260px;
+  }
+
+  .kiosk-preview-tile {
+    padding: var(--space-1) var(--space-2);
+    min-height: 54px;
+  }
+}
+
+
