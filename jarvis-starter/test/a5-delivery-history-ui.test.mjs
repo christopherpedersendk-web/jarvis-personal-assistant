@@ -71,7 +71,7 @@ test('JarvisDeliveryHistory: detects same-window overlap and schedule overlap cl
     { at: '2026-12-22T06:30:00Z', mode: 'morning', delivery: { webPush: 'accepted', discord: 'disabled', inbox: 'saved' } },
     { at: '2026-12-22T06:45:00Z', mode: 'morning', delivery: { webPush: 'accepted', discord: 'disabled', inbox: 'saved' } },
   ];
-  const classified = dh.classifyDeliveryRow(rows[0], { allRows: rows, digestEnabled: true, scheduleEnabled: true });
+  const classified = dh.classifyDeliveryRow(rows[0], { allRows: rows, scheduleOverlap: [{ mode: 'morning' }] });
   assert.equal(classified.hasWindowOverlap, true);
   assert.equal(classified.hasScheduleOverlap, true);
   assert.match(classified.recoveryAction, /tiderne under Agenter/i);

@@ -286,7 +286,7 @@
     return day ? `${day}:${mode}` : null;
   }
 
-  function classifyDeliveryRow(row, { allRows = [], digestEnabled = false, scheduleEnabled = false } = {}) {
+  function classifyDeliveryRow(row, { allRows = [], scheduleOverlap = null } = {}) {
     const delivery = row?.delivery && typeof row.delivery === 'object' ? row.delivery : {};
     const webPush = delivery.webPush || null;
     const discord = delivery.discord || null;
@@ -327,7 +327,8 @@
       ? (Array.isArray(allRows) ? allRows : []).filter(other => deliveryWindowKey(other) === winKey).length
       : 0;
     const hasWindowOverlap = Boolean(row?.overlapWith) || sameWindowCount > 1;
-    const hasScheduleOverlap = Boolean(digestEnabled && scheduleEnabled && row?.mode !== 'evening');
+    const hasScheduleOverlap = Array.isArray(scheduleOverlap)
+      ? scheduleOverlap.some(item => item?.mode === row?.mode) : null;
 
     const externalAccepted = webPush === 'accepted' || discord === 'accepted';
 
@@ -1861,7 +1862,8 @@
 
     function buildDeliveryHistoryCard(row, context) {
       const info = classifyDeliveryRow(row, context);
-      const modeLabel = row.mode === 'evening' ? 'Aften' : 'Morgen';
+      const sourceLabel = ({ manual: 'Manuel', schedule: 'Planlagt', tick: 'Tidskontrol' })[row.source];
+      const modeLabel = (row.mode === 'evening' ? 'Aften' : 'Morgen') + (sourceLabel ? ' · ' + sourceLabel : '');
       const actionBtn = info.recoveryTarget
         ? el('button', {
           type: 'button',
@@ -1948,7 +1950,16 @@
         const res = await api('/api/briefing/daily');
         if (request !== briefingRequest || !getToken()) return;
         showSchedule(res.schedule);
-        byId('briefing-overlap')?.classList.toggle('hidden', !res.digestEnabled);
+        const overlap = byId('briefing-overlap');
+        if (overlap) {
+          const modes = Array.isArray(res.scheduleOverlap)
+            ? res.scheduleOverlap.map(item => item.mode === 'evening' ? 'aften' : 'morgen') : null;
+          overlap.classList.toggle('hidden', modes?.length === 0);
+          const label = overlap.querySelector('span');
+          if (label) label.textContent = modes
+            ? 'Aktuelle tidsplaner overlapper (' + modes.join(', ') + ').'
+            : 'Overlap mellem tidsplaner er ikke oplyst.';
+        }
         const history = byId('briefing-history');
         const summaryEl = byId('briefing-history-summary');
         const deliveries = Array.isArray(res.deliveries) ? res.deliveries : [];
@@ -1960,8 +1971,7 @@
         if (history) {
           const ctx = {
             allRows: deliveries,
-            digestEnabled: Boolean(res.digestEnabled),
-            scheduleEnabled: Boolean(res.schedule?.enabled),
+            scheduleOverlap: res.scheduleOverlap,
           };
           if (!deliveries.length) {
             history.replaceChildren(el('p', { className: 'muted small-text', text: 'Ingen leveringsforsøg endnu.' }));

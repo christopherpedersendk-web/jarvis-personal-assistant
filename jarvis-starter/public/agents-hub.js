@@ -12,6 +12,25 @@
 
     let latestLearningInstruction = '';
 
+    function styleButton(text, action, choice, claim) {
+      return el('button', { type: 'button', className: 'secondary compact-btn', text,
+        onClick: async event => {
+          const button = event.currentTarget;
+          button.disabled = true;
+          try {
+            await api('/api/agent-hub/learning/reply-style', { method: 'POST',
+              body: JSON.stringify({ action, choice, id: claim?.id, expectedRevision: claim?.revision }) });
+            toast(action === 'delete' ? 'Præferencen er slettet.' : 'Gennemgå forslaget, før du bekræfter.');
+          } catch (error) { toast(error.message); }
+          finally {
+            try { renderAgentHub((await api('/api/agent-hub')).hub); }
+            catch { toast('Genindlæs siden for at se den aktuelle hukommelse.'); }
+            button.disabled = false;
+          }
+        },
+      });
+    }
+
     function renderAgentHub(hub) {
       if (!hub) return;
       const peers = Array.isArray(hub.peers) ? hub.peers : [];
@@ -323,6 +342,15 @@
       const proposalsHost = byId('agent-hub-learning-proposals');
       if (proposalsHost) {
         proposalsHost.replaceChildren();
+        if (![...proposedList, ...confirmedList].some(c => c.replyStyle)) {
+          proposalsHost.append(el('div', { className: 'stack-sm' },
+            el('h3', { text: 'Svarlængde i din chat' }),
+            el('span', { className: 'muted small-text',
+              text: 'Valgfrit. Dit valg opretter et forslag. Først når du bekræfter, bruges det i almindelig ejerchat og delt hukommelse.' }),
+            el('div', { className: 'row-actions' },
+              styleButton('Foreslå korte svar', 'propose', 'concise'),
+              styleButton('Foreslå udførlige svar', 'propose', 'detailed'))));
+        }
         if (proposedList.length) {
           proposalsHost.append(el('h3', { text: `Afventer din godkendelse (${proposedList.length})` }));
           for (const c of proposedList) {
@@ -332,9 +360,11 @@
                   el('strong', { text: c.value }),
                   pill('yellow', c.category || 'fact'),
                 ),
-                el('span', { className: 'muted small-text', text: `${c.subject} · kilde: ${c.sourceId || 'agent'}` }),
+                el('span', { className: 'muted small-text', text: c.reason || `${c.subject} · kilde: ${c.sourceId || 'agent'}` }),
               ),
               el('div', { className: 'row-actions' },
+                c.replyStyle && styleButton(c.replyStyle === 'concise' ? 'Skift til udførlige svar' : 'Skift til korte svar',
+                  'edit', c.replyStyle === 'concise' ? 'detailed' : 'concise', c),
                 el('button', {
                   type: 'button',
                   className: 'primary compact-btn',
@@ -351,7 +381,7 @@
                     } catch (error) { toast(error.message); }
                   },
                 }),
-                el('button', {
+                c.replyStyle ? styleButton('Afvis og slet', 'delete', undefined, c) : el('button', {
                   type: 'button',
                   className: 'ghost compact-btn',
                   text: 'Afvis',
@@ -385,10 +415,10 @@
                   el('strong', { text: c.value }),
                   pill('green', c.category || 'fact'),
                 ),
-                el('span', { className: 'muted small-text', text: `${c.subject} · kilde: ${c.sourceId || 'manual'}` }),
+                el('span', { className: 'muted small-text', text: c.reason || `${c.subject} · kilde: ${c.sourceId || 'manual'}` }),
               ),
               el('div', { className: 'row-actions' },
-                el('button', {
+                c.replyStyle ? styleButton('Slet præference', 'delete', undefined, c) : el('button', {
                   type: 'button',
                   className: 'ghost compact-btn',
                   text: 'Arkivér',

@@ -1,8 +1,10 @@
-import { planningInsights } from './planning-advisor.mjs';
+import { changeRecommendation } from './recommendation-controls.mjs';
+import { buildTodayOverview, planningInsights } from './planning-advisor.mjs';
 import { createOwnerReview, decisionFeed } from './owner-review.mjs';
 import { createOrganizerToolHandler, createVoiceExtraToolHandler } from './server-tool-dispatch.mjs';
 import { readSchedule, updateSchedule, scheduleOverlap } from './briefing-settings.mjs';
 import { approvalSummary } from './approval-summary.mjs';
+import { createBriefingAttempts } from './briefing-attempts.mjs';
 import { deliverBriefing } from './briefing-delivery.mjs';
 import { buildDailyBriefing, evaluateScheduledBriefing } from './daily-briefing.mjs';
 import { evaluateCrossModuleTriggers, evaluateHomePresenceFromEntities, householdSnapshot, freshAway, evaluateResourceWatchdog } from './cross-module-intelligence.mjs';
@@ -73,7 +75,7 @@ import {
   screenReceiptMatches,
 } from './local-privacy-router.mjs';
 import { WebPushService } from './web-push.mjs';
-import { createOllamaClient } from './ollama-client.mjs';
+import { createLocalModelPool } from './local-model-pool.mjs';
 import { QuickCaptureService, isQuickCaptureRequest } from './quick-capture.mjs';
 import {discordDevelopmentReply} from './codex-bridge.mjs';
 import {SelfDevelopment} from './self-development.mjs';
@@ -552,7 +554,9 @@ const ownerReview = createOwnerReview({
 });
 
 const personalTasks = new PersonalTasks({ state, save });
+const localModels = createLocalModelPool({ control: providerControl });
 const llmRouter = new LlmRouter({
+  localModels,
   env: process.env,
   knownSecrets,
   openaiRequest: (path, options) => rawOpenaiFetch(path, options),
@@ -671,13 +675,13 @@ const documentVault = new DocumentVaultService({ dataDirectory: dirname(dataPath
 const mcpRegistry = new McpRegistryService({ state, save, transact: mutateV5, control: providerControl });
 const playbookDrafts = new PlaybookDraftsService({ state, save, transact: mutateV5 });
 const groceryMcp = new GroceryMcpService({ state, save, transact: mutateV5 });
-const ollamaClient = createOllamaClient({ control: providerControl });
+const ollamaClient = { ...localModels.forTask('chat'), forTask: localModels.forTask, routingStatus: localModels.status };
 const topicBriefings = new TopicBriefingService({
   state,
   save,
   transact: mutateV5,
   control: providerControl,
-  summarizer: ollamaClient,
+  summarizer: localModels.forTask('briefing'),
   searchWeb: (query, opts) => researchSearch({ query, count: opts?.count || 3 }),
 });
 const subscriptionTracker = new SubscriptionTrackerService({ state, save, transact: mutateV5 });
@@ -688,7 +692,7 @@ const quickCapture = new QuickCaptureService({
   subscriptionTracker,
 });
 const emailPrivacyFirewall = new EmailPrivacyFirewall({
-  ollamaClient,
+  ollamaClient: localModels.forTask('mail'),
   getMode: () => process.env.ASTINUS_EMAIL_PRIVACY_MODE || 'local_screened',
   getLocalSortEnabled: () => process.env.ASTINUS_EMAIL_LOCAL_SORT !== 'no',
   knownSecrets,
@@ -1285,7 +1289,7 @@ async function handleLiveTool(name, args, { scope = 'owner' } = {}) {
         documentVault.search(args.query, { category: args.category || null, limit: args.limit }),
         {
           mode: localProvidersOnly() ? 'local_only' : emailPrivacyFirewall.mode(),
-          ollamaClient,
+          ollamaClient: localModels.forTask('documents'),
           extraSecrets: knownSecrets(),
           onAudit: (ev, detail) => securityAudit.record(ev, detail),
         },
@@ -2164,6 +2168,18 @@ async function textReply(message, channel = 'text', progress = {}, scope = chann
     const routing = typeof selectChatModel === 'function'
       ? selectChatModel({ message, round, env: process.env, readOnlyFollowUp })
       : { selectedModel: process.env.OPENAI_TEXT_MODEL || 'gpt-6.1-sol', fastModel: process.env.OPENAI_FAST_MODEL || 'gpt-4.1-mini', primaryModel: process.env.OPENAI_TEXT_MODEL || 'gpt-6.1-sol', scaledUp: true, explicitEscalation: false };
+    // Shared text has no access to the owner's prompt, integrations or dispatchers.
+    if (scope !== 'owner') {
+      const result = await openaiJson('/responses', { method: 'POST', timeoutMs: 90_000, body: {
+        model: routing.selectedModel, input, tools: [], tool_choice: 'none', store: false, max_output_tokens: 3500,
+        instructions: 'Du er Astinus i en delt kanal. Svar kun ud fra kanalens samtale og almen viden. Henvis private opgaver til en direkte besked.',
+      } });
+      if (result.output?.some(item => item.type === 'function_call'))
+        throw Object.assign(new Error('Brug en privat besked til værktøjer.'), { code: 'CHAT_TOOL_BLOCKED' });
+      const answer = outputText(result);
+      if (!answer) throw Object.assign(new Error('Modellen returnerede ingen tekst.'), { code: 'CHAT_EMPTY_REPLY' });
+      return answer;
+    }
     const toolSelection = typeof selectChatTools === 'function'
       ? selectChatTools({ message, history, allTools: assistantTools, round, widenToAll: anyFailedLookup || anyMutatingCall || routing.explicitEscalation })
       : { intent: isFinalTextOnlyRound ? 'final_no_tools' : 'full_default', tools: isFinalTextOnlyRound ? [] : assistantTools.map(tool => ({ ...tool, strict: false })) };
@@ -2218,6 +2234,7 @@ async function textReply(message, channel = 'text', progress = {}, scope = chann
       instructions: [
         ...staticChatRules,
         await instructions(promptForModel),
+        ...(typeof agentLearningBridge === 'undefined' ? [] : [agentLearningBridge.replyStyleInstruction(scope)]),
         `Aktiv model for dette svar: ${routing.selectedModel}${routing.explicitEscalation ? ' (eksplicit eskaleret af brugeren)' : ''} (hurtig standardmodel: ${routing.fastModel}; skalerer automatisk op til ${routing.primaryModel} ved komplekse opgaver, fejl, skrivende værktøjstrin eller eksplicit eskalering via !stor / !deep / "brug stor model"). Oplys altid dette præcist, hvis brugeren spørger hvilken model du bruger.`,
       ].join('\n\n'),
       // Preserve omission semantics for patch tools: absent fields mean unchanged.
@@ -2277,7 +2294,7 @@ function processTextMessage(message, channel = 'text', conversationScope = chann
   // Explicit owner input only, before any model call. Public page text/results
   // never enter general assistant history, tools or personal memory.
   privateLocal = privateLocal || localProvidersOnly();
-  if (!privateLocal && /^!web(?:\s|$)/iu.test(message)) return browserResearch.command(message).catch(error => {
+  if (conversationScope === 'owner' && !privateLocal && /^!web(?:\s|$)/iu.test(message)) return browserResearch.command(message).catch(error => {
     error.chatFailure = { code: error.code || 'BROWSER_RESEARCH_FAILED', message: error.message, outcome: 'no_actions' };
     throw error;
   });
@@ -2438,6 +2455,8 @@ const discord = new DiscordGateway({
     if (metadata.mediaCount || metadata.voiceMemos?.length) return 'Privat lokal chat understøtter kun tekst. Send teksten uden vedhæftninger.';
     return processTextMessage(message.trimStart(), 'discord', metadata.guildId ? 'guild:' + metadata.channelId : 'owner', { privateLocal: true });
   }
+  if (metadata.guildId && /^!(?:web|medie|agent|stamdata|beslutninger|opfølg)(?:\s|$)/iu.test(message.trimStart()))
+    return 'Brug en privat besked til denne handling.';
   const developmentAnswer=await discordDevelopmentReply(codexBridge,message,metadata);if(developmentAnswer!==null)return developmentAnswer;
   const masterAnswer=await handleMasterMessage(message,metadata);if(masterAnswer!==null)return masterAnswer;
   if(/^!medie(?:\s|$)/i.test(message)){
@@ -2458,6 +2477,10 @@ const discord = new DiscordGateway({
     if(command==='!stemme start')return discordVoice.join({ownerId:metadata.ownerId,guildId:metadata.guildId,textChannelId:metadata.channelId});
     return 'Brug !stemme start, !stemme stop eller !stemme status.';
   }
+  if (metadata.guildId && (isRecipeCaptureRequest(message) ||
+      (typeof isReceiptCaptureRequest === 'function' && isReceiptCaptureRequest(message)) ||
+      (typeof isQuickCaptureRequest === 'function' && isQuickCaptureRequest(message))))
+    return 'Send oplysningerne i en privat besked for at gemme dem.';
   if (isRecipeCaptureRequest(message)) {
     const recipe = await recipes.capture(recipeCaptureInput(message, metadata));
     return `Opskriften “${recipe.title}” ${recipe.duplicate?'findes allerede':'ligger som ubekræftet kladde'} i Opskriftsindbakken. ${recipe.extraction.status==='draft-extracted'?'Automatisk udtræk er klar til dit review.':'Automatisk udtræk er ikke fuldført.'}\n${recipe.extraction.messages.join('\n')}\nGennemgå og bekræft ingredienser, portioner, tid og kosttype i Mad & indkøb før brug i madplanen. Der er ikke ændret noget i Nemlig-kurven.`;
@@ -2514,6 +2537,8 @@ discordVoice=new DiscordVoice({state,transact:mutateV5,save,control:providerCont
   if(channel.id!==textChannelId||channel.guild_id!==guildId||channel.type!==0)throw new Error('Vælg en tekstkanal i den konfigurerede Discord-server.');
  },...discordAudio,reply:message=>processTextMessage(message,'discord'),notify:discord.sendVoiceReply.bind(discord)});
 await stateStore.initialize();
+const briefingAttempts = createBriefingAttempts({ state, transact: mutateV5, save });
+await briefingAttempts.recover();
 await receiptVault.recoverMedia();
 await groceryMcp.recover();
 await subagentWorker.recover();
@@ -2915,48 +2940,50 @@ function dailyPreview(mode) {
   });
 }
 
-async function sendDaily(briefing) {
+async function sendDaily(briefing, attemptId, discordEnabled = state.settings.discordAlertsEnabled === true, stillCurrent = () => true) {
   const scope = providerControl.current();
   const canSend = () => {
     try { providerControl.assertAllowed(scope); return true; }
     catch { return false; }
   };
+  const id = attemptId || await briefingAttempts.start({ mode: briefing.mode, source: 'manual', discord: discordEnabled });
+  if (!canSend() || !stillCurrent()) {
+    const cancelled = { webPush: 'cancelled', discord: discordEnabled ? 'cancelled' : 'disabled', inbox: 'cancelled' };
+    await briefingAttempts.finish(id, cancelled);
+    return cancelled;
+  }
   const delivery = await deliverBriefing(briefing, {
+    observe: (channel, result) => briefingAttempts.observe(id, channel, result),
     push: payload => webPush.sendBriefing(payload, {
       allowRetry: process.env.ASTINUS_BRIEFING_PUSH_RETRY === 'yes', canSend,
     }),
-    discord: state.settings.discordAlertsEnabled === true && canSend() ? text => discord.notifyOwner(text) : null,
+    discord: discordEnabled && state.settings.discordAlertsEnabled === true && canSend() ? text => discord.notifyOwner(text) : null,
     inbox: item => mutateV5(['inbox'], () => secretary.addInbox(item)),
   });
-  await mutateV5(['briefingHistory'], async () => {
-    state.briefingHistory = [{ at: new Date().toISOString(), mode: briefing.mode, delivery },
-      ...(state.briefingHistory || [])].slice(0, 60);
-    await save();
-  });
+  await briefingAttempts.finish(id, delivery);
   return delivery;
 }
 
 function tickDaily(body = {}, automatic = false) {
   const schedule = readSchedule(state);
   if (automatic && !schedule.enabled) return Promise.resolve({ fired: false });
+  let attemptId, discordEnabled;
+  const stillCurrent = () => {
+    const current = readSchedule(state);
+    return !providerControl.isStopped() && (!automatic || (current.enabled && current.revision === schedule.revision));
+  };
   return evaluateScheduledBriefing({
     state,
     morningTime: body.morningTime || schedule.morningTime,
     eveningTime: body.eveningTime || schedule.eveningTime,
     buildBriefing: dailyPreview,
-    claim: reserve => mutateV5(['dailyBriefingSchedule'], async () => {
-      if (providerControl.isStopped() || (automatic && readSchedule(state).revision !== schedule.revision)) return false;
-      if (!reserve()) return false;
-      await save();
-      return true;
-    }),
-    onDeliver: briefing => {
-      const current = readSchedule(state);
-      if (providerControl.isStopped() || (automatic && (!current.enabled || current.revision !== schedule.revision))) {
-        return { webPush: 'cancelled', discord: 'cancelled', inbox: 'cancelled' };
-      }
-      return sendDaily(briefing);
+    claim: async (reserve, { mode, dateKey }) => {
+      discordEnabled = state.settings.discordAlertsEnabled === true;
+      attemptId = await briefingAttempts.start({ mode, dateKey, discord: discordEnabled,
+        source: automatic ? 'schedule' : 'tick', reserve: () => stillCurrent() && reserve() });
+      return Boolean(attemptId);
     },
+    onDeliver: briefing => sendDaily(briefing, attemptId, discordEnabled, stillCurrent),
   });
 }
 
@@ -3280,6 +3307,17 @@ async function route(req, res) {
         return json(res, 200, briefing);
       } catch (error) { return json(res, 500, { error: error.message }); }
     }
+    const projectToday = now => buildTodayOverview({ state, now, calendarSnapshot: googleCalendar.cached(), inventory: meals.inventory() });
+    if (req.method === 'POST' && path === '/api/intelligence/recommendations') {
+      try {
+        const input = await bodyJson(req, 2048);
+        const result = await changeRecommendation({ state, transact: mutateV5, save, project: projectToday }, input);
+        return json(res, 200, result);
+      } catch (error) {
+        const status = [400, 409].includes(error.status) ? error.status : 500;
+        return json(res, status, { error: status === 500 ? 'Forslaget kunne ikke gemmes.' : error.message });
+      }
+    }
     if (req.method === 'GET' && path === '/api/intelligence/cross-module') {
       try {
         const ew = await energyWeatherClient?.getSnapshot?.().catch(() => null);
@@ -3297,8 +3335,9 @@ async function route(req, res) {
           status: age >= 0 && age < 900000 ? snapshot.status || 'unknown' : 'stale',
           observedAt: snapshot.observedAt,
         } : null;
-        const insights = [...triggers.insights, ...planningInsights({ state, calendarSnapshot: googleCalendar.cached(), inventory: meals.inventory() })];
-        return json(res, 200, { ...triggers, insights, count: insights.length, watchdog, presence });
+        const overview = projectToday(new Date());
+        const insights = [...triggers.insights, ...planningInsights(null, overview)];
+        return json(res, 200, { ...triggers, insights, hiddenRecommendations: overview.hiddenRecommendations, count: insights.length, watchdog, presence });
       } catch (error) { return json(res, 500, { error: error.message }); }
     }
     if (req.method === 'POST' && path === '/api/briefing/daily/tick') {

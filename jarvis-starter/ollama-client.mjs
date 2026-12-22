@@ -144,13 +144,7 @@ export function createOllamaClient({
     const cleanPrompt = String(prompt || '').trim().slice(0, 6000);
     if (!cleanPrompt) throw new Error('Tom prompt til lokal opsummering.');
     rejectSecrets(cleanPrompt);
-    const s = observation(cfg);
-    control?.assertAllowed?.();
-    if (s.blockedUntil > now().getTime() || s.probing) throw unavailable('OLLAMA_COOLDOWN');
-    const probe = s.blockedUntil > 0;
-    if (probe) s.probing = true;
-    const order = ++s.started;
-    try {
+    return runInference(async () => {
       const data = await runFetch(
         '/api/generate',
         {
@@ -166,9 +160,27 @@ export function createOllamaClient({
         },
         25_000
       );
-      assertCurrent(s);
       const text = typeof data?.response === 'string' ? data.response.trim() : '';
       if (!text || data.error || data.done === false) throw unavailable('OLLAMA_INVALID_RESPONSE');
+      return { provider: 'ollama', model: cfg.model, text };
+    });
+  }
+
+  // Local chat and generation share the same per-model recovery state.
+  async function runInference(operation) {
+    const scope = control?.current?.();
+    const cfg = resolveConfig({ throwOnInvalid: true });
+    if (!cfg.configured) throw unavailable('OLLAMA_UNAVAILABLE');
+    const s = observation(cfg);
+    control?.assertAllowed?.(scope);
+    if (s.blockedUntil > now().getTime() || s.probing) throw unavailable('OLLAMA_COOLDOWN');
+    const probe = s.blockedUntil > 0;
+    if (probe) s.probing = true;
+    const order = ++s.started;
+    try {
+      const result = await operation();
+      assertCurrent(s);
+      control?.assertAllowed?.(scope);
       if (order >= s.generationReported) {
         s.generationReported = order;
         s.failures = 0;
@@ -176,8 +188,10 @@ export function createOllamaClient({
         s.lastSuccessAt = now().toISOString();
       }
       if (report(s, order, true)) s.modelInstalled = true;
-      return { provider: 'ollama', model: cfg.model, text };
+      return result;
     } catch (error) {
+      control?.assertAllowed?.(scope);
+      if (error?.name === "AbortError") throw error;
       if (error?.code === 'ASSISTANT_STOPPED' || error?.code === 'OLLAMA_CONFIG_CHANGED') throw error;
       assertCurrent(s);
       if (order >= s.generationReported) {
@@ -189,7 +203,7 @@ export function createOllamaClient({
         s.installedModels = [];
         s.modelInstalled = null;
       }
-      throw unavailable('OLLAMA_UNAVAILABLE');
+      throw Object.assign(unavailable('OLLAMA_UNAVAILABLE'), Number.isInteger(error?.providerStatus) ? { providerStatus: error.providerStatus } : {});
     } finally {
       if (probe) s.probing = false;
     }
@@ -212,6 +226,7 @@ export function createOllamaClient({
   return {
     status,
     health,
+    runInference,
     summarize,
     summarizeWithFallback,
   };
