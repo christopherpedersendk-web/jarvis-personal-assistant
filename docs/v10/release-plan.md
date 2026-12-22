@@ -4,7 +4,7 @@ Updated 22 December 2026. The v9.8.0 candidate is untagged. Preserve existing ta
 
 ## Parallel development
 
-Use the [Codex and Antigravity work queues](parallel-development.md) for proposed assignments, acceptance checks and handoffs. [Candidate #146](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/pull/146) combines the audited runtime and C1–C4. All five workflows passed on `82c8a57`. [C5 #148](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/pull/148) is separate. Repeat full checks on any later combined head. Keep the v9.8.0 candidate pinned during separate host and Movia acceptance.
+Use the [Codex and Antigravity work queues](parallel-development.md) for proposed assignments, acceptance checks and handoffs. [Candidate #146](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/pull/146) combines the audited runtime and C1–C5. Five workflows passed at `62a376d` with 1,508 Node tests and zero runtime audit findings. Resolve the [UI review findings](a1-a3-review.md) before including A1–A3. Repeat full checks on any later combined head. Keep the v9.8.0 candidate pinned during separate host and Movia acceptance.
 
 ## 1. Security and recovery gate before a patch candidate
 
