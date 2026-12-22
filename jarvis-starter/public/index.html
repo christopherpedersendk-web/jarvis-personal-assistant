@@ -170,14 +170,23 @@
                 <label>Aften <input id="briefing-evening" type="time" required min="12:00" disabled></label>
               </div>
               <p class="small-text muted">Dansk tid. Aktivering kan udløse en briefing op til 45 minutter efter det valgte tidspunkt.</p>
-              <p id="briefing-overlap" class="small-text hidden">Din separate morgenrapport er også aktiv. Tjek tiderne under Agenter, hvis du vil undgå to rapporter.</p>
+              <div id="briefing-overlap" class="delivery-overlap-box stack-xs hidden" role="status" aria-live="polite">
+                <span class="small-text">Din separate morgenrapport er også aktiv, hvilket kan give overlappende leveringer.</span>
+                <div class="row-actions">
+                  <button id="briefing-overlap-btn" type="button" class="secondary compact-btn">Tjek tidsplan under Agenter</button>
+                </div>
+              </div>
               <div class="row-actions">
                 <button id="briefing-save" type="submit" class="primary compact-btn" disabled>Gem plan</button>
                 <button id="briefing-reset" type="button" class="secondary compact-btn">Hent plan igen</button>
               </div>
               <span id="briefing-result" role="status"></span>
             </form>
-            <h3>Seneste leveringer</h3>
+            <div class="card-head">
+              <h3>Seneste leveringer</h3>
+              <span id="briefing-history-summary" class="muted small-text"></span>
+            </div>
+            <span id="briefing-history-note" class="muted small-text">Udbyder-accept betyder kun, at tjenesten tog imod kaldet – ikke at din enhed har modtaget eller vist beskeden.</span>
             <div id="briefing-history" class="stack-sm"></div>
           </div>
         </section>

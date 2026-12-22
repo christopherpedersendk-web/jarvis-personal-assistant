@@ -75,6 +75,178 @@
 
   globalThis.JarvisToday = Object.freeze({ dayRange, calendarSummary, dateOf, agendaSource });
 
+  const DELIVERY_CHANNEL_LABELS = Object.freeze({
+    saved: 'gemt lokalt',
+    accepted: 'accepteret af udbyder (ikke bekræftet modtaget)',
+    attempted: 'forsøgt · afventer svar',
+    in_progress: 'forsøgt · under afsendelse',
+    pending: 'forsøgt · afventer svar',
+    interrupted: 'afbrudt ved genstart',
+    partial: 'delvist accepteret af udbyder',
+    unknown: 'ukendt udfald',
+    failed: 'fejlede',
+    cancelled: 'afbrudt',
+    limited: 'midlertidigt begrænset',
+    expired: 'abonnement udløbet',
+    unavailable: 'utilgængelig',
+    disabled: 'slået fra',
+  });
+
+  function channelStatusLabel(status) {
+    return Object.hasOwn(DELIVERY_CHANNEL_LABELS, status) ? DELIVERY_CHANNEL_LABELS[status] : 'ukendt udfald';
+  }
+
+  function describeDeliveryChannels(delivery = {}) {
+    const pushLabel = channelStatusLabel(delivery?.webPush) + (delivery?.pushRetried ? ' (ekstra forsøg)' : '');
+    const discordLabel = channelStatusLabel(delivery?.discord);
+    const inboxLabel = channelStatusLabel(delivery?.inbox);
+    return `Push: ${pushLabel} · Discord: ${discordLabel} · Indbakke: ${inboxLabel}`;
+  }
+
+  function deliveryWindowKey(row) {
+    if (typeof row?.windowKey === 'string' && row.windowKey.trim()) return row.windowKey.trim();
+    const day = dateOf(row?.at);
+    const mode = row?.mode === 'evening' ? 'evening' : 'morning';
+    return day ? `${day}:${mode}` : null;
+  }
+
+  function classifyDeliveryRow(row, { allRows = [], digestEnabled = false, scheduleEnabled = false } = {}) {
+    const delivery = row?.delivery && typeof row.delivery === 'object' ? row.delivery : {};
+    const webPush = delivery.webPush || null;
+    const discord = delivery.discord || null;
+    const inbox = delivery.inbox || null;
+
+    const explicitRaw = String(row?.outcome || row?.status || '').toLowerCase();
+    const restarted = Boolean(
+      row?.interruptedByRestart === true
+      || explicitRaw === 'interrupted'
+      || [webPush, discord, inbox].includes('interrupted'),
+    );
+
+    const activeStatuses = [webPush, discord, inbox].filter(s => s && s !== 'disabled');
+    const isAttemptedChannel = s => ['attempted', 'in_progress', 'pending', 'interrupted'].includes(s);
+    const isSuccessChannel = s => ['accepted', 'saved'].includes(s);
+    const isFailedChannel = s => ['failed', 'expired', 'cancelled', 'limited', 'unavailable'].includes(s);
+
+    let outcome = 'unknown';
+    if (restarted || ['attempted', 'in_progress', 'pending'].includes(explicitRaw) || activeStatuses.some(isAttemptedChannel)) {
+      outcome = 'attempted';
+    } else if (explicitRaw === 'unknown' || activeStatuses.includes('unknown')) {
+      outcome = 'unknown';
+    } else if (explicitRaw === 'partial' || activeStatuses.includes('partial')) {
+      outcome = 'partial';
+    } else if (explicitRaw === 'failed' && !activeStatuses.some(isSuccessChannel)) {
+      outcome = 'failed';
+    } else {
+      const okCount = activeStatuses.filter(isSuccessChannel).length;
+      const failCount = activeStatuses.filter(isFailedChannel).length;
+      if (okCount > 0 && failCount > 0) outcome = 'partial';
+      else if (failCount > 0 && okCount === 0) outcome = 'failed';
+      else if (okCount > 0 && failCount === 0) outcome = 'accepted';
+      else outcome = 'unknown';
+    }
+
+    const winKey = deliveryWindowKey(row);
+    const sameWindowCount = winKey
+      ? (Array.isArray(allRows) ? allRows : []).filter(other => deliveryWindowKey(other) === winKey).length
+      : 0;
+    const hasWindowOverlap = Boolean(row?.overlapWith) || sameWindowCount > 1;
+    const hasScheduleOverlap = Boolean(digestEnabled && scheduleEnabled && row?.mode !== 'evening');
+
+    const externalAccepted = webPush === 'accepted' || discord === 'accepted';
+
+    let pillLevel = 'neutral';
+    let label = 'Ukendt udfald';
+    let explanation = '';
+    let recoveryAction = '';
+    let recoveryTarget = null;
+
+    if (outcome === 'attempted') {
+      pillLevel = 'yellow';
+      label = restarted ? 'Forsøgt · afbrudt ved genstart' : 'Forsøgt · uafsluttet';
+      explanation = restarted
+        ? 'Leveringen blev startet før en servergenstart og blev ikke afsluttet. Forsøget gentages ikke automatisk.'
+        : 'Leveringsforsøget blev registreret, men udbyderens endelige svar mangler stadig.';
+      recoveryAction = 'Tjek indbakken, iPhone og Discord først – send ikke igen automatisk, før du har bekræftet om beskeden nåede frem.';
+      recoveryTarget = 'inbox';
+    } else if (outcome === 'unknown') {
+      pillLevel = 'yellow';
+      label = 'Ukendt udfald';
+      explanation = 'ASTINUS fik ikke et entydigt svar fra udbyderen. Beskeden kan allerede være på vej eller nået frem.';
+      recoveryAction = 'Kontrollér dine beskeder på iPhone og Discord før du eventuelt sender manuelt igen.';
+      recoveryTarget = 'inbox';
+    } else if (outcome === 'partial') {
+      pillLevel = 'yellow';
+      label = 'Delvist accepteret';
+      explanation = 'Mindst én kanal lykkedes eller blev accepteret af udbyderen, mens en anden kanal fejlede eller var utilgængelig.';
+      if (webPush === 'expired') {
+        recoveryAction = 'Aktivér mobil-notifikationer (Web Push) igen under Agenter → Mail & Tjenester.';
+        recoveryTarget = 'agents-integrations';
+      } else if (webPush === 'limited') {
+        recoveryAction = 'Vent før du sender igen – push-tjenesten har midlertidigt begrænset afsendelsen.';
+        recoveryTarget = null;
+      } else if (webPush === 'cancelled') {
+        recoveryAction = 'Kontrollér Global Stop-knap og tilmeldte enheder under Agenter → Indstillinger.';
+        recoveryTarget = 'agents-settings';
+      } else {
+        recoveryAction = 'Læs beskeden i indbakken og kontrollér manglende enheder, før du eventuelt sender manuelt igen.';
+        recoveryTarget = 'inbox';
+      }
+    } else if (outcome === 'failed') {
+      pillLevel = 'red';
+      label = 'Fejlede';
+      explanation = 'Ingen aktive kanaler kunne gennemføre eller acceptere leveringen.';
+      if (inbox === 'failed') {
+        recoveryAction = 'Kontrollér serverens lagerplads under Agenter → Sikkerhed & Backup, før du prøver igen.';
+        recoveryTarget = 'agents-security';
+      } else if (webPush === 'expired') {
+        recoveryAction = 'Aktivér mobil-notifikationer (Web Push) igen under Agenter → Mail & Tjenester.';
+        recoveryTarget = 'agents-integrations';
+      } else if (webPush === 'limited') {
+        recoveryAction = 'Vent før næste forsøg – push-tjenesten har bedt om en pause.';
+        recoveryTarget = null;
+      } else if (webPush === 'cancelled') {
+        recoveryAction = 'Kontrollér Global Stop-knap under Agenter → Indstillinger, før du sender manuelt.';
+        recoveryTarget = 'agents-settings';
+      } else {
+        recoveryAction = 'Kontrollér tilsluttede kanaler under Agenter → Indstillinger, og brug derefter manuel afsendelse.';
+        recoveryTarget = 'agents-settings';
+      }
+    } else {
+      // accepted
+      pillLevel = 'green';
+      label = externalAccepted ? 'Accepteret af udbyder' : 'Gemt i indbakken';
+      explanation = externalAccepted
+        ? 'Udbyderen accepterede forsendelsen. Accept dokumenterer ikke, at din enhed har modtaget eller vist beskeden.'
+        : 'Briefingen blev gemt lokalt i indbakken (ingen eksterne kanaler var aktive).';
+      recoveryAction = hasWindowOverlap || hasScheduleOverlap
+        ? 'Tjek briefing- og morgenrapport-tiderne under Agenter → Indstillinger for at undgå overlappende udsendelser.'
+        : 'Ingen handling nødvendig – åbn kun indbakken eller tjek enheden, hvis du savner notifikationen.';
+      recoveryTarget = hasWindowOverlap || hasScheduleOverlap ? 'agents-settings' : null;
+    }
+
+    return {
+      outcome,
+      pillLevel,
+      label,
+      explanation,
+      recoveryAction,
+      recoveryTarget,
+      channelSummary: describeDeliveryChannels(delivery),
+      hasWindowOverlap,
+      hasScheduleOverlap,
+      restarted,
+    };
+  }
+
+  globalThis.JarvisDeliveryHistory = Object.freeze({
+    CHANNEL_LABELS: DELIVERY_CHANNEL_LABELS,
+    channelStatusLabel,
+    describeDeliveryChannels,
+    deliveryWindowKey,
+    classifyDeliveryRow,
+  });
+
   if (typeof document === 'undefined') return;
 
   const STATUS_LABELS = { green: 'Grøn · OK', yellow: 'Gul · Advarsel', red: 'Rød · Kritisk', unknown: 'Ikke opsat' };
@@ -1220,23 +1392,76 @@
     const planResult = byId('briefing-result');
     const lockPlan = locked => fields.forEach(field => { if (field) field.disabled = locked; });
     function describeDelivery(delivery) {
-      const labels = { saved: 'gemt', accepted: 'accepteret', disabled: 'slået fra', unavailable: 'utilgængelig',
-        partial: 'delvist accepteret', failed: 'fejl', unknown: 'ukendt',
-        cancelled: 'afbrudt', limited: 'midlertidigt begrænset', expired: 'abonnement udløbet' };
-      const status = key => labels[delivery?.[key]] || 'ukendt';
-      return 'Push: ' + status('webPush') + (delivery?.pushRetried ? ' (ekstra forsøg)' : '') + ' · Discord: ' + status('discord') + ' · Indbakke: ' + status('inbox');
+      return describeDeliveryChannels(delivery);
     }
-    function recoveryHint(delivery) {
-      const hints = [];
-      if (['unknown', 'partial'].includes(delivery?.webPush) || delivery?.discord === 'unknown') {
-        hints.push('Kontrollér beskederne før du sender igen. Nogle kan være nået frem.');
+
+    function openRecoveryTarget(target) {
+      if (target === 'inbox') {
+        const panel = byId('approvals-panel');
+        if (panel) {
+          panel.open = true;
+          panel.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+        }
+      } else if (target === 'agents-integrations') {
+        navigate('agents', { tab: 'integrations' });
+      } else if (target === 'agents-security') {
+        navigate('agents', { tab: 'security' });
+      } else if (target === 'agents-settings') {
+        navigate('agents', { tab: 'settings' });
       }
-      if (delivery?.webPush === 'expired') hints.push('Aktivér push igen på den berørte enhed.');
-      if (delivery?.webPush === 'limited') hints.push('Vent med at sende igen. Push-tjenesten har bedt om en pause.');
-      if (delivery?.webPush === 'cancelled') hints.push('Kontrollér stopfunktionen og de tilmeldte enheder.');
-      if (delivery?.inbox === 'failed') hints.push('Indbakken kunne ikke gemmes. Kontrollér serverens lagerplads.');
-      return hints.join(' ');
     }
+
+    const RECOVERY_BUTTON_LABELS = Object.freeze({
+      inbox: 'Åbn indbakken',
+      'agents-integrations': 'Åbn Mail & Tjenester',
+      'agents-security': 'Åbn Sikkerhed & Backup',
+      'agents-settings': 'Åbn Indstillinger',
+    });
+
+    byId('briefing-overlap-btn')?.addEventListener('click', () => {
+      navigate('agents', { tab: 'settings' });
+    });
+
+    function buildDeliveryHistoryCard(row, context) {
+      const info = classifyDeliveryRow(row, context);
+      const modeLabel = row.mode === 'evening' ? 'Aften' : 'Morgen';
+      const actionBtn = info.recoveryTarget
+        ? el('button', {
+          type: 'button',
+          className: 'secondary compact-btn',
+          text: RECOVERY_BUTTON_LABELS[info.recoveryTarget] || 'Åbn indstillinger',
+          onClick: () => openRecoveryTarget(info.recoveryTarget),
+        })
+        : null;
+
+      return el('article', {
+        className: `delivery-history-item outcome-${info.outcome}`,
+        dataset: {
+          deliveryOutcome: info.outcome,
+          deliveryOverlap: String(info.hasWindowOverlap),
+          deliveryRestarted: String(info.restarted),
+        },
+      },
+        el('div', { className: 'card-head' },
+          el('strong', { text: `${formatDate(row.at) || 'Tidspunkt ukendt'} · ${modeLabel}` }),
+          el('div', { className: 'row-actions' },
+            pill(info.pillLevel, info.label),
+            info.restarted ? pill('yellow', 'Genstart') : null,
+            info.hasWindowOverlap ? pill('yellow', 'Overlap i vindue') : null,
+          ),
+        ),
+        el('span', { className: 'muted small-text', text: info.channelSummary }),
+        el('span', { className: 'small-text', text: info.explanation }),
+        el('div', { className: 'delivery-recovery-box' },
+          el('span', { className: 'small-text' },
+            el('strong', { text: 'Næste sikre skridt: ' }),
+            info.recoveryAction,
+          ),
+          actionBtn ? el('div', { className: 'row-actions' }, actionBtn) : null,
+        ),
+      );
+    }
+
     function showSchedule(schedule) {
       if (!schedule || !plan || planDirty || savingPlan) return;
       planRevision = schedule.revision;
@@ -1288,12 +1513,24 @@
         showSchedule(res.schedule);
         byId('briefing-overlap')?.classList.toggle('hidden', !res.digestEnabled);
         const history = byId('briefing-history');
+        const summaryEl = byId('briefing-history-summary');
+        const deliveries = Array.isArray(res.deliveries) ? res.deliveries : [];
+        if (summaryEl) {
+          summaryEl.textContent = deliveries.length
+            ? `${deliveries.length} seneste ${deliveries.length === 1 ? 'forsøg' : 'forsøg'}`
+            : 'Ingen forsøg endnu';
+        }
         if (history) {
-          history.replaceChildren(...(res.deliveries || []).map(row => el('p', { className: 'small-text',
-            text: formatDate(row.at) + ' · ' + (row.mode === 'evening' ? 'Aften' : 'Morgen') + ' · ' + describeDelivery(row.delivery) })));
-          const hint = recoveryHint(res.deliveries?.[0]?.delivery);
-          if (hint) history.prepend(el('p', { className: 'small-text', text: hint }));
-          if (!history.childElementCount) history.textContent = 'Ingen leveringsforsøg endnu.';
+          const ctx = {
+            allRows: deliveries,
+            digestEnabled: Boolean(res.digestEnabled),
+            scheduleEnabled: Boolean(res.schedule?.enabled),
+          };
+          if (!deliveries.length) {
+            history.replaceChildren(el('p', { className: 'muted small-text', text: 'Ingen leveringsforsøg endnu.' }));
+          } else {
+            history.replaceChildren(...deliveries.map(row => buildDeliveryHistoryCard(row, ctx)));
+          }
         }
         if (statusPill) {
           statusPill.textContent = res?.mode === 'evening' ? 'Aften' : 'Morgen';
@@ -1361,7 +1598,9 @@
       activeFilter = 'all';
       expanded.clear();
       byId('briefing-controls')?.classList.add('hidden');
+      byId('briefing-overlap')?.classList.add('hidden');
       byId('briefing-toggle')?.setAttribute('aria-expanded', 'false');
+      if (byId('briefing-history-summary')) byId('briefing-history-summary').textContent = '';
       for (const id of ['inbox-items', 'briefing-history', 'briefing-result', 'decision-items']) byId(id)?.replaceChildren();
       if (byId('attention-label')) byId('attention-label').textContent = 'Indbakke';
       stopVoice();
