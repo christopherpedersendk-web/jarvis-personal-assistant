@@ -205,7 +205,7 @@ function mealsToday(state, date, validateMealSources) {
   return rows;
 }
 
-function calendarToday(snapshot, date, now) {
+function calendarToday(snapshot, date, now, busy) {
   const fetched = readInstant(snapshot?.fetchedAt), expires = readInstant(snapshot?.expiresAt);
   const from = readInstant(snapshot?.coverage?.start), until = readInstant(snapshot?.coverage?.end);
   let status = snapshot?.cacheState || 'unknown';
@@ -241,7 +241,13 @@ function calendarToday(snapshot, date, now) {
     const row = { ...todayRow(`calendar:${event.id}`, event.title || 'Aftale uden titel',
       `${status === 'ready' ? '' : 'Ældre/ufuldstændig kalenderkopi · '}${label}${event.transparency === 'transparent' ? ' · Markereren står som ledig i kalenderen' : ''}. Kalenderen siger ikke hvem der er hjemme.`,
       source, sourceId, 'home'), stale: status !== 'ready', sortAt: start };
-    if (sourceId.length <= 2000 && safeTodayRow(row)) rows.push(row);
+    if (sourceId.length <= 2000 && safeTodayRow(row)) {
+      rows.push(row);
+      if (status === 'ready' && !event.allDay && event.transparency !== 'transparent' &&
+          (!snapshot.coverage.calendarId || snapshot.coverage.calendarId === snapshot.calendarId)) {
+        busy.push({ start, end, source });
+      }
+    }
   }
   rows.sort((a, b) => a.sortAt - b.sortAt || a.source.eventId.localeCompare(b.source.eventId));
   return { status, detail: reasons[status] || (rows.length ? 'Kommende registrerede aftaler i dagens læste periode. Kun læsning.'
@@ -252,21 +258,64 @@ function calendarToday(snapshot, date, now) {
       complete: snapshot.coverage.complete === true }, eventCount: rows.length, events: rows.slice(0, 12) };
 }
 
+// Use only the remaining, locally planned part of today. An absence of
+// verified overlaps says nothing about free time or household attendance.
+function taskConflict(task, busy, now, date) {
+  const start = readInstant(task.lockedStart ?? task.plannedStart);
+  if (start === null || localDay(new Date(start)) > date || !Number.isInteger(task.durationMinutes) ||
+      task.durationMinutes < 5 || task.durationMinutes > 1440) return null;
+  const from = Math.max(start, now.getTime()), until = start + task.durationMinutes * 60_000;
+  if (from >= until) return null;
+  const event = busy.find(item => item.start < until && item.end > from);
+  if (!event) return null;
+  return { start: new Date(Math.max(from, event.start)).toISOString(), source: event.source };
+}
+
+function expiringStock(inventory, date) {
+  if (!inventory?.configured || !Array.isArray(inventory.items)) return null;
+  const near = inventory.items.filter(item => {
+    const day = dayNumber(item?.expiresAt);
+    return day !== null && day >= dayNumber(date) && day <= dayNumber(date) + 2 &&
+      !item.expired && Number.isFinite(item.availableQuantity) && item.availableQuantity > 0 &&
+      typeof item.name === 'string' && item.name.trim() && !containsSecret(item.name);
+  }).sort((a, b) => a.expiresAt.localeCompare(b.expiresAt) || a.name.localeCompare(b.name, 'da'));
+  if (!near.length) return null;
+  const urgent = near[0].expiresAt === date;
+  const detail = near.slice(0, 3).map(item => item.name + ' (' + item.expiresAt + ')').join(' · ');
+  return todayRow('inventory:expiry', 'Tjek varer med kort holdbarhed',
+    detail + '. Kontrollér dato og beholdning, før du planlægger indkøb.',
+    { kind: 'meal-inventory', revision: inventory.revision, count: near.length },
+    'meal-inventory:expiry', 'meals', urgent ? 'high' : 'normal', urgent ? 75 : 35);
+}
+
 /** Dashboard-only projection. It never calls an integration, saves, schedules a
  * job or changes ProactivePlanner/digest delivery scope. */
-export function buildTodayOverview({ state, now = new Date(), calendarSnapshot = null, validateMealSources } = {}) {
-  const date = localDay(now), priorities = [];
+export function buildTodayOverview({ state, now = new Date(), calendarSnapshot = null, inventory = null, validateMealSources } = {}) {
+  const date = localDay(now), priorities = [], busy = [];
+  const calendar = calendarToday(calendarSnapshot, date, now, busy);
+  busy.sort((a, b) => a.start - b.start);
+  const stock = expiringStock(inventory, date);
+  if (stock && safeTodayRow(stock)) priorities.push(stock);
   for (const task of personalTaskRecords(state)) {
     if (!task?.id || !['pending', 'in_progress', 'blocked'].includes(task.status)) continue;
     const candidates = [['deadline', 'Frist'], ['nextFollowUpAt', 'Personlig opfølgning'], ['plannedStart', 'Lokalt planlagt start']]
       .map(([key, label]) => ({ key, label, value: task[key], time: readInstant(task[key]) }))
       .filter(item => item.time !== null && localDay(new Date(item.time)) <= date);
-    if (!candidates.length) continue;
-    const next = candidates.sort((a, b) => a.time - b.time)[0], overdue = next.time < now.getTime();
+    const conflict = taskConflict(task, busy, now, date);
+    if (!candidates.length && !conflict) continue;
+    const next = candidates.sort((a, b) => a.time - b.time)[0] ||
+      { value: task.lockedStart, time: readInstant(task.lockedStart), label: 'Fast start' };
+    const overdue = next.time < now.getTime();
     const source = { kind: 'personal-task', id: task.id, revision: task.revision || 1 };
     const row = todayRow(`personal-task:${task.id}`, task.title, `${task.status === 'blocked' ? 'Blokeret · ' : ''}${next.label}: ${clockLabel(next.value)}.`
       + `${overdue ? ' Tidspunktet er passeret; opgaven er ikke registreret afsluttet.' : ''} Ingen kalenderaftale oprettes.`,
       source, `personal-task:${task.id}`, 'plan', overdue || task.status === 'blocked' ? 'high' : 'normal', overdue ? 90 : 40, next.value);
+    if (conflict) {
+      row.conflict = conflict;
+      row.priority = 'high';
+      row.rank = Math.max(row.rank, 85);
+      row.detail = 'Kalenderkonflikt fra ' + clockLabel(conflict.start) + '. Gennemgå tidspunktet. ' + row.detail;
+    }
     if (safeTodayRow(row)) priorities.push(row);
   }
   // Read the domain's existing open-case contract through an isolated wrapper;
@@ -293,5 +342,16 @@ export function buildTodayOverview({ state, now = new Date(), calendarSnapshot =
     // It lets the dashboard clarify retained legacy insights without changing
     // the separately configured ProactivePlanner or its saved digests.
     shoppingReviewPlanIds: (state.mealPlans || []).filter(plan => plan?.id && !plan.archived && plan.shoppingNeedsReview === true).map(plan => plan.id),
-    calendar: calendarToday(calendarSnapshot, date, now) };
+    calendar };
+}
+
+// Cross-module cards intentionally omit event titles, raw calendar data and action tokens.
+export function planningInsights(input) {
+  return buildTodayOverview(input).priorities
+    .filter(row => row.conflict || row.id === 'inventory:expiry')
+    .slice(0, 5)
+    .map(row => ({
+      id: row.id, kind: row.conflict ? 'calendar_task_overlap' : 'inventory_expiry',
+      severity: row.priority === 'high' ? 'high' : 'medium', title: row.title, detail: row.detail,
+    }));
 }

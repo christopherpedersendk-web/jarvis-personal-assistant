@@ -9,10 +9,6 @@ import { normalizeEmailPrivacyMode, scanAndRedactEmailContent } from './email-pr
 const EXPLICIT_LOCAL_PREFIX_RE = /^!(?:privat|lokal|local)\b\s*/i;
 const DOC_CUE_RE = /\b(?:dokument|forsikring|police|manual|skat|lønseddel|bolig|bil|skole|kontrakt|garanti|kvittering)\b/i;
 
-function cleanStr(value, max = 240) {
-  return String(value ?? '').replace(/[\r\n\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, max);
-}
-
 export function evaluateChatPrivacy(message, { explicitPrivate = false, ollamaClient = null, extraSecrets = [] } = {}) {
   const raw = String(message || '');
   const hasPrefix = EXPLICIT_LOCAL_PREFIX_RE.test(raw);
@@ -141,16 +137,17 @@ export async function runLocalPrivateChat({
       model: out.model || ollamaStatus.model,
       redactedUserMessage: evalRes.autoDetectedSensitive ? evalRes.redactedPrompt : promptText,
     };
-  } catch (error) {
-    onAudit?.('chat_local_private_failed', { error: cleanStr(error?.message, 120) });
+  } catch {
+    // A provider error can echo the original input or retrieved documents.
+    onAudit?.('chat_local_private_failed', { code: 'LOCAL_PRIVACY_UNAVAILABLE' });
     throw Object.assign(
-      new Error(`Lokal Ollama svarede ikke i privat tilstand (${cleanStr(error?.message || 'utilgængelig', 100)}). Beskeden blev IKKE sendt til skyen.`),
+      new Error(`Lokal Ollama svarede ikke i privat tilstand. Beskeden blev IKKE sendt til skyen.`),
       {
         status: 503,
         code: 'LOCAL_PRIVACY_UNAVAILABLE',
         chatFailure: {
           code: 'LOCAL_PRIVACY_UNAVAILABLE',
-          message: `Lokal Ollama er ikke tilgængelig (${cleanStr(error?.message || 'fejl', 100)}). Intet blev sendt til skyen.`,
+          message: `Lokal Ollama er ikke tilgængelig. Intet blev sendt til skyen.`,
           outcome: 'no_actions',
         },
       },
@@ -196,10 +193,10 @@ export async function screenDocumentMatches(searchResult, {
           excerpt = `[Lokalt screenet uddrag · ${sum.model}]: ${scanAndRedactEmailContent({ body: sum.text }, extraSecrets).redactedBody}`;
           bodyWithheld = true;
           ollamaUsed = true;
-        } catch (err) {
+        } catch {
           if (resolvedMode === 'local_only') {
             throw Object.assign(
-              new Error(`Lokal Ollama svarede ikke i local_only tilstand (${cleanStr(err?.message, 80)}). Dokumentuddrag tilbageholdes fra skyen.`),
+              new Error(`Lokal Ollama svarede ikke i local_only tilstand. Dokumentuddrag tilbageholdes fra skyen.`),
               { status: 503, noActionTaken: true },
             );
           }

@@ -8,7 +8,7 @@
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { redactSecrets } from './privacy.mjs';
+import { redactSecrets, requireCloudProvider } from './privacy.mjs';
 import { buildCrossAgentLearningPrompt } from './agent-learning.mjs';
 
 export const AGENT_SCOPES = Object.freeze([
@@ -806,6 +806,7 @@ export class AgentHubService {
       hdrs['X-ASTINUS-Signature'] = `sha256=${sig}`;
       hdrs.Authorization = `Bearer ${peer.outboundSecret}`;
     }
+    requireCloudProvider();
     const res = await this.fetch(safeUrl, {
       method: 'POST',
       headers: hdrs,
@@ -837,6 +838,7 @@ export class AgentHubService {
   }
 
   async #executeFlowMediaTask(task) {
+    requireCloudProvider();
     const apiKey = String(this.getGeminiApiKey() || '').trim();
     if (apiKey.length < 12) {
       throw new Error('GEMINI_API_KEY mangler — konfigurer Google Gemini API-nøgle i Indstillinger for Google Flow (Veo / Imagen).');
@@ -904,6 +906,7 @@ export class AgentHubService {
   }
 
   async pollFlowMedia(taskId) {
+    requireCloudProvider();
     const task = this.getTask(taskId);
     if (!task) throw Object.assign(new Error('Flow-opgave blev ikke fundet.'), { status: 404 });
     const opName = task.mediaRequest?.operationName;

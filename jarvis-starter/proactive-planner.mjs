@@ -100,11 +100,12 @@ function formatDigest(kind, agenda, extraEntries = []) {
 }
 
 export class ProactivePlanner {
-  constructor({ state, organizer, save, notify = async () => false, now = () => new Date(), transact = null, extraSections = null }) {
+  constructor({ state, organizer, save, notify = async () => false, now = () => new Date(), transact = null, extraSections = null, isStopped = () => false }) {
     this.state = state;
     this.organizer = organizer;
     this.save = save;
     this.notify = notify;
+    this.isStopped = isStopped;
     this.now = now;
     this.transact = transact || createJobTransitions(state);
     this.extraSections = typeof extraSections === 'function' ? extraSections : null;
@@ -154,6 +155,14 @@ export class ProactivePlanner {
     catch (error) { this.pendingDeliveries.set(key, apply); throw error; }
   }
 
+  #allowed(record, settings, now) {
+    const clock = localClock(now);
+    return !this.isStopped() && settings.discordEnabled && this.state.settings.discordAlertsEnabled === true &&
+      settings[record.kind + 'Enabled'] && record.key === record.kind + ':' + clock.date &&
+      (!record.scheduledTime || record.scheduledTime === settings[record.kind + 'Time']) &&
+      Number.isFinite(Date.parse(record.at)) && now - Date.parse(record.at) <= 120 * 60_000;
+  }
+
   async #deliver(key) {
     const candidate = this.state.proactiveDigests.find(item => item.key === key);
     if (candidate?.discordDelivery?.status !== 'pending') return;
@@ -163,8 +172,7 @@ export class ProactivePlanner {
       const now = this.now();
       const settings = this.settings();
       const inbox = this.state.inbox?.find(item => item.id === record.inboxId);
-      if (!settings.discordEnabled || this.state.settings.discordAlertsEnabled !== true || !inbox ||
-          now.getTime() - Date.parse(record.at) > 120 * 60_000) {
+      if (!inbox || !this.#allowed(record, settings, now)) {
         record.discordDelivery = { status: 'skipped', note: 'Ikke længere tilladt eller for gammelt til ekstern levering.' };
         await this.save(); return null;
       }
@@ -174,14 +182,19 @@ export class ProactivePlanner {
       return { title: inbox.title, text: inbox.text };
     });
     if (!sending) return;
+    // A stop or opt-out can arrive during the durable claim.
+    if (!this.#allowed(candidate, this.settings(), this.now()) || withinQuietHours(localClock(this.now()), this.settings())) {
+      await this.#saveDelivery(key, { status: 'skipped', note: 'Levering stoppet før afsendelse.' });
+      return;
+    }
     let outcome;
-    try { outcome = { status: await this.notify(sending.title, sending.text) === true ? 'delivered' : 'not_delivered' }; }
+    try { outcome = { status: await this.notify(sending.title, sending.text, () => this.#allowed(candidate, this.settings(), this.now())) === true ? 'delivered' : 'not_delivered' }; }
     catch { outcome = { status: 'unknown', note: 'Discord-leveringen kunne ikke bekræftes. Ingen automatisk genafsendelse.' }; }
     await this.#saveDelivery(key, { ...outcome, endedAt: this.now().toISOString() });
   }
 
   async tick() {
-    if (this.running) return [];
+    if (this.running || this.isStopped()) return [];
     this.running = true;
     try {
       await this.recover();
@@ -211,12 +224,14 @@ export class ProactivePlanner {
         }
         const record = await this.transact(['proactiveDigests', 'inbox'], async () => {
           const currentSettings = this.settings();
-          if (this.state.proactiveDigests.some(x => x.key === key) || !currentSettings[`${kind}Enabled`] ||
+          const current = localClock(this.now());
+          if (this.isStopped() || current.date !== clock.date || current.minutes < minutes(time) ||
+              current.minutes > minutes(time) + 120 || this.state.proactiveDigests.some(x => x.key === key) || !currentSettings[`${kind}Enabled`] ||
               currentSettings[`${kind}Time`] !== time || withinQuietHours(localClock(this.now()), currentSettings)) return null;
           const { entries, text } = formatDigest(kind, this.preview(now), extraEntries);
           const title = kind === 'daily' ? 'ASTINUS · Dagens overblik' : 'ASTINUS · Ugens overblik';
           const inboxId = entries.length ? randomUUID() : null;
-          const next = { key, kind, at: now.toISOString(), itemCount: entries.length, inboxId,
+          const next = { key, kind, scheduledTime: time, at: now.toISOString(), itemCount: entries.length, inboxId,
             sourceRefs: entries.map(x => x.source).slice(0, 7), discordDelivered: false,
             discordDelivery: { status: entries.length && currentSettings.discordEnabled && this.state.settings.discordAlertsEnabled === true ? 'pending' : 'skipped' } };
           this.state.proactiveDigests.unshift(next);
