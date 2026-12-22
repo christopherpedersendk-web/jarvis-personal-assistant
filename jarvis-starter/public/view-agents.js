@@ -839,16 +839,16 @@
       const resultsHost = byId('settings-index-results');
       const input = byId('settings-index-input');
       if (origin && resultsHost && !resultsHost.classList.contains('hidden')) {
-        const matchBtn = resultsHost.querySelector(`[data-settings-entry="${origin.entryId}"]`);
+        const matchBtn = resultsHost.querySelector?.(`[data-settings-entry="${origin.entryId}"]`);
         if (matchBtn) {
           matchBtn.scrollIntoView?.({ block: 'nearest' });
-          matchBtn.focus();
+          matchBtn.focus?.();
           return;
         }
       }
       if (input) {
         input.scrollIntoView?.({ block: 'nearest' });
-        input.focus();
+        input.focus?.();
       }
     }
 
@@ -870,8 +870,8 @@
 
       if (entry.expandToggleId) {
         const toggleBtn = document.getElementById(entry.expandToggleId);
-        if (toggleBtn && toggleBtn.getAttribute('aria-expanded') === 'false') {
-          toggleBtn.click();
+        if (toggleBtn && toggleBtn.getAttribute?.('aria-expanded') === 'false') {
+          toggleBtn.click?.();
         }
       }
 
@@ -887,8 +887,8 @@
       }
 
       const isNativelyFocusable = target.matches?.('a[href], button, input, textarea, [tabindex]');
-      if (!isNativelyFocusable && !target.hasAttribute('tabindex')) {
-        target.setAttribute('tabindex', '-1');
+      if (!isNativelyFocusable && !target.hasAttribute?.('tabindex')) {
+        target.setAttribute?.('tabindex', '-1');
       }
       clearTargetHighlight();
       target.classList.add('settings-jump-highlight');
@@ -911,7 +911,7 @@
       if (!resultsHost) return;
 
       if (catBar) {
-        for (const btn of catBar.querySelectorAll('[data-settings-cat]')) {
+        for (const btn of catBar.querySelectorAll?.('[data-settings-cat]') || []) {
           const active = btn.dataset.settingsCat === settingsCategory;
           btn.classList.toggle('active', active);
           btn.setAttribute('aria-pressed', String(active));
@@ -957,24 +957,24 @@
           dataset: { settingsEntry: entry.id, settingsTab: entry.tab, settingsTarget: entry.targetId },
           onClick: () => focusSettingTarget(entry, { recordOrigin: true, updateHash: true }),
           onKeydown: event => {
-            const buttons = [...resultsHost.querySelectorAll('[data-settings-entry]')];
+            const buttons = [...(resultsHost.querySelectorAll?.('[data-settings-entry]') || [])];
             const idx = buttons.indexOf(btn);
             if (event.key === 'ArrowDown') {
               event.preventDefault();
-              buttons[(idx + 1) % buttons.length]?.focus();
+              buttons[(idx + 1) % buttons.length]?.focus?.();
             } else if (event.key === 'ArrowUp') {
               event.preventDefault();
-              if (idx <= 0) byId('settings-index-input')?.focus();
-              else buttons[idx - 1]?.focus();
+              if (idx <= 0) byId('settings-index-input')?.focus?.();
+              else buttons[idx - 1]?.focus?.();
             } else if (event.key === 'Home') {
               event.preventDefault();
-              buttons[0]?.focus();
+              buttons[0]?.focus?.();
             } else if (event.key === 'End') {
               event.preventDefault();
-              buttons[buttons.length - 1]?.focus();
+              buttons[buttons.length - 1]?.focus?.();
             } else if (event.key === 'Escape') {
               event.preventDefault();
-              byId('settings-index-input')?.focus();
+              byId('settings-index-input')?.focus?.();
             }
           },
         },
@@ -1005,10 +1005,10 @@
             renderSettingsIndex();
           }
         }
-        const first = resultsHost?.querySelector('[data-settings-entry]');
+        const first = resultsHost?.querySelector?.('[data-settings-entry]');
         if (first) {
           event.preventDefault();
-          first.focus();
+          first.focus?.();
         }
       } else if (event.key === 'Escape') {
         if (settingsQuery || settingsCategory !== 'all') {
