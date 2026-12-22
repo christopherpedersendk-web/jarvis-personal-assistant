@@ -785,13 +785,44 @@ export const liveTools = [
   },
   {
     type: 'function',
+    name: 'get_email_inventory',
+    description: 'Læs samlet oversigt/inventar for e-mailkonti (personal og assistant): IMAP/SMTP-status, privatlivsfirewall, sorteringsregler, lokale kategorier, afventende udkast/sorteringsbatches og valgfri stikprøve af nyeste mails. Ændrer intet.',
+    parameters: {
+      type: 'object',
+      properties: {
+        account: { type: 'string', enum: ['personal', 'assistant'] },
+        includeSample: { type: 'boolean' },
+        query: { type: 'string', maxLength: 160 },
+        limit: { type: 'integer', minimum: 1, maximum: 25 },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    type: 'function',
     name: 'propose_email_sort',
-    description: 'Skan nyeste e-mails (0 tokens) og opret én samlet batch-sorteringskladde (Pakker, Regninger, Kvitteringer, Nyhedsbreve, Afventer svar) til ejergodkendelse. Sletter aldrig mails.',
+    description: 'Skan nyeste e-mails (0 tokens) og opret én samlet batch-sorteringskladde (Pakker, Regninger, Kvitteringer, Nyhedsbreve, Afventer svar samt egne regler) til ejergodkendelse. Sletter aldrig mails.',
     parameters: {
       type: 'object',
       properties: {
         account: { type: 'string', enum: ['personal', 'assistant'] },
         limit: { type: 'integer', minimum: 1, maximum: 25 },
+        includeCategorized: { type: 'boolean' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    type: 'function',
+    name: 'propose_email_cleanup',
+    description: 'Opret et ejergodkendt oprydningsforslag for ældre e-mails i en valgt mappe (fx Nyhedsbreve eller INBOX), som flytter mails ældre end X dage til ASTINUS/Behandlet. Sletter ALDRIG mails og udføres først efter ejerens klik på Godkend.',
+    parameters: {
+      type: 'object',
+      properties: {
+        account: { type: 'string', enum: ['personal', 'assistant'] },
+        folder: { type: 'string', minLength: 1, maxLength: 60 },
+        olderThanDays: { type: 'integer', minimum: 1, maximum: 3650 },
+        limit: { type: 'integer', minimum: 1, maximum: 100 },
       },
       additionalProperties: false,
     },
@@ -812,6 +843,68 @@ export const liveTools = [
       required: ['to', 'subject', 'body'],
       additionalProperties: false,
     },
+  },
+  {
+    type: 'function',
+    name: 'run_lan_port_audit',
+    description: 'Kør en skrivebeskyttet RFC1918 LAN port-audit mod hjemmenetværket (via LAN-agent eller lokal 127.0.0.1-fallback) og rapporter åbne porte samt risikable fund.',
+    parameters: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    type: 'function',
+    name: 'get_security_posture',
+    description: 'Læs ASTINUS aktuelle sikkerhedsstatus (kryptering, backups, aktive sessioner, MCP-politik og konfigurationskontroller). Returnerer aldrig hemmeligheder.',
+    parameters: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    type: 'function',
+    name: 'get_password_sentinel_status',
+    description: 'Læs Password Sentinel-status: om boksen er låst/åben, overvågede e-mails, åbne datalæk- eller genbrugsfund, opdagede konti og afventende/aktive rotationsjobs. Afslører ALDRIG adgangskoder.',
+    parameters: {
+      type: 'object',
+      properties: {
+        findingStatus: { type: 'string', enum: ['open', 'resolved', 'dismissed'] },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    type: 'function',
+    name: 'run_password_breach_scan',
+    description: 'Igangsæt en Password Sentinel-overvågningsskanning efter lækkede adgangskoder og e-mails (HIBP/XposedOrNot, lokal k-anonymitet, evt. IMAP og kodehygiejne) på brugerens anmodning. Returnerer fund uden nogensinde at afsløre adgangskoder.',
+    parameters: {
+      type: 'object',
+      properties: {
+        includeBreachApis: { type: 'boolean' },
+        includeKAnon: { type: 'boolean' },
+        includeImap: { type: 'boolean' },
+        includeHygiene: { type: 'boolean' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    type: 'function',
+    name: 'propose_password_remediation',
+    description: 'Igangsæt sikker afhjælpning af lækkede, kompromitterede eller genbrugte adgangskoder ved at oprette godkendelseskrævende rotationsforslag i Password Sentinel (enkelt fund via findingId/entryId eller samlet batch=true). Udfører ALDRIG skift uden ejerens godkendelse i Sikkerhed-fanen og afslører aldrig adgangskoder.',
+    parameters: {
+      type: 'object',
+      properties: {
+        findingId: { type: 'string', minLength: 1, maxLength: 120 },
+        entryId: { type: 'string', minLength: 1, maxLength: 120 },
+        batch: { type: 'boolean' },
+        entryIds: { type: 'array', items: { type: 'string', minLength: 1, maxLength: 120 }, maxItems: 50 },
+        mode: { type: 'string', enum: ['guided', 'automated'] },
+        reason: { type: 'string', maxLength: 120 },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    type: 'function',
+    name: 'list_openclaw_skills',
+    description: 'Vis tilgængelige OpenClaw-skills, om de er aktiveret i skill-politikken, samt om den isolerede OpenClaw-kørselstilstand er aktiv.',
+    parameters: { type: 'object', properties: {}, additionalProperties: false },
   },
   {
     type: 'function',

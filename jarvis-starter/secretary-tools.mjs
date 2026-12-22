@@ -120,7 +120,7 @@ export function createSecretaryToolHandler({
           ]);
           immediatePush = {
             webPush: wpRes.status === 'fulfilled' ? (wpRes.value || { sent: 0 }) : { error: 'fejl' },
-            discord: dcRes.status === 'fulfilled',
+            discord: dcRes.status === 'fulfilled' && dcRes.value !== false,
             inbox: ibRes.status === 'fulfilled',
           };
         }
@@ -144,7 +144,7 @@ export function createSecretaryToolHandler({
           title: args.title,
           channels: {
             webPush: wpRes.status === 'fulfilled' ? (wpRes.value || { sent: 0 }) : { error: 'fejl' },
-            discord: dcRes.status === 'fulfilled',
+            discord: dcRes.status === 'fulfilled' && dcRes.value !== false,
             inbox: ibRes.status === 'fulfilled',
           },
         };
