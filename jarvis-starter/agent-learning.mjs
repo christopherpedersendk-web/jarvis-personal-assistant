@@ -7,7 +7,7 @@
 // decision lands in PersonalClaims as status='proposed' (or PlaybookDrafts as status='draft') for owner review.
 
 import { containsSecret, redactSecrets } from './privacy.mjs';
-import { currentClaim } from './personal-claims.mjs';
+import { currentClaim, reviewedStyle, replyStyles } from './personal-claims.mjs';
 import { extractClaimCandidatesFromText, extractCommitmentsFromText } from './session-wrapup.mjs';
 
 const MAX_IMPORT_TURNS = 120;
@@ -412,6 +412,20 @@ export class AgentLearningBridge {
     };
   }
 
+  async changeReplyStyle(input) {
+    if (!this.claims || !this.transact) throw Object.assign(new Error('Hukommelsen er ikke tilgængelig.'), { status: 503 });
+    return this.transact(['personalClaims'], () => this.claims.changeReplyStyle(input));
+  }
+
+  replyStyleInstruction(scope) {
+    if (scope !== 'owner') return '';
+    const now = this.now();
+    const style = this.claims?.list().find(c => reviewedStyle(c) && currentClaim(c, now));
+    if (!style) return '';
+    return 'Hvis brugeren ikke beder om andet, følg denne svarpræference uden at udelade nødvendige oplysninger. ' +
+      replyStyles[reviewedStyle(style)];
+  }
+
   listReviewQueue() {
     const all = this.claims?.list?.() || [];
     const now = this.now();
@@ -422,10 +436,13 @@ export class AgentLearningBridge {
       value: this.#redact(c.value),
       category: c.category,
       status: c.status,
+      ...(reviewedStyle(c) ? { replyStyle: reviewedStyle(c),
+        reason: 'Dit valg i Agent Hub tilpasser længden af svar i din egen chat.' } : {}),
       sourceId: c.source?.id || c.source?.channel || 'manual',
       updatedAt: c.updatedAt || c.createdAt || null,
     });
-    const byNewest = (a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''));
+    const byNewest = (a, b) => Number(Boolean(b.replyStyle)) - Number(Boolean(a.replyStyle)) ||
+      String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''));
     const proposed = all.filter(c => c.status === 'proposed').map(toCompact).sort(byNewest).slice(0, 30);
     const confirmed = all.filter(c => currentClaim(c, now)).map(toCompact).sort(byNewest).slice(0, 25);
     return { proposed, confirmed };
