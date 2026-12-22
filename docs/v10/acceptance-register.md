@@ -1,5 +1,14 @@
 # Candidate acceptance
 
+## 9.10.0 development candidates · 22 December 2026
+
+| Candidate | Exact head | GitHub Node regression | Browser regression |
+| --- | --- | --- | --- |
+| C8 #154 | `94beee0b6adfb1e173ac623fff6b00cc3d9337dd` | [1,535 passed, zero skipped](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/actions/runs/51110510486) | Passed |
+| C9 #155 | `7565d1d37f577acc28ac06def0acf40716dc9436` | [1,538 passed, zero skipped](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/actions/runs/51111530081) | Passed |
+
+Both branches started at v9.9.0. Their server changes combined cleanly with main at 1fd0005 in a local syntax check. The focused set passed 72/72 on Node 24.24.0 with that combined server and selected dependencies. A simulated Hjem interaction exercised snooze, undo, dismiss and undo. The routing checks used injected responses. Run the full suite on the final merge and [verify on the target host](c8-c9.md) before reporting hardware performance or live readiness.
+
 ## v9.9.0 · 22 December 2026
 
 Exact tag `858a1f61721b6b17d71261a88653136cad563530`. Tagged files passed 61 checks from 15 test files on Node 24.24.0 locally. The GitHub connector returned no workflow runs on this exact SHA at review time. Prior candidate totals are separate evidence. No live host, hardware, provider or private mailbox was tested.

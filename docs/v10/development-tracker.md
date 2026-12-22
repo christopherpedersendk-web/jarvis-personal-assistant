@@ -2,6 +2,14 @@
 
 22 December 2026 · [v9.9.0](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/tree/v9.9.0) and main both resolved to `858a1f6` at review. See [the next release plan](after-9.9.md) and [acceptance evidence](acceptance-register.md). The earlier candidate notes below are historical. The installed Ubuntu build needs separate verification.
 
+## 9.10.0 work in review
+
+The package on [main at 1fd0005](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/tree/1fd00055bac13023fc03f84be13bf3850904b897) reports 9.9.1 following [Antigravity #153](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/pull/153). The earlier release targets below describe the original review. Verify the installed build separately.
+
+- [C8 #154](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/pull/154) adds snooze, dismiss and undo in Hjem. Check the two supported kinds of recommendation in staging.
+- [C9 #155](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/pull/155) adds operator-selected local models, shared recovery and a synthetic benchmark. Hardware results remain open. No automatic selection.
+- [Setup and smoke checks](c8-c9.md) · [Test evidence](acceptance-register.md). Run full regression on the integrated candidate before release. C10 remains separate.
+
 ## Historical parallel development
 
 [C6–C7 candidate #151](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/pull/151) extends #146 with proactive conflict and stock warnings plus local model recovery. At `1bfc658` the exact candidate passed 1,519 Node tests with no skips and the runtime audit reported zero vulnerabilities. See [behavior and isolated staging checks](c6-c7-reliability.md). The earlier candidate is included in #151.

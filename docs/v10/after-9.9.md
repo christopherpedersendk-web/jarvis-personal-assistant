@@ -2,7 +2,15 @@
 
 22 December 2026 · Proposed milestones · [Acceptance evidence](acceptance-register.md)
 
-## 9.9.1 · Correct misleading status and verify recovery
+## 9.10.0 work in review
+
+The package on [main at 1fd0005](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/tree/1fd00055bac13023fc03f84be13bf3850904b897) reports 9.9.1 following [Antigravity #153](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/pull/153). The earlier release targets below describe the original review. Verify the installed build separately.
+
+- [C8 #154](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/pull/154) adds snooze, dismiss and undo in Hjem. Check the two supported kinds of recommendation in staging.
+- [C9 #155](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/pull/155) adds operator-selected local models, shared recovery and a synthetic benchmark. Hardware results remain open. No automatic selection.
+- [Setup and smoke checks](c8-c9.md) · [Test evidence](acceptance-register.md). Run full regression on the integrated candidate before release. C10 remains separate.
+
+## Follow-up from the 9.9.0 review · Correct misleading status and verify recovery
 
 | Priority | Work | Acceptance |
 | --- | --- | --- |
@@ -13,7 +21,7 @@
 
 ## Antigravity · Persona and chat tools
 
-Antigravity owns persona.md, chat discovery and tool presentation. Use the existing tool registry and server policy. Produce one matrix covering owner web, Discord owner DM and guild, privacy mode, prerequisites, read or write, required decision, stop behavior and result. A persona instruction cannot authorize execution. Codex owns backend behavior and fixtures.
+Antigravity handled persona.md, chat discovery and tool presentation. Use the existing tool registry and server policy. Produce one matrix covering owner web, Discord owner DM and guild, privacy mode, prerequisites, read or write, required decision, stop behavior and result. A persona instruction cannot authorize execution. Codex owns backend behavior and fixtures.
 
 - List a capability, then invoke its read-only preview. Verify actual dispatch and an accurate explanation when unavailable.
 - Use local email preview and meal review as end-to-end examples. Confirm per-message local opt-in, no mailbox changes, inventory revision checks and approved_not_executed. Require separate authorization for subsequent writes.
