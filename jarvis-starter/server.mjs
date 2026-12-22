@@ -2221,6 +2221,7 @@ async function textReply(message, channel = 'text', progress = {}, scope = chann
       instructions: [
         ...staticChatRules,
         await instructions(promptForModel),
+        ...(typeof agentLearningBridge === 'undefined' ? [] : [agentLearningBridge.replyStyleInstruction(scope)]),
         `Aktiv model for dette svar: ${routing.selectedModel}${routing.explicitEscalation ? ' (eksplicit eskaleret af brugeren)' : ''} (hurtig standardmodel: ${routing.fastModel}; skalerer automatisk op til ${routing.primaryModel} ved komplekse opgaver, fejl, skrivende værktøjstrin eller eksplicit eskalering via !stor / !deep / "brug stor model"). Oplys altid dette præcist, hvis brugeren spørger hvilken model du bruger.`,
       ].join('\n\n'),
       // Preserve omission semantics for patch tools: absent fields mean unchanged.

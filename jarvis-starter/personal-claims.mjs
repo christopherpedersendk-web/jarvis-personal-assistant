@@ -69,6 +69,18 @@ export function claimConflicts(state, now = new Date()) {
       revision: claim.revision, value: claim.value, source: structuredClone(claim.source) })) }));
 }
 
+const styleSubject = 'astinus_svarlaengde';
+export const replyStyles = Object.freeze({
+  concise: 'Jeg foretrækker korte svar med konklusionen først.',
+  detailed: 'Jeg foretrækker udførlige svar med forklaringer og eksempler.',
+});
+
+export function reviewedStyle(claim) {
+  if (claim?.subject !== styleSubject || claim.category !== 'preference' ||
+      claim.source?.kind !== 'user' || claim.source?.id !== 'agent-hub:reply-style') return null;
+  return Object.keys(replyStyles).find(key => replyStyles[key] === claim.value) || null;
+}
+
 export class PersonalClaims {
   constructor({ state, save = async () => {}, now = () => new Date() }) {
     this.state = state;
@@ -80,7 +92,39 @@ export class PersonalClaims {
   list() { return structuredClone(this.state.personalClaims); }
   conflicts() { return claimConflicts(this.state, this.now()); }
 
-  async propose({ subject, value, category = 'fact', source: provenance, validFrom = null, expiresAt = null,
+  async changeReplyStyle(input) {
+    const invalid = () => { throw Object.assign(new Error('Vælg en gyldig svarlængde og handling.'), { status: 400 }); };
+    const { action, choice, id, expectedRevision } = input || {};
+    const keys = { propose: ['action', 'choice'], edit: ['action', 'choice', 'id', 'expectedRevision'],
+      delete: ['action', 'id', 'expectedRevision'] };
+    if (typeof action !== 'string' || !Object.hasOwn(keys, action) ||
+        Object.keys(input).some(k => !keys[action].includes(k))) invalid();
+    if (action !== 'delete' && (typeof choice !== 'string' || !Object.hasOwn(replyStyles, choice))) invalid();
+    const records = this.state.personalClaims;
+    if (action === 'propose') {
+      if (records.some(c => c.subject === styleSubject && ['proposed', 'confirmed'].includes(c.status)))
+        conflict('Gennemgå eller slet først den eksisterende svarlængde.');
+      return this.#insert({ subject: styleSubject, category: 'preference', value: replyStyles[choice],
+        source: { kind: 'user', channel: 'manual', id: 'agent-hub:reply-style' } });
+    }
+    const index = records.findIndex(c => c.id === id && c.subject === styleSubject);
+    if (index < 0) conflict('Præferencen findes ikke længere.');
+    const record = records[index];
+    validateRevision(record, expectedRevision);
+    if (action === 'delete') {
+      records.splice(index, 1);
+      await this.save();
+      return { id, deleted: true };
+    }
+    return this.update(id, { expectedRevision, value: replyStyles[choice] });
+  }
+
+  async propose(input) {
+    if (input?.subject === styleSubject) conflict('Svarlængde kræver et eksplicit valg i Agent Hub.');
+    return this.#insert(input);
+  }
+
+  async #insert({ subject, value, category = 'fact', source: provenance, validFrom = null, expiresAt = null,
     correctsId = null, correctsRevision = null }) {
     if (typeof subject !== 'string' || !/^[\p{L}\p{N}:_-]{2,100}$/u.test(subject))
       throw new Error('Oplysningen kræver emne, indhold og gyldig kategori.');
@@ -118,6 +162,9 @@ export class PersonalClaims {
     if (!record) throw new Error('Oplysningen findes ikke.');
     validateRevision(record, input.expectedRevision);
     if (record.status !== 'proposed') conflict('Bekræftede oplysninger rettes med et nyt forslag, så den gennemgåede historik bevares.');
+    if (record.subject === styleSubject && (!Object.values(replyStyles).includes(input.value) ||
+        Object.keys(input).some(k => !['value', 'expectedRevision'].includes(k))))
+      conflict('Rediger svarlængden i Agent Hub.');
     const fields = contents({ ...record, ...input });
     const provenance = source({ kind: 'user', channel: 'manual', ...(Object.hasOwn(input, 'sourceId')
       ? { id: input.sourceId } : record.source.id ? { id: record.source.id } : {}) });

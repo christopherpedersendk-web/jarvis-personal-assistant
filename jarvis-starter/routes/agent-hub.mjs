@@ -735,6 +735,23 @@ export function createAgentHubRoutes({
       return true;
     }
 
+    if (req.method === 'POST' && path === '/api/agent-hub/learning/reply-style') {
+      if (!isOwnerAuthenticated(req)) {
+        json(res, 403, { error: 'Kræver ejeradgang.' });
+        return true;
+      }
+      try {
+        if (!learningBridge) throw Object.assign(new Error(), { status: 503 });
+        const input = await bodyJson(req, 1024);
+        await learningBridge.changeReplyStyle(input);
+        json(res, 200, { ok: true });
+      } catch (error) {
+        const status = [400, 409, 503].includes(error.status) ? error.status : 500;
+        json(res, status, { error: status === 409 ? 'Forslaget er ændret. Gennemgå listen igen.' : 'Valget kunne ikke gemmes.' });
+      }
+      return true;
+    }
+
     if (req.method === 'GET' && path === '/api/agent-hub/learning/profile') {
       if (!learningBridge) {
         json(res, 503, { error: 'Læringsbroen er ikke tilgængelig.' });
