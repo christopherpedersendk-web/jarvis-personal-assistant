@@ -1,5 +1,9 @@
 # ASTINUS parallel development plan
 
+22 December 2026 · [v9.9.0](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/tree/v9.9.0) and main both resolved to `858a1f6` at review. See [the next release plan](after-9.9.md) and [acceptance evidence](acceptance-register.md). The earlier candidate notes below are historical. The installed Ubuntu build needs separate verification.
+
+## Historical C1–C7 and A1–A5 queue
+
 22 December 2026 · Proposed work queue · [Development tracker](development-tracker.md) · [Release gates](release-plan.md)
 
 Keep v9.8.0 acceptance pinned to [2b1b891](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/commit/2b1b891a6754821475ef7d09435fcd111f6c4fe3). The operator reported a successful staging health response on 19 December. That establishes the version at that time only. The existing Ubuntu helper clones the tip of main and checks it against that SHA. After main advances, use a detached checkout of the recorded SHA for any new rehearsal. Do not overwrite the existing staging tree.
