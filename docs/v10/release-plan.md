@@ -1,6 +1,12 @@
 # Release roadmap
 
-Updated 19 December 2026. The v9.8.0 candidate is untagged. Preserve existing tags. Track implementation in the [development tracker](development-tracker.md) and evidence in the [acceptance register](acceptance-register.md).
+Updated 22 December 2026. The v9.8.0 candidate is untagged. Preserve existing tags. Track implementation in the [development tracker](development-tracker.md) and evidence in the [acceptance register](acceptance-register.md).
+
+## Parallel development
+
+[C6–C7 candidate #151](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/pull/151) extends #146 with proactive conflict and stock warnings plus local model recovery. At `1bfc658` the exact candidate passed 1,519 Node tests with no skips and the runtime audit reported zero vulnerabilities. See [behavior and isolated staging checks](c6-c7-reliability.md). The earlier candidate is included in #151.
+
+Use the [Codex and Antigravity work queues](parallel-development.md) for proposed assignments, acceptance checks and handoffs. [Candidate #146](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/pull/146) combines the audited runtime and C1–C5. Five workflows passed at `62a376d` with 1,508 Node tests and zero runtime audit findings. Resolve the [UI review findings](a1-a3-review.md) before including A1–A3. Repeat full checks on any later combined head. Keep the v9.8.0 candidate pinned during separate host and Movia acceptance.
 
 ## 1. Security and recovery gate before a patch candidate
 
