@@ -20,7 +20,12 @@ async function createState(initial = {}) {
 }
 
 test('validates all live Discord/voice assistant tools and rejects unsafe domains', () => {
-  assert.equal(liveTools.length, 71);
+  assert.equal(liveTools.length, 76);
+  validateAssistantTool('discover_capabilities', { includeDisabled: true });
+  validateAssistantTool('list_skills', { layer: 'all', includeHistorical: true, includeDrafts: true });
+  validateAssistantTool('get_skill', { id: 'password-breach-triage', source: 'bundled', version: '1.1.0' });
+  validateAssistantTool('run_openclaw_skill', { skillId: 'openclaw-security-briefing', tool: 'web_search', query: 'CVE 2026', count: 3 });
+  validateAssistantTool('list_pending_approvals', { kind: 'all', includeReceipts: true, limit: 10 });
   validateAssistantTool('list_connected_agents', {});
   validateAssistantTool('delegate_agent_task', { targetAgent: 'antigravity', title: 'Test', instructions: 'Kør test' });
   validateAssistantTool('run_agent_collaboration', { goal: 'Samlet plan', repo: 'owner/demo', steps: [{ agent: 'gemini', instructions: 'Research' }] });
