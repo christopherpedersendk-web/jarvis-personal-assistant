@@ -8,7 +8,8 @@ The package on [main at 1fd0005](https://github.com/christopherpedersendk-web/ja
 
 - [C8 #154](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/pull/154) adds snooze, dismiss and undo in Hjem. Check the two supported kinds of recommendation in staging.
 - [C9 #155](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/pull/155) adds operator-selected local models, shared recovery and a synthetic benchmark. Hardware results remain open. No automatic selection.
-- [Setup and smoke checks](c8-c9.md) · [Test evidence](acceptance-register.md). Run full regression on the integrated candidate before release. C10 remains separate.
+- [C10 #156](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/pull/156) adds opt-in reply length in the owner review queue. [Check editing, confirmation, rejection and removal](c10-reviewed-learning.md).
+- [Setup and smoke checks](c8-c9.md) · [Test evidence](acceptance-register.md). Run full regression on the integrated candidate before release.
 
 ## Historical parallel development
 

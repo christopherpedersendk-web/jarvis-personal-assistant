@@ -9,6 +9,12 @@
 
 Both branches started at v9.9.0. Their server changes combined cleanly with main at 1fd0005 in a local syntax check. The focused set passed 72/72 on Node 24.24.0 with that combined server and selected dependencies. A simulated Hjem interaction exercised snooze, undo, dismiss and undo. The routing checks used injected responses. Run the full suite on the final merge and [verify on the target host](c8-c9.md) before reporting hardware performance or live readiness.
 
+### C10 · Reviewable reply length
+
+Head `b9cc78366d62278cfb01367c4d05a9ff40427734` from 9.9.1 passed [1,542 Node checks with zero skips and browser regression](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/actions/runs/51113361466). Six new tests include simulated Danish UI actions, rejection, revision conflicts, owner authorization, save rollback and revocation during delayed retrieval.
+
+The combined C8–C10 server passed a local syntax check and 78 focused tests with selected dependencies. A separate simulated provider check on the combined textReply function found the dedicated style instruction only in confirmed owner chat, absent when pending, deleted or scoped to a guild. Run [the staging checklist](c10-reviewed-learning.md) and full regression on the eventual integrated release. No live model or installed server was tested.
+
 ## v9.9.0 · 22 December 2026
 
 Exact tag `858a1f61721b6b17d71261a88653136cad563530`. Tagged files passed 61 checks from 15 test files on Node 24.24.0 locally. The GitHub connector returned no workflow runs on this exact SHA at review time. Prior candidate totals are separate evidence. No live host, hardware, provider or private mailbox was tested.
