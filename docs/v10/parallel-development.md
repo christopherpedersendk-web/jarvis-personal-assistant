@@ -6,7 +6,11 @@ Keep v9.8.0 acceptance pinned to [2b1b891](https://github.com/christopherpederse
 
 ## Review status · 22 December
 
-[C1 recovery #139](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/pull/139) passed four synthetic restore checks. [C2 privacy #140](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/pull/140) passed 26 targeted checks, including six new privacy cases. Both are open for review. The unchanged OpenClaw dependency audit blocks both with three high and four moderate findings. Track dependency remediation separately. Host restore and independent network observation remain open.
+[C1 recovery #139](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/pull/139) passed four synthetic restore checks. [C2 privacy #140](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/pull/140) passed 26 targeted checks, including six new privacy cases. Both are open for review. [Runtime remediation #141](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/pull/141) passed the pinned OpenClaw contract and reported zero npm audit findings. The separate feature heads still have the original dependencies. Review #141 first and rerun checks on any combined candidate. Host restore and independent network observation remain open.
+
+- [C3 delivery #143](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/pull/143) passed five local window tests. The daily briefing API exposes scheduleOverlap for A5. Both report types remain independently configurable.
+- [C4 local mail #144](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/pull/144) passed five local preview tests. POST /api/email-triage/preview requires explicit opt-in. Test accuracy separately with a trusted local model. No real mailbox access.
+- [A1 inventory #142](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/pull/142) is in review on Antigravity's branch. C5 planning is next in the Codex queue.
 
 ## Working agreement
 

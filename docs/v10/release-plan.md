@@ -4,7 +4,7 @@ Updated 22 December 2026. The v9.8.0 candidate is untagged. Preserve existing ta
 
 ## Parallel development
 
-Use the [Codex and Antigravity work queues](parallel-development.md) for proposed assignments, acceptance checks and handoffs. Start with a synthetic backup restore and the Danish inventory editor. Keep the v9.8.0 candidate pinned during separate host and Movia acceptance.
+Use the [Codex and Antigravity work queues](parallel-development.md) for proposed assignments, acceptance checks and handoffs. Review [runtime remediation #141](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/pull/141) before integrating C1–C4. The isolated runtime audit is clean on that PR. Require the same checks on the assembled candidate before release. Keep the v9.8.0 candidate pinned during separate host and Movia acceptance.
 
 ## 1. Security and recovery gate before a patch candidate
 
