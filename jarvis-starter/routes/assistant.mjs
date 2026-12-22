@@ -211,6 +211,7 @@ export function createAssistantRoutes({
           state,
           organizer,
           calendarSnapshot: googleCalendar.cached(),
+          inventory: meals.inventory(),
           validateMealSources: dishes => meals.assertRecipeSources(dishes),
         }),
         agenda: proactive.preview(),

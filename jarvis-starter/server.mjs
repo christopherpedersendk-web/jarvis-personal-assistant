@@ -1,3 +1,4 @@
+import { planningInsights } from './planning-advisor.mjs';
 import { createOwnerReview, decisionFeed } from './owner-review.mjs';
 import { createOrganizerToolHandler, createVoiceExtraToolHandler } from './server-tool-dispatch.mjs';
 import { readSchedule, updateSchedule, scheduleOverlap } from './briefing-settings.mjs';
@@ -3094,7 +3095,8 @@ async function route(req, res) {
           status: age >= 0 && age < 900000 ? snapshot.status || 'unknown' : 'stale',
           observedAt: snapshot.observedAt,
         } : null;
-        return json(res, 200, { ok: true, ...triggers, watchdog, presence });
+        const insights = [...triggers.insights, ...planningInsights({ state, calendarSnapshot: googleCalendar.cached(), inventory: meals.inventory() })];
+        return json(res, 200, { ...triggers, insights, count: insights.length, watchdog, presence });
       } catch (error) { return json(res, 500, { error: error.message }); }
     }
     if (req.method === 'POST' && path === '/api/briefing/daily/tick') {
