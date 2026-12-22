@@ -141,6 +141,7 @@ import { SettingsReview, checkedHttpsUrl } from './settings-review.mjs';
 import { loadBundledSkills } from './skills-registry.mjs';
 import { ProactivePlanner } from './proactive-planner.mjs';
 import { integrationCatalog } from './integration-catalog.mjs';
+import { previewMealReview } from './meal-review.mjs';
 import { MealPlanner } from './meal-planner.mjs';
 import { NemligShopping } from './nemlig-connector.mjs';
 import { GoogleCalendarReadOnly } from './google-calendar.mjs';
@@ -523,13 +524,15 @@ function protectLocalMutations(domain, methods) {
   }
 }
 
-const secretary = new SecretaryCore({ state, save });
+const secretary = new SecretaryCore({ state, save,
+  mealPreview: planId => previewMealReview(meals, providerControl, planId),
+});
 const organizer = new OrganizerCore({ state, save });
 protectLocalMutations(secretary, {
   savePlaybook: ['playbook'], remember: ['memories'], updateMemory: ['memories'],
   confirmMemory: ['memories'], archiveMemory: ['memories'],
   addInbox: ['inbox'], readInbox: ['inbox'],
-  proposeAction: ['approvals'], decideAction: ['approvals'],
+  requestMealReview: ['approvals'], proposeAction: ['approvals'], decideAction: ['approvals'],
 });
 protectLocalMutations(organizer, {
   create: ['organizer'], rename: ['organizer'], archive: ['organizer'],
