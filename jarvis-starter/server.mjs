@@ -1,4 +1,5 @@
-import { planningInsights } from './planning-advisor.mjs';
+import { changeRecommendation } from './recommendation-controls.mjs';
+import { buildTodayOverview, planningInsights } from './planning-advisor.mjs';
 import { createOwnerReview, decisionFeed } from './owner-review.mjs';
 import { createOrganizerToolHandler, createVoiceExtraToolHandler } from './server-tool-dispatch.mjs';
 import { readSchedule, updateSchedule, scheduleOverlap } from './briefing-settings.mjs';
@@ -3078,6 +3079,17 @@ async function route(req, res) {
         return json(res, 200, briefing);
       } catch (error) { return json(res, 500, { error: error.message }); }
     }
+    const projectToday = now => buildTodayOverview({ state, now, calendarSnapshot: googleCalendar.cached(), inventory: meals.inventory() });
+    if (req.method === 'POST' && path === '/api/intelligence/recommendations') {
+      try {
+        const input = await bodyJson(req, 2048);
+        const result = await changeRecommendation({ state, transact: mutateV5, save, project: projectToday }, input);
+        return json(res, 200, result);
+      } catch (error) {
+        const status = [400, 409].includes(error.status) ? error.status : 500;
+        return json(res, status, { error: status === 500 ? 'Forslaget kunne ikke gemmes.' : error.message });
+      }
+    }
     if (req.method === 'GET' && path === '/api/intelligence/cross-module') {
       try {
         const ew = await energyWeatherClient?.getSnapshot?.().catch(() => null);
@@ -3095,8 +3107,9 @@ async function route(req, res) {
           status: age >= 0 && age < 900000 ? snapshot.status || 'unknown' : 'stale',
           observedAt: snapshot.observedAt,
         } : null;
-        const insights = [...triggers.insights, ...planningInsights({ state, calendarSnapshot: googleCalendar.cached(), inventory: meals.inventory() })];
-        return json(res, 200, { ...triggers, insights, count: insights.length, watchdog, presence });
+        const overview = projectToday(new Date());
+        const insights = [...triggers.insights, ...planningInsights(null, overview)];
+        return json(res, 200, { ...triggers, insights, hiddenRecommendations: overview.hiddenRecommendations, count: insights.length, watchdog, presence });
       } catch (error) { return json(res, 500, { error: error.message }); }
     }
     if (req.method === 'POST' && path === '/api/briefing/daily/tick') {
