@@ -99,7 +99,8 @@ test('provider fetches reject redirects and malformed Ollama settings stay priva
   assert.equal(router.status().providers.ollama.baseUrl, null);
   env.OLLAMA_BASE_URL = 'http://localhost:11434';
   for (const provider of ['anthropic', 'gemini', 'openrouter', 'ollama']) {
-    await assert.rejects(router.responses({ body: { model: provider + ':sample', input: 'hej' } }), /test stop/);
+    await assert.rejects(router.responses({ body: { model: provider + ':sample', input: 'hej' } }),
+      provider === 'ollama' ? e => e.code === 'OLLAMA_UNAVAILABLE' && !e.message.includes('test stop') : /test stop/);
   }
   assert.deepEqual(seen, Array(4).fill('error'));
 });
