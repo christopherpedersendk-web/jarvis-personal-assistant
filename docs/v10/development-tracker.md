@@ -1,6 +1,10 @@
 # ASTINUS v10 development
 
-Updated 19 December 2026. Candidate v9.8.0 builds on v9.7.0 (#133). Follow the [release roadmap](release-plan.md), [acceptance register](acceptance-register.md), [architecture](architecture.md) and [security findings](security-findings.md).
+Updated 22 December 2026. Candidate v9.8.0 builds on v9.7.0 (#133). Follow the [release roadmap](release-plan.md), [acceptance register](acceptance-register.md), [architecture](architecture.md) and [security findings](security-findings.md).
+
+## Parallel development
+
+Use the [Codex and Antigravity work queues](parallel-development.md) for proposed assignments, acceptance checks and handoffs. Start with a synthetic backup restore and the Danish inventory editor. Keep the v9.8.0 candidate pinned during separate host and Movia acceptance.
 
 ## Delivered in the repository
 

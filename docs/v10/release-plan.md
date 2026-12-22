@@ -1,6 +1,10 @@
 # Release roadmap
 
-Updated 19 December 2026. The v9.8.0 candidate is untagged. Preserve existing tags. Track implementation in the [development tracker](development-tracker.md) and evidence in the [acceptance register](acceptance-register.md).
+Updated 22 December 2026. The v9.8.0 candidate is untagged. Preserve existing tags. Track implementation in the [development tracker](development-tracker.md) and evidence in the [acceptance register](acceptance-register.md).
+
+## Parallel development
+
+Use the [Codex and Antigravity work queues](parallel-development.md) for proposed assignments, acceptance checks and handoffs. Start with a synthetic backup restore and the Danish inventory editor. Keep the v9.8.0 candidate pinned during separate host and Movia acceptance.
 
 ## 1. Security and recovery gate before a patch candidate
 
