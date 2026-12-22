@@ -2,14 +2,23 @@
 
 22 December 2026 · Proposed milestones · [Acceptance evidence](acceptance-register.md)
 
-## 9.10.0 work in review
+## 9.10.0 integration candidate
 
-The package on [main at 1fd0005](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/tree/1fd00055bac13023fc03f84be13bf3850904b897) reports 9.9.1 following [Antigravity #153](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/pull/153). The earlier release targets below describe the original review. Verify the installed build separately.
+[PR #158](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/pull/158) builds on merged C8–C10 and Antigravity's capability discovery through #157. This is a staging candidate. Verify the running build separately.
 
-- [C8 #154](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/pull/154) adds snooze, dismiss and undo in Hjem. Check the two supported kinds of recommendation in staging.
-- [C9 #155](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/pull/155) adds operator-selected local models, shared recovery and a synthetic benchmark. Hardware results remain open. No automatic selection.
-- [C10 #156](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/pull/156) adds opt-in reply length in the owner review queue. [Check editing, confirmation, rejection and removal](c10-reviewed-learning.md).
-- [Setup and smoke checks](c8-c9.md) · [Test evidence](acceptance-register.md). Run full regression on the integrated candidate before release.
+- C8–C10 · [Check recommendation controls and local routing](c8-c9.md) and [review reply preferences](c10-reviewed-learning.md).
+- C11 · Ordinary shared Discord text uses channel history only. Owner instructions and model tools are excluded. Use owner DMs for private requests. Dedicated voice, administration and development commands have their own policies.
+- C12 · Daily briefings record a durable attempt before dispatch and preserve each known channel outcome across restart. Unknown deliveries require reconciliation. Manual sends stay independent.
+- C13 · Check schedule overlap by mode and local generation health. An installed model alone does not establish a successful inference.
+- C14 · [Candidate acceptance](acceptance-register.md) covers the combined checks and remaining Ubuntu, privacy and hardware work. Package and shell cache advance together.
+
+### Proposed path to v10
+
+| Target | Work remaining | Completion check |
+| --- | --- | --- |
+| 9.11 | C15–19 permission-aware context, daily planning, commitments, reviewed preferences and notification priority | Each recommendation has an attributable source and expiry. Revocation and quiet hours survive restart. |
+| 9.12 | C20–23 persistent task execution, local model measurements, deployment diagnostics and modularisation | Resume a stopped task safely, verify its outcome, and demonstrate update rollback on staging. |
+| 10.0 RC | Cross-channel acceptance, installation and recovery evidence | Full regression on the release commit, independent local-only traffic checks, restore rehearsal and seven days of staging observation. Keep unverified integrations disabled. |
 
 ## Follow-up from the 9.9.0 review · Correct misleading status and verify recovery
 

@@ -4,6 +4,19 @@
 // and window.JarvisAgentsView (12-card Feature & Agent Overview + OpenClaw + Kill-Switch).
 (() => {
   const JarvisHealth = Object.freeze({
+    ollama(status) {
+      if (!status) return { level: 'yellow', badge: 'Status ukendt', metric: 'Hent status igen.' };
+      if (!status.configured) return { level: 'neutral', badge: 'Ikke opsat', metric: 'Angiv en lokal Ollama-adresse.' };
+      const time = stamp => new Date(stamp).toLocaleString('da-DK', { timeZone: 'Europe/Copenhagen' });
+      const last = status.lastSuccessAt ? 'Seneste svar ' + time(status.lastSuccessAt) : 'Intet bekræftet svar endnu';
+      const card = (badge, level = 'yellow') => ({ level, badge, metric: [status.model, last].filter(Boolean).join(' · ') });
+      if (status.retryAt) return card('Pause indtil ' + time(status.retryAt));
+      if (status.reachable === false) return card('Utilgængelig');
+      if (status.modelInstalled === false) return card('Model mangler');
+      if (status.consecutiveFailures > 0) return card('Seneste svarforsøg fejlede');
+      if (status.reachable && status.modelInstalled && status.lastSuccessAt) return card('Svar bekræftet', 'green');
+      return card(status.reachable ? 'Svar ikke verificeret' : 'Ikke testet', 'neutral');
+    },
     presentation(health = {}) {
       const discord = ({
         disabled: 'Slået fra', connecting: 'Forbinder', reconnecting: 'Genopretter forbindelse',
@@ -1393,14 +1406,12 @@
         }),
         agentCard({
           title: 'Ollama Lokal Fallback',
-          level: ollamaRes?.configured ? (ollamaRes?.reachable === false ? 'yellow' : 'green') : 'neutral',
-          badge: ollamaRes?.configured ? (ollamaRes.model || 'Konfigureret') : 'Ikke opsat',
-          metric: ollamaRes?.configured ? 'Lokal/Tailscale fallback klar' : 'Tilføj OLLAMA_BASE_URL i .env for lokal fallback',
+          ...JarvisHealth.ollama(ollamaRes),
           actionLabel: 'Test',
           onAction: async () => {
             try {
               const res = await api('/api/ollama/test', { method: 'POST', body: '{}' });
-              toast(res.reachable ? 'Ollama svarer.' : 'Ollama kunne ikke nås.');
+              toast(JarvisHealth.ollama(res).badge);
               refresh();
             } catch (error) { toast(error.message); }
           },

@@ -224,7 +224,7 @@ export async function evaluateScheduledBriefing({
     return true;
   };
   // Persist the claim before external effects. Never replay an ambiguous send.
-  const reserved = claim ? await claim(reserve) : reserve();
+  const reserved = claim ? await claim(reserve, { dateKey, mode: dueMode }) : reserve();
   if (!reserved) return { ok: true, fired: false, dateKey, mode: null };
   const delivery = typeof onDeliver === 'function' ? await onDeliver(briefing) : null;
   return { ok: true, fired: true, dateKey, mode: dueMode, briefing, delivery };

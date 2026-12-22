@@ -1,4 +1,4 @@
-export async function deliverBriefing(briefing, { push, discord, inbox }) {
+export async function deliverBriefing(briefing, { push, discord, inbox, observe }) {
   const { title, text, sections } = briefing;
   const body = sections.map(s => s.title + ': ' + s.summary).join(' · ').slice(0, 220);
   const attempt = async (send, interpret, external = false) => {
@@ -16,10 +16,19 @@ export async function deliverBriefing(briefing, { push, discord, inbox }) {
     if (result.limited) return 'limited';
     return result.failed ? 'failed' : 'unavailable';
   }
-  const [webPush, directMessage, saved] = await Promise.all([
-    attempt(push && (() => push({ title, body, url: '/?view=home' })), pushStatus, true),
-    attempt(discord && (() => discord(title + '\n' + text.slice(0, 1700))), ok => ok === true ? 'accepted' : 'unavailable', true),
-    attempt(inbox && (() => inbox({ title, kind: 'daily-briefing', text })), () => 'saved'),
+  // Wait for every channel before surfacing a persistence error. Never retry a send here.
+  const tracked = async (channel, operation) => {
+    const result = await operation;
+    if (observe && result !== 'disabled') await observe(channel, result);
+    return result;
+  };
+  const outcomes = await Promise.allSettled([
+    tracked('webPush', attempt(push && (() => push({ title, body, url: '/?view=home' })), pushStatus, true)),
+    tracked('discord', attempt(discord && (() => discord(title + '\n' + text.slice(0, 1700))), ok => ok === true ? 'accepted' : 'unavailable', true)),
+    tracked('inbox', attempt(inbox && (() => inbox({ title, kind: 'daily-briefing', text })), () => 'saved')),
   ]);
+  const failed = outcomes.find(item => item.status === 'rejected');
+  if (failed) throw failed.reason;
+  const [webPush, directMessage, saved] = outcomes.map(item => item.value);
   return { webPush, discord: directMessage, inbox: saved, ...(retried ? { pushRetried: true } : {}) };
 }
