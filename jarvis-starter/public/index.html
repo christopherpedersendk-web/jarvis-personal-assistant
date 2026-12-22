@@ -76,13 +76,21 @@
               <div id="inbox-filter" class="row-actions" role="group" aria-label="Vis i indbakken">
                 <button type="button" data-inbox="all" aria-pressed="true" class="secondary compact-btn">Alle</button>
                 <button type="button" data-inbox="actions" aria-pressed="false" class="secondary compact-btn">Kræver handling</button>
+                <button type="button" data-inbox="decisions" aria-pressed="false" class="secondary compact-btn">Beslutninger</button>
                 <button type="button" data-inbox="unread" aria-pressed="false" class="secondary compact-btn">Ulæste</button>
                 <button type="button" data-inbox="read" aria-pressed="false" class="secondary compact-btn">Læste</button>
                 <button type="button" data-inbox="briefings" aria-pressed="false" class="secondary compact-btn">Briefinger</button>
               </div>
               <button type="button" class="secondary compact-btn" id="inbox-refresh">Opdater indbakke</button>
             </div>
+            <div class="inline-form">
+              <label class="sr-only" for="inbox-search-input">Søg i indbakke, beslutninger og opfølgninger</label>
+              <input id="inbox-search-input" type="search" maxlength="120" autocomplete="off" placeholder="Find anmodning, udfald, kanal eller opfølgning …">
+              <button id="inbox-search-clear" type="button" class="ghost compact-btn hidden">Ryd</button>
+            </div>
+            <div id="inbox-status-line" class="muted small-text" role="status" aria-live="polite"></div>
             <div id="approvals-list" class="stack-sm"></div>
+            <div id="inbox-decisions-panel" class="stack-sm hidden" aria-label="Beslutningshistorik i indbakken"></div>
             <div id="inbox-items" class="stack-sm"></div>
             <button type="button" class="secondary compact-btn" id="commitment-label" aria-expanded="false" aria-controls="commitments">Opfølgninger</button>
             <div class="stack-sm hidden" id="commitments">
@@ -220,6 +228,84 @@
               <a href="https://shop.rema1000.dk" target="_blank" rel="noopener noreferrer" class="secondary compact-btn">REMA 1000 ↗</a>
               <a href="https://www.bilkatogo.dk" target="_blank" rel="noopener noreferrer" class="secondary compact-btn">BilkaToGo ↗</a>
               <a href="https://www.nemlig.com" target="_blank" rel="noopener noreferrer" class="secondary compact-btn">Nemlig.com ↗</a>
+            </div>
+          </section>
+
+          <section id="meal-inventory-card" class="card stack-md" aria-labelledby="heading-meal-inventory">
+            <div class="card-head">
+              <div>
+                <h2 id="heading-meal-inventory">Lager</h2>
+                <span id="inventory-meta" class="muted small-text">Henter lagerstatus …</span>
+              </div>
+              <div class="row-actions">
+                <span id="inventory-status-pill" class="pill pill-neutral">Henter…</span>
+                <button id="inventory-reload-btn" type="button" class="ghost compact-btn">Genindlæs</button>
+              </div>
+            </div>
+            <div id="inventory-state-banner" class="inventory-notice small-text" role="status" aria-live="polite"></div>
+            <div class="inventory-recalc-note muted small-text">
+              Redigering af lageret kan kræve, at du genberegner indkøbslisten for din aktive madplan. Lageret ændrer aldrig kurvforslag eller betaling automatisk.
+            </div>
+            <div id="inventory-conflict-banner" class="inventory-conflict-box stack-sm hidden" role="alert"></div>
+            <div id="inventory-error-banner" class="inventory-error-box stack-sm hidden" role="alert"></div>
+
+            <form id="inventory-add-form" class="inventory-add-grid" novalidate>
+              <label class="field">
+                <span>Vare</span>
+                <input id="inventory-add-name" type="text" maxlength="100" placeholder="Fx ris, havregryn, mælk" required>
+              </label>
+              <label class="field">
+                <span>Antal</span>
+                <input id="inventory-add-qty" type="number" step="any" min="0" max="1000000" value="1" required>
+              </label>
+              <label class="field">
+                <span>Enhed</span>
+                <input id="inventory-add-unit" type="text" list="inventory-units-list" value="stk" maxlength="16" placeholder="g, ml, stk …" required>
+              </label>
+              <label class="field">
+                <span>Udløbsdato (valgfri)</span>
+                <input id="inventory-add-expiry" type="date">
+              </label>
+              <div class="inventory-add-action">
+                <button id="inventory-add-submit" type="submit" class="secondary compact-btn">+ Tilføj til kladde</button>
+              </div>
+            </form>
+            <datalist id="inventory-units-list">
+              <option value="g"></option>
+              <option value="kg"></option>
+              <option value="ml"></option>
+              <option value="l"></option>
+              <option value="dl"></option>
+              <option value="cl"></option>
+              <option value="stk"></option>
+              <option value="fed"></option>
+              <option value="tsk"></option>
+              <option value="spsk"></option>
+              <option value="pakke"></option>
+            </datalist>
+
+            <div id="inventory-items-list" class="stack-sm"></div>
+
+            <div id="inventory-actions-bar" class="card-head inventory-actions-bar">
+              <span id="inventory-draft-summary" class="muted small-text" role="status" aria-live="polite">Ingen ugemte ændringer.</span>
+              <div class="row-actions">
+                <button id="inventory-configure-empty-btn" type="button" class="secondary compact-btn hidden">Gem som tomt lager</button>
+                <button id="inventory-discard-btn" type="button" class="ghost compact-btn hidden">Fortryd kladde</button>
+                <button id="inventory-review-btn" type="button" class="primary compact-btn" disabled>Gennemse ændringer</button>
+              </div>
+            </div>
+
+            <div id="inventory-review-panel" class="inventory-preview-box stack-sm hidden" aria-live="polite">
+              <div class="card-head">
+                <strong>Foreslået ændring før gem</strong>
+                <span id="inventory-review-rev" class="pill pill-neutral mono-data"></span>
+              </div>
+              <div id="inventory-review-list" class="stack-xs"></div>
+              <span class="muted small-text">Når du gemmer, indsendes hele den redigerbare lagerliste med aktuel revision. Aktiv indkøbsliste kan kræve genberegning bagefter.</span>
+              <div class="row-actions">
+                <button id="inventory-confirm-save-btn" type="button" class="primary compact-btn">Bekræft og gem lager</button>
+                <button id="inventory-cancel-review-btn" type="button" class="ghost compact-btn">Tilbage til redigering</button>
+              </div>
             </div>
           </section>
 
@@ -538,6 +624,31 @@
           </div>
           <button id="agents-refresh" type="button" class="secondary">Opdater status</button>
         </header><div class="row-actions"><button id="global-search-open" class="secondary">Søg</button><a href="?view=food" data-view="food">Mad og indkøb</a><a href="?view=home-network" data-view="home-network">Hjem og netværk</a></div>
+
+        <section id="settings-index-card" class="card stack-sm" aria-labelledby="heading-settings-index">
+          <div class="card-head">
+            <h2 id="heading-settings-index" class="small-heading">Find indstilling hurtigt</h2>
+            <span id="settings-index-status" class="muted small-text" role="status" aria-live="polite">Søg i etiketter og beskrivelser — aldrig gemte nøgler.</span>
+          </div>
+          <form id="settings-index-form" class="inline-form" role="search" aria-label="Søg i indstillinger">
+            <label class="sr-only" for="settings-index-input">Søg i indstillinger efter etiket eller beskrivelse</label>
+            <input id="settings-index-input" type="search" maxlength="100" autocomplete="off" placeholder="Find indstilling (fx Discord, privatliv, backup, kiosk, Movia) …">
+            <button id="settings-index-clear" type="button" class="ghost compact-btn hidden">Ryd</button>
+          </form>
+          <div id="settings-index-categories" class="row-actions" role="group" aria-label="Filtrér indstillingskategorier">
+            <button type="button" class="secondary compact-btn active" data-settings-cat="all" aria-pressed="true">Alle</button>
+            <button type="button" class="secondary compact-btn" data-settings-cat="connections" aria-pressed="false">Forbindelser</button>
+            <button type="button" class="secondary compact-btn" data-settings-cat="privacy" aria-pressed="false">Privatliv</button>
+            <button type="button" class="secondary compact-btn" data-settings-cat="backups" aria-pressed="false">Backups</button>
+            <button type="button" class="secondary compact-btn" data-settings-cat="kiosk" aria-pressed="false">Kiosk</button>
+            <button type="button" class="secondary compact-btn" data-settings-cat="transport" aria-pressed="false">Transport</button>
+          </div>
+          <div id="settings-index-results" class="settings-index-results stack-xs hidden" role="list" aria-label="Fundne indstillinger"></div>
+          <div id="settings-index-return-bar" class="settings-return-bar row-actions hidden">
+            <span id="settings-index-return-label" class="muted small-text"></span>
+            <button id="settings-index-return-btn" type="button" class="secondary compact-btn">← Tilbage til søgning</button>
+          </div>
+        </section>
 
         <div class="segmented-tabs" role="tablist" aria-label="Agenter og indstillinger">
           <button type="button" role="tab" id="tab-btn-agents-overview" class="seg-tab active" data-agents-tab="overview" aria-selected="true" aria-controls="agents-tab-overview">Agenter</button>

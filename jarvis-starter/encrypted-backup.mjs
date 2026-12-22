@@ -3,7 +3,7 @@
 // SQLite vaults) with gzip compression, per-file SHA-256 checksums, and atomic 0600 writes.
 
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID, scryptSync } from 'node:crypto';
-import { chmod, lstat, mkdir, readdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import { chmod, link, lstat, mkdir, mkdtemp, rm, readdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { gunzipSync, gzipSync } from 'node:zlib';
 
@@ -153,7 +153,7 @@ export class EncryptedBackupService {
     return [...new Set((this.getKeys() || []).map(cleanSecret).filter(k => k.length >= 16))];
   }
 
-  async createBackup({ label = 'manual' } = {}) {
+  async createBackup({ label = 'manual', prune = true } = {}) {
     if (this.#busy) {
       throw Object.assign(new Error('En backup kører allerede. Vent et øjeblik.'), { status: 409 });
     }
@@ -206,7 +206,7 @@ export class EncryptedBackupService {
       await chmod(tmpPath, 0o600);
       await rename(tmpPath, targetPath);
 
-      const pruned = await this.#pruneOldBackups();
+      const pruned = prune ? await this.#pruneOldBackups() : 0;
       const entry = {
         filename,
         createdAt,
@@ -275,24 +275,18 @@ export class EncryptedBackupService {
     return backups;
   }
 
-  async verifyBackup(filename) {
-    const base = this.#resolveSafeFilename(filename);
-    const fullPath = join(this.backupDir, base);
-    const st = await lstat(fullPath).catch(() => null);
-    if (!st || !st.isFile() || st.isSymbolicLink()) {
-      throw Object.assign(new Error('Backup-fil blev ikke fundet.'), { status: 404 });
-    }
-    const envelope = JSON.parse(await readFile(fullPath, 'utf8'));
-    const payload = decryptBackupEnvelope(envelope, this.#keys());
-    if (!Array.isArray(payload.files)) {
-      throw new Error('Backup-manifest mangler filliste.');
-    }
+  async #validatedArchive(filename) {
+    const { filename: base, content } = await this.readBackupRaw(filename);
+    const payload = decryptBackupEnvelope(JSON.parse(content.toString('utf8')), this.#keys());
+    if (!Array.isArray(payload?.files)) throw new Error('Backup-manifest mangler filliste.');
+    const seen = new Set();
     const verifiedFiles = [];
     let totalBytes = 0;
     for (const file of payload.files) {
-      if (!ALLOWED_RESTORE_NAMES.has(file.name)) {
-        throw new Error(`Uventet filnavn i backup: ${file.name}`);
+      if (!ALLOWED_RESTORE_NAMES.has(file?.name) || seen.has(file.name)) {
+        throw new Error('Uventet filnavn i backup: ugyldigt eller gentaget navn.');
       }
+      seen.add(file.name);
       const buf = Buffer.from(String(file.dataBase64 || ''), 'base64');
       const actualHash = sha256Hex(buf);
       if (actualHash !== file.sha256 || buf.length !== file.bytes) {
@@ -301,6 +295,11 @@ export class EncryptedBackupService {
       totalBytes += buf.length;
       verifiedFiles.push({ name: file.name, bytes: buf.length, sha256: actualHash });
     }
+    return { base, payload, verifiedFiles, totalBytes };
+  }
+
+  async verifyBackup(filename) {
+    const { base, payload, verifiedFiles, totalBytes } = await this.#validatedArchive(filename);
     this.onAudit?.('backup_verified', { filename: base, fileCount: verifiedFiles.length, totalBytes });
     return {
       ok: true,
@@ -315,28 +314,45 @@ export class EncryptedBackupService {
 
   async restoreBackup(filename, { targetDir } = {}) {
     if (!targetDir) throw new Error('Angiv targetDir til gendannelse.');
-    const base = this.#resolveSafeFilename(filename);
-    const fullPath = join(this.backupDir, base);
-    const envelope = JSON.parse(await readFile(fullPath, 'utf8'));
-    const payload = decryptBackupEnvelope(envelope, this.#keys());
+    const { base, payload, verifiedFiles } = await this.#validatedArchive(filename);
     await mkdir(targetDir, { recursive: true, mode: 0o700 });
-    const restored = [];
-    for (const file of payload.files || []) {
-      if (!ALLOWED_RESTORE_NAMES.has(file.name)) {
-        throw new Error(`Blokeret filnavn under gendannelse: ${file.name}`);
+    if (!(await lstat(targetDir)).isDirectory()) throw new Error('Ugyldig gendannelsesmappe.');
+    // Offline only. Keep the original inodes until all replacements have succeeded.
+    const work = await mkdtemp(join(targetDir, '.restore-'));
+    const staged = [];
+    const published = [];
+    let retain = false;
+    try {
+      for (const file of payload.files) {
+        const dest = join(targetDir, file.name);
+        const temp = join(work, file.name);
+        const prior = join(work, file.name + '.old');
+        const existing = await lstat(dest).catch(error => {
+          if (error.code !== 'ENOENT') throw error;
+          return null;
+        });
+        if (existing && !existing.isFile()) throw new Error('Ugyldig destinationsfil: ' + file.name);
+        if (existing) await link(dest, prior);
+        await writeFile(temp, Buffer.from(file.dataBase64, 'base64'), { flag: 'wx', mode: 0o600 });
+        staged.push({ dest, temp, prior: existing ? prior : null });
       }
-      const buf = Buffer.from(String(file.dataBase64 || ''), 'base64');
-      if (sha256Hex(buf) !== file.sha256 || buf.length !== file.bytes) {
-        throw new Error(`Integritetstjek fejlede for ${file.name}.`);
+      for (const entry of staged) {
+        await rename(entry.temp, entry.dest);
+        published.push(entry);
       }
-      const outPath = join(targetDir, file.name);
-      const tmpPath = join(targetDir, `.restore-${file.name}-${randomUUID().slice(0, 6)}.tmp`);
-      await writeFile(tmpPath, buf, { mode: 0o600 });
-      await chmod(tmpPath, 0o600);
-      await rename(tmpPath, outPath);
-      restored.push({ name: file.name, bytes: buf.length });
+    } catch (error) {
+      for (const { dest, prior } of published.reverse()) {
+        try {
+          if (prior) await rename(prior, dest);
+          else await unlink(dest);
+        } catch { retain = true; }
+      }
+      if (retain) throw new Error('Ufuldstændig tilbagerulning. Bevar gendannelsesmappen ' + work, { cause: error });
+      throw error;
+    } finally {
+      if (!retain) await rm(work, { recursive: true, force: true });
     }
-    return { ok: true, filename: base, restored };
+    return { ok: true, filename: base, restored: verifiedFiles.map(({ name, bytes }) => ({ name, bytes })) };
   }
 
   async readBackupRaw(filename) {

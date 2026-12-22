@@ -1,3 +1,4 @@
+import { previewLocalMail } from '../local-mail-preview.mjs';
 import { randomUUID } from 'node:crypto';
 import { dirname } from 'node:path';
 
@@ -715,6 +716,16 @@ export function createSettingsAndIntegrationsRoutes({
       } catch (error) {
         json(res, 404, { error: error.message });
       }
+      return true;
+    }
+
+    if (req.method === 'POST' && path === '/api/email-triage/preview') {
+      res.setHeader?.('Cache-Control', 'no-store');
+      let input;
+      try { input = await bodyJson(req, 24_000); }
+      catch { json(res, 400, { status: 'invalid' }); return true; }
+      const result = await previewLocalMail(input, { ollamaClient, providerControl });
+      json(res, result.status === 'invalid' ? 400 : result.status === 'unavailable' ? 503 : 200, result);
       return true;
     }
 

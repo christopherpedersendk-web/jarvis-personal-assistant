@@ -48,7 +48,7 @@ export async function runRestoreCli({
     }
   }
 
-  const preRestoreSafety = await svc.createBackup({ label: 'pre-restore' });
+  const preRestoreSafety = await svc.createBackup({ label: 'pre-restore', prune: false });
   const res = await svc.restoreBackup(targetName, { targetDir: resolvedDataDir });
   return {
     mode: 'apply',
