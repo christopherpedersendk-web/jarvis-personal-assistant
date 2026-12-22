@@ -1,8 +1,8 @@
 # Release roadmap
 
-Updated 22 December 2026. The v9.8.0 candidate is untagged. Preserve existing tags. Track implementation in the [development tracker](development-tracker.md) and evidence in the [acceptance register](acceptance-register.md).
+22 December 2026 · [v9.9.0](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/tree/v9.9.0) and main both resolved to `858a1f6` at review. See [the next release plan](after-9.9.md) and [acceptance evidence](acceptance-register.md). The earlier candidate notes below are historical. The installed Ubuntu build needs separate verification.
 
-## Parallel development
+## Historical parallel development
 
 [C6–C7 candidate #151](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/pull/151) extends #146 with proactive conflict and stock warnings plus local model recovery. At `1bfc658` the exact candidate passed 1,519 Node tests with no skips and the runtime audit reported zero vulnerabilities. See [behavior and isolated staging checks](c6-c7-reliability.md). The earlier candidate is included in #151.
 

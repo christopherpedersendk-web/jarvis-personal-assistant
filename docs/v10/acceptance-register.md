@@ -1,5 +1,21 @@
 # Candidate acceptance
 
+## v9.9.0 · 22 December 2026
+
+Exact tag `858a1f61721b6b17d71261a88653136cad563530`. Tagged files passed 61 checks from 15 test files on Node 24.24.0 locally. The GitHub connector returned no workflow runs on this exact SHA at review time. Prior candidate totals are separate evidence. No live host, hardware, provider or private mailbox was tested.
+
+```bash
+cd jarvis-starter
+node --test test/a[1-5]-*-ui.test.mjs test/v10-{delivery-windows,mail-preview,meal-review,ollama-recovery,private-work,proactive-insights,restore-rehearsal,owner-review,transport,boundaries}.test.mjs
+```
+
+- With 07:00 and 20:30 scheduled briefings and a 12:00 digest, scheduleOverlap returned no overlap. classifyDeliveryRow flagged morning. With a 20:15 digest the server returned evening and the client flagged morning. Both checks called the tagged helpers directly.
+- A simulated reachable Ollama server with no installed model returned modelInstalled false and lastSuccessAt null. The settings view currently uses configured and reachable alone to show readiness. This is a source review of rendering logic.
+
+See [next release checks](after-9.9.md).
+
+## Earlier candidate evidence
+
 Run from jarvis-starter with Node 22.6 or newer.
 
 `node --test test/v10-*.test.mjs test/v9.6-scheduled-briefings-presence.test.mjs test/v9.2-cross-module-intelligence.test.mjs test/v9.1-track2-briefing.test.mjs`
