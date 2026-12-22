@@ -211,6 +211,7 @@ export function createAssistantRoutes({
           state,
           organizer,
           calendarSnapshot: googleCalendar.cached(),
+          inventory: meals.inventory(),
           validateMealSources: dishes => meals.assertRecipeSources(dishes),
         }),
         agenda: proactive.preview(),
@@ -656,6 +657,16 @@ export function createAssistantRoutes({
       }
       return true;
     }
+    if (req.method === 'POST' && ['/api/meals/review/preview', '/api/meals/review/request'].includes(path)) {
+      try {
+        const input = await bodyJson(req, 2048);
+        if (path.endsWith('/preview')) json(res, 200, { preview: secretary.mealPreview(input?.planId) });
+        else json(res, 200, { action: await secretary.requestMealReview(input) });
+      } catch (error) {
+        json(res, error.status === 409 ? 409 : 400, { error: error.message });
+      }
+      return true;
+    }
     if (req.method === 'POST' && path === '/api/approvals') {
       try {
         json(res, 201, { action: await secretary.proposeAction(await bodyJson(req)) });
@@ -669,7 +680,7 @@ export function createAssistantRoutes({
       try {
         json(res, 200, { action: await secretary.decideAction(approveAction[1], (await bodyJson(req)).decision) });
       } catch (error) {
-        json(res, 400, { error: error.message });
+        json(res, error.status === 409 ? 409 : 400, { error: error.message });
       }
       return true;
     }

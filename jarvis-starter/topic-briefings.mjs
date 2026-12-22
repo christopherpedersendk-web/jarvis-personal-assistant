@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { rejectSecrets } from './privacy.mjs';
+import { localProvidersOnly, rejectSecrets } from './privacy.mjs';
 
 export class TopicBriefingService {
   constructor({
@@ -83,7 +83,7 @@ export class TopicBriefingService {
   }
 
   async runDue({ kind = 'daily', force = false } = {}) {
-    if (this.control?.isStopped?.()) return [];
+    if (localProvidersOnly() || this.control?.isStopped?.()) return [];
     if (typeof this.searchWeb !== 'function') return [];
     const active = this.list().filter(
       item => item.enabled && (force || item.cadence === kind || (kind === 'daily' && item.cadence === 'daily'))
@@ -94,7 +94,7 @@ export class TopicBriefingService {
     const ts = this.now().toISOString();
 
     for (const sub of active.slice(0, 6)) {
-      if (this.control?.isStopped?.()) break;
+      if (localProvidersOnly() || this.control?.isStopped?.()) break;
       try {
         const response = await this.searchWeb(sub.query, { count: sub.maxSources });
         const rawSources = Array.isArray(response?.sources) ? response.sources : Array.isArray(response) ? response : [];
