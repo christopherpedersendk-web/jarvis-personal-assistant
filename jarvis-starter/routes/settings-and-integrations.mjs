@@ -36,6 +36,7 @@ export function createSettingsAndIntegrationsRoutes({
   settingsReview,
   mutateV5,
   systemHealth,
+  recoveryCentre,
   lanAgentClient,
   buildHomeNetworkHealth,
   rejseplanenClient,
@@ -344,6 +345,19 @@ export function createSettingsAndIntegrationsRoutes({
         });
       } catch (error) {
         json(res, error.status || 400, { error: error.message, code: error.code });
+      }
+      return true;
+    }
+
+    if (path === '/api/recovery-centre' && ['GET', 'POST'].includes(req.method)) {
+      try {
+        const result = req.method === 'GET' ? await recoveryCentre.status()
+          : await recoveryCentre.rehearse(await bodyJson(req, 1024));
+        json(res, 200, result);
+      } catch (error) {
+        const code = [400, 409].includes(error.status) ? error.status : 503;
+        json(res, code, { error: code === 409 ? 'Backup ændret eller kontrol i gang. Genindlæs status.'
+          : 'Kontrollen kunne ikke bekræftes. Kontrollér backup, lager og adgang lokalt.' });
       }
       return true;
     }

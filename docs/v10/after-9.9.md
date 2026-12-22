@@ -1,5 +1,18 @@
 # ASTINUS after v9.9.0
 
+## 9.12.0 · Integrated development candidate
+
+22 December 2026 · Based on PR #159 (9.11.0) over main at c2baafa. [One combined staging pass](v9.12-staging.md) covers C15–C23. Older baselines below are historical.
+
+| Work | Implemented | Remaining evidence |
+| --- | --- | --- |
+| C20 | Persistent read-only research plans with separate start and result review | Ubuntu owner flow and restart |
+| C21 | Per-role timings, blocked and failed counts, optional shared concurrency limit | Actual host timings and capacity |
+| C22 | Update diagnostics and digest-bound temporary backup restore | Staging boot and rollback to a compatible prior build |
+| C23 | Task policy validation and step decisions extracted from the scheduler | Full candidate CI and staging regression |
+
+Local selection passed 99 tests including five new synthetic checks. Use GitHub checks for the exact combined head. No production deployment, paid provider call or hardware verification is recorded here.
+
 22 December 2026 · Proposed milestones · [Acceptance evidence](acceptance-register.md)
 
 ## 9.11.0 · One candidate for C15–C19

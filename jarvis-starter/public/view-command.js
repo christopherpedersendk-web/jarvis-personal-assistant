@@ -433,6 +433,79 @@
     const { api, toast, el, pill, appendSafeLinks, getToken } = globalThis.JarvisApi;
     const byId = id => document.getElementById(id);
 
+    let planRequest = 0;
+    const plans = byId('research-plans');
+    const planList = byId('research-plan-list');
+    async function refreshPlans(path, input) {
+      const owner = getToken(), request = ++planRequest;
+      if (!owner || !planList) return;
+      const current = () => owner === getToken() && request === planRequest;
+      planList.textContent = 'Henter …';
+      try {
+        if (input) {
+          await api(path, { method: 'POST', body: JSON.stringify(input) });
+          if (!current()) return;
+          if (path === '/api/tasks') byId('plan-create').reset();
+        }
+        const { tasks } = await api('/api/tasks');
+        if (!current()) return;
+        const items = tasks.filter(task => task.plan);
+        planList.textContent = items.length ? '' : 'Ingen planer endnu.';
+        for (const task of items) {
+          const { steps, index, pendingRunId, accepted } = task.plan;
+          const card = document.createElement('article');
+          card.className = 'card stack-sm';
+          const line = (tag, text) => {
+            const node = document.createElement(tag);
+            node.textContent = text;
+            card.append(node);
+            return node;
+          };
+          line('h3', task.title + ' · ' + index + '/' + steps.length + ' godkendt');
+          line('p', task.prompt);
+          steps.forEach((s, i) => {
+            line(i === index ? 'strong' : 'p', (i + 1) + '. ' + s);
+            const id = accepted[i]?.runId || (index === i && pendingRunId);
+            const result = task.runs.find(r => r.id === id);
+            if (result) line('p', result.result).style.whiteSpace = 'pre-wrap';
+          });
+          const button = (label, action, endpoint = 'step') => {
+            const btn = line('button', label);
+            btn.type = 'button';
+            btn.onclick = () => refreshPlans('/api/tasks/' + encodeURIComponent(task.id) + '/' + endpoint,
+              { action, expectedRevision: task.revision, runId: pendingRunId });
+          };
+          if (pendingRunId) button('Godkend resultat uden at starte næste trin', 'accept');
+          else if (['scheduled', 'queued'].includes(task.status)) button('Sæt i kø på pause', 'pause', 'action');
+          else if (task.status === 'running') line('p', 'Arbejder … Hent resultater igen om lidt.');
+          else if (task.status !== 'completed') {
+            if (task.lastErrorKind === 'unknown' && !task.responseId) line('p', 'Uafklaret udfald. Undersøg hos udbyderen før en ny plan.');
+            else {
+              if (task.status === 'failed') line('p', 'Trinnet mislykkedes.');
+              button(task.responseId ? 'Hent eksisterende svar' : 'Start kun trin ' + (index + 1), 'start');
+            }
+          }
+          if (task.status !== 'running') button('Arkivér plan', 'archive', 'action');
+          planList.append(card);
+        }
+      } catch {
+        if (current()) planList.textContent = 'Kontrollér indhold og status. Hent planerne igen før et nyt forsøg.';
+      }
+    }
+    plans?.addEventListener('toggle', () => { if (plans.open) refreshPlans(); });
+    byId('plan-refresh')?.addEventListener('click', () => refreshPlans());
+    byId('plan-create')?.addEventListener('submit', async event => {
+      event.preventDefault();
+      const form = event.currentTarget, data = new FormData(form);
+      const submit = form.querySelector('button');
+      if (submit.disabled) return;
+      submit.disabled = true;
+      try {
+        await refreshPlans('/api/tasks', { title: data.get('title'), prompt: data.get('prompt'),
+          category: 'research', activation: 'paused', steps: data.get('steps').split(/\r?\n/).filter(s => s.trim()) });
+      } finally { submit.disabled = false; }
+    });
+
     let historySnapshot = { items: [], revision: null, total: 0, nextCursor: null };
     let peer = null;
     let voiceLease = null;
@@ -2026,6 +2099,10 @@
       sessionEpoch++;
       caseBusy = false;
       caseSignature = null;
+      planRequest++;
+      if (plans) plans.open = false;
+      planList?.replaceChildren();
+      byId('plan-create')?.reset();
       byId('commitment-form')?.reset();
       byId('commitments')?.classList.add('hidden');
       byId('commitment-label')?.setAttribute('aria-expanded', 'false');

@@ -1,3 +1,4 @@
+import { createRecoveryCentre } from './recovery-centre.mjs';
 import { ownerDay, reviewCommitment, formatOwnerDay } from './owner-day.mjs';
 import { changeRecommendation } from './recommendation-controls.mjs';
 import { buildTodayOverview, planningInsights } from './planning-advisor.mjs';
@@ -3116,6 +3117,7 @@ const apiRouteHandlers = [
     settingsReview,
     mutateV5,
     systemHealth,
+    recoveryCentre: createRecoveryCentre({ backups: encryptedBackup, state, transact: mutateV5, save, version: packageVersion }),
     lanAgentClient,
     buildHomeNetworkHealth,
     rejseplanenClient,
