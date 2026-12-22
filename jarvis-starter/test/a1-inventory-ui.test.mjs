@@ -69,3 +69,53 @@ test('JarvisInventory: validates units, dates, duplicates, and expiry comparison
   const badUnit = inv.validateDraftItem({ name: 'smør', quantity: 1, unit: 'spand', expiresAt: '' }, 0);
   assert.match(badUnit.error, /understøttet enhed/);
 });
+
+test('JarvisInventory: reconcileAfterSave preserves mid-save edits and refreshes server metadata', () => {
+  const inv = loadInventoryHelpers();
+  const saved = {
+    configured: true,
+    revision: 4,
+    items: [
+      {
+        name: 'ris',
+        quantity: 750,
+        unit: 'g',
+        expiresAt: '2027-06-01',
+        lastConfirmedAt: '2026-12-22T10:15:00Z',
+        reservedQuantity: 200,
+        availableQuantity: 550,
+        expired: false,
+      },
+    ],
+  };
+
+  const clean = inv.reconcileAfterSave(saved, [{ _id: 'inv-1', name: 'ris', quantity: 750, unit: 'g', expiresAt: '2027-06-01' }], {
+    savedDraftVersion: 5,
+    currentDraftVersion: 5,
+  });
+  assert.equal(clean.preservedDraft, false);
+  assert.equal(clean.nextDraft, null);
+
+  const midSaveDraft = [
+    { _id: 'inv-1', name: 'ris', quantity: '950', unit: 'g', expiresAt: '2027-06-01', reservedQuantity: 0, availableQuantity: 750 },
+    { _id: 'inv-2', name: 'linser', quantity: '250', unit: 'g', expiresAt: '' },
+  ];
+  const reconciled = inv.reconcileAfterSave(saved, midSaveDraft, {
+    savedDraftVersion: 5,
+    currentDraftVersion: 7,
+  });
+  assert.equal(reconciled.preservedDraft, true);
+  assert.equal(reconciled.nextDraft.length, 2);
+  assert.equal(reconciled.nextDraft[0].quantity, '950');
+  assert.equal(reconciled.nextDraft[0].reservedQuantity, 200);
+  assert.equal(reconciled.nextDraft[0].lastConfirmedAt, '2026-12-22T10:15:00Z');
+  assert.equal(reconciled.nextDraft[1].name, 'linser');
+
+  const remainingDiff = inv.computeDiff(saved, reconciled.nextDraft);
+  assert.equal(remainingDiff.hasChanges, true);
+  assert.equal(remainingDiff.updated.length, 1);
+  assert.equal(remainingDiff.updated[0].after.quantity, 950);
+  assert.equal(remainingDiff.added.length, 1);
+  assert.equal(remainingDiff.added[0].name, 'linser');
+});
+

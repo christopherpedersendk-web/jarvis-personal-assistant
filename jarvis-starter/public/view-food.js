@@ -361,6 +361,35 @@
     };
   }
 
+  function reconcileAfterSave(savedInventory, currentDraft, { savedDraftVersion, currentDraftVersion }) {
+    const editedDuringSave = currentDraftVersion !== savedDraftVersion;
+    if (!editedDuringSave) {
+      return {
+        preservedDraft: false,
+        nextDraft: null,
+      };
+    }
+    const serverItems = Array.isArray(savedInventory?.items) ? savedInventory.items : [];
+    const serverByKey = new Map(serverItems.map(item => [inventoryKey(item), item]));
+    const nextDraft = (Array.isArray(currentDraft) ? currentDraft : []).map(row => {
+      const check = validateDraftItem(row, 0);
+      const matched = check.error ? null : serverByKey.get(check.item.key) || null;
+      if (!matched) return row;
+      return {
+        ...row,
+        lastConfirmedAt: matched.lastConfirmedAt || row.lastConfirmedAt || null,
+        reservedQuantity: Number(matched.reservedQuantity) || 0,
+        availableQuantity: Number(matched.availableQuantity) || 0,
+        expired: Boolean(matched.expired),
+        serverUnit: String(matched.unit || row.serverUnit || row.unit || 'stk'),
+      };
+    });
+    return {
+      preservedDraft: true,
+      nextDraft,
+    };
+  }
+
   globalThis.JarvisInventory = Object.freeze({
     UNITS: INVENTORY_UNITS,
     formatQty,
@@ -371,6 +400,7 @@
     inventoryKey,
     validateDraftItem,
     computeDiff,
+    reconcileAfterSave,
   });
 
   if (typeof document === 'undefined') return;
@@ -464,11 +494,20 @@
     let serverInventory = null;
     let draftInventoryItems = [];
     let nextInventoryRowId = 1;
+    let inventoryDraftVersion = 0;
+    let inventoryLoadSeq = 0;
     let configureEmptyRequested = false;
     let inventoryReviewOpen = false;
     let inventoryConflict = null;
     let inventorySaveError = null;
+    let inventoryMidSaveNotice = null;
     let inventorySaving = false;
+
+    function bumpDraftVersion() {
+      inventoryDraftVersion += 1;
+      inventoryMidSaveNotice = null;
+      inventorySaveError = null;
+    }
 
     function cloneServerToDraft(inv) {
       const items = Array.isArray(inv?.items) ? inv.items : [];
@@ -552,11 +591,73 @@
       }
     }
 
+    let inventoryCardUpdaters = [];
+
+    function renderInventoryHeader() {
+      const statusPill = byId('inventory-status-pill');
+      const metaEl = byId('inventory-meta');
+      const bannerEl = byId('inventory-state-banner');
+      const inv = serverInventory;
+      const todayIso = localTodayIso();
+      if (!inv) {
+        if (statusPill) {
+          statusPill.className = 'pill pill-neutral';
+          statusPill.textContent = 'Henter…';
+        }
+        if (metaEl) metaEl.textContent = 'Henter lagerstatus …';
+        if (bannerEl) bannerEl.textContent = 'Henter registreret lager …';
+        return;
+      }
+
+      const serverItems = Array.isArray(inv.items) ? inv.items : [];
+      const expiredCount = serverItems.filter(i => i.expired || isExpiredDate(i.expiresAt, todayIso)).length;
+      const reservedCount = serverItems.filter(i => (Number(i.reservedQuantity) || 0) > 0).length;
+
+      if (statusPill) {
+        if (!inv.configured) {
+          statusPill.className = 'pill pill-neutral';
+          statusPill.textContent = 'Ikke opsat';
+        } else if (serverItems.length === 0) {
+          statusPill.className = 'pill pill-green';
+          statusPill.textContent = `Tomt lager · rev. ${inv.revision}`;
+        } else {
+          statusPill.className = expiredCount > 0 ? 'pill pill-yellow' : 'pill pill-green';
+          statusPill.textContent = `${serverItems.length} ${serverItems.length === 1 ? 'vare' : 'varer'} · rev. ${inv.revision}`;
+        }
+      }
+
+      if (metaEl) {
+        if (!inv.configured) {
+          metaEl.textContent = `Revision ${inv.revision} · Ikke opsat endnu`;
+        } else {
+          const parts = [`Revision ${inv.revision}`];
+          if (inv.updatedAt) parts.push(`Opdateret ${formatTime(inv.updatedAt)}`);
+          if (reservedCount > 0) parts.push(`${reservedCount} reserveret til madplan`);
+          if (expiredCount > 0) parts.push(`${expiredCount} udløbet`);
+          metaEl.textContent = parts.join(' · ');
+        }
+      }
+
+      if (bannerEl) {
+        if (!inv.configured) {
+          bannerEl.textContent = 'Lageret er endnu ikke opsat. ASTINUS trækker ikke beholdning fra indkøbslisten, før du tilføjer varer eller gemmer et tomt lager.';
+        } else if (serverItems.length === 0) {
+          bannerEl.textContent = 'Lageret er opsat, men indeholder 0 varer (tomt lager). Tilføj varer nedenfor, når du har råvarer på lager.';
+        } else {
+          const summaryParts = [`${serverItems.length} registrerede ${serverItems.length === 1 ? 'vare' : 'varer'}`];
+          if (reservedCount > 0) summaryParts.push(`${reservedCount} med reservation fra aktiv madplan`);
+          if (expiredCount > 0) summaryParts.push(`${expiredCount} udløbet (tæller som 0 tilgængelig)`);
+          bannerEl.textContent = `Lageret er aktivt: ${summaryParts.join(' · ')}.`;
+        }
+      }
+    }
+
     function renderInventoryFooterAndReview() {
       const diff = currentInventoryDiff();
       renderInventoryAlerts(diff);
 
       const summaryEl = byId('inventory-draft-summary');
+      const reloadBtn = byId('inventory-reload-btn');
       const configEmptyBtn = byId('inventory-configure-empty-btn');
       const discardBtn = byId('inventory-discard-btn');
       const reviewBtn = byId('inventory-review-btn');
@@ -569,7 +670,7 @@
         if (!serverInventory) {
           summaryEl.textContent = 'Henter lager …';
         } else if (!diff.hasChanges) {
-          summaryEl.textContent = 'Ingen ugemte ændringer.';
+          summaryEl.textContent = inventoryMidSaveNotice || 'Ingen ugemte ændringer.';
         } else if (diff.configuresEmpty) {
           summaryEl.textContent = 'Kladde: opsætter lageret som tomt (0 varer).';
         } else {
@@ -577,13 +678,18 @@
           if (diff.added.length) parts.push(`${diff.added.length} tilføjet`);
           if (diff.updated.length) parts.push(`${diff.updated.length} ændret`);
           if (diff.removed.length) parts.push(`${diff.removed.length} fjernet`);
-          summaryEl.textContent = `Ugemte ændringer: ${parts.join(' · ')}.`;
+          const baseSummary = `Ugemte ændringer: ${parts.join(' · ')}.`;
+          summaryEl.textContent = inventoryMidSaveNotice ? `${inventoryMidSaveNotice} ${baseSummary}` : baseSummary;
         }
       }
 
+      if (reloadBtn) {
+        reloadBtn.disabled = inventorySaving;
+      }
       if (configEmptyBtn) {
         const showEmptyBtn = Boolean(serverInventory && !serverInventory.configured && draftInventoryItems.length === 0 && !configureEmptyRequested);
         configEmptyBtn.classList.toggle('hidden', !showEmptyBtn);
+        configEmptyBtn.disabled = inventorySaving;
       }
       if (discardBtn) {
         discardBtn.classList.toggle('hidden', !diff.hasChanges);
@@ -639,69 +745,19 @@
     }
 
     function renderInventory() {
-      const statusPill = byId('inventory-status-pill');
-      const metaEl = byId('inventory-meta');
-      const bannerEl = byId('inventory-state-banner');
       const listEl = byId('inventory-items-list');
       if (!listEl) return;
 
+      renderInventoryHeader();
+      inventoryCardUpdaters = [];
       const inv = serverInventory;
-      const todayIso = localTodayIso();
       if (!inv) {
-        if (statusPill) {
-          statusPill.className = 'pill pill-neutral';
-          statusPill.textContent = 'Henter…';
-        }
-        if (metaEl) metaEl.textContent = 'Henter lagerstatus …';
-        if (bannerEl) bannerEl.textContent = 'Henter registreret lager …';
         listEl.replaceChildren();
         renderInventoryFooterAndReview();
         return;
       }
 
       const serverItems = Array.isArray(inv.items) ? inv.items : [];
-      const expiredCount = serverItems.filter(i => i.expired || isExpiredDate(i.expiresAt, todayIso)).length;
-      const reservedCount = serverItems.filter(i => (Number(i.reservedQuantity) || 0) > 0).length;
-
-      if (statusPill) {
-        if (!inv.configured) {
-          statusPill.className = 'pill pill-neutral';
-          statusPill.textContent = 'Ikke opsat';
-        } else if (serverItems.length === 0) {
-          statusPill.className = 'pill pill-green';
-          statusPill.textContent = `Tomt lager · rev. ${inv.revision}`;
-        } else {
-          statusPill.className = expiredCount > 0 ? 'pill pill-yellow' : 'pill pill-green';
-          statusPill.textContent = `${serverItems.length} ${serverItems.length === 1 ? 'vare' : 'varer'} · rev. ${inv.revision}`;
-        }
-      }
-
-      if (metaEl) {
-        if (!inv.configured) {
-          metaEl.textContent = `Revision ${inv.revision} · Ikke opsat endnu`;
-        } else {
-          const parts = [`Revision ${inv.revision}`];
-          if (inv.updatedAt) parts.push(`Opdateret ${formatTime(inv.updatedAt)}`);
-          if (reservedCount > 0) parts.push(`${reservedCount} reserveret til madplan`);
-          if (expiredCount > 0) parts.push(`${expiredCount} udløbet`);
-          metaEl.textContent = parts.join(' · ');
-        }
-      }
-
-      if (bannerEl) {
-        if (!inv.configured) {
-          bannerEl.textContent = 'Lageret er endnu ikke opsat. ASTINUS trækker ikke beholdning fra indkøbslisten, før du tilføjer varer eller gemmer et tomt lager.';
-        } else if (serverItems.length === 0) {
-          bannerEl.textContent = 'Lageret er opsat, men indeholder 0 varer (tomt lager). Tilføj varer nedenfor, når du har råvarer på lager.';
-        } else {
-          const summaryParts = [`${serverItems.length} registrerede ${serverItems.length === 1 ? 'vare' : 'varer'}`];
-          if (reservedCount > 0) summaryParts.push(`${reservedCount} med reservation fra aktiv madplan`);
-          if (expiredCount > 0) summaryParts.push(`${expiredCount} udløbet (tæller som 0 tilgængelig)`);
-          bannerEl.textContent = `Lageret er aktivt: ${summaryParts.join(' · ')}.`;
-        }
-      }
-
-      const serverByKey = new Map(serverItems.map(item => [inventoryKey(item), item]));
       listEl.replaceChildren();
       if (!draftInventoryItems.length) {
         const emptyMsg = !inv.configured
@@ -717,34 +773,20 @@
       }
 
       for (const row of draftInventoryItems) {
-        const check = validateDraftItem(row, 0);
-        const matchedServer = check.error ? null : serverByKey.get(check.item.key) || null;
-        const isNew = !matchedServer;
-        const isEdited = Boolean(matchedServer && (
-          canonicalInventoryAmount(matchedServer).quantity !== check.item.quantity
-          || canonicalInventoryAmount(matchedServer).unit !== check.item.unit
-          || (matchedServer.expiresAt ?? null) !== (check.item.expiresAt ?? null)
-        ));
-        const rowExpired = check.error
-          ? Boolean(row.expired)
-          : isExpiredDate(check.item.expiresAt, todayIso);
-        const reservedQty = matchedServer ? (Number(matchedServer.reservedQuantity) || 0) : (Number(row.reservedQuantity) || 0);
-        const metricUnit = matchedServer ? matchedServer.unit : (check.error ? row.unit : check.item.unit);
-        const canonicalQty = check.error ? Number(row.quantity) || 0 : check.item.quantity;
-        const availableQty = matchedServer && !isEdited
-          ? (Number(matchedServer.availableQuantity) || 0)
-          : (rowExpired ? 0 : Math.max(0, roundQty(canonicalQty - reservedQty)));
-
         const badgesHost = el('div', { className: 'row-actions' });
         const metricsHost = el('div', { className: 'inventory-metrics' });
         const card = el('article', {
-          className: `inventory-item-card${rowExpired ? ' is-expired' : ''}${isNew || isEdited ? ' is-dirty' : ''}`,
+          className: 'inventory-item-card',
           dataset: { inventoryItem: row.name },
         });
 
         const updateCardSummary = () => {
+          const todayIso = localTodayIso();
+          const currentServerItems = Array.isArray(serverInventory?.items) ? serverInventory.items : [];
           const curCheck = validateDraftItem(row, 0);
-          const curServer = curCheck.error ? null : serverByKey.get(curCheck.item.key) || null;
+          const curServer = curCheck.error
+            ? null
+            : currentServerItems.find(item => inventoryKey(item) === curCheck.item.key) || null;
           const curNew = !curServer;
           const curEdited = Boolean(curServer && (
             canonicalInventoryAmount(curServer).quantity !== curCheck.item.quantity
@@ -781,6 +823,7 @@
           );
         };
 
+        inventoryCardUpdaters.push(updateCardSummary);
         updateCardSummary();
 
         const qtyInput = el('input', {
@@ -792,7 +835,7 @@
           'aria-label': `Antal for ${row.name}`,
           onInput: event => {
             row.quantity = event.target.value;
-            inventorySaveError = null;
+            bumpDraftVersion();
             updateCardSummary();
             renderInventoryFooterAndReview();
           },
@@ -805,7 +848,7 @@
           'aria-label': `Enhed for ${row.name}`,
           onInput: event => {
             row.unit = event.target.value;
-            inventorySaveError = null;
+            bumpDraftVersion();
             updateCardSummary();
             renderInventoryFooterAndReview();
           },
@@ -816,7 +859,7 @@
           'aria-label': `Udløbsdato for ${row.name}`,
           onChange: event => {
             row.expiresAt = event.target.value;
-            inventorySaveError = null;
+            bumpDraftVersion();
             updateCardSummary();
             renderInventoryFooterAndReview();
           },
@@ -828,7 +871,7 @@
           'aria-label': `Fjern ${row.name} fra kladde`,
           onClick: () => {
             draftInventoryItems = draftInventoryItems.filter(item => item._id !== row._id);
-            inventorySaveError = null;
+            bumpDraftVersion();
             renderInventory();
           },
         });
@@ -854,34 +897,49 @@
 
     async function loadInventory({ forceResetDraft = false, silent = false } = {}) {
       if (!getToken()) return;
+      const reqSeq = ++inventoryLoadSeq;
+      const startDraftVersion = inventoryDraftVersion;
       try {
         const res = await api('/api/meals/inventory');
+        if (reqSeq !== inventoryLoadSeq) return;
+        if (!forceResetDraft && inventorySaving) return;
         const nextInv = res?.inventory || { configured: false, revision: 1, updatedAt: null, items: [] };
         const hasDraft = Boolean(serverInventory && currentInventoryDiff().hasChanges);
-        if (!serverInventory || forceResetDraft || !hasDraft) {
+        const draftMutatedDuringLoad = inventoryDraftVersion !== startDraftVersion;
+        const hasPreLoadDraft = !serverInventory && (draftInventoryItems.length > 0 || configureEmptyRequested);
+        if (forceResetDraft || (!serverInventory && !hasPreLoadDraft) || (!hasDraft && !draftMutatedDuringLoad)) {
           serverInventory = nextInv;
           draftInventoryItems = cloneServerToDraft(nextInv);
           configureEmptyRequested = false;
           inventoryReviewOpen = false;
           inventoryConflict = null;
           inventorySaveError = null;
+          inventoryMidSaveNotice = null;
+          if (forceResetDraft) inventoryDraftVersion += 1;
+          renderInventory();
+        } else if (!serverInventory) {
+          serverInventory = nextInv;
+          renderInventoryHeader();
+          for (const updater of inventoryCardUpdaters) updater();
+          renderInventoryFooterAndReview();
         } else if (nextInv.revision !== serverInventory.revision) {
           inventoryConflict = {
             message: 'Lageret er ændret siden du begyndte at redigere. Den nyere liste på serveren er ikke overskrevet.',
             serverRevision: nextInv.revision,
             serverUpdatedAt: nextInv.updatedAt || null,
           };
+          renderInventoryFooterAndReview();
         }
-        renderInventory();
         if (forceResetDraft && !silent) toast('Aktuelt lager genindlæst.');
       } catch (error) {
+        if (reqSeq !== inventoryLoadSeq) return;
         inventorySaveError = error.message || 'Kunne ikke hente lageret.';
-        renderInventory();
+        renderInventoryFooterAndReview();
       }
     }
 
     byId('inventory-reload-btn')?.addEventListener('click', async () => {
-      if (!getToken()) return;
+      if (!getToken() || inventorySaving) return;
       const hasDraft = Boolean(serverInventory && currentInventoryDiff().hasChanges);
       if (hasDraft) {
         try {
@@ -946,7 +1004,7 @@
         serverUnit: check.item.unit,
       });
       configureEmptyRequested = false;
-      inventorySaveError = null;
+      bumpDraftVersion();
       if (nameInput) nameInput.value = '';
       if (qtyInput) qtyInput.value = '1';
       if (unitInput) unitInput.value = 'stk';
@@ -956,18 +1014,19 @@
     });
 
     byId('inventory-configure-empty-btn')?.addEventListener('click', () => {
+      if (inventorySaving) return;
       configureEmptyRequested = true;
       inventoryReviewOpen = true;
-      inventorySaveError = null;
+      bumpDraftVersion();
       renderInventory();
     });
 
     byId('inventory-discard-btn')?.addEventListener('click', () => {
-      if (!serverInventory) return;
+      if (!serverInventory || inventorySaving) return;
       draftInventoryItems = cloneServerToDraft(serverInventory);
       configureEmptyRequested = false;
       inventoryReviewOpen = false;
-      inventorySaveError = null;
+      bumpDraftVersion();
       renderInventory();
       toast('Kladden blev fortrudt.');
     });
@@ -992,8 +1051,10 @@
         renderInventoryFooterAndReview();
         return;
       }
+      const savedDraftVersion = inventoryDraftVersion;
       inventorySaving = true;
       inventorySaveError = null;
+      inventoryMidSaveNotice = null;
       renderInventoryFooterAndReview();
       try {
         const res = await api('/api/meals/inventory', {
@@ -1003,14 +1064,56 @@
             items: diff.payloadItems,
           }),
         });
+        inventoryLoadSeq += 1;
         serverInventory = res?.inventory || serverInventory;
-        draftInventoryItems = cloneServerToDraft(serverInventory);
-        configureEmptyRequested = false;
+        const reconciled = reconcileAfterSave(serverInventory, draftInventoryItems, {
+          savedDraftVersion,
+          currentDraftVersion: inventoryDraftVersion,
+        });
         inventoryReviewOpen = false;
         inventoryConflict = null;
         inventorySaveError = null;
-        toast(`Lager gemt (rev. ${serverInventory.revision}). Genberegn indkøbslisten ved aktiv madplan.`);
-        renderInventory();
+        if (reconciled.preservedDraft) {
+          configureEmptyRequested = false;
+          const listEl = byId('inventory-items-list');
+          const preserveFocus = Boolean(listEl && document.activeElement && listEl.contains(document.activeElement));
+          if (preserveFocus) {
+            const byRowId = new Map(reconciled.nextDraft.map(item => [item._id, item]));
+            for (const row of draftInventoryItems) {
+              const updated = byRowId.get(row._id);
+              if (!updated) continue;
+              row.lastConfirmedAt = updated.lastConfirmedAt;
+              row.reservedQuantity = updated.reservedQuantity;
+              row.availableQuantity = updated.availableQuantity;
+              row.expired = updated.expired;
+              row.serverUnit = updated.serverUnit;
+            }
+          } else {
+            draftInventoryItems = reconciled.nextDraft;
+          }
+          const remainingDiff = currentInventoryDiff();
+          if (remainingDiff.hasChanges) {
+            inventoryMidSaveNotice = `Tidligere ændringer gemt (rev. ${serverInventory.revision}). Nye rettelser foretaget under gemning er bevaret i kladden.`;
+            toast(inventoryMidSaveNotice);
+          } else {
+            inventoryMidSaveNotice = null;
+            toast(`Lager gemt (rev. ${serverInventory.revision}). Genberegn indkøbslisten ved aktiv madplan.`);
+          }
+          if (preserveFocus) {
+            renderInventoryHeader();
+            for (const updater of inventoryCardUpdaters) updater();
+            renderInventoryFooterAndReview();
+          } else {
+            renderInventory();
+          }
+        } else {
+          draftInventoryItems = cloneServerToDraft(serverInventory);
+          configureEmptyRequested = false;
+          inventoryMidSaveNotice = null;
+          toast(`Lager gemt (rev. ${serverInventory.revision}). Genberegn indkøbslisten ved aktiv madplan.`);
+          renderInventory();
+        }
+        inventorySaving = false;
         refreshMealsTab();
       } catch (error) {
         let detectedServerRev = null;

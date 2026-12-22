@@ -115,6 +115,8 @@ def run_engine(playwright, engine_name: str, artifact_dir: Path | None):
         page_errors = []
 
         fail_put = [False]
+        hold_put_once = [False]
+        held_put_routes = []
 
         def handle_route(route):
             url = route.request.url
@@ -127,6 +129,10 @@ def run_engine(playwright, engine_name: str, artifact_dir: Path | None):
                     content_type="application/json",
                     body=json.dumps({"error": "Syntetisk gemmefejl"}),
                 )
+                return
+            if hold_put_once[0] and route.request.method == "PUT" and url.endswith("/api/meals/inventory"):
+                hold_put_once[0] = False
+                held_put_routes.append(route)
                 return
             if engine_name == "webkit" and route.request.resource_type == "document":
                 resp = route.fetch()
@@ -306,6 +312,60 @@ def run_engine(playwright, engine_name: str, artifact_dir: Path | None):
         fail_put[0] = False
         page.locator("#inventory-discard-btn").click()
 
+        # 6b. Mid-save edits made while PUT /api/meals/inventory is in-flight must NOT be lost
+        pre_midsave_rev = api_json(origin, "GET", "/api/meals/inventory")["inventory"]["revision"]
+        ris_qty = page.locator('[data-inventory-item="ris"] input[type="number"]')
+        ris_qty.fill("800")
+        page.locator("#inventory-review-btn").click()
+        page.locator("#inventory-review-panel").wait_for(state="visible")
+        hold_put_once[0] = True
+        page.locator("#inventory-confirm-save-btn").click()
+        # Wait for PUT request to be intercepted and held in-flight
+        deadline = time.time() + 5
+        while not held_put_routes and time.time() < deadline:
+            page.wait_for_timeout(20)
+        assert held_put_routes, f"{engine_name}: expected PUT /api/meals/inventory to be held in-flight"
+
+        # While PUT is still in-flight: add a new item AND edit ris quantity (leaving focus in ris input)
+        page.locator("#inventory-add-name").fill("linser")
+        page.locator("#inventory-add-qty").fill("250")
+        page.locator("#inventory-add-unit").fill("g")
+        page.locator("#inventory-add-submit").click()
+        ris_qty = page.locator('[data-inventory-item="ris"] input[type="number"]')
+        ris_qty.fill("950")
+        ris_qty.focus()
+
+        # Release the in-flight PUT (which saves ris=800 at rev+1)
+        held_put_routes.pop(0).continue_()
+        page.wait_for_function(
+            f"() => document.getElementById('inventory-status-pill')?.textContent?.includes('rev. {pre_midsave_rev + 1}')"
+        )
+        # Allow post-save background refreshMealsTab() -> loadInventory() to settle
+        page.wait_for_timeout(200)
+
+        # Verify mid-save edits were preserved and focus stayed in the ris quantity input
+        assert page.locator('[data-inventory-item="linser"]').is_visible(), f"{engine_name}: mid-save added item lost!"
+        assert ris_qty.input_value() == "950", f"{engine_name}: mid-save quantity edit lost: {ris_qty.input_value()}"
+        focused_aria = page.evaluate("() => document.activeElement?.getAttribute('aria-label') || ''")
+        assert focused_aria == "Antal for ris", f"{engine_name}: focus lost during mid-save completion ({focused_aria!r})"
+        summary_text = page.locator("#inventory-draft-summary").text_content()
+        assert "bevaret i kladden" in summary_text, f"{engine_name}: missing mid-save notice: {summary_text}"
+
+        # Continue editing the still-focused input and save the remaining mid-save draft cleanly
+        ris_qty.fill("960")
+        page.locator("#inventory-review-btn").click()
+        page.locator("#inventory-review-panel").wait_for(state="visible")
+        midsave_diff = page.locator("#inventory-review-list").text_content()
+        assert "linser" in midsave_diff and "960 g" in midsave_diff, f"{engine_name}: wrong post-midsave diff: {midsave_diff}"
+        page.locator("#inventory-confirm-save-btn").click()
+        page.wait_for_function(
+            f"() => document.getElementById('inventory-status-pill')?.textContent?.includes('rev. {pre_midsave_rev + 2}')"
+        )
+        final_inv = api_json(origin, "GET", "/api/meals/inventory")["inventory"]
+        by_name = {i["name"]: i for i in final_inv["items"]}
+        assert by_name["ris"]["quantity"] == 960, f"{engine_name}: expected ris=960 after follow-up save, got {by_name}"
+        assert by_name["linser"]["quantity"] == 250, f"{engine_name}: expected linser=250 after follow-up save, got {by_name}"
+
         # 7. Mobile viewports (390x844 and 320x700)
         for w, h, tag in [(390, 844, "mobile-390"), (320, 700, "mobile-320")]:
             page.set_viewport_size({"width": w, "height": h})
@@ -322,7 +382,7 @@ def run_engine(playwright, engine_name: str, artifact_dir: Path | None):
             if "409" not in msg and "500" not in msg and "Conflict" not in msg and "Internal Server Error" not in msg
         ]
         assert not unexpected_console, f"{engine_name}: console errors: {unexpected_console}"
-        print(f"PASS [{engine_name}]: unconfigured/empty, add/edit/remove, expired+reserved, two-tab conflict, failed save, 1280/390/320px")
+        print(f"PASS [{engine_name}]: unconfigured/empty, add/edit/remove, expired+reserved, two-tab conflict, failed save, mid-save edit preservation, 1280/390/320px")
     finally:
         if browser:
             browser.close()
