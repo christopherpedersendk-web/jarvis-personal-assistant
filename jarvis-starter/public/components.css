@@ -830,3 +830,37 @@ textarea::placeholder {
   border-radius: var(--radius-md, 8px);
   align-self: flex-start;
 }
+
+/* Decision history & inbox trace (A3) */
+.decision-meta-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+.decision-meta-value {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.approval-item.is-unavailable {
+  border-color: var(--border);
+  opacity: 0.88;
+}
+
+.approval-item.is-highlight {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.action-unavailable-btn {
+  opacity: 0.65;
+  cursor: not-allowed;
+  border: 1px dashed var(--border-control);
+  color: var(--text-muted);
+  white-space: normal;
+  text-align: left;
+}
+
