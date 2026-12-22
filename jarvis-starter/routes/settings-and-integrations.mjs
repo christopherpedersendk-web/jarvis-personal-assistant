@@ -724,7 +724,7 @@ export function createSettingsAndIntegrationsRoutes({
       let input;
       try { input = await bodyJson(req, 24_000); }
       catch { json(res, 400, { status: 'invalid' }); return true; }
-      const result = await previewLocalMail(input, { ollamaClient, providerControl });
+      const result = await previewLocalMail(input, { ollamaClient: ollamaClient?.forTask?.('mail') ?? ollamaClient, providerControl });
       json(res, result.status === 'invalid' ? 400 : result.status === 'unavailable' ? 503 : 200, result);
       return true;
     }
@@ -744,7 +744,7 @@ export function createSettingsAndIntegrationsRoutes({
     }
 
     if (req.method === 'GET' && path === '/api/ollama/status') {
-      json(res, 200, ollamaClient ? ollamaClient.status() : { configured: false });
+      json(res, 200, ollamaClient ? { ...ollamaClient.status(), routes: ollamaClient.routingStatus?.() } : { configured: false });
       return true;
     }
     if (req.method === 'POST' && path === '/api/ollama/test') {

@@ -73,7 +73,7 @@ import {
   screenReceiptMatches,
 } from './local-privacy-router.mjs';
 import { WebPushService } from './web-push.mjs';
-import { createOllamaClient } from './ollama-client.mjs';
+import { createLocalModelPool } from './local-model-pool.mjs';
 import { QuickCaptureService, isQuickCaptureRequest } from './quick-capture.mjs';
 import {discordDevelopmentReply} from './codex-bridge.mjs';
 import {SelfDevelopment} from './self-development.mjs';
@@ -552,7 +552,9 @@ const ownerReview = createOwnerReview({
 });
 
 const personalTasks = new PersonalTasks({ state, save });
+const localModels = createLocalModelPool({ control: providerControl });
 const llmRouter = new LlmRouter({
+  localModels,
   env: process.env,
   knownSecrets,
   openaiRequest: (path, options) => rawOpenaiFetch(path, options),
@@ -671,13 +673,13 @@ const documentVault = new DocumentVaultService({ dataDirectory: dirname(dataPath
 const mcpRegistry = new McpRegistryService({ state, save, transact: mutateV5, control: providerControl });
 const playbookDrafts = new PlaybookDraftsService({ state, save, transact: mutateV5 });
 const groceryMcp = new GroceryMcpService({ state, save, transact: mutateV5 });
-const ollamaClient = createOllamaClient({ control: providerControl });
+const ollamaClient = { ...localModels.forTask('chat'), forTask: localModels.forTask, routingStatus: localModels.status };
 const topicBriefings = new TopicBriefingService({
   state,
   save,
   transact: mutateV5,
   control: providerControl,
-  summarizer: ollamaClient,
+  summarizer: localModels.forTask('briefing'),
   searchWeb: (query, opts) => researchSearch({ query, count: opts?.count || 3 }),
 });
 const subscriptionTracker = new SubscriptionTrackerService({ state, save, transact: mutateV5 });
@@ -688,7 +690,7 @@ const quickCapture = new QuickCaptureService({
   subscriptionTracker,
 });
 const emailPrivacyFirewall = new EmailPrivacyFirewall({
-  ollamaClient,
+  ollamaClient: localModels.forTask('mail'),
   getMode: () => process.env.ASTINUS_EMAIL_PRIVACY_MODE || 'local_screened',
   getLocalSortEnabled: () => process.env.ASTINUS_EMAIL_LOCAL_SORT !== 'no',
   knownSecrets,
@@ -1285,7 +1287,7 @@ async function handleLiveTool(name, args, { scope = 'owner' } = {}) {
         documentVault.search(args.query, { category: args.category || null, limit: args.limit }),
         {
           mode: localProvidersOnly() ? 'local_only' : emailPrivacyFirewall.mode(),
-          ollamaClient,
+          ollamaClient: localModels.forTask('documents'),
           extraSecrets: knownSecrets(),
           onAudit: (ev, detail) => securityAudit.record(ev, detail),
         },
