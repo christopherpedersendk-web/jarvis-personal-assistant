@@ -1,3 +1,4 @@
+import { createLocalModelPool } from './local-model-pool.mjs';
 import { randomUUID } from 'node:crypto';
 import { localProvidersOnly, redactSecrets } from './privacy.mjs';
 import { validateOllamaUrl } from './ollama-client.mjs';
@@ -334,8 +335,10 @@ export class LlmRouter {
     openaiRequest = null,
     knownSecrets = () => [],
     localOnly = null,
+    localModels = null,
   } = {}) {
     this.env = env;
+    this.localModels = localModels ?? createLocalModelPool({ env, fetcher: fetchImpl });
     this.fetchImpl = fetchImpl;
     this.openaiRequest = openaiRequest;
     this.knownSecrets = knownSecrets;
@@ -479,32 +482,34 @@ export class LlmRouter {
       const rawBaseUrl = String(this.env.OLLAMA_BASE_URL || 'http://127.0.0.1:11434').trim();
       const baseUrl = validateOllamaUrl(rawBaseUrl).replace(/\/+$/, '');
       const payload = { ...buildChatCompletionsPayload({ ...redactedBody, provider: 'ollama' }), stream: false };
-      let providerStatus;
-      try {
-        const response = await this.fetchImpl(`${baseUrl}/api/chat`, {
-          method: 'POST',
-          redirect: 'error',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-          signal: combinedSignal,
-        });
-        if (!response.ok) {
-          providerStatus = response.status;
-          throw new Error();
+      return this.localModels.chat(model, async () => {
+        let providerStatus;
+        try {
+          const response = await this.fetchImpl(`${baseUrl}/api/chat`, {
+            method: 'POST',
+            redirect: 'error',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+            signal: combinedSignal,
+          });
+          if (!response.ok) {
+            providerStatus = response.status;
+            throw new Error();
+          }
+          const data = await response.json();
+          combinedSignal.throwIfAborted();
+          const current = validateOllamaUrl(String(this.env.OLLAMA_BASE_URL || 'http://127.0.0.1:11434').trim());
+          if (current !== baseUrl || data?.error || data?.done === false) throw new Error();
+          const result = normalizeChatCompletionsResponse(data, 'ollama', model);
+          if (!result.output.length) throw new Error();
+          return result;
+        } catch {
+          if (combinedSignal.aborted) combinedSignal.throwIfAborted();
+          throw Object.assign(new Error('Ollama kunne ikke levere et gyldigt svar.'), {
+            code: 'OLLAMA_UNAVAILABLE', providerStatus,
+          });
         }
-        const data = await response.json();
-        combinedSignal.throwIfAborted();
-        const current = validateOllamaUrl(String(this.env.OLLAMA_BASE_URL || 'http://127.0.0.1:11434').trim());
-        if (current !== baseUrl || data?.error || data?.done === false) throw new Error();
-        const result = normalizeChatCompletionsResponse(data, 'ollama', model);
-        if (!result.output.length) throw new Error();
-        return result;
-      } catch {
-        if (combinedSignal.aborted) combinedSignal.throwIfAborted();
-        throw Object.assign(new Error('Ollama kunne ikke levere et gyldigt svar.'), {
-          code: 'OLLAMA_UNAVAILABLE', providerStatus,
-        });
-      }
+      });
     }
 
     throw new Error(`Ikke-understøttet LLM-udbyder: ${provider}`);
