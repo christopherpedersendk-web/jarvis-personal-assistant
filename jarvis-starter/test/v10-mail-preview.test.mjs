@@ -69,3 +69,9 @@ test('C4 outage or invalid response has no fallback, retries or raw diagnostics'
     assert.equal(r.calls.length, 1);
   }
 });
+
+test('C4 no matching evidence forces high uncertainty even on confident output', async () => {
+  const r = await run({ optIn: true, subject: 'Hello' }, { category: 'bill', uncertainty: 'low' });
+  assert.equal(r.data.uncertainty, 'high');
+  assert.match(r.data.reason, /manuelt/);
+});
