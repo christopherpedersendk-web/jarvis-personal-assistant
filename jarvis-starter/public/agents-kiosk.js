@@ -1,5 +1,165 @@
 // Extracted Kiosk Controller UI module for ASTINUS v9.3.0 (from view-agents.js).
 (() => {
+  const LEVEL_LABELS = Object.freeze({
+    green: 'Normal',
+    amber: 'Advarsel',
+    yellow: 'Advarsel',
+    red: 'Driftsafbrydelse',
+    neutral: 'Neutral',
+  });
+
+  // Explicitly labeled browser-only replay scenarios using ONLY existing ESP32 snapshot tile fields
+  // (title, value, sub, level). Never persisted to server or ESP32 payload.
+  const HALLWAY_SCENARIOS = Object.freeze([
+    {
+      id: 'live',
+      label: 'Aktuelt snapshot',
+      simulated: false,
+      description: 'Viser seneste rigtige snapshot fra serveren uden simulering.',
+      tile: null,
+    },
+    {
+      id: 'bus_train',
+      label: 'Simulér: Bus + tog',
+      simulated: true,
+      description: 'SIMULERET: Bus og S-tog kører planmæssigt i entrévisningen.',
+      tile: {
+        title: 'Næste afgang · Emdrup St.',
+        value: '5C 08:14 · B 08:17',
+        sub: 'Planlagt +1 min · Bus og S-tog',
+        level: 'green',
+      },
+    },
+    {
+      id: 'cancellation',
+      label: 'Simulér: Aflysning',
+      simulated: true,
+      description: 'SIMULERET: Næste busafgang er aflyst; efterfølgende bus og S-tog vises.',
+      tile: {
+        title: 'Aflyst 5C 08:14',
+        value: '5C 08:26 · B 08:17',
+        sub: 'Næste bus 08:26 · Aflysning registreret',
+        level: 'amber',
+      },
+    },
+    {
+      id: 'stale',
+      label: 'Simulér: Forældet',
+      simulated: true,
+      description: 'SIMULERET: Live-prognoser er forældede; køreplan vises med advarsel.',
+      tile: {
+        title: 'Næste afgang · Emdrup St.',
+        value: '5C 08:14 · B 08:17',
+        sub: 'Planlagt · Live forældet',
+        level: 'amber',
+      },
+    },
+    {
+      id: 'outage',
+      label: 'Simulér: Afbrydelse',
+      simulated: true,
+      description: 'SIMULERET: Live-tjenesten er afbrudt; køreplan vises som reserve.',
+      tile: {
+        title: 'Næste afgang · Emdrup St.',
+        value: '5C 08:14 · B 08:17',
+        sub: 'Køreplan · Live afbrudt',
+        level: 'red',
+      },
+    },
+    {
+      id: 'no_data',
+      label: 'Simulér: Ingen data',
+      simulated: true,
+      description: 'SIMULERET: Hverken bus- eller togdata er tilgængelige.',
+      tile: {
+        title: 'Næste afgang',
+        value: 'Ingen data',
+        sub: 'Ingen bus- eller togdata tilgængelig',
+        level: 'neutral',
+      },
+    },
+    {
+      id: 'long_labels',
+      label: 'Simulér: Lange etiketter',
+      simulated: true,
+      description: 'SIMULERET: Ekstra lange danske stations- og retningstekster til layoutkontrol.',
+      tile: {
+        title: 'Københavns Hovedbanegård · Perron 4',
+        value: '5C 08:14 (+4m) · Linje B 08:19',
+        sub: 'Midlertidig omlægning ved Nørrebro Station · Live forældet',
+        level: 'amber',
+      },
+    },
+  ]);
+
+  function getScenario(id = 'live') {
+    return HALLWAY_SCENARIOS.find(s => s.id === id) || HALLWAY_SCENARIOS[0];
+  }
+
+  function levelLabel(level) {
+    return Object.hasOwn(LEVEL_LABELS, level) ? LEVEL_LABELS[level] : 'Neutral';
+  }
+
+  function buildTileAccessibleText({ title, value, sub, level = 'neutral', simulated = false }) {
+    const prefix = simulated ? '[SIMULERET] ' : '';
+    const status = levelLabel(level);
+    return `${prefix}${title}: ${value}${sub ? ` — ${sub}` : ''} (Status: ${status})`;
+  }
+
+  function resolvePreviewTiles(pageWidgets, liveTiles, scenarioId = 'live', widgetMetaFn = () => ({ defaultTitle: '', label: '', interactive: false })) {
+    const scenario = getScenario(scenarioId);
+    const widgets = Array.isArray(pageWidgets) ? pageWidgets : [];
+    const live = Array.isArray(liveTiles) ? liveTiles : [];
+    let transitMatched = false;
+
+    const tiles = widgets.map(w => {
+      const liveTile = live.find(t => t.id === w.id) || null;
+      const meta = widgetMetaFn(w.type);
+      const isTransit = w.type === 'transit_next';
+      if (isTransit && scenario.simulated && scenario.tile) {
+        transitMatched = true;
+        return {
+          id: w.id,
+          type: w.type,
+          title: scenario.tile.title,
+          value: scenario.tile.value,
+          sub: scenario.tile.sub,
+          level: scenario.tile.level || 'neutral',
+          simulated: true,
+        };
+      }
+      const title = (isTransit && liveTile?.title) || w.title || meta.defaultTitle || w.type;
+      const value = liveTile?.value || (meta.interactive ? 'Tryk' : 'Live data');
+      const sub = liveTile?.sub || meta.label || '';
+      const level = liveTile?.level || 'neutral';
+      return { id: w.id, type: w.type, title, value, sub, level, simulated: false };
+    });
+
+    if (scenario.simulated && scenario.tile && !transitMatched) {
+      tiles.unshift({
+        id: 'preview-sim-transit',
+        type: 'transit_next',
+        title: scenario.tile.title,
+        value: scenario.tile.value,
+        sub: scenario.tile.sub,
+        level: scenario.tile.level || 'neutral',
+        simulated: true,
+      });
+    }
+    return { scenario, tiles };
+  }
+
+  globalThis.JarvisKioskPreview = Object.freeze({
+    SCENARIOS: HALLWAY_SCENARIOS,
+    LEVEL_LABELS,
+    getScenario,
+    levelLabel,
+    buildTileAccessibleText,
+    resolvePreviewTiles,
+  });
+
+  if (typeof document === 'undefined') return;
+
   function create({ api, toast, el, pill, byId }) {
     const kioskState = {
       layout: null,
@@ -9,6 +169,7 @@
       selectedDeviceId: '',
       selectedBoard: 'guition-4848s040',
       activePageIdx: 0,
+      previewScenario: 'live',
       dirty: false,
     };
 
@@ -59,13 +220,66 @@
       }
     }
 
+    function renderKioskPreviewControls() {
+      const resRow = byId('kiosk-preview-res-row');
+      const is480x320 = kioskState.selectedBoard === 'generic-480x320';
+      if (resRow) {
+        resRow.replaceChildren(
+          el('button', {
+            type: 'button',
+            className: `${!is480x320 ? 'primary' : 'secondary'} compact-btn`,
+            'aria-pressed': String(!is480x320),
+            dataset: { previewRes: '480x480' },
+            text: '480×480 (Kvadratisk)',
+            onClick: () => {
+              if (kioskState.selectedBoard === 'generic-480x320') kioskState.selectedBoard = 'guition-4848s040';
+              renderKioskLayoutEditor();
+            },
+          }),
+          el('button', {
+            type: 'button',
+            className: `${is480x320 ? 'primary' : 'secondary'} compact-btn`,
+            'aria-pressed': String(is480x320),
+            dataset: { previewRes: '480x320' },
+            text: '480×320 (Landskab)',
+            onClick: () => {
+              kioskState.selectedBoard = 'generic-480x320';
+              renderKioskLayoutEditor();
+            },
+          }),
+        );
+      }
+
+      const scenRow = byId('kiosk-preview-scenarios-row');
+      if (scenRow) {
+        scenRow.replaceChildren(...HALLWAY_SCENARIOS.map(scen => {
+          const active = kioskState.previewScenario === scen.id;
+          return el('button', {
+            type: 'button',
+            className: `${active ? 'primary' : 'secondary'} compact-btn`,
+            'aria-pressed': String(active),
+            dataset: { previewScenario: scen.id },
+            text: scen.label,
+            onClick: () => {
+              kioskState.previewScenario = scen.id;
+              renderKioskPreview();
+            },
+          });
+        }));
+      }
+    }
+
     function renderKioskPreview() {
       const frame = byId('kiosk-preview-frame');
       const layout = kioskState.layout;
       if (!frame || !layout) return;
+      renderKioskPreviewControls();
+
       const theme = layout.theme || 'dark';
       const is480x320 = kioskState.selectedBoard === 'generic-480x320';
+      const resLabel = is480x320 ? '480×320' : '480×480';
       frame.className = `kiosk-preview-frame kiosk-theme-${theme}${is480x320 ? ' kiosk-preview-480x320' : ''}`;
+      frame.dataset.resolution = resLabel;
 
       const pages = Array.isArray(layout.pages) && layout.pages.length ? layout.pages : [{ id: 'home', title: 'Overblik', widgets: [] }];
       const pIdx = Math.max(0, Math.min(kioskState.activePageIdx, pages.length - 1));
@@ -74,6 +288,29 @@
       const livePage = kioskState.preview?.layout?.pages?.[pIdx] || null;
       const liveHdr = kioskState.preview?.layout?.header || [];
 
+      const { scenario, tiles } = resolvePreviewTiles(
+        activePage.widgets || [],
+        livePage?.tiles || [],
+        kioskState.previewScenario,
+        wType => {
+          const meta = kioskWidgetMeta(wType);
+          return meta;
+        },
+      );
+      frame.dataset.scenario = scenario.id;
+      frame.dataset.simulated = String(scenario.simulated);
+
+      const simBanner = byId('kiosk-preview-sim-banner');
+      if (simBanner) {
+        if (scenario.simulated) {
+          simBanner.classList.remove('hidden');
+          simBanner.textContent = `SIMULERET DATA (${scenario.label}): ${scenario.description} Kun lokal forhåndsvisning — ESP32-payload ændres ikke, og fysisk accepttest er stadig åben.`;
+        } else {
+          simBanner.classList.add('hidden');
+          simBanner.textContent = '';
+        }
+      }
+
       const headerBar = el('div', { className: 'kiosk-preview-header' });
       const headerItems = Array.isArray(layout.headerWidgets) && layout.headerWidgets.length ? layout.headerWidgets : ['clock'];
       for (const hType of headerItems.slice(0, 3)) {
@@ -81,28 +318,48 @@
         const fallback = hType === 'clock' ? '08:15' : hType === 'weather' ? '8°C' : hType === 'dk2_price' ? '1,25 kr' : hType === 'alerts' ? '0 godk.' : 'I dag';
         headerBar.append(el('span', { text: liveMatch?.text || fallback }));
       }
+      if (scenario.simulated) {
+        headerBar.append(el('span', { text: 'SIMULERET', title: 'Simuleret testdata i browserens forhåndsvisning' }));
+      }
 
       const grid = el('div', { className: `kiosk-preview-grid kiosk-cols-${layout.columns === 3 ? 3 : 2}` });
-      for (let i = 0; i < (activePage.widgets || []).length; i++) {
-        const w = activePage.widgets[i];
-        const liveTile = (livePage?.tiles || []).find(t => t.id === w.id) || null;
-        const meta = kioskWidgetMeta(w.type);
-        const valText = liveTile?.value || (meta.interactive ? 'Tryk' : 'Live data');
-        const subText = liveTile?.sub || kioskTargetValue(w) || meta.label;
-        grid.append(el('div', { className: 'kiosk-preview-tile' },
-          el('span', { className: 'kiosk-preview-tile-title', text: w.type === 'transit_next' && liveTile?.title || w.title || meta.defaultTitle }),
-          el('span', { className: 'kiosk-preview-tile-val', text: valText }),
-          el('span', { className: 'kiosk-preview-tile-sub', text: subText }),
+      const accessibleParts = [];
+      for (const tile of tiles) {
+        const level = ['green', 'amber', 'yellow', 'red', 'neutral'].includes(tile.level) ? tile.level : 'neutral';
+        const fullSub = tile.sub || kioskTargetValue((activePage.widgets || []).find(w => w.id === tile.id)) || '';
+        const a11yText = buildTileAccessibleText({
+          title: tile.title,
+          value: tile.value,
+          sub: fullSub,
+          level,
+          simulated: tile.simulated,
+        });
+        accessibleParts.push(a11yText);
+        grid.append(el('div', {
+          className: `kiosk-preview-tile kiosk-tile-${level}`,
+          role: 'group',
+          'aria-label': a11yText,
+          dataset: { tileType: tile.type, tileLevel: level, tileSimulated: String(tile.simulated) },
+        },
+          el('span', { className: 'kiosk-preview-tile-title', text: tile.title, title: tile.title }),
+          el('span', { className: 'kiosk-preview-tile-val', text: tile.value, title: tile.value }),
+          el('span', { className: 'kiosk-preview-tile-sub', text: fullSub, title: fullSub }),
         ));
       }
 
       const footer = el('div', { className: 'kiosk-preview-footer' },
-        el('span', { text: pages.length > 1 ? '< Side' : (is480x320 ? '4" 480×320' : '4" 480×480') }),
+        el('span', { text: pages.length > 1 ? '< Side' : `4" ${resLabel}` }),
         el('span', { text: `${activePage.title} (${pIdx + 1}/${pages.length})` }),
-        el('span', { text: pages.length > 1 ? 'Side >' : `${layout.refreshSeconds || 30}s` }),
+        el('span', { text: scenario.simulated ? 'SIMULERET' : (pages.length > 1 ? 'Side >' : `${layout.refreshSeconds || 30}s`) }),
       );
 
       frame.replaceChildren(headerBar, grid, footer);
+
+      const a11yStatus = byId('kiosk-preview-a11y-status');
+      if (a11yStatus) {
+        const modePrefix = scenario.simulated ? 'SIMULERET testvisning' : 'Aktuelt snapshot';
+        a11yStatus.textContent = `Forhåndsvisning (${resLabel} · ${modePrefix}): ${accessibleParts.join(' | ')}`;
+      }
     }
 
     function renderKioskLayoutEditor() {

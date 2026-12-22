@@ -75,6 +75,182 @@
 
   globalThis.JarvisToday = Object.freeze({ dayRange, calendarSummary, dateOf, agendaSource });
 
+  const DECISION_CHANNELS = Object.freeze({
+    web: 'Web',
+    discord: 'Discord',
+    automatic: 'Automatisk',
+  });
+
+  const PENDING_STATUSES = new Set(['pending', 'draft', 'ready', 'draft_pr']);
+  const SUCCESS_STATUSES = new Set(['completed', 'approved', 'executed', 'sent', 'created']);
+  const WARNING_STATUSES = new Set(['executing', 'applying', 'partial', 'completed_partial', 'unknown', 'undoing']);
+  const EXPIRED_OR_FAILED_STATUSES = new Set(['expired', 'failed']);
+
+  function normalizeTraceText(value) {
+    return String(value || '')
+      .normalize('NFKC')
+      .toLocaleLowerCase('da-DK')
+      .trim()
+      .replace(/\s+/g, ' ');
+  }
+
+  function channelLabel(channel) {
+    return Object.hasOwn(DECISION_CHANNELS, channel) ? DECISION_CHANNELS[channel] : 'Ikke registreret';
+  }
+
+  function outcomePresentation(row) {
+    const status = String(row?.status || '').toLowerCase();
+    const result = String(row?.result || '').trim() || (status === 'pending' ? 'Afventer' : 'Behandlet');
+    if (PENDING_STATUSES.has(status)) {
+      return {
+        level: 'yellow',
+        status,
+        result,
+        unavailable: false,
+        unavailableLabel: '',
+      };
+    }
+    if (status === 'expired') {
+      return {
+        level: 'red',
+        status,
+        result,
+        unavailable: true,
+        unavailableLabel: 'Udløbet – handling utilgængelig',
+      };
+    }
+    const level = EXPIRED_OR_FAILED_STATUSES.has(status)
+      ? 'red'
+      : WARNING_STATUSES.has(status)
+        ? 'yellow'
+        : SUCCESS_STATUSES.has(status)
+          ? 'green'
+          : 'neutral';
+    return {
+      level,
+      status,
+      result,
+      unavailable: true,
+      unavailableLabel: `Allerede behandlet · ${result}`,
+    };
+  }
+
+  function rawDecisionId(id) {
+    const str = String(id || '');
+    const colon = str.indexOf(':');
+    return colon >= 0 ? str.slice(colon + 1) : str;
+  }
+
+  function decisionRowKind(row) {
+    if (row?.kind) return String(row.kind);
+    const str = String(row?.id || '');
+    const colon = str.indexOf(':');
+    return colon > 0 ? str.slice(0, colon) : '';
+  }
+
+  function matchesDecisionId(row, candidateId, expectedKind = '') {
+    const cleanId = String(candidateId || '').trim();
+    if (!row || !cleanId) return false;
+    if (row.id === cleanId) return true;
+    const rawId = rawDecisionId(row.id).trim();
+    if (!rawId || rawId !== cleanId) return false;
+    if (!expectedKind) return true;
+    const rowKind = decisionRowKind(row);
+    return !rowKind || rowKind === expectedKind;
+  }
+
+  function linkDecisionToFollowUp(decisionRow, followUpCases = []) {
+    if (!decisionRow || !Array.isArray(followUpCases) || !followUpCases.length) return null;
+    const fullId = String(decisionRow.id || '').trim();
+    const rawId = rawDecisionId(fullId).trim();
+    const rowKind = decisionRowKind(decisionRow);
+    if (!fullId && !rawId) return null;
+    const openFirst = [...followUpCases].sort((a, b) => (a.status === 'open' ? 0 : 1) - (b.status === 'open' ? 0 : 1));
+    return openFirst.find(c => {
+      if (!c) return false;
+      if (fullId && c.source?.id === fullId) return true;
+      if (!rawId) return false;
+      if (c.id === rawId) return true;
+      if (c.source?.id === rawId) {
+        const srcKind = String(c.source?.kind || '').trim();
+        return !srcKind || !rowKind || srcKind === rowKind;
+      }
+      return false;
+    }) || null;
+  }
+
+  function linkInboxItem(item, decisionRows = [], followUpCases = []) {
+    const rows = Array.isArray(decisionRows) ? decisionRows : [];
+    const cases = Array.isArray(followUpCases) ? followUpCases : [];
+    const taskId = String(item?.taskId || '').trim();
+    const decisionId = String(item?.decisionId || '').trim();
+    const approvalId = String(item?.approvalId || '').trim();
+    const proposalId = String(item?.proposalId || '').trim();
+    const sourceId = String(item?.source?.id || '').trim();
+    const sourceKind = String(item?.source?.kind || '').trim();
+
+    // Link strictly by durable IDs; never infer links from matching titles or body text.
+    const followUp = (taskId && cases.find(c => c && c.id === taskId))
+      || cases.find(c => c && (
+        (decisionId && c.source?.id === decisionId)
+        || (approvalId && c.source?.id === approvalId && (!c.source?.kind || c.source.kind === 'approval'))
+        || (taskId && item?.kind !== 'commitment' && c.source?.id === taskId && (!c.source?.kind || !item?.kind || c.source.kind === item.kind))
+      ))
+      || null;
+
+    const decision = (decisionId && rows.find(row => matchesDecisionId(row, decisionId)))
+      || (approvalId && rows.find(row => matchesDecisionId(row, approvalId, 'approval')))
+      || (proposalId && rows.find(row => matchesDecisionId(row, proposalId)))
+      || (sourceId && rows.find(row => matchesDecisionId(row, sourceId, sourceKind)))
+      || (taskId && item?.kind !== 'commitment' && rows.find(row => matchesDecisionId(row, taskId, item?.kind === 'approval' ? 'approval' : '')))
+      || (followUp?.source?.id && rows.find(row => matchesDecisionId(row, followUp.source.id, String(followUp.source?.kind || ''))))
+      || null;
+
+    const originalRequest = decision
+      ? [decision.label, decision.title || decision.id].filter(Boolean).join(' · ')
+      : followUp
+        ? followUp.awaiting
+        : (item?.title || 'Indbakkebesked');
+
+    const outcomeText = decision
+      ? outcomePresentation(decision).result
+      : followUp
+        ? (followUp.status === 'open' ? 'Åben opfølgning' : followUp.status === 'completed' ? 'Afsluttet opfølgning' : 'Afvist opfølgning')
+        : (item?.read ? 'Læst i indbakken' : 'Ulæst i indbakken');
+
+    const channelText = decision?.channel
+      ? channelLabel(decision.channel)
+      : followUp
+        ? (followUp.discordReminder ? 'Indbakke + Discord' : 'Indbakke')
+        : 'Indbakke';
+
+    const nextFollowUpAt = followUp?.status === 'open' ? (followUp.nextCheckAt || null) : null;
+
+    return {
+      originalRequest,
+      decision,
+      followUp,
+      outcomeText,
+      channelText,
+      nextFollowUpAt,
+    };
+  }
+
+  function matchesTraceQuery(fields, query) {
+    const q = normalizeTraceText(query);
+    if (!q) return true;
+    const haystack = normalizeTraceText((Array.isArray(fields) ? fields : [fields]).filter(Boolean).join(' '));
+    return q.split(' ').filter(Boolean).every(term => haystack.includes(term));
+  }
+
+  globalThis.JarvisDecisions = Object.freeze({
+    channelLabel,
+    outcomePresentation,
+    linkDecisionToFollowUp,
+    linkInboxItem,
+    matchesTraceQuery,
+  });
+
   const DELIVERY_CHANNEL_LABELS = Object.freeze({
     saved: 'gemt lokalt',
     accepted: 'accepteret af udbyder (ikke bekræftet modtaget)',
@@ -1018,28 +1194,167 @@
       grid.append(parcelCard);
     }
 
-    // Inline one-click Approval Cards
+    // Inline one-click Approval Cards & Decision/Follow-up Trace (A3)
     let latestApprovalRefresh = 0;
     let inboxRows = [];
     let inboxAvailable = false;
     let inboxSignature;
     let activeFilter = 'all';
+    let inboxSearchQuery = '';
+    let decisionRowsCache = [];
+    let followUpCasesCache = [];
+    let decisionHistoryRejected = false;
+    let pendingInboxFocus = null;
+    let pendingCommitmentFocus = null;
     const expanded = new Set();
     const inboxFilter = byId('inbox-filter');
     const formatDate = at => Number.isFinite(Date.parse(at))
       ? new Date(at).toLocaleString('da-DK', { timeZone: zone, dateStyle: 'short', timeStyle: 'short' }) : '';
 
+    function setInboxStatus(message) {
+      const line = byId('inbox-status-line');
+      if (line) line.textContent = String(message || '');
+    }
+
+    function jumpToDecision(decisionId) {
+      if (!decisionId) return;
+      const details = byId('decision-log');
+      if (details) {
+        details.classList.remove('hidden');
+        details.open = true;
+      }
+      const target = byId('decision-items')?.querySelector?.(`[data-decision-id="${decisionId}"]`)
+        || byId('inbox-decisions-panel')?.querySelector?.(`[data-decision-id="${decisionId}"]`);
+      if (target) {
+        target.setAttribute?.('tabindex', '-1');
+        target.classList?.add('is-highlight');
+        target.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+        target.focus?.();
+        setTimeout(() => target.classList?.remove('is-highlight'), 3000);
+      }
+    }
+
+    function jumpToFollowUp(followUpId) {
+      if (!followUpId) return;
+      const box = byId('commitments');
+      const labelBtn = byId('commitment-label');
+      if (box?.classList?.contains('hidden')) {
+        box.classList.remove('hidden');
+        labelBtn?.setAttribute?.('aria-expanded', 'true');
+      }
+      const target = byId('commitment-list')?.querySelector?.(`[data-commitment-card="${followUpId}"]`);
+      if (target) {
+        target.setAttribute?.('tabindex', '-1');
+        target.classList?.add('is-highlight');
+        target.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+        target.focus?.();
+        setTimeout(() => target.classList?.remove('is-highlight'), 3000);
+      }
+    }
+
+    function buildDecisionCard(row) {
+      const outcome = outcomePresentation(row);
+      const linkedCase = linkDecisionToFollowUp(row, followUpCasesCache);
+      const when = row.status === 'pending'
+        ? (row.expiresAt ? 'Udløber ' + formatDate(row.expiresAt) : 'Ingen tidsfrist')
+        : formatDate(row.at);
+      const chanText = channelLabel(row.channel);
+      const nextFollowUpText = linkedCase
+        ? (linkedCase.status === 'open'
+          ? `Næste opfølgning: ${formatDate(linkedCase.nextCheckAt)} (${linkedCase.awaiting})`
+          : `Opfølgning: ${linkedCase.status === 'completed' ? 'Afsluttet' : 'Afvist'}`)
+        : 'Ingen åben opfølgning';
+
+      const unavailableNode = outcome.unavailable
+        ? el('button', {
+          type: 'button',
+          className: 'ghost compact-btn action-unavailable-btn',
+          disabled: true,
+          'aria-disabled': 'true',
+          dataset: { unavailableAction: row.status },
+          text: outcome.unavailableLabel,
+        })
+        : null;
+
+      const followUpBtn = linkedCase && linkedCase.status === 'open'
+        ? el('button', {
+          type: 'button',
+          className: 'secondary compact-btn',
+          text: 'Åbn opfølgning',
+          onClick: () => jumpToFollowUp(linkedCase.id),
+        })
+        : null;
+
+      return el('article', {
+        className: `approval-item${outcome.unavailable ? ' is-unavailable' : ''}`,
+        dataset: { decisionId: row.id || '', decisionStatus: row.status || '' },
+      },
+        el('div', { className: 'card-head' },
+          el('strong', { text: [row.label, row.title, row.result].filter(Boolean).join(' · ') }),
+          pill(outcome.level, outcome.result),
+        ),
+        el('div', { className: 'decision-meta-grid' },
+          el('span', {}, 'Anmodning: ', el('span', { className: 'decision-meta-value', text: row.title || row.label || row.id || 'Ukendt' })),
+          el('span', {}, 'Kanal: ', el('span', { className: 'decision-meta-value', text: chanText })),
+          when ? el('span', {}, 'Tid: ', el('span', { className: 'decision-meta-value', text: when })) : null,
+          el('span', {}, 'Opfølgning: ', el('span', { className: 'decision-meta-value', text: nextFollowUpText })),
+          row.id ? el('span', { className: 'mono-data', text: row.id }) : null,
+        ),
+        (unavailableNode || followUpBtn)
+          ? el('div', { className: 'row-actions' }, unavailableNode, followUpBtn)
+          : null,
+      );
+    }
+
+    function renderDecisionsPanel() {
+      const panel = byId('inbox-decisions-panel');
+      if (!panel) return;
+      const showDecisions = activeFilter === 'decisions';
+      panel.classList.toggle('hidden', !showDecisions);
+      if (!showDecisions) return;
+      const filtered = decisionRowsCache.filter(row => {
+        const linkedCase = linkDecisionToFollowUp(row, followUpCasesCache);
+        return matchesTraceQuery([
+          row.label, row.title, row.result, row.id, channelLabel(row.channel), linkedCase?.awaiting,
+        ], inboxSearchQuery);
+      });
+      if (!filtered.length) {
+        panel.replaceChildren(el('p', {
+          className: 'muted small-text',
+          text: decisionRowsCache.length ? 'Ingen beslutninger matchede søgningen.' : 'Ingen beslutninger eller kvitteringer registreret endnu.',
+        }));
+      } else {
+        panel.replaceChildren(...filtered.map(buildDecisionCard));
+      }
+      if (decisionHistoryRejected) {
+        panel.append(el('p', { className: 'muted small-text', text: 'Historikken er ufuldstændig. Opdater indbakken.' }));
+      }
+    }
+
     function renderInbox() {
       const host = byId('inbox-items');
       const list = byId('approvals-list');
+      const clearSearchBtn = byId('inbox-search-clear');
       if (!host || !list) return;
       const filter = activeFilter;
-      inboxFilter?.querySelectorAll('[data-inbox]').forEach(button =>
+      if (clearSearchBtn) clearSearchBtn.classList.toggle('hidden', !inboxSearchQuery.trim());
+      inboxFilter?.querySelectorAll?.('[data-inbox]')?.forEach?.(button =>
         button.setAttribute('aria-pressed', String(button.dataset.inbox === filter)));
       list.classList.toggle('hidden', !['all', 'actions'].includes(filter));
-      const signature = JSON.stringify([filter, inboxRows, inboxAvailable, list.childElementCount]);
-      if (signature === inboxSignature) return;
+      renderDecisionsPanel();
+
+      const signature = JSON.stringify([
+        filter, inboxSearchQuery, inboxRows, inboxAvailable, list.childElementCount,
+        decisionRowsCache.map(r => [r.id, r.status, r.result, r.channel]),
+        followUpCasesCache.map(c => [c.id, c.status, c.nextCheckAt, c.revision]),
+      ]);
+      if (signature === inboxSignature && !pendingInboxFocus) return;
       inboxSignature = signature;
+
+      if (filter === 'decisions') {
+        host.replaceChildren();
+        return;
+      }
       if (filter === 'actions') {
         host.textContent = list.childElementCount ? '' : 'Intet kræver din handling lige nu.';
         return;
@@ -1048,21 +1363,87 @@
         host.textContent = 'Beskeder kunne ikke hentes. Prøv at opdatere indbakken.';
         return;
       }
-      const rows = inboxRows.filter(item => filter === 'all' || (filter === 'read' && item.read)
-        || (filter === 'unread' && !item.read) || (filter === 'briefings' && item.kind === 'daily-briefing'));
-      host.replaceChildren(...rows.map(item => {
-        const button = item.read ? null : el('button', { type: 'button', className: 'secondary compact-btn',
-          text: 'Markér som læst', onClick: async () => {
+
+      const rows = inboxRows.filter(item => {
+        const matchesTab = filter === 'all' || (filter === 'read' && item.read)
+          || (filter === 'unread' && !item.read) || (filter === 'briefings' && item.kind === 'daily-briefing');
+        if (!matchesTab) return false;
+        if (!inboxSearchQuery.trim()) return true;
+        const trace = linkInboxItem(item, decisionRowsCache, followUpCasesCache);
+        return matchesTraceQuery([
+          item.title, item.text, item.kind, trace.originalRequest, trace.outcomeText, trace.channelText,
+          trace.decision?.id, trace.followUp?.awaiting,
+        ], inboxSearchQuery);
+      });
+
+      host.replaceChildren(...rows.map((item, idx) => {
+        const trace = linkInboxItem(item, decisionRowsCache, followUpCasesCache);
+        const button = item.read ? null : el('button', {
+          type: 'button',
+          className: 'secondary compact-btn',
+          dataset: { inboxRead: item.id },
+          text: 'Markér som læst',
+          onClick: async () => {
             button.disabled = true;
+            pendingInboxFocus = { id: item.id, index: idx };
             try {
+              // Strictly marks the inbox notification read; never approves or executes any linked request.
               await api('/api/inbox/' + encodeURIComponent(item.id) + '/read', { method: 'POST', body: '{}' });
+              setInboxStatus('Besked markeret som læst. Læsning godkender ingen handlinger.');
               await refreshApprovals();
-            } catch (error) { toast(error.message); }
-            finally { button.disabled = false; }
-          } });
-        const body = el('div', { className: expanded.has(item.id) ? '' : 'hidden' },
-          el('p', { className: 'inbox-copy', text: item.text || '' }), button);
-        const title = el('button', { type: 'button', className: 'ghost inbox-title',
+            } catch (error) {
+              pendingInboxFocus = null;
+              toast(error.message);
+            } finally {
+              button.disabled = false;
+            }
+          },
+        });
+
+        const decisionOutcome = trace.decision ? outcomePresentation(trace.decision) : null;
+        const traceRows = el('div', { className: 'decision-meta-grid' },
+          el('span', {}, 'Anmodning: ', el('span', { className: 'decision-meta-value', text: trace.originalRequest })),
+          el('span', {}, 'Udfald: ', el('span', { className: 'decision-meta-value', text: trace.outcomeText })),
+          el('span', {}, 'Kanal: ', el('span', { className: 'decision-meta-value', text: trace.channelText })),
+          el('span', {}, 'Næste opfølgning: ', el('span', {
+            className: 'decision-meta-value',
+            text: trace.nextFollowUpAt ? formatDate(trace.nextFollowUpAt) : 'Ingen åben opfølgning',
+          })),
+        );
+
+        const traceActions = el('div', { className: 'row-actions' },
+          button,
+          trace.decision ? el('button', {
+            type: 'button',
+            className: 'ghost compact-btn',
+            text: 'Vis i beslutninger',
+            onClick: () => jumpToDecision(trace.decision.id),
+          }) : null,
+          trace.followUp && trace.followUp.status === 'open' ? el('button', {
+            type: 'button',
+            className: 'ghost compact-btn',
+            text: 'Vis opfølgning',
+            onClick: () => jumpToFollowUp(trace.followUp.id),
+          }) : null,
+          decisionOutcome?.unavailable ? el('button', {
+            type: 'button',
+            className: 'ghost compact-btn action-unavailable-btn',
+            disabled: true,
+            'aria-disabled': 'true',
+            text: decisionOutcome.unavailableLabel,
+          }) : null,
+        );
+
+        const body = el('div', { className: expanded.has(item.id) ? 'stack-xs' : 'stack-xs hidden' },
+          el('p', { className: 'inbox-copy', text: item.text || '' }),
+          traceRows,
+          el('span', { className: 'muted small-text', text: 'Læsning af beskeder i indbakken godkender aldrig handlinger automatisk.' }),
+          traceActions,
+        );
+        const title = el('button', {
+          type: 'button',
+          className: 'ghost inbox-title',
+          dataset: { inboxTitle: item.id },
           'aria-expanded': String(expanded.has(item.id)),
           text: (item.read ? '' : 'Ulæst · ') + item.title + ' · ' + formatDate(item.at),
           onClick: () => {
@@ -1070,14 +1451,43 @@
             else expanded.add(item.id);
             body.classList.toggle('hidden', !expanded.has(item.id));
             title.setAttribute('aria-expanded', String(expanded.has(item.id)));
-          } });
-        return el('article', { className: 'approval-item' }, title, body);
+          },
+        });
+        return el('article', { className: 'approval-item', dataset: { inboxCard: item.id } }, title, body);
       }));
-      if (!rows.length && !(filter === 'all' && list.childElementCount)) host.textContent = 'Ingen beskeder i denne visning.';
+
+      if (!rows.length && !(filter === 'all' && list.childElementCount)) {
+        host.textContent = inboxSearchQuery.trim()
+          ? 'Ingen beskeder matchede søgningen.'
+          : 'Ingen beskeder i denne visning.';
+      }
+
+      if (pendingInboxFocus) {
+        const focusReq = pendingInboxFocus;
+        pendingInboxFocus = null;
+        const sameItem = host.querySelector?.(`[data-inbox-title="${focusReq.id}"]`);
+        const allTitles = host.querySelectorAll ? [...host.querySelectorAll('[data-inbox-title]')] : [];
+        const fallback = allTitles[Math.min(focusReq.index, Math.max(0, allTitles.length - 1))] || byId('inbox-refresh');
+        (sameItem || fallback)?.focus?.();
+      }
     }
+
     inboxFilter?.addEventListener('click', event => {
       if (!event.target.dataset.inbox) return;
       activeFilter = event.target.dataset.inbox;
+      renderInbox();
+    });
+    byId('inbox-search-input')?.addEventListener('input', event => {
+      inboxSearchQuery = String(event.target?.value || '');
+      renderInbox();
+    });
+    byId('inbox-search-clear')?.addEventListener('click', () => {
+      inboxSearchQuery = '';
+      const input = byId('inbox-search-input');
+      if (input) {
+        input.value = '';
+        input.focus?.();
+      }
       renderInbox();
     });
     byId('briefing-toggle')?.addEventListener('click', event => {
@@ -1109,97 +1519,99 @@
 
       const cards = [];
 
-      // 1. Secretary pending approvals
+      // 1. Secretary pending approvals (with stale-view expiry & conflict auto-refresh)
       const secApprovals = secRes.status === 'fulfilled'
         ? (secRes.value.approvals || []).filter(item => item.status === 'pending' && !item.expired && (item.expiresAt == null || Date.parse(item.expiresAt) > Date.now()))
         : [];
       for (const item of secApprovals) {
-        cards.push(el('article', { className: 'approval-item' },
+        const approveBtn = el('button', { type: 'button', className: 'primary compact-btn', text: 'Godkend' });
+        const rejectBtn = el('button', { type: 'button', className: 'secondary compact-btn', text: 'Afvis' });
+        const handleDecision = async decision => {
+          if (item.expiresAt && Date.parse(item.expiresAt) <= Date.now()) {
+            approveBtn.disabled = true;
+            rejectBtn.disabled = true;
+            approveBtn.textContent = 'Udløbet – handling utilgængelig';
+            setInboxStatus('Anmodningen er udløbet. Indbakken opdateres automatisk.');
+            await refreshApprovals();
+            return;
+          }
+          approveBtn.disabled = true;
+          rejectBtn.disabled = true;
+          try {
+            await api(`/api/approvals/${encodeURIComponent(item.id)}/decision`, {
+              method: 'POST',
+              body: JSON.stringify({ decision }),
+            });
+            toast(decision === 'approve' ? 'Godkendelse registreret.' : 'Forslag afvist.');
+            setInboxStatus(decision === 'approve' ? 'Godkendelse registreret.' : 'Forslag afvist.');
+            await refreshApprovals();
+          } catch (error) {
+            setInboxStatus(`Visningen var forældet eller handlingen kunne ikke udføres (${error.message}). Opdaterer indbakken …`);
+            toast(error.message);
+            await refreshApprovals();
+          }
+        };
+        approveBtn.addEventListener('click', () => handleDecision('approve'));
+        rejectBtn.addEventListener('click', () => handleDecision('reject'));
+
+        cards.push(el('article', { className: 'approval-item', dataset: { approvalId: item.id } },
           el('div', { className: 'card-head' },
             pill('yellow', 'Forslag'),
-            el('span', { className: 'muted small-text', text: 'Aldrig automatisk betaling' }),
+            el('span', { className: 'muted small-text', text: item.expiresAt ? `Udløber ${formatDate(item.expiresAt)} · Aldrig automatisk betaling` : 'Aldrig automatisk betaling' }),
           ),
           el('strong', { text: item.title || item.summary || 'Afventende godkendelse' }),
           (item.description || item.detail) ? el('p', { className: 'muted small-text', text: item.description || item.detail }) : null,
-          el('div', { className: 'row-actions' },
-            el('button', {
-              type: 'button',
-              className: 'primary compact-btn',
-              text: 'Godkend',
-              onClick: async () => {
-                try {
-                  await api(`/api/approvals/${encodeURIComponent(item.id)}/decision`, {
-                    method: 'POST',
-                    body: JSON.stringify({ decision: 'approve' }),
-                  });
-                  toast('Godkendelse registreret.');
-                  refreshApprovals();
-                } catch (error) { toast(error.message); }
-              },
-            }),
-            el('button', {
-              type: 'button',
-              className: 'secondary compact-btn',
-              text: 'Afvis',
-              onClick: async () => {
-                try {
-                  await api(`/api/approvals/${encodeURIComponent(item.id)}/decision`, {
-                    method: 'POST',
-                    body: JSON.stringify({ decision: 'reject' }),
-                  });
-                  toast('Forslag afvist.');
-                  refreshApprovals();
-                } catch (error) { toast(error.message); }
-              },
-            }),
-          ),
+          el('div', { className: 'row-actions' }, approveBtn, rejectBtn),
         ));
       }
 
-      // 2. Pending HandleMCP grocery cart proposals
+      // 2. Pending HandleMCP grocery cart proposals (with stale-view auto-refresh)
       const grocProposals = grocRes.status === 'fulfilled'
         ? (grocRes.value.proposals || []).filter(p => p.status === 'pending')
         : [];
       for (const p of grocProposals) {
-        cards.push(el('article', { className: 'approval-item' },
+        const fillBtn = el('button', { type: 'button', className: 'primary compact-btn', text: 'Fyld kurv (uden betaling)' });
+        const declineBtn = el('button', { type: 'button', className: 'secondary compact-btn', text: 'Afvis' });
+        fillBtn.addEventListener('click', async () => {
+          fillBtn.disabled = true;
+          declineBtn.disabled = true;
+          try {
+            const result = await api(`/api/grocery/proposals/${encodeURIComponent(p.id)}/approve`, {
+              method: 'POST',
+              body: JSON.stringify({ approvedByOwner: true, expectedRevision: p.revision }),
+            });
+            toast(result?.proposal?.status === 'completed' ? 'Kurven er opdateret. Du betaler selv.' : 'Kontrollér kurven hos butikken. Opdateringen er ikke fuldt bekræftet.');
+            await refreshApprovals();
+          } catch (error) {
+            setInboxStatus(`Kurvforslaget var forældet eller allerede behandlet (${error.message}). Opdaterer indbakken …`);
+            toast(error.message);
+            await refreshApprovals();
+          }
+        });
+        declineBtn.addEventListener('click', async () => {
+          fillBtn.disabled = true;
+          declineBtn.disabled = true;
+          try {
+            await api(`/api/grocery/proposals/${encodeURIComponent(p.id)}/decline`, {
+              method: 'POST',
+              body: JSON.stringify({ expectedRevision: p.revision }),
+            });
+            toast('Kurvforslag afvist.');
+            await refreshApprovals();
+          } catch (error) {
+            setInboxStatus(`Kurvforslaget var forældet eller allerede behandlet (${error.message}). Opdaterer indbakken …`);
+            toast(error.message);
+            await refreshApprovals();
+          }
+        });
+        cards.push(el('article', { className: 'approval-item', dataset: { proposalId: p.id } },
           el('div', { className: 'card-head' },
             pill('yellow', 'Indkøb'),
             el('span', { className: 'muted small-text', text: 'Aldrig automatisk betaling' }),
           ),
           el('strong', { text: `${p.storeLabel || p.store}: ${(p.additions || []).length} varer` }),
           el('p', { className: 'muted small-text', text: (p.additions || []).map(a => a.add + ' × ' + a.name + (Number.isFinite(a.priceDkk) ? ' à ' + a.priceDkk.toLocaleString('da-DK') + ' kr.' : ' · pris ukendt')).join(' · ') + '. Du betaler selv hos butikken. Afvis for at lukke forslaget.' }),
-          el('div', { className: 'row-actions' },
-            el('button', {
-              type: 'button',
-              className: 'primary compact-btn',
-              text: 'Fyld kurv (uden betaling)',
-              onClick: async () => {
-                try {
-                  const result = await api(`/api/grocery/proposals/${encodeURIComponent(p.id)}/approve`, {
-                    method: 'POST',
-                    body: JSON.stringify({ approvedByOwner: true, expectedRevision: p.revision }),
-                  });
-                  toast(result?.proposal?.status === 'completed' ? 'Kurven er opdateret. Du betaler selv.' : 'Kontrollér kurven hos butikken. Opdateringen er ikke fuldt bekræftet.');
-                  refreshApprovals();
-                } catch (error) { toast(error.message); }
-              },
-            }),
-            el('button', {
-              type: 'button',
-              className: 'secondary compact-btn',
-              text: 'Afvis',
-              onClick: async () => {
-                try {
-                  await api(`/api/grocery/proposals/${encodeURIComponent(p.id)}/decline`, {
-                    method: 'POST',
-                    body: JSON.stringify({ expectedRevision: p.revision }),
-                  });
-                  toast('Kurvforslag afvist.');
-                  refreshApprovals();
-                } catch (error) { toast(error.message); }
-              },
-            }),
-          ),
+          el('div', { className: 'row-actions' }, fillBtn, declineBtn),
         ));
       }
 
@@ -1260,6 +1672,24 @@
       const label = incomplete ? 'Status kunne ikke hentes' : decisions ? decisions + ' afventer dit svar'
         : uncertain.length ? 'Kontrollér kurven' : discordLabel || 'Klar';
       list.replaceChildren(...cards);
+
+      const decisionsData = history.value;
+      const rows = [...(decisionsData?.pending || []), ...(decisionsData?.receipts || [])];
+      // The cart endpoint may be newer than the history snapshot, or history may be offline.
+      for (const cart of uncertain) {
+        const id = cart.id ? 'grocery:' + cart.id : '';
+        const index = id ? rows.findIndex(row => row.id === id) : -1;
+        if (index >= 0 && rows[index].status !== 'pending' && rows[index].status !== 'applying') continue;
+        const fallback = { id, label: cart.storeLabel || cart.store || 'Indkøb', channel: cart.decisionChannel,
+          at: cart.approvedAt, status: cart.status,
+          result: cart.status === 'unknown' ? 'Ukendt udfald – kontrollér kurven' : 'Delvist opdateret – kontrollér kurven' };
+        if (index === -1) rows.push(fallback);
+        else rows[index] = fallback;
+      }
+      decisionRowsCache = rows;
+      decisionHistoryRejected = history.status === 'rejected';
+      followUpCasesCache = Array.isArray(cases.value?.cases) ? cases.value.cases : [];
+
       inboxAvailable = secRes.status === 'fulfilled' && Array.isArray(secRes.value.inbox);
       inboxRows = inboxAvailable ? secRes.value.inbox : [];
       const unread = inboxRows.filter(item => !item.read).length;
@@ -1276,29 +1706,8 @@
       }
 
       const log = byId('decision-items');
-      const decisionsData = history.value;
-      const rows = [...(decisionsData?.pending || []), ...(decisionsData?.receipts || [])];
-      // The cart endpoint may be newer than the history snapshot, or history may be offline.
-      for (const cart of uncertain) {
-        const id = cart.id ? 'grocery:' + cart.id : '';
-        const index = id ? rows.findIndex(row => row.id === id) : -1;
-        if (index >= 0 && rows[index].status !== 'pending' && rows[index].status !== 'applying') continue;
-        const fallback = { id, label: cart.storeLabel || cart.store || 'Indkøb', channel: cart.decisionChannel,
-          at: cart.approvedAt, status: cart.status,
-          result: cart.status === 'unknown' ? 'Ukendt udfald – kontrollér kurven' : 'Delvist opdateret – kontrollér kurven' };
-        if (index === -1) rows.push(fallback);
-        else rows[index] = fallback;
-      }
       byId('decision-log').classList.toggle('hidden', !rows.length && history.status === 'fulfilled');
-      const channel = { web: 'web', discord: 'Discord', automatic: 'automatisk' };
-      log.replaceChildren(...rows.map(row => {
-        const when = row.status === 'pending'
-          ? row.expiresAt ? 'Udløber ' + formatDate(row.expiresAt) : 'Ingen tidsfrist'
-          : formatDate(row.at);
-        return el('article', { className: 'approval-item' },
-          el('strong', { text: [row.label, row.title, row.result].filter(Boolean).join(' · ') }),
-          el('p', { className: 'small-text', text: [when, channel[row.channel], row.id].filter(Boolean).join(' · ') }));
-      }));
+      log.replaceChildren(...rows.map(buildDecisionCard));
       if (history.status === 'rejected') log.append(el('p', { text: 'Historikken er ufuldstændig. Opdater indbakken.' }));
       renderCommitments(cases.value);
     }
@@ -1307,10 +1716,11 @@
     const caseResult = byId('commitment-result');
     let caseBusy = false;
     let caseSignature;
-    async function changeCase(path, method, data, message) {
+    async function changeCase(path, method, data, message, focusPlan = null) {
       if (caseBusy || !getToken()) return;
       const epoch = sessionEpoch;
       caseBusy = true;
+      if (focusPlan) pendingCommitmentFocus = focusPlan;
       byId('commitment-save').disabled = true;
       try {
         await api(path, { method, body: JSON.stringify(data) });
@@ -1318,7 +1728,9 @@
         caseResult.textContent = message;
         if (method === 'POST') byId('commitment-form').reset();
       } catch (error) {
-        if (epoch === sessionEpoch) caseResult.textContent = error.message;
+        if (epoch === sessionEpoch) {
+          caseResult.textContent = `${error.message} Opdaterer listen …`;
+        }
       } finally {
         if (epoch === sessionEpoch) {
           caseBusy = false;
@@ -1356,30 +1768,55 @@
       const open = data.cases.filter(row => row.status === 'open');
       const due = new Set((data.due || []).map(row => row.id));
       const signature = JSON.stringify([open, [...due], data.remindersEnabled, data.discordEnabled]);
-      if (caseSignature === signature) return;
+      if (caseSignature === signature && !pendingCommitmentFocus) return;
       caseSignature = signature;
       byId('commitment-label').textContent = 'Opfølgninger · ' + open.length + ' åbne' + (due.size ? ' · ' + due.size + ' nu' : '');
-      commitments.replaceChildren(...open.map(row => {
-        const button = (text, action, changes = () => ({})) => el('button', {
-          type: 'button', className: 'secondary compact-btn', text,
-          onClick: () => changeCase('/api/follow-ups/' + encodeURIComponent(row.id), 'PATCH',
-            { expectedRevision: row.revision, action, ...changes() }, text + ' · gemt'),
+      commitments.replaceChildren(...open.map((row, idx) => {
+        const button = (text, action, changes = () => ({}), buttonKey = action) => el('button', {
+          type: 'button',
+          className: 'secondary compact-btn',
+          dataset: { commitmentId: row.id, commitmentAction: buttonKey },
+          text,
+          onClick: () => changeCase(
+            '/api/follow-ups/' + encodeURIComponent(row.id),
+            'PATCH',
+            { expectedRevision: row.revision, action, ...changes() },
+            text + ' · gemt',
+            { id: row.id, action: buttonKey, index: idx },
+          ),
         });
         const status = !row.reminderEnabled ? 'Påmindelse slået fra' : row.remindedFor === row.nextCheckAt
           ? 'Gemt i indbakken' : !data.remindersEnabled ? 'Påmindelser på pause' : 'Påmindelse aktiv';
-        return el('article', { className: 'approval-item' },
+        const channelNote = row.discordReminder
+          ? (data.discordEnabled ? 'Kanal: Indbakke + Discord' : 'Kanal: Indbakke (Discord er slået fra)')
+          : 'Kanal: Indbakke';
+        return el('article', { className: 'approval-item', dataset: { commitmentCard: row.id } },
           el('strong', { text: row.awaiting }),
           el('p', { className: 'small-text', text: row.id.slice(0, 8) + '-' + row.revision + ' · ' + row.stopCondition }),
-          el('p', { text: [due.has(row.id) ? 'Forfalden' : '', formatDate(row.nextCheckAt), status,
-            row.discordReminder && !data.discordEnabled ? 'Discord er slået fra' : ''].filter(Boolean).join(' · ') }),
+          el('p', { text: [due.has(row.id) ? 'Forfalden' : '', 'Næste: ' + formatDate(row.nextCheckAt), status, channelNote].filter(Boolean).join(' · ') }),
           el('div', { className: 'row-actions' },
-            button('Udsæt 24 t', 'snooze', () => ({ nextCheckAt: new Date(Math.max(Date.now(), Date.parse(row.nextCheckAt)) + 86400000).toISOString() })),
-            button('Afslut', 'complete'), button('Afvis', 'cancel'),
-            button(row.reminderEnabled ? 'Slå fra' : 'Påmind mig', 'reminders', () => ({ reminderEnabled: !row.reminderEnabled })),
+            button('Udsæt 24 t', 'snooze', () => ({ nextCheckAt: new Date(Math.max(Date.now(), Date.parse(row.nextCheckAt)) + 86400000).toISOString() }), 'snooze'),
+            button('Afslut', 'complete', () => ({}), 'complete'),
+            button('Afvis', 'cancel', () => ({}), 'cancel'),
+            button(row.reminderEnabled ? 'Slå fra' : 'Påmind mig', 'reminders', () => ({ reminderEnabled: !row.reminderEnabled }), 'reminders'),
             row.reminderEnabled ? button(row.discordReminder ? 'Fjern Discord' : 'Tilføj Discord', 'reminders',
-              () => ({ reminderEnabled: true, discordReminder: !row.discordReminder })) : null));
+              () => ({ reminderEnabled: true, discordReminder: !row.discordReminder }), 'discord') : null));
       }));
       if (!open.length) commitments.textContent = 'Ingen åbne opfølgninger.';
+
+      if (pendingCommitmentFocus) {
+        const plan = pendingCommitmentFocus;
+        pendingCommitmentFocus = null;
+        const sameBtn = commitments.querySelector?.(`[data-commitment-id="${plan.id}"][data-commitment-action="${plan.action}"]`);
+        if (sameBtn) {
+          sameBtn.focus?.();
+        } else {
+          const remainingCards = commitments.querySelectorAll ? [...commitments.querySelectorAll('[data-commitment-card]')] : [];
+          const nextCard = remainingCards[Math.min(plan.index, Math.max(0, remainingCards.length - 1))];
+          const nextBtn = nextCard?.querySelector?.('button') || byId('commitment-title') || byId('commitment-label');
+          nextBtn?.focus?.();
+        }
+      }
     }
 
     let planDirty = false;
@@ -1596,12 +2033,22 @@
       inboxRows = [];
       inboxAvailable = false;
       activeFilter = 'all';
+      inboxSearchQuery = '';
+      decisionRowsCache = [];
+      followUpCasesCache = [];
+      decisionHistoryRejected = false;
+      pendingInboxFocus = null;
+      pendingCommitmentFocus = null;
       expanded.clear();
+      if (byId('inbox-search-input')) byId('inbox-search-input').value = '';
+      byId('inbox-search-clear')?.classList.add('hidden');
+      byId('inbox-decisions-panel')?.classList.add('hidden');
+      setInboxStatus('');
       byId('briefing-controls')?.classList.add('hidden');
       byId('briefing-overlap')?.classList.add('hidden');
       byId('briefing-toggle')?.setAttribute('aria-expanded', 'false');
       if (byId('briefing-history-summary')) byId('briefing-history-summary').textContent = '';
-      for (const id of ['inbox-items', 'briefing-history', 'briefing-result', 'decision-items']) byId(id)?.replaceChildren();
+      for (const id of ['inbox-items', 'inbox-decisions-panel', 'briefing-history', 'briefing-result', 'decision-items']) byId(id)?.replaceChildren();
       if (byId('attention-label')) byId('attention-label').textContent = 'Indbakke';
       stopVoice();
       historySnapshot = { items: [], revision: null, total: 0, nextCursor: null };

@@ -479,20 +479,32 @@ export class LlmRouter {
       const rawBaseUrl = String(this.env.OLLAMA_BASE_URL || 'http://127.0.0.1:11434').trim();
       const baseUrl = validateOllamaUrl(rawBaseUrl).replace(/\/+$/, '');
       const payload = { ...buildChatCompletionsPayload({ ...redactedBody, provider: 'ollama' }), stream: false };
-      const response = await this.fetchImpl(`${baseUrl}/api/chat`, {
-        method: 'POST',
-        redirect: 'error',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-        signal: combinedSignal,
-      });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        throw Object.assign(new Error(`Ollama API ${response.status}: ${data.error || 'ukendt fejl'}`), {
-          providerStatus: response.status,
+      let providerStatus;
+      try {
+        const response = await this.fetchImpl(`${baseUrl}/api/chat`, {
+          method: 'POST',
+          redirect: 'error',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+          signal: combinedSignal,
+        });
+        if (!response.ok) {
+          providerStatus = response.status;
+          throw new Error();
+        }
+        const data = await response.json();
+        combinedSignal.throwIfAborted();
+        const current = validateOllamaUrl(String(this.env.OLLAMA_BASE_URL || 'http://127.0.0.1:11434').trim());
+        if (current !== baseUrl || data?.error || data?.done === false) throw new Error();
+        const result = normalizeChatCompletionsResponse(data, 'ollama', model);
+        if (!result.output.length) throw new Error();
+        return result;
+      } catch {
+        if (combinedSignal.aborted) combinedSignal.throwIfAborted();
+        throw Object.assign(new Error('Ollama kunne ikke levere et gyldigt svar.'), {
+          code: 'OLLAMA_UNAVAILABLE', providerStatus,
         });
       }
-      return normalizeChatCompletionsResponse(data, 'ollama', model);
     }
 
     throw new Error(`Ikke-understøttet LLM-udbyder: ${provider}`);

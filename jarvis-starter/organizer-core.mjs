@@ -170,7 +170,7 @@ export class OrganizerCore {
   }
 }
 
-export function buildCommandCenter({ state, organizer, now = new Date(), calendarSnapshot = null, validateMealSources } = {}) {
+export function buildCommandCenter({ state, organizer, now = new Date(), calendarSnapshot = null, inventory = null, validateMealSources } = {}) {
   const tasks = (state.tasks || []).filter(x => !x.archived);
   const mostRecent = (filter) => tasks.filter(filter).flatMap(task => (task.runs || []).map(run => ({ ...run, taskId: task.id, taskTitle: task.title, category: task.category })))
     .filter(r => r.status === 'completed').sort((a, b) => b.at.localeCompare(a.at))[0] || null;
@@ -192,7 +192,7 @@ export function buildCommandCenter({ state, organizer, now = new Date(), calenda
   if (monitor) suggestions.push({ title: `${monitor.status === 'unknown' ? 'Ukendt overvågningsudfald' : 'Seneste registrerede ændring'}: ${monitor.taskTitle}`,
     detail: `${monitor.at ? `Fra kørsel ${monitor.at}. ` : 'Kørselstidspunkt ukendt. '}${monitor.note}`, source: monitor.source, tab: 'plan' });
   return { generatedAt: now.toISOString(), briefing: briefing && { taskTitle: briefing.taskTitle, at: briefing.at, result: briefing.result.slice(0, 7000), taskId: briefing.taskId },
-    monitor, todayOverview: buildTodayOverview({ state, now, calendarSnapshot, validateMealSources }),
+    monitor, todayOverview: buildTodayOverview({ state, now, calendarSnapshot, inventory, validateMealSources }),
     upcoming, awaiting, unseen, next, suggestions, projects: (state.projects || []).filter(project => !project.archived).slice(0, 4)
       .map(({ id,title,revision,lastTest,updatedAt }) => ({ id,title,revision,lastTest,updatedAt })) };
 }

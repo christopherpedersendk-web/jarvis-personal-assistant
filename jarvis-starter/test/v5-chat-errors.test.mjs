@@ -1,4 +1,5 @@
 import { localProvidersOnly, requireCloudProvider } from '../privacy.mjs';
+import { evaluateChatPrivacy, runLocalPrivateChat } from '../local-privacy-router.mjs';
 import { conversationHistory } from '../conversation-context.mjs';
 import {discordDevelopmentReply} from '../codex-bridge.mjs';
 import {discordChannelReply} from '../discord-channels.mjs';
@@ -17,12 +18,14 @@ import { planningTools } from '../planning-tools.mjs';
 const source = await readFile(new URL('../server.mjs', import.meta.url), 'utf8');
 const from = source.indexOf('const mutatingTools = new Set(');
 const to = source.indexOf('\nconst discordAudio=', from);
-function fixture({ response, save = async () => {}, configured = true } = {}) {
+function fixture({ response, save = async () => {}, configured = true, env = {}, local = {} } = {}) {
   const calls = [], effects = [], history = [], queue = new BoundedJobQueue();
   const tool = { type: 'function', name: 'create_collection', parameters: { type: 'object', properties: { text: { type: 'string' } }, required: [] } };
   const handler = async (name, args) => { effects.push({ name, args }); return name === 'search_web' ? { sources: [{ url: 'https://example.org/menu' }] } : name === 'get_maps_link' ? { url: 'https://www.google.com/maps/search/?api=1&query=Test' } : { saved: true }; };
   const result = vm.runInNewContext(source.slice(from, to) + '\n({ processTextMessage, discord, classifyChatFailure })', {
-    localProvidersOnly: () => localProvidersOnly({}), JSON, assistantTools, voiceExtraTools, validateAssistantTool, secretaryTools, secretaryWrites, providerControl, invokeControlledTool,
+    evaluateChatPrivacy, runLocalPrivateChat, knownSecrets: () => [], securityAudit: { record() {} },
+    knowledge: null, documentVault: null, receiptVault: null, ...local,
+    localProvidersOnly: () => localProvidersOnly(env), JSON, assistantTools, voiceExtraTools, validateAssistantTool, secretaryTools, secretaryWrites, providerControl, invokeControlledTool,
     conversationHistory, save, mutateV5: async (_keys, change) => change(), state: { history }, process: { env: {} }, validApiKey: configured, planningTools,
     organizerTools: [tool], knowledgeTools: [], homeTools: [],
     instructions: async () => 'Synthetic instructions', outputText: value => value.text || '',
@@ -138,4 +141,60 @@ test('direct OpenAI transport rechecks local-only mode before fetch', async () =
   delete env.ASTINUS_PRIVACY_MODE;
   await send('/responses');
   assert.equal(calls, 1);
+});
+
+test('C2 Discord local guild chat cannot retrieve the owner’s private context', async () => {
+  const prompts = [];
+  const f = fixture({ env: { ASTINUS_PRIVACY_MODE: 'local_only' }, local: {
+    knowledge: { retrieve: async () => ({ matches: [{ label: 'private', text: 'owner-memory' }] }) },
+    documentVault: { search: () => ({ matches: [{ title: 'private', excerpt: 'owner-document' }] }) },
+    receiptVault: { search: () => ({ receipts: [{ itemTitle: 'owner-receipt' }] }) },
+    ollamaClient: { status: () => ({ configured: true }), summarize: async ({ prompt }) => {
+      prompts.push(prompt);
+      return { model: 'offline', text: 'Svar' };
+    } },
+  } });
+  await f.discord.onMessage('dokument og kvittering', { guildId: 'guild', channelId: 'public' });
+  await f.discord.onMessage('!lokal dokument og kvittering', { channelId: 'dm' });
+  assert.equal(prompts.length, 2);
+  for (const item of ['owner-memory', 'owner-document', 'owner-receipt']) {
+    assert.ok(!prompts[0].includes(item));
+    assert.ok(prompts[1].includes(item));
+  }
+  assert.equal(f.calls.length, 0);
+});
+
+test('C2 Discord provider failure keeps content out of history, queue errors and audit', async () => {
+  const audit = [];
+  let attempts = 0;
+  const f = fixture({ local: {
+    securityAudit: { record: (...args) => audit.push(args) },
+    ollamaClient: { status: () => ({ configured: true }), summarize: async () => {
+      attempts++;
+      throw Error('private-fixture-body');
+    } },
+  } });
+  await assert.rejects(f.discord.onMessage('  !privat private-fixture-body'), error => {
+    assert.equal(error.code, 'LOCAL_PRIVACY_UNAVAILABLE');
+    assert.doesNotMatch(error.message + error.chatFailure.message, /private-fixture-body/);
+    return true;
+  });
+  assert.equal(attempts, 1);
+  assert.equal(f.calls.length + f.history.length, 0);
+  assert.ok(audit.length);
+  assert.doesNotMatch(JSON.stringify([audit, f.queue.snapshot()]), /private-fixture-body/);
+});
+
+test('C2 a queued cloud chat stops if privacy tightens before dispatch', async () => {
+  const env = {};
+  const f = fixture({ env, response: async () => ({ output: [], text: 'unexpected' }) });
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const blocker = f.queue.enqueue('synthetic', () => gate);
+  const pending = f.processTextMessage('ventende besked');
+  env.ASTINUS_EMAIL_PRIVACY_MODE = 'local_only';
+  release();
+  await blocker.promise;
+  await assert.rejects(pending);
+  assert.equal(f.calls.length + f.history.length + f.effects.length, 0);
 });
