@@ -210,7 +210,9 @@ export function createOllamaClient({
   }
 
   async function summarizeWithFallback({ system, prompt, maxTokens = 300, fallback }) {
+    const scope = control?.current?.();
     const cfg = resolveConfig();
+    const initial = observation(cfg);
     if (cfg.configured) {
       try {
         return await summarize({ system, prompt, maxTokens });
@@ -218,8 +220,11 @@ export function createOllamaClient({
         if (error?.code === 'ASSISTANT_STOPPED' || error?.code === 'OLLAMA_CONFIG_CHANGED') throw error;
       }
     }
-    control?.assertAllowed?.();
+    control?.assertAllowed?.(scope);
+    assertCurrent(initial);
     const text = typeof fallback === 'function' ? await fallback() : String(fallback || '');
+    control?.assertAllowed?.(scope);
+    assertCurrent(initial);
     return { provider: 'fallback', model: null, text: String(text || '') };
   }
 

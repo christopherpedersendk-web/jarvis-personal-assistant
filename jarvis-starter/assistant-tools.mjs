@@ -72,7 +72,7 @@ export const liveTools = [
   {
     type: 'function',
     name: 'get_next_departures',
-    description: 'Slå næste bus- eller togafgange op via Rejseplanen API 2.0 (standard: konfigureret hjemmeposition eller Emdrup St.).',
+    description: 'Hent næste bus- og togafgange. Brug standardvalget uden stedfelter til den konfigurerede Movia-tavle. Særskilte stedopslag kræver den almindelige rejseudbyder. Skeln mellem planlagt, forventet og aflyst.',
     parameters: {
       type: 'object',
       properties: {
@@ -926,7 +926,7 @@ export const liveTools = [
   {
     type: 'function',
     name: 'list_connected_agents',
-    description: 'Vis alle forbundne agenter i ASTINUS Agent Hub (Antigravity, ChatGPT/OpenAI, Gemini, Google Flow/Veo, eksterne A2A-agenter) samt seneste opgaver på den fælles opgavekø.',
+    description: 'Vis konfigurerede agenter samt ID og status på seneste opgaver og afventende godkendelser. Brug get_agent_task_status til detaljer. Konfiguration beviser ikke, at agenten er online.',
     parameters: { type: 'object', properties: {}, additionalProperties: false },
   },
   {

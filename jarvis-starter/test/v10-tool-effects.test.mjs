@@ -6,7 +6,7 @@ import { ActionJournal } from '../action-journal.mjs';
 import { invokeControlledTool } from '../controlled-tool.mjs';
 import { ProviderControl } from '../provider-control.mjs';
 import { createJobTransitions } from '../job-state-transition.mjs';
-import { assistantTools, validateAssistantTool } from '../assistant-tools.mjs';
+import { assistantTools, liveTools, validateAssistantTool } from '../assistant-tools.mjs';
 import { secretaryWrites } from '../secretary-tools.mjs';
 import { createAssistantRoutes } from '../routes/assistant.mjs';
 
@@ -21,10 +21,10 @@ function fixture(save = async () => {}) {
   const journal = new ActionJournal(deps), control = new ProviderControl(deps);
   const scope = control.scope();
   const calls = [];
-  const invoke = (name, id = name, channel = 'discord') => control.run(() => invokeControlledTool({
+  const invoke = (name, id = name, channel = 'discord', activeScope = scope) => control.run(() => invokeControlledTool({
     control, journal, mutatingTools, channel, call: { name, call_id: id }, args: {},
     handler: async tool => { calls.push(tool); return { task: { id: 'synthetic' } }; },
-  }), scope);
+  }), activeScope);
   return { state, calls, invoke, control };
 }
 
@@ -47,7 +47,8 @@ test('C24 both public research entry points fence effects for the current reques
     await f.invoke('list_pending_approvals');
     assert.deepEqual(f.calls, [entry, 'list_pending_approvals']);
     assert.equal(f.state.actionJournal.length, 0);
-    await f.control.run(async () => assert.doesNotThrow(() => f.control.assertAllowed()));
+    await f.invoke('sync_email_triage', 'fresh', 'discord', f.control.scope());
+    assert.equal(f.calls.at(-1), 'sync_email_triage');
   }
 });
 
@@ -111,4 +112,107 @@ test('C24 privacy changes during durable admission leave no handler effects', as
   await assert.rejects(f.invoke('github_hub_propose_issue'), { code: 'LOCAL_ONLY_BLOCKED', noActionTaken: true });
   assert.deepEqual(f.calls, []);
   assert.equal(f.state.actionJournal[0].status, 'failed');
+});
+
+test('C24 discovery uses configured transit and enabled peers without disclosing connection details or full task data', async () => {
+  const snapshot = {
+    peers: [{ id: 'one', name: 'Test', enabled: true, tokenPrefix: 'private-marker', endpointUrl: 'private-marker' },
+      { id: 'two', enabled: false }],
+    tasks: [{ id: 'job', status: 'waiting_approval', instructions: 'private-marker', handoffContext: 'private-marker' }],
+    pendingApprovals: [{ id: 'job', mediaRequest: { prompt: 'private-marker' } }],
+  };
+  const ctx = { state: {}, process: { env: {} }, agentHub: { snapshot: () => snapshot },
+    rejseplanenClient: { status: () => ({ configured: true, movia: true, defaultStopQuery: 'private-marker' }) } };
+  vm.runInNewContext(source.slice(source.indexOf('async function handleLiveTool('), source.indexOf('const handleOrganizerTool =')), ctx);
+  const discover = async () => (await ctx.handleLiveTool('discover_capabilities', {}, { scope: 'owner' })).capabilities;
+  const caps = await discover();
+  assert.equal(caps.agentHub.connectedAgentsCount, 1);
+  assert.equal(caps.agentHub.pendingApprovalsCount, 1);
+  assert.equal(caps.moviaAndCalendar.moviaConfigured, true);
+  assert.equal(caps.moviaAndCalendar.transitConfigured, true);
+  assert.equal(caps.moviaAndCalendar.boundary, 'read_only');
+  assert.doesNotMatch(JSON.stringify(caps), /private-marker/);
+  const list = await ctx.handleLiveTool('list_connected_agents', {}, { scope: 'owner' });
+  assert.equal(list.peers[0].id, 'one');
+  assert.equal(list.tasks[0].id, 'job');
+  assert.doesNotMatch(JSON.stringify(list), /private-marker|tokenPrefix|endpointUrl/);
+  await assert.rejects(ctx.handleLiveTool('list_connected_agents', {}, { scope: 'guild:x' }), { noActionTaken: true });
+  ctx.process.env.REJSEPLANEN_API_KEY = 'synthetic';
+  ctx.rejseplanenClient.status = () => ({ configured: true });
+  assert.equal((await discover()).moviaAndCalendar.moviaConfigured, false);
+  assert.equal((await discover()).moviaAndCalendar.transitConfigured, true);
+});
+
+test('C24 Discord owner DM and guild text reach distinct scopes and guild captures do not mutate', async () => {
+  const start = source.indexOf('onMessage: async (message, metadata = {}) => {');
+  const end = source.indexOf('\n} });', start);
+  assert.ok(start > 0 && end > start);
+  const none = () => null;
+  const ctx = { discordDevelopmentReply: none, codexBridge: {}, handleMasterMessage: none,
+    discordChannelReply: none, discordChannels: {}, isRecipeCaptureRequest: () => false,
+    isQuickCaptureRequest: message => message === 'capture',
+    processTextMessage: (_, channel, scope) => [channel, scope].join('/') };
+  const receive = vm.runInNewContext('({' + source.slice(start, end) + '}}).onMessage', ctx);
+  assert.equal(await receive('Hej', { channelId: 'dm' }), 'discord/owner');
+  const shared = { channelId: 'room', guildId: 'shared' };
+  assert.equal(await receive('Hej', shared), 'discord/guild:room');
+  assert.match(await receive('capture', shared), /privat besked/);
+  assert.match(await receive('!beslutninger', shared), /privat besked/);
+});
+
+test('C24 direct and deadline notifications report actual channel outcomes with one web push each', async () => {
+  const { createSecretaryToolHandler } = await import('../secretary-tools.mjs');
+  const sent = [], state = { settings: { discordAlertsEnabled: true } };
+  const ctx = { state, webPush: { sendAll: async value => { sent.push(value); return { sent: 1, failed: 0 }; } },
+    discord: { notifyOwner: async () => true } };
+  vm.runInNewContext(source.slice(source.indexOf('function notifyApprovalPush('), source.indexOf('const reminders = new ProactiveReminders')), ctx);
+  const handler = createSecretaryToolHandler({ webPush: ctx.webPush, notifyDiscord: ctx.notifyDiscord,
+    getHouseholdAutomation: () => ({ ingestEmailDeadlines: async () => ({ added: ['test'] }),
+      checkDeadlineReminders: async () => ({ triggered: 0 }) }) });
+  const reply = await handler('send_owner_notification', { title: 'Test', message: 'Test', url: '//invalid.example' });
+  assert.equal(reply.channels.webPush.sent, 1);
+  assert.equal(reply.channels.inbox, false);
+  assert.equal(reply.channels.discord, true);
+  assert.equal(sent[0].url, '/?view=home');
+  state.settings.discordAlertsEnabled = false;
+  const deadline = await handler('add_danish_deadline', { title: 'Frist', dueDate: '2027-01-19', notifyNow: true });
+  assert.equal(deadline.immediatePush.webPush.sent, 1);
+  assert.equal(deadline.immediatePush.discord, false);
+  assert.equal(sent.length, 2);
+});
+
+test('C24 absent or uncertain delivery never claims a successful owner notification', async () => {
+  const { createSecretaryToolHandler } = await import('../secretary-tools.mjs');
+  const input = { title: 'Test', message: 'Test' };
+  const absent = await createSecretaryToolHandler({})('send_owner_notification', input);
+  assert.equal(absent.ok, false);
+  assert.equal(absent.channels.discord, false);
+  const unsure = await createSecretaryToolHandler({
+    webPush: { sendAll: async () => ({ sent: 0, failed: 1, uncertain: true }) },
+    notifyDiscord: async () => { throw Error('private-error'); },
+  })('send_owner_notification', input);
+  assert.equal(unsure.outcome, 'unknown');
+  assert.equal(unsure.ok, false);
+  assert.doesNotMatch(JSON.stringify(unsure), /private-error/);
+});
+
+test('C24 registered tools have unique names and each live definition has a dispatcher case', () => {
+  const cases = source.slice(source.indexOf('async function handleLiveTool('), source.indexOf('const handleOrganizerTool ='));
+  const names = new Set(assistantTools.map(t => t.name));
+  assert.equal(names.size, assistantTools.length);
+  for (const { name } of liveTools) {
+    assert.ok(names.has(name), name);
+    assert.ok(cases.includes("case '" + name + "'"), name);
+  }
+});
+
+test('C24 revoked notification permission prevents every delivery adapter', async () => {
+  const { createSecretaryToolHandler } = await import('../secretary-tools.mjs');
+  let calls = 0;
+  const send = async () => { calls++; };
+  const handler = createSecretaryToolHandler({ canNotify: () => false,
+    webPush: { sendAll: send }, notifyDiscord: send, secretary: { addInbox: send } });
+  const result = await handler('send_owner_notification', { title: 'Test', message: 'Test' });
+  assert.equal(calls, 0);
+  assert.equal(result.ok, false);
 });

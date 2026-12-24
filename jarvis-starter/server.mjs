@@ -638,7 +638,7 @@ function notifyApprovalPush(title, detail, url = '/?view=home&attention=1#approv
 
 async function notifyDiscord(title, detail, reportOrOptions = false) {
   const opts = typeof reportOrOptions === 'object' && reportOrOptions !== null ? reportOrOptions : { report: Boolean(reportOrOptions) };
-  notifyApprovalPush(title, detail, opts.url || '/?view=home');
+  if (opts.push !== false) notifyApprovalPush(title, detail, opts.url || '/?view=home');
   if (state.settings.discordAlertsEnabled !== true) return false;
   return opts.report ? discord.notifyReport(`**${title}**\n${String(detail || '')}`) : discord.notifyOwner(`${title}\n${String(detail || '').slice(0, 1700)}`);
 }
@@ -1612,7 +1612,10 @@ async function handleLiveTool(name, args, { scope = 'owner' } = {}) {
         ? passwordRotation.listJobs().filter(j => ['proposed', 'approved', 'pending'].includes(j.status)).length
         : 0;
       const calendarStatus = typeof googleCalendar !== 'undefined' && googleCalendar?.status ? googleCalendar.status() : null;
-      const moviaConfigured = Boolean(process.env.REJSEPLANEN_API_KEY);
+      // Match /api/transit/status, including timetable-only installations.
+      const transit = typeof rejseplanenClient !== 'undefined' ? rejseplanenClient?.status?.() : null;
+      const moviaConfigured = transit?.movia === true;
+      const transitConfigured = transit?.configured === true;
       const lanAgentConfigured = Boolean(process.env.JARVIS_LAN_AGENT_URL || process.env.JARVIS_LAN_READ_TOKEN);
       const mcpServers = typeof mcpRegistry !== 'undefined' && mcpRegistry?.snapshot ? (mcpRegistry.snapshot().servers || []) : [];
       const activeMcp = mcpServers.filter(s => s.enabled);
@@ -1621,7 +1624,8 @@ async function handleLiveTool(name, args, { scope = 'owner' } = {}) {
       const bundledCatalog = typeof skills !== 'undefined' && skills?.catalog ? skills.catalog() : [];
       const playbookList = typeof playbookDrafts !== 'undefined' && playbookDrafts?.list ? playbookDrafts.list() : [];
       const agentHubSnap = typeof agentHub !== 'undefined' && agentHub?.snapshot ? agentHub.snapshot() : null;
-      const connectedAgents = Array.isArray(agentHubSnap?.agents) ? agentHubSnap.agents : [];
+      const peers = agentHubSnap?.peers ?? agentHubSnap?.agents;
+      const connectedAgents = Array.isArray(peers) ? peers.filter(peer => peer?.enabled !== false) : [];
       const feed = typeof decisionFeed === 'function' ? decisionFeed(state) : { pending: [], receipts: [] };
 
       const allCapabilities = {
@@ -1649,7 +1653,8 @@ async function handleLiveTool(name, args, { scope = 'owner' } = {}) {
           botStatus: discordSnap?.status || 'disabled',
           discordAlertsEnabled,
           ownerOnlyNotifications: true,
-          boundary: localOnly ? 'blocked' : (discordSnap?.status === 'connected' || discordAlertsEnabled) ? 'read_only' : 'disabled',
+          boundary: localOnly ? 'blocked' : discordSnap?.status === 'connected' && discordAlertsEnabled ? 'owner_notification' : 'disabled',
+          note: 'send_owner_notification kan sende til ejeren. Kontrollér resultatet for hver kanal.',
           tools: ['send_owner_notification'],
         },
         passwordSentinel: {
@@ -1672,14 +1677,14 @@ async function handleLiveTool(name, args, { scope = 'owner' } = {}) {
           tools: ['get_home_network_health', 'run_lan_port_audit', 'get_security_posture'],
         },
         moviaAndCalendar: {
-          moviaConfigured,
+          moviaConfigured, transitConfigured,
           googleCalendarConfigured: Boolean(calendarStatus?.configured),
           googleCalendarConnected: Boolean(calendarStatus?.connected),
-          readBoundary: (moviaConfigured || calendarStatus?.connected) ? 'read_only' : 'disabled',
+          readBoundary: (transitConfigured || calendarStatus?.connected) ? 'read_only' : 'disabled',
           writeBoundary: localOnly ? 'blocked' : calendarStatus?.connected ? 'owner_approval_required' : 'disabled',
           boundary: localOnly
             ? 'blocked'
-            : (moviaConfigured || calendarStatus?.connected) ? 'owner_approval_required' : 'disabled',
+            : calendarStatus?.connected ? 'owner_approval_required' : transitConfigured ? 'read_only' : 'disabled',
           tools: {
             read: ['get_next_departures', 'list_google_calendar_events'],
             approvalRequired: ['propose_calendar_event'],
@@ -1719,8 +1724,11 @@ async function handleLiveTool(name, args, { scope = 'owner' } = {}) {
         },
         agentHub: {
           connectedAgentsCount: connectedAgents.length,
-          boundary: localOnly ? 'blocked' : connectedAgents.length > 0 ? 'owner_approval_required' : 'disabled',
-          tools: ['list_connected_agents', 'delegate_agent_task', 'get_agent_task_status'],
+          pendingApprovalsCount: agentHubSnap?.pendingApprovals?.length || 0,
+          boundary: localOnly ? 'blocked' : connectedAgents.length > 0 ? 'mixed' : 'read_only',
+          note: 'Aktiverede agenter er ikke nødvendigvis online. Delegering kan starte straks. Flow og GitHub-skriveforslag kræver særskilt godkendelse.',
+          tools: ['list_connected_agents', 'delegate_agent_task', 'get_agent_task_status', 'run_agent_collaboration',
+            'github_hub_inspect', 'github_hub_propose_issue', 'github_hub_propose_comment', 'propose_flow_media', 'import_external_agent_notes'],
         },
         approvals: {
           pendingCount: feed.pending.length,
@@ -2014,11 +2022,21 @@ async function handleLiveTool(name, args, { scope = 'owner' } = {}) {
       }
       return outcome;
     }
-    case 'list_connected_agents':
+    case 'list_connected_agents': {
       if (scope !== 'owner') {
         throw Object.assign(new Error('Agent Hub kan kun tilgås i ejerens private kanal.'), { noActionTaken: true });
       }
-      return agentHub.snapshot();
+      // The settings snapshot also includes endpoints, credential hints and private job inputs.
+      const snapshot = agentHub.snapshot();
+      const summary = ({ id, status, assignedPeerId, assignedKind, updatedAt }) =>
+        ({ id, status, assignedPeerId, assignedKind, updatedAt });
+      return {
+        peers: (snapshot.peers || []).map(({ id, name, kind, direction, enabled, lastSeenAt }) =>
+          ({ id, name, kind, direction, enabled, lastSeenAt })),
+        tasks: (snapshot.tasks || []).map(summary),
+        pendingApprovals: (snapshot.pendingApprovals || []).map(summary),
+      };
+    }
     case 'delegate_agent_task': {
       if (scope !== 'owner') {
         throw Object.assign(new Error('Agent-opgaver kan kun uddelegeres i ejerens private kanal.'), { noActionTaken: true });
@@ -2181,6 +2199,10 @@ const handleSecretaryTool = createSecretaryToolHandler({ personalTasks, followUp
   proposeBrowser: args => browserResearch.propose(args),
   searchWeb: researchSearch,
   getHouseholdAutomation: () => householdAutomation,
+  canNotify: () => {
+    try { providerControl.assertAllowed(); return !localProvidersOnly(); }
+    catch { return false; }
+  },
   webPush,
   notifyDiscord,
   secretary,
