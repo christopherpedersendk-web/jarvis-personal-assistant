@@ -4,7 +4,7 @@
 
 [Coordination and acceptance](coordination.md) · [ChatGPT C24–C26](chatgpt-v10.md) · [Antigravity A6–A8](antigravity-v10.md)
 
-Released baseline [v9.12.0](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/pull/162) at `4595f5255b4633c6bedbb43c44d132055a1bae57` includes the observer. Both workstreams target `release/v10.0.0`. All v10 release checks start pending. Earlier assignments and candidate evidence below are historical.
+Integrated `release/v10.0.0` candidate (`#163`) combines `#164` (`codex/v10-reliability`, C24–C26 + V10-D1–D4) and `#165` (`antigravity/v10-experience`, A6–A7) on top of `v9.12.0` (`4595f5255b4633c6bedbb43c44d132055a1bae57`), bumps version metadata to `10.0.0` (`package.json`, `public/sw.js` `astinus-shell-v10-0-0`, `system-health.mjs`), wires `V10-D2` `localOnly`/`ollamaConfigured` UI readiness, and extends A8 browser smoke on the combined disposable server (Chromium + WebKit). Full GitHub Actions CI (`#163`) verifies exact candidate regression, security audit, performance, semantic retrieval, and cross-browser A8 flows. Ubuntu host observation, live Movia verification, and physical hardware checks remain host-side operational checks outside CI fixtures. Earlier assignments and candidate evidence below are historical.
 
 ## v10 acceptance preparation
 

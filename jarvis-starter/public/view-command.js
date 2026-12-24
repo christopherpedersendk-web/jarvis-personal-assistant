@@ -638,6 +638,7 @@
     let privateLocalMode = false;
     let lastAiReady = false;
     let lastServerLocalOnly = false;
+    let lastOllamaConfigured = null;
     let privacyEpoch = 0;
     try { privateLocalMode = localStorage.getItem('astinus_chat_private_local') === '1'; } catch { /* ignore */ }
     function syncPrivateToggleUi() {
@@ -659,7 +660,7 @@
       }
       try { localStorage.setItem('astinus_chat_private_local', privateLocalMode ? '1' : '0'); } catch { /* ignore */ }
       syncPrivateToggleUi();
-      renderAiReadiness(lastAiReady, { localOnly: lastServerLocalOnly });
+      renderAiReadiness(lastAiReady, { localOnly: lastServerLocalOnly, ollamaConfigured: lastOllamaConfigured });
       document.dispatchEvent(new CustomEvent('jarvis:refreshed'));
       toast(privateLocalMode
         ? 'Privat lokal tilstand slået til — beskeder kører KUN på lokal Ollama (intet sendes til skyen).'
@@ -686,17 +687,19 @@
       }
     }
 
-    function renderAiReadiness(aiReady, { localOnly = false } = {}) {
+    function renderAiReadiness(aiReady, { localOnly = false, ollamaConfigured = null } = {}) {
       lastAiReady = Boolean(aiReady);
       lastServerLocalOnly = Boolean(localOnly);
+      lastOllamaConfigured = ollamaConfigured;
       const banner = byId('chat-readiness');
       if (!banner) return;
       if (privateLocalMode || lastServerLocalOnly) {
         banner.classList.remove('hidden');
+        const msg = lastServerLocalOnly && ollamaConfigured === false
+          ? 'Lokal tilstand er aktiv, men Ollama er ikke sat op endnu (ingen sky-kald; brug !dagsplan eller opsæt lokal AI). '
+          : 'Privat lokal tilstand er aktiv: beskeder sendes kun til lokal Ollama (ingen sky-kald, ingen eksterne værktøjer eller afsendelser). ';
         banner.replaceChildren(
-          el('span', {
-            text: 'Privat lokal tilstand er aktiv: beskeder sendes kun til lokal Ollama (ingen sky-kald, ingen eksterne værktøjer eller afsendelser). ',
-          }),
+          el('span', { text: msg }),
           el('a', {
             href: '?view=agents#ai-setup',
             text: 'Se lokal AI-status',

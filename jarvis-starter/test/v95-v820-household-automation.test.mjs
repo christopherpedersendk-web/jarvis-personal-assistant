@@ -168,8 +168,8 @@ test('v8.20.1 Chat & Discord tools: add_danish_deadline, send_owner_notification
   const discordMsgs = [];
   const inboxMsgs = [];
   const webPush = { sendToAll: async p => { pushes.push(p); return { sent: 1 }; } };
-  const notifyDiscord = async (t, b, opts) => { discordMsgs.push({ t, b, opts }); };
-  const secretary = { addInbox: async m => { inboxMsgs.push(m); } };
+  const notifyDiscord = async (t, b, opts) => { discordMsgs.push({ t, b, opts }); return true; };
+  const secretary = { addInbox: async m => { inboxMsgs.push(m); return { id: `inbox-${inboxMsgs.length}`, ...m }; } };
 
   const ha = new HouseholdAutomationService({
     state,

@@ -152,12 +152,20 @@ try {
       await checkLayout(page, `${name}-${width}-home`);
       await page.screenshot({ caret: 'initial', path: join(artifacts, `${name}-${width}-home.png`), fullPage: true });
 
-      // A6: Local-only readiness banner toggle + deterministic !dagsplan reply without OpenAI key.
+      // A6/A8: V10-D2 bootstrap flags, keyboard toggle, V10-D4 private !beslutninger, and !dagsplan without OpenAI key.
       if (width === widths[0]) {
+        const boot = await page.evaluate(async () => (await fetch('/api/state?scope=bootstrap', { credentials: 'same-origin' })).json());
+        assert.equal(typeof boot.localOnly, 'boolean', `${name}: bootstrap must expose boolean localOnly (V10-D2)`);
+        assert.equal(typeof boot.ollamaConfigured, 'boolean', `${name}: bootstrap must expose boolean ollamaConfigured (V10-D2)`);
         await page.locator('#chat-readiness').filter({ hasText: 'OpenAI API-nøgle mangler' }).waitFor({ timeout: 5000 });
-        await page.locator('#chat-private-toggle').click();
+        await page.locator('#chat-private-toggle').focus();
+        await page.keyboard.press('Enter');
         assert.equal(await page.locator('#chat-private-toggle').getAttribute('aria-pressed'), 'true');
         await page.locator('#chat-readiness').filter({ hasText: 'Privat lokal tilstand er aktiv' }).waitFor({ timeout: 5000 });
+        await page.locator('#message').fill('!beslutninger');
+        await page.waitForSelector('#send:enabled', { timeout: 5000 });
+        await page.locator('#message').press('Enter');
+        await page.locator('#messages').filter({ hasText: 'Mine beslutninger ·' }).waitFor({ timeout: 5000 });
         await page.locator('#chat-private-toggle').click();
         assert.equal(await page.locator('#chat-private-toggle').getAttribute('aria-pressed'), 'false');
         await page.locator('#chat-readiness').filter({ hasText: 'OpenAI API-nøgle mangler' }).waitFor({ timeout: 5000 });

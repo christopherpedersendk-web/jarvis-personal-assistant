@@ -7,6 +7,8 @@
 
   let currentRoute = globalThis.JarvisNavigation.fromURL(window.location.href);
   let aiReady = false;
+  let serverLocalOnly = false;
+  let ollamaConfigured = false;
   let chatContext = null;
 
   function b64uToUint8Array(b64u) {
@@ -280,6 +282,7 @@
     getContext: () => chatContext,
     setContext: next => { chatContext = next; },
     canSend: () => aiReady
+      || (serverLocalOnly && ollamaConfigured)
       || Boolean(commandView.isPrivateLocal?.())
       || /^(?:!dagsplan|!beslutninger(?:\s|$)|!opfølg(?:\s|$)|hvad skal jeg være opmærksom på i dag[?]?)$/iu.test((byId('message')?.value || '').trim()),
     streamMessage,
@@ -378,8 +381,10 @@
     const wasHidden = !isWorkspaceVisible();
     showWorkspace();
     aiReady = state.configured === true;
+    serverLocalOnly = Boolean(state.localOnly);
+    ollamaConfigured = state.ollamaConfigured === true;
     commandView.acceptHistoryPage({ items: state.history || [], ...(state.historyPagination || {}) });
-    commandView.renderAiReadiness(aiReady, { localOnly: Boolean(state.localOnly) });
+    commandView.renderAiReadiness(aiReady, { localOnly: serverLocalOnly, ollamaConfigured });
     if (wasHidden) {
       if (currentRoute.panel === 'search') openSearchModal();
       if (currentRoute.view === 'home' && currentRoute.attention) {
@@ -508,6 +513,9 @@
       await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin', keepalive: true });
     } catch { /* Offline logout still clears local session state */ }
     finally {
+      aiReady = false;
+      serverLocalOnly = false;
+      ollamaConfigured = false;
       setToken('');
       closeSearchModal();
       byId('search-results')?.replaceChildren();
