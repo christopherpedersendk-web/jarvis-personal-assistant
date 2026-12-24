@@ -136,6 +136,7 @@ export function createAssistantRoutes({
       try {
         const input = await bodyJson(req);
         const scope = voiceSessions.authorize(input.leaseId, tokenDigest.toString('hex'));
+        requireCloudProvider();
         validateAssistantTool(input.name, input.args, { voice: true });
         if (typeof input.callId !== 'string' || !input.callId || input.callId.length > 200) {
           throw new Error('Ugyldig kaldreference.');

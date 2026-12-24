@@ -1,3 +1,4 @@
+import { requireCloudProvider } from './privacy.mjs';
 import {enforceResearchBoundary} from './research-boundary.mjs';
 import { assertToolPolicy } from './tool-policy.mjs';
 // Capture the generation before any awaited journal write. A stop/resume
@@ -9,6 +10,9 @@ export async function invokeControlledTool({ control, journal, mutatingTools, ca
   enforceResearchBoundary(control,scope,call.name,mutatingTools.has(call.name));
   const guarded = (...parameters) => {
     control.assertAllowed(scope);
+    // The local chat path has no model tools. A prior cloud turn may still be awaiting admission.
+    try { requireCloudProvider(); }
+    catch (error) { error.noActionTaken = true; throw error; }
     enforceResearchBoundary(control,scope,call.name,mutatingTools.has(call.name));
     return handler(...parameters);
   };

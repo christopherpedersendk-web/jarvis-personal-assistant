@@ -1990,7 +1990,7 @@ async function handleLiveTool(name, args, { scope = 'owner' } = {}) {
         pending: filteredPending.slice(0, limit),
         receipts: includeReceipts ? filteredReceipts.slice(0, limit) : [],
         selfApprovalAllowed: false,
-        note: 'Skrivebeskyttet oversigt. Ejer skal gennemgå og godkende eller afvise afventende forslag i ASTINUS Web UI eller via Discord-knapper.',
+        note: 'Skrivebeskyttet oversigt. Agent Hub indgår ikke i antallet. Brug get_agent_task_status til Agent Hub, GitHub-forslag og Flow. Ejer skal gennemgå og godkende eller afvise afventende forslag i ASTINUS Web UI eller via Discord-knapper.',
       };
     }
     case 'propose_calendar_event': {
@@ -2324,6 +2324,9 @@ const mutatingTools = new Set([
   'propose_playbook_draft', 'delegate_subagent_research',
   'propose_email_sort', 'propose_email_cleanup', 'propose_email_send', 'propose_calendar_event',
   'run_password_breach_scan', 'propose_password_remediation',
+  // Local writes and proposals also need replay protection, even before external approval.
+  'sync_email_triage', 'delegate_agent_task', 'run_agent_collaboration', 'propose_flow_media',
+  'github_hub_propose_issue', 'github_hub_propose_comment', 'import_external_agent_notes',
 ]);
 
 async function invokeToolWithJournal(call, args, handler, channel) {
@@ -2630,7 +2633,7 @@ async function textReply(message, channel = 'text', progress = {}, scope = chann
       : 'tilgængelig via get_password_sentinel_status';
     const liveCapabilitiesRule = [
       `Indbyggede ASTINUS-værktøjer (live status):`,
-      `- Opdagelse af kapabiliteter, skills & godkendelser (${bundledSkillsCount} bundtede skill-versioner, ${playbooksApprovedCount} godkendte playbooks, ${pendingApprovalsCount} afventende godkendelser): når brugeren spørger hvad du kan, hvad du har adgang til, eller hvilke skills/grænser der gælder, kald ALTID discover_capabilities og/eller list_skills frem for at gætte. Før flertrins-domæneopgaver, tjek efter en matchende bundtet skill eller godkendt playbook med list_skills / get_skill og følg dens kontrakt (inputs, tools, unknownPolicy og godkendelsesgrænser; giver aldrig nye rettigheder). Brug list_pending_approvals til at følge status på forslag (du kan aldrig selvgodkende).`,
+      `- Opdagelse af kapabiliteter, skills & godkendelser (${bundledSkillsCount} bundtede skill-versioner, ${playbooksApprovedCount} godkendte playbooks, ${pendingApprovalsCount} afventende godkendelser uden Agent Hub): når brugeren spørger hvad du kan, hvad du har adgang til, eller hvilke skills/grænser der gælder, kald ALTID discover_capabilities og/eller list_skills frem for at gætte. Før flertrins-domæneopgaver, tjek efter en matchende bundtet skill eller godkendt playbook med list_skills / get_skill og følg dens kontrakt (inputs, tools, unknownPolicy og godkendelsesgrænser; giver aldrig nye rettigheder). Brug list_pending_approvals til at følge status på forslag og get_agent_task_status til Agent Hub (du kan aldrig selvgodkende).`,
       `- E-mail (${emailStatusText}): brug get_email_inventory, search_emails, read_email til inventar og søgning; propose_email_sort til batch-sortering; propose_email_cleanup til arkivering af ældre mails til ASTINUS/Behandlet (sletter aldrig); propose_email_send til mailudkast fra personal eller assistant (sender først efter ejerens klik på Godkend i Web UI/Discord).`,
       `- Discord & Push (${discordStatusText}): brug send_owner_notification til direkte beskeder/påmindelser til ejeren på Discord, iPhone Web Push og Indbakke (kun til ejeren, ikke tredjeparter).`,
       `- Password Sentinel & Sikkerhed (${sentinelStatusText}): brug get_password_sentinel_status, run_password_breach_scan (lækageskanning) og propose_password_remediation (opretter godkendelseskrævende rotationsforslag; skifter aldrig adgangskoder uden ejergodkendelse og afslører aldrig adgangskoder).`,

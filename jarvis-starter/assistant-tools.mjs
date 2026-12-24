@@ -1129,7 +1129,7 @@ export const liveTools = [
   {
     type: 'function',
     name: 'list_pending_approvals',
-    description: 'Skrivebeskyttet visning af afventende ejergodkendelser og seneste beslutningskvitteringer på tværs af alle ASTINUS-domæner (mail, kalender, indkøb, MCP, playbooks, m.fl.). Kan aldrig selvgodkende eller ændre tilstand.',
+    description: 'Skrivebeskyttet visning af afventende ejergodkendelser og seneste beslutningskvitteringer for bl.a. mail, kalender, indkøb, MCP og playbooks. Brug get_agent_task_status separat til Agent Hub, GitHub-forslag og Flow. Kan aldrig selvgodkende eller ændre tilstand.',
     parameters: {
       type: 'object',
       properties: {
