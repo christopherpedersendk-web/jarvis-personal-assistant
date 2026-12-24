@@ -115,7 +115,7 @@ try {
     report.browsers.push({ name, version: browser.version() });
 
     for (const width of widths) {
-      const context = await browser.newContext({ viewport: { width, height: 850 } });
+      const context = await browser.newContext({ viewport: { width, height: 850 }, serviceWorkers: 'block' });
       const page = await context.newPage();
       const consoleErrors = [];
       const pageErrors = [];
