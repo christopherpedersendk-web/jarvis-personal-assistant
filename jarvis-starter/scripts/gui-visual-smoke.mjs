@@ -152,6 +152,21 @@ try {
       await checkLayout(page, `${name}-${width}-home`);
       await page.screenshot({ caret: 'initial', path: join(artifacts, `${name}-${width}-home.png`), fullPage: true });
 
+      // A6: Local-only readiness banner toggle + deterministic !dagsplan reply without OpenAI key.
+      if (width === widths[0]) {
+        await page.locator('#chat-readiness').filter({ hasText: 'OpenAI API-nøgle mangler' }).waitFor({ timeout: 5000 });
+        await page.locator('#chat-private-toggle').click();
+        assert.equal(await page.locator('#chat-private-toggle').getAttribute('aria-pressed'), 'true');
+        await page.locator('#chat-readiness').filter({ hasText: 'Privat lokal tilstand er aktiv' }).waitFor({ timeout: 5000 });
+        await page.locator('#chat-private-toggle').click();
+        assert.equal(await page.locator('#chat-private-toggle').getAttribute('aria-pressed'), 'false');
+        await page.locator('#chat-readiness').filter({ hasText: 'OpenAI API-nøgle mangler' }).waitFor({ timeout: 5000 });
+        await page.locator('#message').fill('!dagsplan');
+        await page.waitForSelector('#send:enabled', { timeout: 5000 });
+        await page.locator('#send').click();
+        await page.locator('#messages').filter({ hasText: 'Dagsplan ·' }).waitFor({ timeout: 5000 });
+      }
+
       // Verify a real paused draft without authorizing any research requests.
       if (width === widths[0]) {
         const panel = page.locator('#research-plans');
@@ -267,6 +282,28 @@ try {
         await page.locator(`button[data-agents-tab="${tab}"]`).click();
         await page.locator(`#agents-tab-${tab}`).waitFor({ state: 'visible' });
         await checkLayout(page, `${name}-${width}-agents-${tab}`);
+        if (tab === 'kiosk' && (width === 390 || width === 1280)) {
+          await page.locator('button[data-preview-scenario="bus_train"]').click();
+          await page.locator('#kiosk-preview-sim-banner').filter({ hasText: 'SIMULERET' }).waitFor({ timeout: 5000 });
+          await page.locator('#kiosk-preview-frame').filter({ hasText: '5C' }).waitFor({ timeout: 5000 });
+          await page.locator('button[data-preview-scenario="cancellation"]').click();
+          await page.locator('#kiosk-preview-frame').filter({ hasText: 'Aflyst' }).waitFor({ timeout: 5000 });
+          await page.locator('button[data-preview-scenario="stale"]').click();
+          await page.locator('#kiosk-preview-frame').filter({ hasText: 'Live forældet' }).waitFor({ timeout: 5000 });
+          await page.locator('button[data-preview-res="480x320"]').click();
+          await checkLayout(page, `${name}-${width}-kiosk-480x320`);
+          await page.locator('button[data-preview-res="480x480"]').click();
+          await page.locator('button[data-preview-scenario="live"]').click();
+        }
+      }
+
+      // A7: C22 Recovery Centre status check in Settings tab.
+      if (width === 390 || width === 1280) {
+        await page.locator('#operations-toggle').click();
+        await page.locator('#recovery-load').click();
+        await page.locator('#recovery-status').filter({ hasText: 'Aktiv version' }).waitFor({ timeout: 5000 });
+        assert.ok(await page.locator('#recovery-test').isDisabled(), `${name}-${width}: recovery-test stays disabled without backup`);
+        await page.locator('#operations-toggle').click();
       }
 
       // Isolated server vault. No connection to an external subscription.
@@ -335,6 +372,21 @@ try {
       await page.goto(`${origin}/?view=knowledge`, { waitUntil: 'domcontentloaded' });
       await page.locator('#search-modal').waitFor({ state: 'visible' });
       await page.keyboard.press('Escape');
+
+      // A7: Deterministic logout on phone (390px) and desktop (1280px) survives reload.
+      if (width === 390 || width === 1280) {
+        await page.locator('.conversation-header [data-view="agents"]').click();
+        await page.locator('button[data-agents-tab="security"]').click();
+        await page.locator('#agents-tab-security').waitFor({ state: 'visible' });
+        const logoutDone = page.waitForResponse(r => r.url() === origin + '/api/auth/logout' && r.request().method() === 'POST');
+        await page.locator('#logout-settings').click();
+        assert.equal((await logoutDone).status(), 200);
+        await page.locator('#login').waitFor({ state: 'visible', timeout: 5000 });
+        await page.locator('#workspace').waitFor({ state: 'hidden', timeout: 5000 });
+        await page.reload({ waitUntil: 'domcontentloaded' });
+        await page.locator('#login').waitFor({ state: 'visible', timeout: 5000 });
+        await page.locator('#workspace').waitFor({ state: 'hidden', timeout: 5000 });
+      }
 
       assert.deepEqual(consoleErrors, [], `${name}-${width} console errors`);
       assert.deepEqual(pageErrors, [], `${name}-${width} page errors`);

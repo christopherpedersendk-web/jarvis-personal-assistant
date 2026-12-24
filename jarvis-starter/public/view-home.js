@@ -62,20 +62,26 @@
             el('span', {
               className: 'muted small-text',
               text: haConnected
-                ? 'Forbundet via Home Assistant — styr lys (Hue), lyd (Sonos) og scener direkte nedenfor eller i chatten.'
-                : 'Home Assistant svarer ikke eller er ikke sat op. Kontrollér forbindelsen nedenfor.',
+                ? 'Forbundet via Home Assistant — læs status direkte eller foreslå lys/lyd-styring til ejergodkendelse (låse og alarmer er blokeret).'
+                : 'Home Assistant svarer ikke eller er ikke sat op. Direkte Hue/Sonos-styring er udskudt indtil Home Assistant eller LAN-agent er aktiv.',
             }),
           ),
-          pill(haConnected ? 'green' : 'neutral', haConnected ? 'Home Assistant aktiv' : 'Styres via Home Assistant'),
+          pill(haConnected ? 'green' : 'neutral', haConnected ? 'Home Assistant aktiv' : 'Ikke tilsluttet'),
         ),
       );
 
-      const prompts = [
-        { label: 'Tænd lyset i stuen', prompt: 'Tænd lyset i stuen' },
-        { label: 'Sæt Sonos på pause', prompt: 'Sæt Sonos på pause' },
-        { label: 'Tjek sensorer & batterier', prompt: 'Giv mig status på luftkvalitet, temperatur og batterier i hjemmet' },
-        { label: 'Tjek Pi-hole & netværk', prompt: 'Tjek Pi-hole DNS og sikkerhedsadvarsler på netværket' },
-      ];
+      const prompts = haConnected
+        ? [
+            { label: 'Foreslå: Tænd lyset i stuen', prompt: 'Tænd lyset i stuen' },
+            { label: 'Foreslå: Sæt Sonos på pause', prompt: 'Sæt Sonos på pause' },
+            { label: 'Tjek sensorer & batterier', prompt: 'Giv mig status på luftkvalitet, temperatur og batterier i hjemmet' },
+            { label: 'Tjek Pi-hole & netværk', prompt: 'Tjek Pi-hole DNS og sikkerhedsadvarsler på netværket' },
+          ]
+        : [
+            { label: 'Tjek kapabiliteter & status', prompt: 'Hvad kan du hjælpe med lige nu, og hvilke integrationer er aktive?' },
+            { label: 'Tjek sensorer & batterier', prompt: 'Giv mig status på luftkvalitet, temperatur og batterier i hjemmet' },
+            { label: 'Tjek Pi-hole & netværk', prompt: 'Tjek Pi-hole DNS og sikkerhedsadvarsler på netværket' },
+          ];
 
       const btnRow = el('div', { className: 'row-actions' });
       for (const item of prompts) {
