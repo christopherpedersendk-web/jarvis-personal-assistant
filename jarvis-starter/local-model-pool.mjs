@@ -122,12 +122,18 @@ export function createLocalModelPool({ env = process.env, control = null, fetche
       },
       summarize: input => dispatch(role, null, client => client.summarize(input)),
       async summarizeWithFallback(input) {
+        const scope = control?.current?.(), key = config().key;
+        const check = () => {
+          control?.assertAllowed?.(scope);
+          if (config().key !== key) throw blocked('OLLAMA_CONFIG_CHANGED');
+        };
         try { return await this.summarize(input); }
         catch (error) {
           if (['ASSISTANT_STOPPED', 'OLLAMA_CONFIG_CHANGED'].includes(error.code)) throw error;
-          control?.assertAllowed?.();
+          check();
           // The briefing service supplies only the already compiled local source list.
           const text = typeof input.fallback === 'function' ? await input.fallback() : input.fallback;
+          check();
           return { provider: 'fallback', model: null, text: String(text || '') };
         }
       },

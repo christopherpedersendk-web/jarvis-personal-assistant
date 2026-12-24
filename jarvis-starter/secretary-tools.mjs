@@ -52,11 +52,33 @@ export function createSecretaryToolHandler({
   searchWeb,
   proposeBrowser,
   getHouseholdAutomation = null,
+  canNotify = () => true,
   webPush = null,
   notifyDiscord = null,
   secretary = null,
   now = () => new Date(),
 }) {
+  async function notifyOwner(title, body, url, kind) {
+    // The shared Discord convenience method normally also sends a push. Here we await that channel separately.
+    const [push, discord, inbox] = await Promise.allSettled([
+      (async () => {
+        if (!canNotify()) return { sent: 0, cancelled: true };
+        const send = webPush?.sendAll || webPush?.sendToAll;
+        return send?.call(webPush, { title, body, url }, { permitted: canNotify });
+      })(),
+      (async () => canNotify() && notifyDiscord?.(title, body, { url, push: false }))(),
+      (async () => canNotify() && secretary?.addInbox?.({ title, kind, text: body }))(),
+    ]);
+    const channels = {
+      webPush: push.status === 'fulfilled' ? (push.value || { sent: 0 }) : { error: 'fejl' },
+      discord: discord.status === 'fulfilled' && discord.value === true,
+      inbox: inbox.status === 'fulfilled' && Boolean(inbox.value),
+    };
+    const delivered = channels.webPush.sent > 0 || channels.discord || channels.inbox;
+    const uncertain = channels.webPush.uncertain || [push, discord, inbox].some(r => r.status === 'rejected');
+    return { channels, delivered, uncertain };
+  }
+
   return async (name, args, { channel = 'text' } = {}) => {
     const definition = secretaryTools.find(t => t.name === name);
     if (!definition) throw new Error('Ukendt sekretærværktøj.');
@@ -108,45 +130,24 @@ export function createSecretaryToolHandler({
           source: channel === 'discord' ? 'discord' : 'chat',
         });
         const reminderCheck = await ha.checkDeadlineReminders();
-        let immediatePush = null;
-        if (args.notifyNow === true) {
-          const title = `Frist gemt: ${args.title}`;
-          const body = `Frist ${args.dueDate}${notice}. Automatiske påmindelser er aktive (30d/7d/1d) på iPhone og Discord.`;
-          const url = '/?view=food&tab=receipts';
-          const [wpRes, dcRes, ibRes] = await Promise.allSettled([
-            webPush?.sendToAll?.({ title, body, url, tag: `deadline-chat-${args.dueDate}` }),
-            notifyDiscord?.(title, body, { url }),
-            secretary?.addInbox?.({ title, kind: 'deadline-reminder', text: body }),
-          ]);
-          immediatePush = {
-            webPush: wpRes.status === 'fulfilled' ? (wpRes.value || { sent: 0 }) : { error: 'fejl' },
-            discord: dcRes.status === 'fulfilled' && dcRes.value !== false,
-            inbox: ibRes.status === 'fulfilled',
-          };
-        }
+        const noticeResult = args.notifyNow === true ? await notifyOwner(
+          `Frist gemt: ${args.title}`, `Frist ${args.dueDate}${notice}.`, '/?view=food&tab=receipts', 'deadline-reminder',
+        ) : null;
         return {
           ok: true,
           added: ingested.added,
           alreadyExisted: ingested.added.length === 0,
           triggeredReminders: reminderCheck.triggered,
-          immediatePush,
+          immediatePush: noticeResult?.channels || null,
+          ...(noticeResult?.uncertain ? { outcome: 'partially_completed' } : {}),
         };
       }
       case 'send_owner_notification': {
-        const safeUrl = typeof args.url === 'string' && args.url.startsWith('/') ? args.url : '/?view=home';
-        const [wpRes, dcRes, ibRes] = await Promise.allSettled([
-          webPush?.sendToAll?.({ title: args.title, body: args.message, url: safeUrl, tag: `owner-notify-${Date.now()}` }),
-          notifyDiscord?.(args.title, args.message, { url: safeUrl }),
-          secretary?.addInbox?.({ title: args.title, kind: 'chat-notification', text: args.message }),
-        ]);
+        const safeUrl = /^\/(?![\/\\])[^\x00-\x1f]*$/u.test(args.url || '') ? args.url : '/?view=home';
+        const { channels, delivered, uncertain } = await notifyOwner(args.title, args.message, safeUrl, 'chat-notification');
         return {
-          ok: true,
-          title: args.title,
-          channels: {
-            webPush: wpRes.status === 'fulfilled' ? (wpRes.value || { sent: 0 }) : { error: 'fejl' },
-            discord: dcRes.status === 'fulfilled' && dcRes.value !== false,
-            inbox: ibRes.status === 'fulfilled',
-          },
+          ok: delivered && !uncertain, title: args.title, channels,
+          ...(uncertain ? { outcome: delivered ? 'partially_completed' : 'unknown' } : {}),
         };
       }
       case 'get_elspot_windows': {
