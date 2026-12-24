@@ -211,22 +211,43 @@ try {
             finishedAt: null, at: '2026-12-24T08:06:00.000Z', expiresAt: '2026-12-24T09:00:00.000Z',
           },
         ];
+        const actionRouteMatch = url => url.origin === origin && /^\/api\/actions\/history(?:\/|$)/.test(url.pathname);
         const actionRoute = async route => {
           const url = new URL(route.request().url());
           if (url.pathname === '/api/actions/history') {
-            return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ actions: syntheticActions, total: syntheticActions.length }) });
+            return route.fulfill({
+              status: 200,
+              contentType: 'application/json',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ actions: syntheticActions, total: syntheticActions.length }),
+            });
           }
           const m = url.pathname.match(/^\/api\/actions\/history\/(.+)$/);
           if (m) {
             const found = syntheticActions.find(a => a.id === decodeURIComponent(m[1]));
-            return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ action: found || null }) });
+            return route.fulfill({
+              status: 200,
+              contentType: 'application/json',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ action: found || null }),
+            });
           }
           return route.continue();
         };
-        await page.route('**/api/actions/history**', actionRoute);
+        await page.route(actionRouteMatch, actionRoute);
         await page.locator('#decision-log-summary').press('Space');
         await page.locator('#decision-log[open]').waitFor({ timeout: 5000 });
-        await page.locator('#action-history-list [data-action-id="calendar:one"]').waitFor({ timeout: 5000 });
+        try {
+          await page.locator('#action-history-list [data-action-id="calendar:one"]').waitFor({ timeout: 5000 });
+        } catch (err) {
+          const diag = await page.evaluate(() => ({
+            open: document.getElementById('decision-log')?.open,
+            status: document.getElementById('action-history-status')?.textContent,
+            listHtml: document.getElementById('action-history-list')?.textContent,
+            listCount: document.getElementById('action-history-list')?.childElementCount,
+          }));
+          throw new Error(`${name}-${width} A10 action history wait failed: ${JSON.stringify(diag)} | console=${JSON.stringify(consoleErrors)} | http=${JSON.stringify(httpFailures)} | ${err.message}`);
+        }
         await page.locator('#action-history-list [data-action-id="approval:rev-1"]').filter({ hasText: 'Godkendt (kun beslutning)' }).waitFor({ timeout: 5000 });
         await page.locator('#action-history-list [data-action-id="calendar:unc-1"]').filter({ hasText: 'manuel kontrol' }).waitFor({ timeout: 5000 });
         await page.locator('#action-history-list [data-action-id="grocery:one"]').filter({ hasText: 'Gå til gennemgang' }).waitFor({ timeout: 5000 });
@@ -244,7 +265,7 @@ try {
         await page.locator('#action-history-id').press('Enter');
         await page.locator('#action-history-status').filter({ hasText: /gyldigt handlings-ID/i }).waitFor({ timeout: 5000 });
         await page.locator('#action-history-id').fill('');
-        await page.unroute('**/api/actions/history**', actionRoute);
+        await page.unroute(actionRouteMatch, actionRoute);
         await page.locator('#decision-log-summary').click();
       }
 

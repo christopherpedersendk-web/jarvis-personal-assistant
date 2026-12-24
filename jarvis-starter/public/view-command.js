@@ -2223,10 +2223,18 @@
       }
     }
 
-    byId('decision-log')?.addEventListener('toggle', event => {
-      if (event.currentTarget?.open && getToken()) {
+    const decisionLogEl = byId('decision-log');
+    decisionLogEl?.addEventListener('toggle', () => {
+      if (decisionLogEl.open && getToken()) {
         refreshActionHistory().catch(() => {});
       }
+    });
+    byId('decision-log-summary')?.addEventListener('click', () => {
+      setTimeout(() => {
+        if (decisionLogEl?.open && getToken() && !actionHistoryLoaded && actionHistoryRequestId === 0) {
+          refreshActionHistory().catch(() => {});
+        }
+      }, 0);
     });
     byId('action-history-refresh')?.addEventListener('click', () => {
       refreshActionHistory().catch(() => {});
