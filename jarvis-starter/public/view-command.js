@@ -2229,13 +2229,6 @@
         refreshActionHistory().catch(() => {});
       }
     });
-    byId('decision-log-summary')?.addEventListener('click', () => {
-      setTimeout(() => {
-        if (decisionLogEl?.open && getToken() && !actionHistoryLoaded && actionHistoryRequestId === 0) {
-          refreshActionHistory().catch(() => {});
-        }
-      }, 0);
-    });
     byId('action-history-refresh')?.addEventListener('click', () => {
       refreshActionHistory().catch(() => {});
     });

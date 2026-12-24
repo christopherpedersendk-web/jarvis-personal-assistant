@@ -123,9 +123,13 @@ try {
       page.on('console', msg => { if (msg.type() === 'error') consoleErrors.push(msg.text()); });
       page.on('pageerror', err => pageErrors.push(err.message));
       page.on('response', res => { if (res.status() >= 400 && !res.url().includes('/api/auth/session')) httpFailures.push(`${res.status()} ${res.url()}`); });
+      let actionHistoryOverride = null;
       await context.route('**/*', async route => {
-        const reqOrigin = new URL(route.request().url()).origin;
-        if (reqOrigin !== origin) return route.abort();
+        const parsed = new URL(route.request().url());
+        if (parsed.origin !== origin) return route.abort();
+        if (actionHistoryOverride && /^\/api\/actions\/history(?:\/|$)/.test(parsed.pathname)) {
+          return actionHistoryOverride(route, parsed);
+        }
         if (name !== 'webkit' || route.request().resourceType() !== 'document') return route.continue();
         // WebKit Playwright synchronizes screenshots with an injected empty body rule.
         // Allow precisely that rule in the synthetic page while retaining the other CSP checks.
@@ -211,9 +215,7 @@ try {
             finishedAt: null, at: '2026-12-24T08:06:00.000Z', expiresAt: '2026-12-24T09:00:00.000Z',
           },
         ];
-        const actionRouteMatch = url => url.origin === origin && /^\/api\/actions\/history(?:\/|$)/.test(url.pathname);
-        const actionRoute = async route => {
-          const url = new URL(route.request().url());
+        actionHistoryOverride = async (route, url) => {
           if (url.pathname === '/api/actions/history') {
             return route.fulfill({
               status: 200,
@@ -234,39 +236,31 @@ try {
           }
           return route.continue();
         };
-        await page.route(actionRouteMatch, actionRoute);
-        await page.locator('#decision-log-summary').press('Space');
-        await page.locator('#decision-log[open]').waitFor({ timeout: 5000 });
         try {
+          await page.locator('#decision-log-summary').press('Space');
+          await page.locator('#decision-log[open]').waitFor({ timeout: 5000 });
           await page.locator('#action-history-list [data-action-id="calendar:one"]').waitFor({ timeout: 5000 });
-        } catch (err) {
-          const diag = await page.evaluate(() => ({
-            open: document.getElementById('decision-log')?.open,
-            status: document.getElementById('action-history-status')?.textContent,
-            listHtml: document.getElementById('action-history-list')?.textContent,
-            listCount: document.getElementById('action-history-list')?.childElementCount,
-          }));
-          throw new Error(`${name}-${width} A10 action history wait failed: ${JSON.stringify(diag)} | console=${JSON.stringify(consoleErrors)} | http=${JSON.stringify(httpFailures)} | ${err.message}`);
+          await page.locator('#action-history-list [data-action-id="approval:rev-1"]').filter({ hasText: 'Godkendt (kun beslutning)' }).waitFor({ timeout: 5000 });
+          await page.locator('#action-history-list [data-action-id="calendar:unc-1"]').filter({ hasText: 'manuel kontrol' }).waitFor({ timeout: 5000 });
+          await page.locator('#action-history-list [data-action-id="grocery:one"]').filter({ hasText: 'Gå til gennemgang' }).waitFor({ timeout: 5000 });
+          await page.locator('#action-history-id').fill('calendar:one');
+          await page.locator('#action-history-id').press('Enter');
+          await page.locator('#action-history-detail [data-action-id="calendar:one"]').waitFor({ timeout: 5000 });
+          const detailText = await page.locator('#action-history-detail').innerText();
+          assert.match(detailText, /Oprindelse:\s*Web/);
+          assert.match(detailText, /Beslutningskanal:\s*Discord/);
+          assert.match(detailText, /Afsluttet:/);
+          await checkLayout(page, `${name}-${width}-action-history`);
+          await page.locator('#action-history-detail').getByRole('button', { name: 'Luk kvittering' }).click();
+          await page.locator('#action-history-detail').waitFor({ state: 'hidden', timeout: 5000 });
+          await page.locator('#action-history-id').fill('ugyldigt id');
+          await page.locator('#action-history-id').press('Enter');
+          await page.locator('#action-history-status').filter({ hasText: /gyldigt handlings-ID/i }).waitFor({ timeout: 5000 });
+          await page.locator('#action-history-id').fill('');
+          await page.locator('#decision-log-summary').click();
+        } finally {
+          actionHistoryOverride = null;
         }
-        await page.locator('#action-history-list [data-action-id="approval:rev-1"]').filter({ hasText: 'Godkendt (kun beslutning)' }).waitFor({ timeout: 5000 });
-        await page.locator('#action-history-list [data-action-id="calendar:unc-1"]').filter({ hasText: 'manuel kontrol' }).waitFor({ timeout: 5000 });
-        await page.locator('#action-history-list [data-action-id="grocery:one"]').filter({ hasText: 'Gå til gennemgang' }).waitFor({ timeout: 5000 });
-        await page.locator('#action-history-id').fill('calendar:one');
-        await page.locator('#action-history-id').press('Enter');
-        await page.locator('#action-history-detail [data-action-id="calendar:one"]').waitFor({ timeout: 5000 });
-        const detailText = await page.locator('#action-history-detail').innerText();
-        assert.match(detailText, /Oprindelse:\s*Web/);
-        assert.match(detailText, /Beslutningskanal:\s*Discord/);
-        assert.match(detailText, /Afsluttet:/);
-        await checkLayout(page, `${name}-${width}-action-history`);
-        await page.locator('#action-history-detail').getByRole('button', { name: 'Luk kvittering' }).click();
-        await page.locator('#action-history-detail').waitFor({ state: 'hidden', timeout: 5000 });
-        await page.locator('#action-history-id').fill('ugyldigt id');
-        await page.locator('#action-history-id').press('Enter');
-        await page.locator('#action-history-status').filter({ hasText: /gyldigt handlings-ID/i }).waitFor({ timeout: 5000 });
-        await page.locator('#action-history-id').fill('');
-        await page.unroute(actionRouteMatch, actionRoute);
-        await page.locator('#decision-log-summary').click();
       }
 
       // Verify a real paused draft without authorizing any research requests.
