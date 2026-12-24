@@ -1,0 +1,24 @@
+name: Publish ASTINUS v10.0.1
+on:
+  push:
+    branches: ['ops/publish-v10.0.1-d548b3c4']
+permissions:
+  contents: write
+jobs:
+  publish:
+    if: github.repository == 'christopherpedersendk-web/jarvis-personal-assistant'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Publish only the reviewed merge commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TARGET: d548b3c4ebf87d6f34d3d91a4dc1597fce57d29f
+        run: |
+          set -eu
+          test "$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)" = "$TARGET"
+          test "$(gh api "repos/$GH_REPO/contents/jarvis-starter/package.json?ref=$TARGET" --jq .content | base64 -d | jq -r .version)" = 10.0.1
+          gh api --method POST "repos/$GH_REPO/git/refs" -f ref=refs/tags/v10.0.1 -f sha="$TARGET"
+          gh release create v10.0.1 --verify-tag --title "ASTINUS v10.0.1" --notes "Almindelig webchat kan bruge den valgte model, selv om mail er sat til kun lokal behandling. I den kombination sendes kun den aktuelle besked uden mail, historik eller værktøjer. Serverens globale privattilstand har fortsat forrang. Chatten viser, når lokal behandling er påkrævet."
+          gh release view v10.0.1 --json url,isDraft,isPrerelease
