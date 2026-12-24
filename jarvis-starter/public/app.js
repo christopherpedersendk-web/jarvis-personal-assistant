@@ -384,7 +384,7 @@
     serverLocalOnly = Boolean(state.localOnly);
     ollamaConfigured = state.ollamaConfigured === true;
     commandView.acceptHistoryPage({ items: state.history || [], ...(state.historyPagination || {}) });
-    commandView.renderAiReadiness(aiReady, { localOnly: serverLocalOnly, ollamaConfigured });
+    commandView.renderAiReadiness(aiReady, { localOnly: serverLocalOnly, isolatedWeb: state.isolatedWeb === true, ollamaConfigured });
     if (wasHidden) {
       if (currentRoute.panel === 'search') openSearchModal();
       if (currentRoute.view === 'home' && currentRoute.attention) {

@@ -1,4 +1,4 @@
-import { localProvidersOnly, requireCloudProvider } from '../privacy.mjs';
+import { localProvidersOnly, requireCloudProvider, webChatLocalOnly } from '../privacy.mjs';
 import { evaluateChatPrivacy } from '../local-privacy-router.mjs';
 import { createHash } from 'node:crypto';
 
@@ -83,13 +83,16 @@ export function createAssistantRoutes({
   async function ownerChatReply(message, privateLocal, onProgress) {
     // Only explicit local reads bypass private inference. Never dispatch other commands in private mode.
     const localRead = /^!(?:beslutninger|opfølg(?:\s+\d+)?)$/iu.test(message);
-    if (!privateLocal || localRead) {
+    const isolatedWeb = !privateLocal && localProvidersOnly();
+    // The browser may have prepended a saved context label and source ID.
+    if (isolatedWeb && message.startsWith('[Brugervalgt kontekst:')) privateLocal = true;
+    if ((!privateLocal && !isolatedWeb) || localRead) {
       const answer = await handleMasterMessage(message, {
         ownerId: 'web-owner', channelId: 'private-web', guildId: '',
       });
       if (answer !== null) return answer;
     }
-    return processTextMessage(message, 'text', 'owner', { privateLocal, onProgress });
+    return processTextMessage(message, 'text', 'owner', { privateLocal, onProgress, isolatedWeb });
   }
 
   return async function handleAssistantRoutes(req, res, path) {
@@ -506,7 +509,8 @@ export function createAssistantRoutes({
             tasks: taskEngine.list(),
             projects: projectAgent.list(),
             configured: aiConfigured,
-            localOnly: localProvidersOnly(),
+            localOnly: webChatLocalOnly(),
+            isolatedWeb: localProvidersOnly() && !webChatLocalOnly(),
             ollamaConfigured: ollamaClient?.status?.().configured === true,
             pushEnabled: notificationsEnabled(getPushConfig()),
             voiceModel: process.env.OPENAI_VOICE_MODEL || 'gpt-realtime-2.1',
@@ -768,7 +772,7 @@ export function createAssistantRoutes({
         json(res, 400, { error: 'Skriv mellem 1 og 5.000 tegn.' });
         return true;
       }
-      const privateLocal = localProvidersOnly() || Boolean(input.privateLocal) || evaluateChatPrivacy(message).forcedLocal;
+      const privateLocal = webChatLocalOnly() || Boolean(input.privateLocal) || evaluateChatPrivacy(message).forcedLocal;
       const streaming = path === '/api/message/stream';
       if (streaming) res.writeHead(200, headers({
         'Content-Type': 'text/event-stream; charset=utf-8',
