@@ -50,7 +50,7 @@ const localBoundary = `
   };
 `;
 
-async function fixture(t, { localOnly = false, legacy = null, voice = false, kioskLanPort = null, githubHubPort = null, ollamaPort = null } = {}) {
+async function fixture(t, { localOnly = false, withoutCloudKey = false, legacy = null, voice = false, kioskLanPort = null, githubHubPort = null, ollamaPort = null } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'jarvis-v5-http-'));
   if (legacy) await writeFile(join(dir, 'state.json'), JSON.stringify(legacy));
   let child = null, exit = null, base = '';
@@ -66,7 +66,7 @@ async function fixture(t, { localOnly = false, legacy = null, voice = false, kio
     const port = await freePort(); base = `http://127.0.0.1:${port}`;
     child = spawn(process.execPath, [...((voice || localOnly) ? ['--import', 'data:text/javascript,' + encodeURIComponent(localOnly ? localBoundary : realtimeNetworkFixture)] : []),'server.mjs'], { cwd: appRoot,
       env: syntheticServerEnv({ dataDir: dir, accessToken: token, port, kioskLanPort, githubHubPort, ollamaPort, localOnly,
-        ...(voice || localOnly ? { modelKey: 'sk-synthetic-voice-http-key-32-characters' } : {}) }),
+        ...((voice || localOnly) && !withoutCloudKey ? { modelKey: 'sk-synthetic-voice-http-key-32-characters' } : {}) }),
       stdio: ['ignore', 'pipe', 'pipe'] });
     child.stdout.on('data', chunk => logs.push(String(chunk)));
     child.stderr.on('data', chunk => logs.push(String(chunk)));
@@ -2071,4 +2071,33 @@ test('M3 and M6 owner HTTP actions and private commands share durable identifier
   assert.equal(receipts.length, 1);
   assert.equal(receipts[0].channel, 'web');
   assert.equal(receipts[0].status, 'approved_not_executed');
+});
+
+test('V10-D2/D3/D4 bootstrap and private owner commands stay local and ephemeral', { timeout: 20000 }, async t => {
+  const f = await fixture(t, { localOnly: true, withoutCloudKey: true, ollamaPort: await freePort() });
+  const bootstrap = async () => (await f.api('GET', '/api/state?scope=bootstrap')).data;
+  const before = await bootstrap();
+  assert.equal(before.configured, false);
+  assert.equal(before.localOnly, true);
+  assert.equal(before.ollamaConfigured, true);
+  assert.equal('ollamaClient' in before, false);
+  for (const [message, expected] of [['!dagsplan', /Dagsplan/], ['!beslutninger', /Mine beslutninger/], ['!opfølg', /åbne opfølgninger/]]) {
+    const reply = await f.api('POST', '/api/message', { message });
+    assert.match(reply.data.answer, expected);
+    const response = await fetch(f.base + '/api/message/stream', {
+      method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message, privateLocal: true }), signal: AbortSignal.timeout(4000),
+    });
+    const text = await response.text();
+    assert.match(text, /event: done/);
+    assert.match(text, expected);
+    assert.doesNotMatch(text, /event: (progress|error)/);
+  }
+  assert.deepEqual((await bootstrap()).history, before.history);
+  await f.stop();
+  const events = await readFile(join(f.dir, 'network.log'), 'utf8').catch(error => {
+    if (error.code !== 'ENOENT') throw error;
+    return '';
+  });
+  assert.equal(events.trim(), '');
 });

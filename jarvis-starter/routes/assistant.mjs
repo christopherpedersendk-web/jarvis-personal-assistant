@@ -67,6 +67,7 @@ export function createAssistantRoutes({
   mcpRegistry = null,
   llmRouter = null,
   isLlmConfigured = () => validApiKey,
+  ollamaClient = null,
   summarizeProviderCosts = null,
   discordAudio = null,
   quickCapture = null,
@@ -79,6 +80,18 @@ export function createAssistantRoutes({
   applyVaultEnv = null,
   webPush = null,
 }) {
+  async function ownerChatReply(message, privateLocal, onProgress) {
+    // Only explicit local reads bypass private inference. Never dispatch other commands in private mode.
+    const localRead = /^!(?:beslutninger|opfølg(?:\s+\d+)?)$/iu.test(message);
+    if (!privateLocal || localRead) {
+      const answer = await handleMasterMessage(message, {
+        ownerId: 'web-owner', channelId: 'private-web', guildId: '',
+      });
+      if (answer !== null) return answer;
+    }
+    return processTextMessage(message, 'text', 'owner', { privateLocal, onProgress });
+  }
+
   return async function handleAssistantRoutes(req, res, path) {
     if (req.method === 'GET' && path === '/api/assistant/control') {
       json(res, 200, {
@@ -493,6 +506,8 @@ export function createAssistantRoutes({
             tasks: taskEngine.list(),
             projects: projectAgent.list(),
             configured: aiConfigured,
+            localOnly: localProvidersOnly(),
+            ollamaConfigured: ollamaClient?.status?.().configured === true,
             pushEnabled: notificationsEnabled(getPushConfig()),
             voiceModel: process.env.OPENAI_VOICE_MODEL || 'gpt-realtime-2.1',
           })
@@ -746,53 +761,16 @@ export function createAssistantRoutes({
       return true;
     }
 
-    if (req.method === 'POST' && path === '/api/message') {
+    if (req.method === 'POST' && (path === '/api/message' || path === '/api/message/stream')) {
       const input = await bodyJson(req);
       const message = typeof input.message === 'string' ? input.message.trim() : '';
-      const privateLocal = localProvidersOnly() || Boolean(input.privateLocal) || evaluateChatPrivacy(message).forcedLocal;
       if (!message || message.length > 5000) {
         json(res, 400, { error: 'Skriv mellem 1 og 5.000 tegn.' });
         return true;
       }
-      try {
-        const masterAnswer = privateLocal
-          ? null
-          : await handleMasterMessage(message, {
-            ownerId: 'web-owner',
-            channelId: 'private-web',
-            guildId: '',
-          });
-        json(res, 200, {
-          answer: masterAnswer === null ? await processTextMessage(message, 'text', 'owner', { privateLocal }) : masterAnswer,
-        });
-      } catch (error) {
-        logError('Samtalefejl:', error);
-        const failure = error.chatFailure || {
-          code: 'CHAT_FAILED',
-          message: 'Samtalen kunne ikke færdiggøres.',
-          outcome: 'unknown',
-        };
-        const status = (failure.code === 'CHAT_NOT_CONFIGURED' || failure.code === 'LOCAL_PRIVACY_UNAVAILABLE')
-          ? 503
-          : failure.outcome === 'no_actions' ? 502 : 500;
-        json(
-          res,
-          status,
-          { error: failure.message, code: failure.code, outcome: failure.outcome, requestId: failure.requestId }
-        );
-      }
-      return true;
-    }
-
-    if (req.method === 'POST' && path === '/api/message/stream') {
-      const input = await bodyJson(req);
-      const message = typeof input.message === 'string' ? input.message.trim() : '';
       const privateLocal = localProvidersOnly() || Boolean(input.privateLocal) || evaluateChatPrivacy(message).forcedLocal;
-      if (!message || message.length > 5000) {
-        json(res, 400, { error: 'Skriv mellem 1 og 5.000 tegn.' });
-        return true;
-      }
-      res.writeHead(200, headers({
+      const streaming = path === '/api/message/stream';
+      if (streaming) res.writeHead(200, headers({
         'Content-Type': 'text/event-stream; charset=utf-8',
         'Cache-Control': 'no-cache, no-store',
         Connection: 'keep-alive',
@@ -803,35 +781,28 @@ export function createAssistantRoutes({
         res.write(`event: ${name}\ndata: ${JSON.stringify(safePayload)}\n\n`);
       };
       try {
-        const masterAnswer = privateLocal
-          ? null
-          : await handleMasterMessage(message, {
-            ownerId: 'web-owner',
-            channelId: 'private-web',
-            guildId: '',
-          });
-        const answer = masterAnswer === null
-          ? await processTextMessage(message, 'text', 'owner', {
-            privateLocal,
-            onProgress: event => sendEvent('progress', event),
-          })
-          : masterAnswer;
-        sendEvent('done', { answer });
+        const answer = await ownerChatReply(message, privateLocal,
+          streaming ? event => sendEvent('progress', event) : undefined);
+        if (streaming) sendEvent('done', { answer });
+        else json(res, 200, { answer });
       } catch (error) {
-        logError('Samtalefejl (stream):', error);
+        logError(streaming ? 'Samtalefejl (stream):' : 'Samtalefejl:', error);
         const failure = error.chatFailure || {
           code: 'CHAT_FAILED',
           message: 'Samtalen kunne ikke færdiggøres.',
           outcome: 'unknown',
         };
-        sendEvent('error', {
-          error: failure.message,
-          code: failure.code,
-          outcome: failure.outcome,
-          requestId: failure.requestId || null,
-        });
+        const payload = {
+          error: failure.message, code: failure.code, outcome: failure.outcome, requestId: failure.requestId,
+        };
+        if (streaming) sendEvent('error', { ...payload, requestId: failure.requestId || null });
+        else {
+          const status = (failure.code === 'CHAT_NOT_CONFIGURED' || failure.code === 'LOCAL_PRIVACY_UNAVAILABLE')
+            ? 503 : failure.outcome === 'no_actions' ? 502 : 500;
+          json(res, status, payload);
+        }
       } finally {
-        if (!res.writableEnded) res.end();
+        if (streaming && !res.writableEnded) res.end();
       }
       return true;
     }

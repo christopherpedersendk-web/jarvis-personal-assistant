@@ -247,24 +247,42 @@ test('one tool resolver validates arguments and preserves each handler and live 
   }
 });
 
-test('owner-only live actions reject a shared scope before reading inputs or invoking services', async () => {
+test('V10-D1 every live definition rejects shared or missing scope before inspecting input', async () => {
   const ctx = {};
   vm.runInNewContext(source.slice(source.indexOf('async function handleLiveTool('), source.indexOf('const handleOrganizerTool =')), ctx);
-  const restricted = [
-    'control_home_device', 'run_session_wrap_up', 'create_automation_rule', 'toggle_automation_rule',
-    'delete_automation_rule', 'search_household_documents', 'list_household_documents', 'list_mcp_servers',
-    'call_mcp_tool', 'propose_playbook_draft', 'list_playbooks', 'delegate_subagent_research', 'list_subagent_jobs',
-    'search_emails', 'read_email', 'get_email_inventory', 'propose_email_sort', 'propose_email_cleanup',
-    'propose_email_send', 'run_lan_port_audit', 'get_security_posture', 'get_password_sentinel_status',
-    'run_password_breach_scan', 'propose_password_remediation', 'list_openclaw_skills', 'discover_capabilities',
-    'list_skills', 'get_skill', 'run_openclaw_skill', 'list_pending_approvals', 'propose_calendar_event',
-    'list_connected_agents', 'delegate_agent_task', 'run_agent_collaboration', 'propose_flow_media',
-    'get_agent_task_status', 'github_hub_inspect', 'github_hub_propose_issue', 'github_hub_propose_comment',
-    'import_external_agent_notes',
-  ];
   const args = new Proxy({}, { get: () => assert.fail('Arguments accessed before owner check') });
-  for (const name of restricted) {
-    await assert.rejects(ctx.handleLiveTool(name, args, { scope: 'guild:fixture' }),
-      name === 'control_home_device' ? { noActionTaken: true, status: 403 } : { noActionTaken: true }, name);
+  for (const { name } of liveTools) {
+    for (const context of [{ scope: 'guild:fixture' }, {}]) {
+      await assert.rejects(ctx.handleLiveTool(name, args, context), { noActionTaken: true, status: 403 }, name);
+    }
+  }
+});
+
+test('V10-D4 per-message privacy admits only local owner review reads in JSON and SSE', async () => {
+  for (const path of ['/api/message', '/api/message/stream']) {
+    const direct = [], privateMessages = [];
+    const route = createAssistantRoutes({
+      json() {}, bodyJson: req => req.body, headers: value => value,
+      knownSecrets: () => [], redactSecrets: value => value,
+      handleMasterMessage: (message, metadata) => {
+        assert.equal(metadata.ownerId, 'web-owner');
+        assert.equal(metadata.guildId, '');
+        direct.push(message);
+        return 'local';
+      },
+      processTextMessage: (message, channel, scope, options) => {
+        assert.equal(options.privateLocal, true);
+        privateMessages.push(message);
+        return 'private';
+      },
+      logError: (_, error) => { throw error; },
+    });
+    const reads = ['!beslutninger', '!opfølg', '!opfølg 2'];
+    const other = ['!opfølg ny 2 Test', '!agent status', '!web læs test', '!stamdata gem test'];
+    for (const message of [...reads, ...other]) {
+      await route({ method: 'POST', body: { message, privateLocal: true } }, { writeHead() {}, write() {}, end() {} }, path);
+    }
+    assert.deepEqual(direct, reads);
+    assert.deepEqual(privateMessages, other);
   }
 });
