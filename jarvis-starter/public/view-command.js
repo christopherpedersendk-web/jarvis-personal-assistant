@@ -724,7 +724,7 @@
       }
       if (lastIsolatedWeb && lastAiReady) {
         banner.classList.remove('hidden');
-        banner.textContent = 'Mail behandles kun lokalt. Chat kan sende din aktuelle besked til den valgte model uden historik, mailadgang eller værktøjer.';
+        banner.textContent = 'Mail behandles kun lokalt. Chat kan sende din besked og tilladte værktøjsresultater til modellen. Mail og samtalehistorik holdes ude.';
         return;
       }
       banner.classList.toggle('hidden', lastAiReady);

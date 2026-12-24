@@ -286,3 +286,30 @@ test('V10-D4 per-message privacy admits only local owner review reads in JSON an
     assert.deepEqual(privateMessages, other);
   }
 });
+
+test('10.0.2 mail-isolated web dispatch checks scope and policy again after journal admission', async t => {
+  for (const key of ['ASTINUS_EMAIL_PRIVACY_MODE', 'ASTINUS_PRIVACY_MODE']) {
+    const prior = process.env[key];
+    delete process.env[key];
+    t.after(() => { if (prior === undefined) delete process.env[key]; else process.env[key] = prior; });
+  }
+  process.env.ASTINUS_EMAIL_PRIVACY_MODE = 'local_only';
+  let calls = 0;
+  const { control } = fixture();
+  const invoke = (name, channel = 'text', isolatedWeb = true) => control.run(() => invokeControlledTool({
+    control, mutatingTools, channel, isolatedWeb, call: { name }, args: {},
+    handler: () => { calls++; return {}; },
+    journal: { invoke(call, args, handler) {
+      process.env.ASTINUS_PRIVACY_MODE = 'local_only';
+      return handler(call.name, args);
+    } },
+  }), control.scope());
+  await invoke('list_grocery_offers');
+  for (const name of ['read_email', 'search_emails', 'search_conversation_archive', 'call_mcp_tool', 'new_unknown_tool'])
+    await assert.rejects(invoke(name), { noActionTaken: true });
+  await assert.rejects(invoke('list_grocery_offers', 'discord'), { noActionTaken: true });
+  await assert.rejects(invoke('list_grocery_offers', 'text', false), { code: 'LOCAL_ONLY_BLOCKED' });
+  await assert.rejects(invoke('propose_grocery_cart'), { code: 'LOCAL_ONLY_BLOCKED' });
+  await assert.rejects(invoke('list_grocery_offers'), { code: 'LOCAL_ONLY_BLOCKED' });
+  assert.equal(calls, 1);
+});

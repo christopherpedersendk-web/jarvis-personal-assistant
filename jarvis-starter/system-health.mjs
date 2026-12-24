@@ -34,7 +34,7 @@ async function service(name, { command = run, environment = process.env } = {}) 
   } catch { return { ActiveState: 'unknown', Result: 'unavailable' }; }
 }
 
-export async function systemHealth({ discord, taskEngine, dataDirectory, version = '10.0.1', publicationUncertain = false,
+export async function systemHealth({ discord, taskEngine, dataDirectory, version = '10.0.2', publicationUncertain = false,
   command = run, environment = process.env }) {
   const [backup, disk, storage] = await Promise.all([
     service('jarvis-backup.service', { command, environment }),
