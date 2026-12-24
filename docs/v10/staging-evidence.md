@@ -14,7 +14,7 @@ sha=$(git rev-parse HEAD)
 printf '%s\n' "$sha"
 ```
 
-Compare that full SHA with the approved staging candidate and its CI. For PR #160 the tested SHA was d6daf28803630d0a0f98466c75f25aa652159d95. A different SHA needs its own evidence.
+Compare that full SHA with the approved staging candidate and its CI. The released v9.12.0 baseline was 4595f5255b4633c6bedbb43c44d132055a1bae57. Use the approved v10 candidate SHA for v10 acceptance. Every different SHA needs its own evidence.
 
 ```bash
 node "$observer" sample "$sha" && node "$observer" watch "$sha"

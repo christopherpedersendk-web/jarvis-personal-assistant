@@ -21,7 +21,7 @@ export const homeTools = [
   { type: 'function', name: 'set_hue_light', description: 'Tænd/sluk eller juster lysstyrke på Hue-lys eller lysgruppe efter brugerens konkrete ønske. Ændr ikke låse eller alarmer.', parameters: { type: 'object', properties: { kind: { type: 'string', enum: ['light','grouped_light'] }, id: { type: 'string' }, on: { type: 'boolean' }, brightness: { type: 'number' } }, required: ['kind','id'], additionalProperties: false } },
   { type: 'function', name: 'activate_hue_scene', description: 'Aktivér en eksisterende Hue-scene efter brugerens udtrykkelige ønske. Brug ID fra list_hue_devices.', parameters: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'], additionalProperties: false } },
 ];
-export const voiceExtraTools = availableAssistantTools([
+export const voiceExtraTools = Object.freeze(availableAssistantTools([
           {
             type: 'function', name: 'create_research_task',
             description: 'Forbered et pauset forslag til en read-only research- eller opfølgningsopgave efter brugerens ønske. Aktivering foretages særskilt i Plan; dette værktøj kan ikke aktivere et job og udfører ingen køb, kontakt eller filændringer.',
@@ -66,13 +66,13 @@ export const voiceExtraTools = availableAssistantTools([
             description: 'Skriv eller videreudvikl kode automatisk i en allerede oprettet dedikeret projektmappe. Ændrer ikke JARVIS-serveren eller andre mapper.',
             parameters: { type: 'object', properties: { id: { type: 'string' }, request: { type: 'string' } }, required: ['id', 'request'], additionalProperties: false },
           },
-]);
+]));
 
 export const liveTools = [
   {
     type: 'function',
     name: 'get_next_departures',
-    description: 'Slå næste bus- eller togafgange op via Rejseplanen API 2.0 (standard: konfigureret hjemmeposition eller Emdrup St.).',
+    description: 'Hent næste bus- og togafgange. Brug standardvalget uden stedfelter til den konfigurerede Movia-tavle. Særskilte stedopslag kræver den almindelige rejseudbyder. Skeln mellem planlagt, forventet og aflyst.',
     parameters: {
       type: 'object',
       properties: {
@@ -926,7 +926,7 @@ export const liveTools = [
   {
     type: 'function',
     name: 'list_connected_agents',
-    description: 'Vis alle forbundne agenter i ASTINUS Agent Hub (Antigravity, ChatGPT/OpenAI, Gemini, Google Flow/Veo, eksterne A2A-agenter) samt seneste opgaver på den fælles opgavekø.',
+    description: 'Vis konfigurerede agenter samt ID og status på seneste opgaver og afventende godkendelser. Brug get_agent_task_status til detaljer. Konfiguration beviser ikke, at agenten er online.',
     parameters: { type: 'object', properties: {}, additionalProperties: false },
   },
   {
@@ -1129,7 +1129,7 @@ export const liveTools = [
   {
     type: 'function',
     name: 'list_pending_approvals',
-    description: 'Skrivebeskyttet visning af afventende ejergodkendelser og seneste beslutningskvitteringer på tværs af alle ASTINUS-domæner (mail, kalender, indkøb, MCP, playbooks, m.fl.). Kan aldrig selvgodkende eller ændre tilstand.',
+    description: 'Skrivebeskyttet visning af afventende ejergodkendelser og seneste beslutningskvitteringer for bl.a. mail, kalender, indkøb, MCP og playbooks. Brug get_agent_task_status separat til Agent Hub, GitHub-forslag og Flow. Kan aldrig selvgodkende eller ændre tilstand.',
     parameters: {
       type: 'object',
       properties: {
@@ -1142,10 +1142,21 @@ export const liveTools = [
   },
 ];
 
-export const assistantTools = Object.freeze(availableAssistantTools([...knowledgeTools, ...organizerTools, ...homeTools, ...liveTools, ...planningTools, ...secretaryTools]));
+export const assistantTools = Object.freeze(availableAssistantTools([
+  ...knowledgeTools, ...organizerTools, ...homeTools, ...liveTools, ...planningTools, ...secretaryTools,
+]));
+
+// Build the validation index once. Never expose voice-only tools to ordinary chat.
+const definitions = new Map();
+for (const tool of [...assistantTools, ...voiceExtraTools]) {
+  if (definitions.has(tool.name)) throw new Error('Dobbelt værktøjsnavn: ' + tool.name);
+  definitions.set(tool.name, tool);
+}
+
 export function validateAssistantTool(name, args, { voice = false } = {}) {
-  const definition = [...assistantTools, ...(voice ? voiceExtraTools : [])].find(t => t.name === name);
-  if (!definition) throw Object.assign(new Error('Værktøjet er ikke tilladt i denne kanal.'), { noActionTaken: true });
+  const definition = definitions.get(name);
+  if (!definition || (!voice && voiceExtraTools.includes(definition)))
+    throw Object.assign(new Error('Værktøjet er ikke tilladt i denne kanal.'), { noActionTaken: true });
   try { validate(definition.parameters, args); }
   catch (error) { error.noActionTaken = true; throw error; }
   return definition;

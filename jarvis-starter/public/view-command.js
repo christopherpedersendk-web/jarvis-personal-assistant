@@ -73,7 +73,17 @@
     return null;
   }
 
-  globalThis.JarvisToday = Object.freeze({ dayRange, calendarSummary, dateOf, agendaSource });
+  function formatTransitDeparture(dep) {
+    if (!dep || typeof dep !== 'object') return '';
+    const time = String(dep.effectiveTime || '').trim();
+    if (dep.cancelled) return `${time ? `${time} ` : ''}AFLYST`;
+    if (dep.label) return `${time ? `${time} ` : ''}${dep.label}${dep.stale ? ' · Live forældet' : ''}`;
+    const delay = Number(dep.delayMinutes) > 0 ? ` (+${Number(dep.delayMinutes)}m)` : '';
+    const stale = dep.stale ? ' · Live forældet' : '';
+    return `${time}${delay}${stale}`;
+  }
+
+  globalThis.JarvisToday = Object.freeze({ dayRange, calendarSummary, dateOf, agendaSource, formatTransitDeparture });
 
   const DECISION_CHANNELS = Object.freeze({
     web: 'Web',
@@ -626,6 +636,9 @@
     });
 
     let privateLocalMode = false;
+    let lastAiReady = false;
+    let lastServerLocalOnly = false;
+    let lastOllamaConfigured = null;
     let privacyEpoch = 0;
     try { privateLocalMode = localStorage.getItem('astinus_chat_private_local') === '1'; } catch { /* ignore */ }
     function syncPrivateToggleUi() {
@@ -647,6 +660,7 @@
       }
       try { localStorage.setItem('astinus_chat_private_local', privateLocalMode ? '1' : '0'); } catch { /* ignore */ }
       syncPrivateToggleUi();
+      renderAiReadiness(lastAiReady, { localOnly: lastServerLocalOnly, ollamaConfigured: lastOllamaConfigured });
       document.dispatchEvent(new CustomEvent('jarvis:refreshed'));
       toast(privateLocalMode
         ? 'Privat lokal tilstand slået til — beskeder kører KUN på lokal Ollama (intet sendes til skyen).'
@@ -673,16 +687,37 @@
       }
     }
 
-    function renderAiReadiness(aiReady) {
+    function renderAiReadiness(aiReady, { localOnly = false, ollamaConfigured = null } = {}) {
+      lastAiReady = Boolean(aiReady);
+      lastServerLocalOnly = Boolean(localOnly);
+      lastOllamaConfigured = ollamaConfigured;
       const banner = byId('chat-readiness');
       if (!banner) return;
-      banner.classList.toggle('hidden', aiReady);
-      if (aiReady) {
+      if (privateLocalMode || lastServerLocalOnly) {
+        banner.classList.remove('hidden');
+        const msg = lastServerLocalOnly && ollamaConfigured === false
+          ? 'Lokal tilstand er aktiv, men Ollama er ikke sat op endnu (ingen sky-kald; brug !dagsplan eller opsæt lokal AI). '
+          : 'Privat lokal tilstand er aktiv: beskeder sendes kun til lokal Ollama (ingen sky-kald, ingen eksterne værktøjer eller afsendelser). ';
+        banner.replaceChildren(
+          el('span', { text: msg }),
+          el('a', {
+            href: '?view=agents#ai-setup',
+            text: 'Se lokal AI-status',
+            onClick: event => {
+              event.preventDefault();
+              navigate('agents', { tab: 'settings' });
+            },
+          }),
+        );
+        return;
+      }
+      banner.classList.toggle('hidden', lastAiReady);
+      if (lastAiReady) {
         banner.replaceChildren();
         return;
       }
       banner.replaceChildren(
-        el('span', { text: 'Samtalen er ikke klar. Serverens OpenAI API-nøgle mangler. ' }),
+        el('span', { text: 'Samtalen er ikke klar. Serverens OpenAI API-nøgle mangler. Brug Privat (Lokal) med Ollama eller !dagsplan. ' }),
         el('a', {
           href: '?view=agents#ai-setup',
           text: 'Se opsætning',
@@ -1165,10 +1200,9 @@
       if (deps.length) {
         const ul = el('ul', { className: 'clean-list' });
         for (const dep of deps.slice(0, 3)) {
-          const delay = dep.label ? ' ' + dep.label + (dep.stale ? ' · Live forældet' : '') : dep.cancelled ? ' AFLYST' : dep.delayMinutes > 0 ? ` (+${dep.delayMinutes}m)` : '';
           ul.append(el('li', { className: 'small-text' },
             `${dep.line} → ${dep.direction} · `,
-            el('strong', { text: `${dep.effectiveTime}${delay}` }),
+            el('strong', { text: formatTransitDeparture(dep) }),
           ));
         }
         transitCard.append(ul);
@@ -2167,6 +2201,25 @@
       field.focus();
     }
 
+    function showEphemeralTurn(promptText, answerText) {
+      const cleanAnswer = String(answerText || '').trim();
+      if (!cleanAnswer) return;
+      const last = historySnapshot.items[historySnapshot.items.length - 1];
+      if (last && last.role === 'assistant' && String(last.text || '').trim() === cleanAnswer) return;
+      const nowIso = new Date().toISOString();
+      const nextItems = [
+        ...historySnapshot.items,
+        ...(promptText ? [{ role: 'user', text: String(promptText), channel: 'text', at: nowIso }] : []),
+        { role: 'assistant', text: cleanAnswer, channel: 'text', at: nowIso },
+      ];
+      historySnapshot = {
+        ...historySnapshot,
+        items: nextItems,
+        total: Math.max(Number(historySnapshot.total) || 0, nextItems.length),
+      };
+      renderHistory(historySnapshot.items);
+    }
+
     return Object.freeze({
       acceptHistoryPage,
       renderAiReadiness,
@@ -2179,6 +2232,7 @@
       stopVoice,
       clearState,
       prefillPrompt,
+      showEphemeralTurn,
       isPrivateLocal: () => privateLocalMode,
     });
   }

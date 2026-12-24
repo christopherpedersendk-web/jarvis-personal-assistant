@@ -4,7 +4,7 @@ const scopes=new WeakMap();
 export function enforceResearchBoundary(control,scope,name,mutating) {
  let restricted=scopes.get(control);
  if(!restricted){restricted=new Set();scopes.set(control,restricted);}
- if(name==='search_web'){
+ if(name==='search_web'||name==='run_openclaw_skill'){
   if(restricted.size>=10000&&!restricted.has(scope.requestId))throw new Error('Researchgrænsen kræver genstart efter afsluttede sessioner.');
   restricted.add(scope.requestId);
  }

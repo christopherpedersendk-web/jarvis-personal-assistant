@@ -98,9 +98,10 @@ test('R03 explicit pre-processing rejection preserves text without falsely claim
 
 test('I4 server voice task proposal always forces paused activation', async () => {
  const server = await readFile(new URL('../server.mjs', import.meta.url), 'utf8');
- const begin=server.indexOf('async function handleVoiceExtraTool('), end=server.indexOf('\nconst mutatingTools',begin);
+ assert.match(server, /const handleVoiceExtraTool = createVoiceExtraToolHandler\(/);
+ const { createVoiceExtraToolHandler } = await import('../server-tool-dispatch.mjs');
  const calls=[];
- const run=vm.runInNewContext(server.slice(begin,end)+';handleVoiceExtraTool;',{
+ const run=createVoiceExtraToolHandler({
    taskEngine:{create:async args=>{calls.push(args);return {status:args.activation};}}
  });
  const result=await run('create_research_task',{title:'Syntetisk',prompt:'Forslag',activation:'scheduled'});

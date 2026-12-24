@@ -32,6 +32,7 @@
     setContext = () => {},
     canSend = () => true,
     streamMessage = null,
+    onReply = null,
   }) {
     const field = document.getElementById('message');
     const form = document.getElementById('message-form');
@@ -111,6 +112,7 @@
 
     field.addEventListener('input', () => {
       persist();
+      updateControls();
       if (blocked) return;
       message(sensitive(field.value)
         ? 'Denne tekst kan indeholde følsomme oplysninger og gemmes kun i hukommelsen på denne side.'
@@ -163,12 +165,13 @@
       message('Beskeden behandles …');
       let acknowledged = false;
       try {
+        let replyPayload = null;
         if (typeof streamMessage === 'function') {
-          await streamMessage(outgoing, stepLabel => {
+          replyPayload = await streamMessage(outgoing, stepLabel => {
             if (current() && stepLabel) message(stepLabel);
           });
         } else {
-          await api('/api/message', {
+          replyPayload = await api('/api/message', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ message: outgoing }),
@@ -185,10 +188,14 @@
         } catch {
           if (current()) message('Beskeden er gennemført, men historikken kunne ikke opdateres.');
         }
+        if (current() && typeof onReply === 'function') {
+          const answer = replyPayload?.answer || replyPayload?.reply || '';
+          if (answer) onReply({ prompt: text, answer });
+        }
       } catch (error) {
         if (!current()) return;
         busy = false;
-        if (error.outcome === 'no_actions' && /^(?:CHAT|LOCAL_PRIVACY)_[A-Z_]+$/.test(error.code || '')) {
+        if (error.outcome === 'no_actions' && /^(?:CHAT|LOCAL_PRIVACY|LOCAL_ONLY|BROWSER_RESEARCH)_[A-Z_]+$/.test(error.code || '')) {
           persist();
           message(`${error.message} Din kladde er bevaret; der er ikke genforsøgt.`);
         } else if (error.outcome !== 'unknown' && [400, 401, 403, 413, 422].includes(error.status)) {

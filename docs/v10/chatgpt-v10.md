@@ -1,0 +1,12 @@
+# ChatGPT / Codex · v10 backend and release coordination
+
+Work in https://github.com/christopherpedersendk-web/jarvis-personal-assistant on ASTINUS v10.0.0. Read docs/v10/coordination.md from release/v10.0.0 first. It defines scope, ownership, acceptance and the five-line handoff. Fetch origin, verify the released v9.12.0 baseline 4595f5255b4633c6bedbb43c44d132055a1bae57 and inspect the integration draft and both work PRs. Resume existing work. Use a clean isolated checkout and preserve local edits.
+
+Use the existing branch codex/v10-reliability. Own C24, C25 and C26. Antigravity owns persona.md, browser tests and the web UI. Keep your implementation on your work branch. Reserve shared release metadata and the integration branch for the later coordinated assembly.
+
+1. Begin C24 by tracing assistant-tools.mjs, tool-policy.mjs, server.mjs, routes and Discord dispatch in jarvis-starter. Cross-check actual callable tools against advertised capabilities. In your PR publish a compact matrix for each discrepancy covering tool, channel, allowed role, approval, effect, local-only behavior and test. Give Antigravity the contract and synthetic examples.
+2. Exercise owner DM and shared-channel isolation, rejection, expiry, duplicate decisions and stop. Verify that viewing a decision cannot approve it and approving a proposal cannot silently execute it. Fix confirmed defects with regression tests. Preserve server-side enforcement even if model instructions request otherwise.
+3. Complete C25 using the existing transport, operations, restore and observer suites. Test unavailable local models, queued work, interrupted plans and safe recovery. Document what needs independent network or Ubuntu evidence.
+4. For C26 inspect both PR heads and unresolved IDs. Prepare one integration order, consolidated test list, release notes, rollback instructions and a HOLD or READY FOR OWNER REVIEW recommendation. Report unverified gates individually. Keep package 9.12.0 during parallel work. Wait for explicit integration approval before assembly.
+
+Use synthetic data and existing safeguards. Never send live messages, make paid requests, deploy, publish, tag, merge, flash firmware or expose secrets. Run focused tests and fix failures in your scope. Keep one draft PR targeting release/v10.0.0. Update its five-line handoff with exact SHA, focused results, issues and next action before stopping. If the other lane blocks a task, record the dependency and continue independent work. Never claim a fixture verifies live behavior. Start implementation now.
