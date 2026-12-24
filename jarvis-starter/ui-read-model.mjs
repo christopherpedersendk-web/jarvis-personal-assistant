@@ -40,12 +40,12 @@ export function historyPage(history = [], { cursor, limit = 20 } = {}) {
     nextCursor: start ? Buffer.from(JSON.stringify({ before: start, revision })).toString('base64url') : null };
 }
 
-export function uiBootstrap(state, { tasks, projects, configured, localOnly, ollamaConfigured, pushEnabled, voiceModel } = {}) {
+export function uiBootstrap(state, { tasks, projects, configured, localOnly, isolatedWeb, ollamaConfigured, pushEnabled, voiceModel } = {}) {
   const page = historyPage(state.history);
   return { schemaVersion: state.schemaVersion, stateRevision: state.stateRevision,
     preferences: state.preferences || '', playbook: state.playbook || '', history: page.items,
     historyPagination: { total: page.total, revision: page.revision, nextCursor: page.nextCursor },
     summary: overviewSummary(state, tasks, projects), configured: configured === true,
-    localOnly: localOnly === true, ollamaConfigured: ollamaConfigured === true,
+    localOnly: localOnly === true, isolatedWeb: isolatedWeb === true, ollamaConfigured: ollamaConfigured === true,
     pushEnabled: pushEnabled === true, voiceModel };
 }

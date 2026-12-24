@@ -130,7 +130,7 @@ import { UpdateManager } from './update-manager.mjs';
 import { PersonalKnowledge } from './personal-knowledge.mjs';
 import { LocalSemanticProvider } from './local-semantic-provider.mjs';
 import { IncrementalSemanticIndex } from './semantic-index.mjs';
-import { redactSecrets, rejectSecrets, requireCloudProvider, localProvidersOnly } from './privacy.mjs';
+import { redactSecrets, rejectSecrets, requireCloudProvider, localProvidersOnly, webChatLocalOnly } from './privacy.mjs';
 import { PersonalClaims } from './personal-claims.mjs';
 import { FollowUpCases } from './follow-up-cases.mjs';
 import { PersonalTasks } from './personal-tasks.mjs';
@@ -893,6 +893,10 @@ async function openaiJson(path, options = {}) {
 
 async function rawOpenaiFetch(path, { method = 'GET', body, timeoutMs = 30_000, signal } = {}) {
   requireCloudProvider();
+  return sendOpenaiRequest(path, { method, body, timeoutMs, signal });
+}
+
+async function sendOpenaiRequest(path, { method, body, timeoutMs, signal }) {
   const response = await fetch(`https://api.openai.com/v1${path}`, {
     method, redirect: 'error',
     headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
@@ -904,6 +908,32 @@ async function rawOpenaiFetch(path, { method = 'GET', body, timeoutMs = 30_000, 
     providerStatus: response.status, providerCode: typeof result.error?.code === 'string' ? result.error.code : '',
   });
   return result;
+}
+
+// Strict mail privacy allows only a fresh, text-only web turn. Never pass
+// stored context, tools, attachments or an arbitrary request body here.
+async function isolatedWebReply(message, onProgress) {
+  const { selectedModel } = selectChatModel({ message });
+  const router = new LlmRouter({
+    env: process.env, knownSecrets, localModels, localOnly: () => webChatLocalOnly(),
+    openaiRequest: sendOpenaiRequest,
+  });
+  const body = {
+    model: selectedModel, store: false, tools: [], tool_choice: 'none',
+    instructions: 'Du er ASTINUS. Besvar kun den aktuelle besked. Du har ingen adgang til mail, historik eller værktøjer i dette svar.',
+    input: [{ role: 'user', content: message }],
+  };
+  onProgress?.({ type: 'status', phase: 'model', model: selectedModel, label: 'Svarer uden mailadgang · ' + selectedModel });
+  const result = await providerControl.request('/responses', { method: 'POST', body },
+    (_, options) => {
+      // Recheck after the asynchronous reservation, immediately before dispatch.
+      if (webChatLocalOnly()) throw Object.assign(new Error('Kun lokal chat er tilladt.'), { noActionTaken: true });
+      return router.responses({ body: options.body, signal: options.signal });
+    });
+  const answer = outputText(result);
+  if (!answer || result.output?.some(item => item.type === 'function_call'))
+    throw Object.assign(new Error('Intet tekstsvar modtaget.'), { code: 'CHAT_EMPTY_REPLY' });
+  return '[Chat · ' + (result.model || selectedModel) + ' · uden mailadgang]\n' + answer;
 }
 
 async function rawOpenaiJson(path, options = {}) {
@@ -2612,7 +2642,7 @@ async function textReply(message, channel = 'text', progress = {}, scope = chann
   throw Object.assign(new Error('For mange trin til at færdiggøre listeændringen.'), { code: 'CHAT_STEP_LIMIT' });
 }
 
-function processTextMessage(message, channel = 'text', conversationScope = channel === 'text' ? 'owner' : channel, { onProgress = null, privateLocal = false } = {}) {
+function processTextMessage(message, channel = 'text', conversationScope = channel === 'text' ? 'owner' : channel, { onProgress = null, privateLocal = false, isolatedWeb = false } = {}) {
   // Explicit owner input only, before any model call. Public page text/results
   // never enter general assistant history, tools or personal memory.
   if (/^(?:!dagsplan|hvad skal jeg være opmærksom på i dag[?]?)$/iu.test(message.trim())) {
@@ -2620,8 +2650,9 @@ function processTextMessage(message, channel = 'text', conversationScope = chann
     providerControl.assertAllowed();
     return Promise.resolve(formatOwnerDay(currentOwnerDay()));
   }
-  privateLocal = privateLocal || localProvidersOnly();
-  if (conversationScope === 'owner' && !privateLocal && /^!web(?:\s|$)/iu.test(message)) return browserResearch.command(message).catch(error => {
+  const isolated = isolatedWeb && channel === 'text' && conversationScope === 'owner';
+  privateLocal = privateLocal || (isolated ? webChatLocalOnly() : localProvidersOnly());
+  if (!isolated && conversationScope === 'owner' && !privateLocal && /^!web(?:\s|$)/iu.test(message)) return browserResearch.command(message).catch(error => {
     error.chatFailure = { code: error.code || 'BROWSER_RESEARCH_FAILED', message: error.message, outcome: 'no_actions' };
     throw error;
   });
@@ -2635,11 +2666,13 @@ function processTextMessage(message, channel = 'text', conversationScope = chann
         extraSecrets: typeof knownSecrets === 'function' ? knownSecrets() : [],
       })
       : { shouldRouteLocal: false, autoDetectedSensitive: false, cleanPrompt: message, redactedPrompt: message };
-    if (privacyEval.shouldRouteLocal) {
+    if (privacyEval.shouldRouteLocal || (isolated && privacyEval.autoDetectedSensitive)) {
       return chatWorkQueue.enqueue(`Privat lokal · ${channel}`, () => providerControl.run(async () => {
         try {
           const localOut = await runLocalPrivateChat({
             message: privacyEval.cleanPrompt,
+            routingReason: privacyEval.autoDetectedSensitive ? 'følsomme oplysninger'
+              : (typeof webChatLocalOnly === 'function' && webChatLocalOnly()) ? 'serverindstilling' : 'privat valg',
             history: conversationHistory(state.history, conversationScope, { includePrivate: true }),
             ollamaClient,
             // Shared Discord channels must never inherit owner-only retrieval.
@@ -2686,9 +2719,10 @@ function processTextMessage(message, channel = 'text', conversationScope = chann
     return chatWorkQueue.enqueue(`Assistent · ${channel}`, () => providerControl.run(async () => {
       try {
         // Privacy may have changed while waiting for the chat queue.
-        if (localProvidersOnly()) throw Object.assign(new Error('Privatlivstilstand ændret. Send beskeden igen lokalt.'),
+        if (isolated ? webChatLocalOnly() : localProvidersOnly()) throw Object.assign(new Error('Privatlivstilstand ændret. Send beskeden igen lokalt.'),
           { code: 'LOCAL_ONLY_BLOCKED', noActionTaken: true });
-        const answer = await textReply(safeCloudMessage, channel, progress, conversationScope, onProgress);
+        const answer = isolated ? await isolatedWebReply(safeCloudMessage, onProgress)
+          : await textReply(safeCloudMessage, channel, progress, conversationScope, onProgress);
         progress.effectsPossible = true; // A failed history save may already be published.
         await mutateV5(['history'], async () => {
           const at = new Date().toISOString();

@@ -34,6 +34,7 @@ export function evaluateChatPrivacy(message, { explicitPrivate = false, ollamaCl
 export async function runLocalPrivateChat({
   message,
   history = [],
+  routingReason = '',
   ollamaClient = null,
   knowledge = null,
   documentVault = null,
@@ -112,7 +113,8 @@ export async function runLocalPrivateChat({
     .join('\n');
 
   const system = [
-    'Du er ASTINUS i 100% lokal privat tilstand (kører udelukkende på brugerens lokale Ollama-server).',
+    'Dette svar behandles lokalt af Ollama. Tilstanden kan variere fra besked til besked. Du kan ikke selv ændre den.',
+    'Påstå ikke, at privat tilstand er permanent. Serverens politik og følsomme oplysninger kan kræve lokal behandling.',
     'Svar klart, hjælpsomt og præcist på dansk. Opfind ikke fakta som ikke findes i konteksten.',
     'Lokale privatlivsgrænser i denne tilstand:',
     '- Ingen sky-egress: ingen data sendes til eksterne AI-udbydere, websøgning, OpenClaw eller cloud-MCP.',
@@ -137,7 +139,7 @@ export async function runLocalPrivateChat({
     });
     const badge = `[Privat lokal · ${out.model || ollamaStatus.model || 'Ollama'}]`;
     return {
-      answer: `${badge}\n${String(out.text || '').trim()}`,
+      answer: `${badge}${routingReason ? " · " + routingReason : ""}\n${String(out.text || '').trim()}`,
       model: out.model || ollamaStatus.model,
       redactedUserMessage: evalRes.autoDetectedSensitive ? evalRes.redactedPrompt : promptText,
     };

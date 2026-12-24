@@ -33,6 +33,12 @@ export function rejectSecrets(value) {
     throw new Error('Gem ikke adgangskoder, tokens eller API-nøgler som personlig viden eller instruktioner.');
 }
 
+// A global local-only policy applies even to isolated web messages.
+// All other transports retain the stricter combined guard below.
+export function webChatLocalOnly(env = process.env) {
+  return String(env.ASTINUS_PRIVACY_MODE || '').trim().toLowerCase() === 'local_only';
+}
+
 export function localProvidersOnly(env = process.env) {
   return [env.ASTINUS_PRIVACY_MODE, env.ASTINUS_EMAIL_PRIVACY_MODE]
     .some(value => String(value || '').trim().toLowerCase() === 'local_only');

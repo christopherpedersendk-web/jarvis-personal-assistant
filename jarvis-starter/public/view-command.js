@@ -607,7 +607,7 @@
     }
 
     function speakAssistantText(rawText) {
-      if (privateLocalMode || !speakRepliesEnabled || typeof window === 'undefined' || !('speechSynthesis' in window) || typeof SpeechSynthesisUtterance !== 'function') return;
+      if (lastServerLocalOnly || privateLocalMode || !speakRepliesEnabled || typeof window === 'undefined' || !('speechSynthesis' in window) || typeof SpeechSynthesisUtterance !== 'function') return;
       const clean = String(rawText || '')
         .replace(/```[\s\S]*?```/g, ' ')
         .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
@@ -638,18 +638,27 @@
     let privateLocalMode = false;
     let lastAiReady = false;
     let lastServerLocalOnly = false;
+    let lastIsolatedWeb = false;
     let lastOllamaConfigured = null;
     let privacyEpoch = 0;
     try { privateLocalMode = localStorage.getItem('astinus_chat_private_local') === '1'; } catch { /* ignore */ }
     function syncPrivateToggleUi() {
       const btn = byId('chat-private-toggle');
       if (!btn) return;
+      btn.disabled = lastServerLocalOnly;
+      if (lastServerLocalOnly) {
+        btn.textContent = 'Privat (Lokal): påkrævet af serveren';
+        btn.setAttribute('aria-pressed', 'true');
+        btn.className = 'primary compact-btn';
+        return;
+      }
       btn.setAttribute('aria-pressed', privateLocalMode ? 'true' : 'false');
       btn.textContent = privateLocalMode ? 'Privat (Lokal): til' : 'Privat (Lokal): fra';
       btn.className = `${privateLocalMode ? 'primary' : 'ghost'} compact-btn`;
     }
     syncPrivateToggleUi();
     byId('chat-private-toggle')?.addEventListener('click', () => {
+      if (lastServerLocalOnly) return;
       privateLocalMode = !privateLocalMode;
       privacyEpoch++;
       if (privateLocalMode) {
@@ -687,9 +696,11 @@
       }
     }
 
-    function renderAiReadiness(aiReady, { localOnly = false, ollamaConfigured = null } = {}) {
+    function renderAiReadiness(aiReady, { localOnly = false, isolatedWeb = lastIsolatedWeb, ollamaConfigured = null } = {}) {
       lastAiReady = Boolean(aiReady);
       lastServerLocalOnly = Boolean(localOnly);
+      lastIsolatedWeb = Boolean(isolatedWeb);
+      syncPrivateToggleUi();
       lastOllamaConfigured = ollamaConfigured;
       const banner = byId('chat-readiness');
       if (!banner) return;
@@ -709,6 +720,11 @@
             },
           }),
         );
+        return;
+      }
+      if (lastIsolatedWeb && lastAiReady) {
+        banner.classList.remove('hidden');
+        banner.textContent = 'Mail behandles kun lokalt. Chat kan sende din aktuelle besked til den valgte model uden historik, mailadgang eller værktøjer.';
         return;
       }
       banner.classList.toggle('hidden', lastAiReady);
@@ -825,7 +841,7 @@
     }
 
     async function startVoice() {
-      if (privateLocalMode) return toast('Cloudstemme er deaktiveret i privat tilstand.');
+      if (privateLocalMode || lastServerLocalOnly) return toast('Cloudstemme er deaktiveret i privat tilstand.');
       if (startingVoice) return;
       if (!getAiReady()) {
         toast('AI mangler opsætning på serveren.');
@@ -965,7 +981,7 @@
     byId('voice-memo-btn')?.addEventListener('click', async () => {
       const btn = byId('voice-memo-btn');
       const statusEl = byId('voice-status');
-      if (privateLocalMode) return toast('Talenoter kræver ekstern transskription og er slået fra i privat tilstand.');
+      if (privateLocalMode || lastServerLocalOnly) return toast('Talenoter kræver ekstern transskription og er slået fra i privat tilstand.');
       const epoch = privacyEpoch;
       if (!globalThis.MediaRecorder || !navigator.mediaDevices?.getUserMedia) {
         toast('Din browser understøtter ikke lydoptagelse til talenoter.');

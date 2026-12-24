@@ -50,7 +50,16 @@ const localBoundary = `
   };
 `;
 
-async function fixture(t, { localOnly = false, withoutCloudKey = false, legacy = null, voice = false, kioskLanPort = null, githubHubPort = null, ollamaPort = null } = {}) {
+const strictMailBoundary = `
+globalThis.fetch = async (input, options) => {
+  if (String(input) !== 'https://api.openai.com/v1/responses') throw Error('unexpected provider');
+  const body = JSON.parse(options.body);
+  if (body.input.length !== 1 || body.input[0].content !== 'Hvad er 2 plus 2?' ||
+      body.tools.length || body.store !== false || options.body.includes('PRIVATE_MARKER')) throw Error('unexpected context');
+  return Response.json({ model: 'synthetic-chat', output: [{ content: [{ type: 'output_text', text: 'Fire' }] }] });
+};`;
+
+async function fixture(t, { strictMail = false, localOnly = false, withoutCloudKey = false, legacy = null, voice = false, kioskLanPort = null, githubHubPort = null, ollamaPort = null } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'jarvis-v5-http-'));
   if (legacy) await writeFile(join(dir, 'state.json'), JSON.stringify(legacy));
   let child = null, exit = null, base = '';
@@ -64,9 +73,9 @@ async function fixture(t, { localOnly = false, withoutCloudKey = false, legacy =
   }
   async function start() {
     const port = await freePort(); base = `http://127.0.0.1:${port}`;
-    child = spawn(process.execPath, [...((voice || localOnly) ? ['--import', 'data:text/javascript,' + encodeURIComponent(localOnly ? localBoundary : realtimeNetworkFixture)] : []),'server.mjs'], { cwd: appRoot,
-      env: syntheticServerEnv({ dataDir: dir, accessToken: token, port, kioskLanPort, githubHubPort, ollamaPort, localOnly,
-        ...((voice || localOnly) && !withoutCloudKey ? { modelKey: 'sk-synthetic-voice-http-key-32-characters' } : {}) }),
+    child = spawn(process.execPath, [...((strictMail || voice || localOnly) ? ['--import', 'data:text/javascript,' + encodeURIComponent(localOnly ? localBoundary : strictMail ? strictMailBoundary : realtimeNetworkFixture)] : []),'server.mjs'], { cwd: appRoot,
+      env: syntheticServerEnv({ strictMail, dataDir: dir, accessToken: token, port, kioskLanPort, githubHubPort, ollamaPort, localOnly,
+        ...((strictMail || voice || localOnly) && !withoutCloudKey ? { modelKey: 'sk-synthetic-voice-http-key-32-characters' } : {}) }),
       stdio: ['ignore', 'pipe', 'pipe'] });
     child.stdout.on('data', chunk => logs.push(String(chunk)));
     child.stderr.on('data', chunk => logs.push(String(chunk)));
@@ -2100,4 +2109,32 @@ test('V10-D2/D3/D4 bootstrap and private owner commands stay local and ephemeral
     return '';
   });
   assert.equal(events.trim(), '');
+});
+
+test('10.0.1 strict mail isolates regular web chat from stored context, tools and private turns', { timeout: 20000 }, async t => {
+  const f = await fixture(t, { strictMail: true, legacy: { preferences: 'PRIVATE_MARKER',
+    history: [{ role: 'user', text: 'PRIVATE_MARKER', channel: 'text', conversationScope: 'owner' }] } });
+  const state = (await f.api('GET', '/api/state?scope=bootstrap')).data;
+  assert.equal(state.localOnly, false);
+  assert.equal(state.isolatedWeb, true);
+  const input = { message: 'Hvad er 2 plus 2?' };
+  assert.match((await f.api('POST', '/api/message', input)).data.answer, /synthetic-chat · uden mailadgang\]\nFire/);
+  const stream = await fetch(f.base + '/api/message/stream', { method: 'POST',
+    headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...input, privateLocal: false }) });
+  assert.match(await stream.text(), /event: done\ndata: .*synthetic-chat.*Fire/);
+  for (const body of [{ ...input, privateLocal: true }, { message: '!lokal hej' },
+    { message: '[Brugervalgt kontekst: PRIVATE_MARKER] hello' }, { message: 'CPR 010203-4567' }]) {
+    const response = await f.api('POST', '/api/message', body, 503);
+    assert.match(response.raw, /LOCAL_PRIVACY_UNAVAILABLE/);
+  }
+});
+
+test('10.0.1 global local-only overrides mail and an explicit false toggle', { timeout: 15000 }, async t => {
+  const f = await fixture(t, { localOnly: true, strictMail: true, ollamaPort: await freePort() });
+  const state = (await f.api('GET', '/api/state?scope=bootstrap')).data;
+  assert.equal(state.localOnly, true);
+  assert.equal(state.isolatedWeb, false);
+  await f.api('POST', '/api/message', { message: 'Hvad er 2 plus 2?', privateLocal: false }, 503);
+  assert.doesNotMatch(await readFile(join(f.dir, 'network.log'), 'utf8'), /blocked/);
 });
