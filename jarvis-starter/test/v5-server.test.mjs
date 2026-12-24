@@ -74,9 +74,8 @@ async function fixture(t, { strictMail = false, localOnly = false, withoutCloudK
   async function start() {
     const port = await freePort(); base = `http://127.0.0.1:${port}`;
     child = spawn(process.execPath, [...((strictMail || voice || localOnly) ? ['--import', 'data:text/javascript,' + encodeURIComponent(localOnly ? localBoundary : strictMail ? strictMailBoundary : realtimeNetworkFixture)] : []),'server.mjs'], { cwd: appRoot,
-      env: { ...syntheticServerEnv({ dataDir: dir, accessToken: token, port, kioskLanPort, githubHubPort, ollamaPort, localOnly,
+      env: syntheticServerEnv({ strictMail, dataDir: dir, accessToken: token, port, kioskLanPort, githubHubPort, ollamaPort, localOnly,
         ...((strictMail || voice || localOnly) && !withoutCloudKey ? { modelKey: 'sk-synthetic-voice-http-key-32-characters' } : {}) }),
-        ...(strictMail ? { ASTINUS_EMAIL_PRIVACY_MODE: 'local_only' } : {}) },
       stdio: ['ignore', 'pipe', 'pipe'] });
     child.stdout.on('data', chunk => logs.push(String(chunk)));
     child.stderr.on('data', chunk => logs.push(String(chunk)));

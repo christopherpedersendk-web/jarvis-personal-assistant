@@ -8,7 +8,7 @@ const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {
 function fixture({media,api}={}){
  const closed=[],peers=[],elements=new Map();let stoppedTracks=0,tools=0;
  const stream={getTracks:()=>[{stop:()=>stoppedTracks++}]};
- const ctx={privateLocalMode:false,voiceGeneration:0,voiceLease:null,voicePoll:null,peer:null,microphone:null,remoteAudio:null,startingVoice:false,
+ const ctx={privateLocalMode:false,lastServerLocalOnly:false,voiceGeneration:0,voiceLease:null,voicePoll:null,peer:null,microphone:null,remoteAudio:null,startingVoice:false,
   getToken:()=>'synthetic-owner',getAiReady:()=>true,navigate(){},
   byId:id=>{if(!elements.has(id))elements.set(id,{classList:{add(){},remove(){}}});return elements.get(id);},
   window:{isSecureContext:true},navigator:{mediaDevices:{getUserMedia:()=>media?.promise||Promise.resolve(stream)}},
@@ -37,9 +37,9 @@ test('late SDP after stop is closed with its original lease and cannot replace a
  f.peers[0].channel.onmessage({data:JSON.stringify({type:'response.output_item.done',item:{type:'function_call'}})});assert.equal(f.tools(),0);f.stopVoice();
 });
 
-test('private mode blocks microphone acquisition and cloud session creation',async()=>{
+for (const lock of ['privateLocalMode', 'lastServerLocalOnly']) test(lock + ' blocks microphone acquisition and cloud session creation',async()=>{
  const f=fixture();
- f.ctx.privateLocalMode=true;
+ f.ctx[lock]=true;
  let calls=0;
  f.ctx.navigator.mediaDevices.getUserMedia=async()=>{calls++;return f.stream;};
  await f.startVoice();
