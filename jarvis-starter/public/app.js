@@ -284,7 +284,7 @@
     canSend: () => aiReady
       || (serverLocalOnly && ollamaConfigured)
       || Boolean(commandView.isPrivateLocal?.())
-      || /^(?:!dagsplan|!beslutninger(?:\s|$)|!opfølg(?:\s|$)|hvad skal jeg være opmærksom på i dag[?]?)$/iu.test((byId('message')?.value || '').trim()),
+      || /^(?:!dagsplan|!beslutninger(?:\s+[a-z_]+:[a-z0-9_-]{1,120})?|!opfølg(?:\s+\d+)?|hvad skal jeg være opmærksom på i dag[?]?)$/iu.test((byId('message')?.value || '').trim()),
     streamMessage,
     onReply: ({ prompt, answer }) => commandView.showEphemeralTurn?.(prompt, answer),
   });

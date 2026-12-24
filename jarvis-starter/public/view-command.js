@@ -87,7 +87,10 @@
 
   const DECISION_CHANNELS = Object.freeze({
     web: 'Web',
+    text: 'Web',
     discord: 'Discord',
+    voice: 'Stemme',
+    worker: 'Baggrund',
     automatic: 'Automatisk',
   });
 
@@ -259,6 +262,203 @@
     linkDecisionToFollowUp,
     linkInboxItem,
     matchesTraceQuery,
+  });
+
+  // C28 / A10 Owner Action History helpers (strictly separates approved, recorded, unknown, and executed).
+  const ACTION_ID_PATTERN = /^[a-z_]+:[A-Za-z0-9_-]{1,120}$/;
+  const ACTION_KIND_LABELS = Object.freeze({
+    approval: 'Forslag',
+    grocery: 'Indkøb',
+    calendar: 'Kalender',
+    email_send: 'Mailafsendelse',
+    email_sort: 'Mailsortering',
+    mcp: 'MCP',
+    playbook: 'Playbook',
+    energy: 'Elforslag',
+    development: 'Udvikling',
+    journal: 'Journal',
+  });
+  const ACTION_ORIGIN_LABELS = Object.freeze({
+    web: 'Web',
+    text: 'Web',
+    discord: 'Discord',
+    voice: 'Stemme',
+    worker: 'Baggrund',
+  });
+
+  function validateActionId(raw) {
+    const clean = String(raw || '').trim();
+    return ACTION_ID_PATTERN.test(clean) ? clean : '';
+  }
+
+  function actionKindLabel(kind) {
+    return Object.hasOwn(ACTION_KIND_LABELS, kind) ? ACTION_KIND_LABELS[kind] : (String(kind || '').trim() || 'Handling');
+  }
+
+  function actionOriginLabel(origin) {
+    return Object.hasOwn(ACTION_ORIGIN_LABELS, origin) ? ACTION_ORIGIN_LABELS[origin] : 'Ikke registreret';
+  }
+
+  function formatCopenhagenTime(iso) {
+    if (typeof iso !== 'string' || !Number.isFinite(Date.parse(iso))) return '';
+    return new Date(iso).toLocaleString('da-DK', {
+      timeZone: zone,
+      dateStyle: 'short',
+      timeStyle: 'short',
+    });
+  }
+
+  function actionStagePresentation(action) {
+    const stage = String(action?.stage || '').toLowerCase();
+    const kind = String(action?.kind || '').toLowerCase();
+    const result = String(action?.result || '').trim();
+    if (stage === 'pending') {
+      return {
+        stage,
+        level: 'yellow',
+        badge: 'Afventer',
+        result: result || 'Afventer godkendelse',
+        guidance: 'Forslaget afventer din gennemgang. Brug den eksisterende godkendelsesvisning.',
+        canReview: true,
+        needsReconciliation: false,
+      };
+    }
+    if (stage === 'approved') {
+      return {
+        stage,
+        level: 'neutral',
+        badge: 'Godkendt (kun beslutning)',
+        result: result || 'Godkendt uden udførelse',
+        guidance: 'Kun godkendelse er registreret — ikke bekræftet udførelse.',
+        canReview: false,
+        needsReconciliation: false,
+      };
+    }
+    if (stage === 'executing' || stage === 'accepted') {
+      return {
+        stage,
+        level: 'yellow',
+        badge: stage === 'accepted' ? 'Accepteret · afventer bevis' : 'Under udførelse',
+        result: result || (stage === 'accepted' ? 'Accepteret · afventer bevis' : 'Under udførelse'),
+        guidance: 'Afventer bekræftet udfald. Opret ikke et nyt forsøg, før status er afklaret.',
+        canReview: false,
+        needsReconciliation: false,
+      };
+    }
+    if (stage === 'executed') {
+      return {
+        stage,
+        level: 'green',
+        badge: 'Udført',
+        result: result || 'Udført',
+        guidance: kind === 'grocery'
+          ? 'Kurv opdateret. En kurvopdatering er aldrig en betaling.'
+          : 'Bekræftet udfald er registreret for dette handlings-ID.',
+        canReview: false,
+        needsReconciliation: false,
+      };
+    }
+    if (['rejected', 'expired', 'superseded', 'undone'].includes(stage)) {
+      const badgeMap = {
+        rejected: 'Afvist',
+        expired: 'Udløbet',
+        superseded: 'Erstatter/forældet',
+        undone: 'Fortrudt',
+      };
+      return {
+        stage,
+        level: stage === 'expired' ? 'red' : 'neutral',
+        badge: badgeMap[stage],
+        result: result || badgeMap[stage],
+        guidance: 'Ingen afventende handling.',
+        canReview: false,
+        needsReconciliation: false,
+      };
+    }
+    if (stage === 'stopped' || stage === 'failed') {
+      return {
+        stage,
+        level: 'red',
+        badge: stage === 'stopped' ? 'Stoppet' : 'Fejlede',
+        result: result || (stage === 'stopped' ? 'Stoppet før udførelse' : 'Fejlede'),
+        guidance: 'Ingen automatisk gentagelse. Gennemgå resultatet, før du opretter en ny handling.',
+        canReview: false,
+        needsReconciliation: false,
+      };
+    }
+    if (stage === 'unknown' || stage === 'partial') {
+      return {
+        stage,
+        level: 'red',
+        badge: stage === 'partial' ? 'Delvist udført' : 'Ukendt udfald',
+        result: result || (stage === 'partial' ? 'Delvist udført' : 'Ukendt udfald'),
+        guidance: 'Kræver manuel kontrol eksternt før ny handling. Gentag ikke automatisk.',
+        canReview: false,
+        needsReconciliation: true,
+      };
+    }
+    if (stage === 'recorded') {
+      return {
+        stage,
+        level: 'neutral',
+        badge: 'Kun registreret',
+        result: result || 'Kun registreret i journalen',
+        guidance: 'Journalopslag uden bevis for levering eller ekstern udførelse.',
+        canReview: false,
+        needsReconciliation: false,
+      };
+    }
+    return {
+      stage: stage || 'unknown',
+      level: 'red',
+      badge: 'Ukendt stadium',
+      result: result || 'Ukendt udfald',
+      guidance: 'Kræver manuel kontrol eksternt før ny handling.',
+      canReview: false,
+      needsReconciliation: true,
+    };
+  }
+
+  function actionTimestamps(action) {
+    const out = [];
+    const created = formatCopenhagenTime(action?.createdAt);
+    const decided = formatCopenhagenTime(action?.decidedAt);
+    const finished = formatCopenhagenTime(action?.finishedAt);
+    const expires = action?.stage === 'pending' ? formatCopenhagenTime(action?.expiresAt) : '';
+    if (created) out.push({ key: 'createdAt', label: 'Oprettet', value: created });
+    if (decided) out.push({ key: 'decidedAt', label: 'Besluttet', value: decided });
+    if (finished) out.push({ key: 'finishedAt', label: 'Afsluttet', value: finished });
+    if (expires) out.push({ key: 'expiresAt', label: 'Udløber', value: expires });
+    if (!out.length) {
+      const at = formatCopenhagenTime(action?.at);
+      if (at) out.push({ key: 'at', label: 'Registreret', value: at });
+    }
+    return out;
+  }
+
+  function actionErrorMessage(error, { lookupId = '' } = {}) {
+    const status = Number(error?.status || 0);
+    if (status === 401 || status === 403) {
+      return 'Log ind igen for at se handlingshistorikken.';
+    }
+    if (status === 404) {
+      return lookupId
+        ? 'Handlingen blev ikke fundet.'
+        : 'Handlingshistorik på tværs af kanaler er ikke aktiveret på denne serverversion.';
+    }
+    return 'Kunne ikke kontakte serveren. Kontrollér netværket og prøv igen uden at gentage handlingen.';
+  }
+
+  globalThis.JarvisActionHistory = Object.freeze({
+    ACTION_ID_PATTERN,
+    validateActionId,
+    kindLabel: actionKindLabel,
+    originLabel: actionOriginLabel,
+    decisionChannelLabel: channelLabel,
+    formatCopenhagenTime,
+    stagePresentation: actionStagePresentation,
+    timestamps: actionTimestamps,
+    errorMessage: actionErrorMessage,
   });
 
   const DELIVERY_CHANNEL_LABELS = Object.freeze({
@@ -1818,11 +2018,223 @@
       }
 
       const log = byId('decision-items');
-      byId('decision-log').classList.toggle('hidden', !rows.length && history.status === 'fulfilled');
-      log.replaceChildren(...rows.map(buildDecisionCard));
-      if (history.status === 'rejected') log.append(el('p', { text: 'Historikken er ufuldstændig. Opdater indbakken.' }));
+      const decisionSummary = byId('decision-log-summary');
+      if (decisionSummary && !actionHistoryLoaded) {
+        decisionSummary.textContent = rows.length ? `Beslutninger og kvitteringer · ${rows.length}` : 'Beslutninger og kvitteringer';
+      }
+      log?.replaceChildren(...rows.map(buildDecisionCard));
+      if (history.status === 'rejected') log?.append(el('p', { text: 'Historikken er ufuldstændig. Opdater indbakken.' }));
+      if (byId('decision-log')?.open) {
+        refreshActionHistory().catch(() => {});
+      }
       renderCommitments(cases.value);
     }
+
+    let actionHistoryLoaded = false;
+    let actionHistoryRequestId = 0;
+    let actionDetailRequestId = 0;
+
+    function setActionHistoryStatus(message) {
+      const node = byId('action-history-status');
+      if (node) node.textContent = String(message || '');
+    }
+
+    function navigateToPendingReview(action) {
+      const kind = String(action?.kind || '').toLowerCase();
+      const targetMap = {
+        calendar: { view: 'agents', tab: 'integrations', target: 'calendar-proposals-list' },
+        email_send: { view: 'agents', tab: 'integrations', target: 'email-accounts-status' },
+        email_sort: { view: 'agents', tab: 'integrations', target: 'email-accounts-status' },
+        mcp: { view: 'agents', tab: 'integrations', target: 'mcp-approvals-list' },
+        playbook: { view: 'agents', tab: 'overview', target: 'playbooks-list' },
+        energy: { view: 'home-network', tab: '', target: 'household-elspot-proposals' },
+      };
+      const dest = targetMap[kind];
+      if (dest) {
+        navigate(dest.view, dest.tab ? { tab: dest.tab } : {});
+        if (typeof requestAnimationFrame === 'function') {
+          requestAnimationFrame(() => byId(dest.target)?.scrollIntoView?.({ block: 'center' }));
+        }
+        return;
+      }
+      const panel = byId('approvals-panel');
+      if (panel) {
+        panel.open = true;
+        activeFilter = 'actions';
+        renderInbox();
+        panel.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+      }
+    }
+
+    function buildActionHistoryCard(action, { detail = false } = {}) {
+      const stageInfo = actionStagePresentation(action);
+      const times = actionTimestamps(action);
+      const metaChildren = [
+        el('span', {}, 'ID: ', el('span', { className: 'decision-meta-value mono-data', text: String(action?.id || '') })),
+        el('span', {}, 'Oprindelse: ', el('span', { className: 'decision-meta-value', text: actionOriginLabel(action?.origin) })),
+        el('span', {}, 'Beslutningskanal: ', el('span', { className: 'decision-meta-value', text: channelLabel(action?.channel) })),
+        ...times.map(t => el('span', {}, `${t.label}: `, el('span', { className: 'decision-meta-value', text: t.value }))),
+      ];
+
+      const actionsRow = el('div', { className: 'row-actions' },
+        !detail ? el('button', {
+          type: 'button',
+          className: 'secondary compact-btn',
+          dataset: { actionLookup: String(action?.id || '') },
+          text: 'Vis kvittering',
+          onClick: () => {
+            const input = byId('action-history-id');
+            if (input) input.value = String(action?.id || '');
+            lookupActionById(action?.id);
+          },
+        }) : el('button', {
+          type: 'button',
+          className: 'ghost compact-btn',
+          text: 'Luk kvittering',
+          onClick: () => {
+            const box = byId('action-history-detail');
+            if (box) {
+              box.replaceChildren();
+              box.classList.add('hidden');
+            }
+            byId('action-history-id')?.focus?.();
+          },
+        }),
+        stageInfo.canReview ? el('button', {
+          type: 'button',
+          className: 'secondary compact-btn',
+          dataset: { actionReview: String(action?.id || '') },
+          text: 'Gå til gennemgang',
+          onClick: () => navigateToPendingReview(action),
+        }) : null,
+      );
+
+      return el('article', {
+        className: `approval-item${detail ? ' action-detail-card' : ''}`,
+        dataset: {
+          actionId: String(action?.id || ''),
+          actionKind: String(action?.kind || ''),
+          actionStage: stageInfo.stage,
+        },
+        ...(detail ? { tabindex: '-1' } : {}),
+      },
+      el('div', { className: 'card-head' },
+        el('strong', { text: `${actionKindLabel(action?.kind)} · ${stageInfo.result}` }),
+        pill(stageInfo.level, stageInfo.badge),
+      ),
+      el('div', { className: 'decision-meta-grid' }, ...metaChildren),
+      el('div', { className: 'action-guidance-note', text: stageInfo.guidance }),
+      actionsRow);
+    }
+
+    async function refreshActionHistory() {
+      const list = byId('action-history-list');
+      if (!list) return { ok: false, status: 0 };
+      if (!getToken()) {
+        list.replaceChildren();
+        byId('action-history-detail')?.replaceChildren();
+        byId('action-history-detail')?.classList.add('hidden');
+        setActionHistoryStatus('Log ind igen for at se handlingshistorikken.');
+        return { ok: false, status: 401 };
+      }
+      const reqId = ++actionHistoryRequestId;
+      const epoch = sessionEpoch;
+      setActionHistoryStatus('Henter handlingshistorik …');
+      try {
+        const data = await api('/api/actions/history');
+        if (reqId !== actionHistoryRequestId || epoch !== sessionEpoch || !getToken()) return { ok: false, status: 0 };
+        const rawActions = Array.isArray(data?.actions) ? data.actions : [];
+        const unique = new Map();
+        for (const item of rawActions) {
+          if (item && typeof item.id === 'string' && !unique.has(item.id)) unique.set(item.id, item);
+        }
+        const actions = [...unique.values()];
+        const total = Number.isFinite(Number(data?.total)) ? Number(data.total) : actions.length;
+        actionHistoryLoaded = true;
+        const summaryNode = byId('decision-log-summary');
+        if (summaryNode) {
+          summaryNode.textContent = total > 0 ? `Beslutninger og kvitteringer · ${total}` : 'Beslutninger og kvitteringer';
+        }
+        if (!actions.length) {
+          list.replaceChildren(el('div', { className: 'muted small-text', text: 'Ingen registrerede handlinger endnu.' }));
+          setActionHistoryStatus('0 handlinger registreret.');
+        } else {
+          list.replaceChildren(...actions.map(item => buildActionHistoryCard(item, { detail: false })));
+          setActionHistoryStatus(total > actions.length
+            ? `Viser de seneste ${actions.length} af ${total} handlinger. Brug ID-opslag til ældre bevarede handlinger.`
+            : `${actions.length} handlinger registreret.`);
+        }
+        return { ok: true, actions, total };
+      } catch (error) {
+        if (reqId !== actionHistoryRequestId || epoch !== sessionEpoch) return { ok: false, status: error?.status || 0 };
+        const msg = actionErrorMessage(error);
+        setActionHistoryStatus(msg);
+        if (Number(error?.status) === 401 || Number(error?.status) === 403) {
+          list.replaceChildren();
+          byId('action-history-detail')?.replaceChildren();
+          byId('action-history-detail')?.classList.add('hidden');
+        }
+        return { ok: false, status: error?.status || 0, error: msg };
+      }
+    }
+
+    async function lookupActionById(rawId) {
+      const detailBox = byId('action-history-detail');
+      if (!getToken()) {
+        detailBox?.replaceChildren();
+        detailBox?.classList.add('hidden');
+        setActionHistoryStatus('Log ind igen for at se handlingshistorikken.');
+        return { ok: false, status: 401 };
+      }
+      const id = validateActionId(rawId);
+      if (!id) {
+        detailBox?.replaceChildren();
+        detailBox?.classList.add('hidden');
+        setActionHistoryStatus('Angiv et gyldigt handlings-ID i formatet <type>:<id> (fx calendar:one eller journal:…).');
+        return { ok: false, status: 400 };
+      }
+      const reqId = ++actionDetailRequestId;
+      const epoch = sessionEpoch;
+      setActionHistoryStatus(`Slår ${id} op …`);
+      try {
+        const data = await api('/api/actions/history/' + encodeURIComponent(id));
+        if (reqId !== actionDetailRequestId || epoch !== sessionEpoch || !getToken()) return { ok: false, status: 0 };
+        if (!data?.action || typeof data.action.id !== 'string') {
+          detailBox?.replaceChildren();
+          detailBox?.classList.add('hidden');
+          setActionHistoryStatus('Handlingen blev ikke fundet.');
+          return { ok: false, status: 404 };
+        }
+        const card = buildActionHistoryCard(data.action, { detail: true });
+        if (detailBox) {
+          detailBox.replaceChildren(card);
+          detailBox.classList.remove('hidden');
+        }
+        setActionHistoryStatus(`Kvittering hentet for ${data.action.id}.`);
+        card.focus?.();
+        return { ok: true, action: data.action };
+      } catch (error) {
+        if (reqId !== actionDetailRequestId || epoch !== sessionEpoch) return { ok: false, status: error?.status || 0 };
+        detailBox?.replaceChildren();
+        detailBox?.classList.add('hidden');
+        const msg = actionErrorMessage(error, { lookupId: id });
+        setActionHistoryStatus(msg);
+        return { ok: false, status: error?.status || 0, error: msg };
+      }
+    }
+
+    byId('decision-log')?.addEventListener('toggle', event => {
+      if (event.currentTarget?.open && getToken()) {
+        refreshActionHistory().catch(() => {});
+      }
+    });
+    byId('action-history-refresh')?.addEventListener('click', () => {
+      refreshActionHistory().catch(() => {});
+    });
+    byId('action-history-form')?.addEventListener('submit', event => {
+      event.preventDefault();
+      lookupActionById(byId('action-history-id')?.value || '').catch(() => {});
+    });
 
     const commitments = byId('commitment-list');
     const caseResult = byId('commitment-result');
@@ -2174,7 +2586,15 @@
       byId('briefing-overlap')?.classList.add('hidden');
       byId('briefing-toggle')?.setAttribute('aria-expanded', 'false');
       if (byId('briefing-history-summary')) byId('briefing-history-summary').textContent = '';
-      for (const id of ['inbox-items', 'inbox-decisions-panel', 'briefing-history', 'briefing-result', 'decision-items']) byId(id)?.replaceChildren();
+      for (const id of ['inbox-items', 'inbox-decisions-panel', 'briefing-history', 'briefing-result', 'decision-items', 'action-history-list', 'action-history-detail']) byId(id)?.replaceChildren();
+      actionHistoryLoaded = false;
+      actionHistoryRequestId++;
+      actionDetailRequestId++;
+      setActionHistoryStatus('');
+      if (byId('action-history-id')) byId('action-history-id').value = '';
+      byId('action-history-detail')?.classList.add('hidden');
+      if (byId('decision-log-summary')) byId('decision-log-summary').textContent = 'Beslutninger og kvitteringer';
+      if (byId('decision-log')) byId('decision-log').open = false;
       if (byId('attention-label')) byId('attention-label').textContent = 'Indbakke';
       stopVoice();
       historySnapshot = { items: [], revision: null, total: 0, nextCursor: null };
@@ -2229,6 +2649,8 @@
       },
       refreshDailyBriefing,
       refreshApprovals,
+      refreshActionHistory,
+      lookupActionById,
       stopVoice,
       clearState,
       prefillPrompt,
