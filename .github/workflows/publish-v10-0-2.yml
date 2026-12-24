@@ -1,0 +1,24 @@
+name: Publish ASTINUS v10.0.2
+on:
+  push:
+    branches: ['ops/publish-v10.0.2-55faa3d0']
+permissions:
+  contents: write
+jobs:
+  publish:
+    if: github.repository == 'christopherpedersendk-web/jarvis-personal-assistant'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Publish only the reviewed merge commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TARGET: 55faa3d07ffb2b40b59a7fe8c25f01f13f0ee7ec
+        run: |
+          set -eu
+          test "$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)" = "$TARGET"
+          test "$(gh api "repos/$GH_REPO/contents/jarvis-starter/package.json?ref=$TARGET" --jq .content | base64 -d | jq -r .version)" = 10.0.2
+          gh api --method POST "repos/$GH_REPO/git/refs" -f ref=refs/tags/v10.0.2 -f sha="$TARGET"
+          gh release create v10.0.2 --verify-tag --title "ASTINUS v10.0.2" --notes "Webchat med lokal mailbehandling kan igen bruge HandleMCP, leveringstider, lister og andre godkendte værktøjer. Mail og tidligere chats indgår ikke i den modelkontekst. Global privattilstand, ejergodkendelse og stopkontrol gælder fortsat. HandleMCP kræver lokal opsætning."
+          gh release view v10.0.2 --json url,isDraft,isPrerelease
