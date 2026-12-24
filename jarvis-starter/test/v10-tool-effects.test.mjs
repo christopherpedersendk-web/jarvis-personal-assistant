@@ -6,8 +6,10 @@ import { ActionJournal } from '../action-journal.mjs';
 import { invokeControlledTool } from '../controlled-tool.mjs';
 import { ProviderControl } from '../provider-control.mjs';
 import { createJobTransitions } from '../job-state-transition.mjs';
-import { assistantTools, liveTools, validateAssistantTool } from '../assistant-tools.mjs';
-import { secretaryWrites } from '../secretary-tools.mjs';
+import { assistantTools, homeTools, liveTools, voiceExtraTools, validateAssistantTool } from '../assistant-tools.mjs';
+import { secretaryTools, secretaryWrites } from '../secretary-tools.mjs';
+import { planningTools } from '../planning-tools.mjs';
+import { createVoiceExtraToolHandler } from '../server-tool-dispatch.mjs';
 import { createAssistantRoutes } from '../routes/assistant.mjs';
 
 const source = readFileSync(new URL('../server.mjs', import.meta.url), 'utf8');
@@ -74,8 +76,9 @@ test('C24 existing realtime leases cannot dispatch tools after switching to loca
     json: (res, status, value) => Object.assign(res, { status, value }),
     bodyJson: async () => ({ leaseId: 'old', callId: 'call', name: 'list_collections', args: {} }),
     tokenDigest: Buffer.alloc(32), voiceSessions: { authorize: () => f.control.scope() },
-    providerControl: f.control, validateAssistantTool, voiceExtraTools: [], secretaryTools: [], homeTools: [],
-    liveTools: [], planningTools: [], invokeToolWithJournal: async () => { invoked++; return {}; },
+    providerControl: f.control,
+    resolveToolHandler: () => assert.fail('Lease should be rejected before tool selection'),
+    invokeToolWithJournal: async () => { invoked++; return {}; },
   });
   process.env.ASTINUS_PRIVACY_MODE = 'local_only';
   for (const path of ['/api/voice/tool', '/api/assistant/tool']) {
@@ -215,4 +218,53 @@ test('C24 revoked notification permission prevents every delivery adapter', asyn
   const result = await handler('send_owner_notification', { title: 'Test', message: 'Test' });
   assert.equal(calls, 0);
   assert.equal(result.ok, false);
+});
+
+test('one tool resolver validates arguments and preserves each handler and live scope', async () => {
+  const handlers = {
+    handleSecretaryTool: () => 'secretary',
+    handlePlanningTool: () => 'planning',
+    handleOrganizerTool: () => 'organizer',
+    handleLiveTool: (_, args, { scope }) => scope,
+    handleVoiceExtraTool: createVoiceExtraToolHandler({ taskEngine: { create: async input => input } }),
+  };
+  const ctx = { ...handlers, validateAssistantTool, voiceExtraTools, homeTools, liveTools, secretaryTools, planningTools };
+  vm.runInNewContext(source.slice(source.indexOf('function resolveToolHandler('), source.indexOf('async function invokeToolWithJournal(')), ctx);
+  const resolve = ctx.resolveToolHandler;
+  for (const [name, family] of [['list_personal_tasks', 'secretary'], ['list_meal_plans', 'planning'], ['list_collections', 'organizer']]) {
+    for (const voice of [true, false]) assert.equal(resolve(name, {}, { voice })(name, {}), family);
+  }
+  const live = 'list_pending_approvals';
+  assert.equal(resolve(live, {}, { scope: 'guild:fixture' })(live, {}), 'guild:fixture');
+  assert.equal(resolve(live, {}, { voice: true })(live, {}), 'owner');
+  const job = 'create_research_task', args = { title: 'Eksempel', prompt: 'Læs' };
+  assert.throws(() => resolve(job, args), { noActionTaken: true });
+  assert.throws(() => resolve(job, { ...args, activation: 'scheduled' }, { voice: true }), { noActionTaken: true });
+  const result = await resolve(job, args, { voice: true })(job, args);
+  assert.equal(result.task.activation, 'paused');
+  for (const name of ['constructor', 'unknown', 'set_hue_light', 'develop_code_project']) {
+    assert.throws(() => resolve(name, {}, { voice: true }), { noActionTaken: true });
+  }
+});
+
+test('owner-only live actions reject a shared scope before reading inputs or invoking services', async () => {
+  const ctx = {};
+  vm.runInNewContext(source.slice(source.indexOf('async function handleLiveTool('), source.indexOf('const handleOrganizerTool =')), ctx);
+  const restricted = [
+    'control_home_device', 'run_session_wrap_up', 'create_automation_rule', 'toggle_automation_rule',
+    'delete_automation_rule', 'search_household_documents', 'list_household_documents', 'list_mcp_servers',
+    'call_mcp_tool', 'propose_playbook_draft', 'list_playbooks', 'delegate_subagent_research', 'list_subagent_jobs',
+    'search_emails', 'read_email', 'get_email_inventory', 'propose_email_sort', 'propose_email_cleanup',
+    'propose_email_send', 'run_lan_port_audit', 'get_security_posture', 'get_password_sentinel_status',
+    'run_password_breach_scan', 'propose_password_remediation', 'list_openclaw_skills', 'discover_capabilities',
+    'list_skills', 'get_skill', 'run_openclaw_skill', 'list_pending_approvals', 'propose_calendar_event',
+    'list_connected_agents', 'delegate_agent_task', 'run_agent_collaboration', 'propose_flow_media',
+    'get_agent_task_status', 'github_hub_inspect', 'github_hub_propose_issue', 'github_hub_propose_comment',
+    'import_external_agent_notes',
+  ];
+  const args = new Proxy({}, { get: () => assert.fail('Arguments accessed before owner check') });
+  for (const name of restricted) {
+    await assert.rejects(ctx.handleLiveTool(name, args, { scope: 'guild:fixture' }),
+      name === 'control_home_device' ? { noActionTaken: true, status: 403 } : { noActionTaken: true }, name);
+  }
 });

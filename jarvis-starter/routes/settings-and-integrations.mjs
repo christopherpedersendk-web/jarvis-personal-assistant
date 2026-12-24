@@ -64,11 +64,6 @@ export function createSettingsAndIntegrationsRoutes({
   buildLiveKioskSnapshot = null,
   renderEspHomeYaml = null,
   securityAudit = null,
-  encryptedBackup = null,
-  getSecurityPosture = null,
-  listActiveSessions = null,
-  revokeAllSessions = null,
-  headers = null,
 }) {
   return async function handleSettingsAndIntegrationsRoutes(req, res, path) {
     if (req.method === 'POST' && path === '/api/discord/voice') {

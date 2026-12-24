@@ -23,19 +23,9 @@ export function createAssistantRoutes({
   commerce,
   codexBridge,
   tokenDigest,
-  validateAssistantTool,
+  resolveToolHandler,
   assistantTools,
   voiceExtraTools,
-  secretaryTools,
-  homeTools,
-  liveTools = [],
-  planningTools,
-  handleVoiceExtraTool,
-  handleSecretaryTool,
-  handleHomeTool,
-  handleLiveTool,
-  handlePlanningTool,
-  handleOrganizerTool,
   invokeToolWithJournal,
   chatWorkQueue,
   backgroundWorkQueue,
@@ -137,21 +127,10 @@ export function createAssistantRoutes({
         const input = await bodyJson(req);
         const scope = voiceSessions.authorize(input.leaseId, tokenDigest.toString('hex'));
         requireCloudProvider();
-        validateAssistantTool(input.name, input.args, { voice: true });
+        const handler = resolveToolHandler(input.name, input.args, { voice: true });
         if (typeof input.callId !== 'string' || !input.callId || input.callId.length > 200) {
           throw new Error('Ugyldig kaldreference.');
         }
-        const handler = voiceExtraTools.some(t => t.name === input.name)
-          ? handleVoiceExtraTool
-          : secretaryTools.some(t => t.name === input.name)
-            ? handleSecretaryTool
-            : homeTools.some(t => t.name === input.name)
-              ? handleHomeTool
-              : liveTools.some(t => t.name === input.name)
-                ? handleLiveTool
-                : planningTools.some(t => t.name === input.name)
-                  ? handlePlanningTool
-                  : handleOrganizerTool;
         const call = {
           name: input.name,
           call_id: createHash('sha256').update(input.leaseId + ':' + input.callId).digest('hex'),

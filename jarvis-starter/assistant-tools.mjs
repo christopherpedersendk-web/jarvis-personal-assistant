@@ -21,7 +21,7 @@ export const homeTools = [
   { type: 'function', name: 'set_hue_light', description: 'Tænd/sluk eller juster lysstyrke på Hue-lys eller lysgruppe efter brugerens konkrete ønske. Ændr ikke låse eller alarmer.', parameters: { type: 'object', properties: { kind: { type: 'string', enum: ['light','grouped_light'] }, id: { type: 'string' }, on: { type: 'boolean' }, brightness: { type: 'number' } }, required: ['kind','id'], additionalProperties: false } },
   { type: 'function', name: 'activate_hue_scene', description: 'Aktivér en eksisterende Hue-scene efter brugerens udtrykkelige ønske. Brug ID fra list_hue_devices.', parameters: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'], additionalProperties: false } },
 ];
-export const voiceExtraTools = availableAssistantTools([
+export const voiceExtraTools = Object.freeze(availableAssistantTools([
           {
             type: 'function', name: 'create_research_task',
             description: 'Forbered et pauset forslag til en read-only research- eller opfølgningsopgave efter brugerens ønske. Aktivering foretages særskilt i Plan; dette værktøj kan ikke aktivere et job og udfører ingen køb, kontakt eller filændringer.',
@@ -66,7 +66,7 @@ export const voiceExtraTools = availableAssistantTools([
             description: 'Skriv eller videreudvikl kode automatisk i en allerede oprettet dedikeret projektmappe. Ændrer ikke JARVIS-serveren eller andre mapper.',
             parameters: { type: 'object', properties: { id: { type: 'string' }, request: { type: 'string' } }, required: ['id', 'request'], additionalProperties: false },
           },
-]);
+]));
 
 export const liveTools = [
   {
@@ -1142,10 +1142,21 @@ export const liveTools = [
   },
 ];
 
-export const assistantTools = Object.freeze(availableAssistantTools([...knowledgeTools, ...organizerTools, ...homeTools, ...liveTools, ...planningTools, ...secretaryTools]));
+export const assistantTools = Object.freeze(availableAssistantTools([
+  ...knowledgeTools, ...organizerTools, ...homeTools, ...liveTools, ...planningTools, ...secretaryTools,
+]));
+
+// Build the validation index once. Never expose voice-only tools to ordinary chat.
+const definitions = new Map();
+for (const tool of [...assistantTools, ...voiceExtraTools]) {
+  if (definitions.has(tool.name)) throw new Error('Dobbelt værktøjsnavn: ' + tool.name);
+  definitions.set(tool.name, tool);
+}
+
 export function validateAssistantTool(name, args, { voice = false } = {}) {
-  const definition = [...assistantTools, ...(voice ? voiceExtraTools : [])].find(t => t.name === name);
-  if (!definition) throw Object.assign(new Error('Værktøjet er ikke tilladt i denne kanal.'), { noActionTaken: true });
+  const definition = definitions.get(name);
+  if (!definition || (!voice && voiceExtraTools.includes(definition)))
+    throw Object.assign(new Error('Værktøjet er ikke tilladt i denne kanal.'), { noActionTaken: true });
   try { validate(definition.parameters, args); }
   catch (error) { error.noActionTaken = true; throw error; }
   return definition;
