@@ -82,7 +82,7 @@ export function createAssistantRoutes({
 }) {
   async function ownerChatReply(message, privateLocal, onProgress) {
     // Only explicit local reads bypass private inference. Never dispatch other commands in private mode.
-    const localRead = /^!(?:beslutninger|opfølg(?:\s+\d+)?)$/iu.test(message);
+    const localRead = /^!(?:beslutninger(?:\s+[a-z_]+:[a-z0-9_-]{1,120})?|opfølg(?:\s+\d+)?)$/iu.test(message);
     if (!privateLocal || localRead) {
       const answer = await handleMasterMessage(message, {
         ownerId: 'web-owner', channelId: 'private-web', guildId: '',

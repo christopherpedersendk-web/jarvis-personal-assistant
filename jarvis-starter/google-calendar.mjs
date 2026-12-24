@@ -296,8 +296,13 @@ export class GoogleCalendarReadOnly {
         eventId: null,
         error: null,
       };
+      if (list.length >= 30) {
+        const index = list.findIndex(item => !['executing', 'unknown'].includes(item.status) &&
+          (item.status !== 'pending' || Date.parse(item.expiresAt) <= this.now()));
+        if (index < 0) throw Object.assign(new Error('Gennemgå åbne kalenderforslag først.'), { status: 409 });
+        list.splice(index, 1);
+      }
       list.push(record);
-      if (list.length > 30) list.splice(0, list.length - 30);
       return structuredClone(record);
     });
     return { status: 'pending_approval', proposal, writeScopeEnabled: this.allowWrite };
@@ -324,8 +329,10 @@ export class GoogleCalendarReadOnly {
       return structuredClone(item);
     });
 
+    let submitted = false;
     try {
       const accessToken = await this.token();
+      submitted = true;
       const response = await this.fetcher(`${EVENTS_ROOT}${encodeURIComponent(target.calendarId)}/events`, {
         method: 'POST',
         headers: {
@@ -343,10 +350,12 @@ export class GoogleCalendarReadOnly {
       });
       const created = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(`Google Kalender afviste oprettelse (HTTP ${response.status}).`);
+      if (typeof created?.id !== 'string' || !created.id.trim()) throw new Error('Kalenderkvittering mangler. Kontrollér kalenderen.');
       const done = await this.#commitProposals(list => {
         const item = list.find(p => p.id === id);
         if (item) {
           item.status = 'created';
+          item.finishedAt = new Date(this.now()).toISOString();
           item.eventId = String(created.id || '').slice(0, 120) || null;
         }
         return structuredClone(item);
@@ -357,7 +366,8 @@ export class GoogleCalendarReadOnly {
       await this.#commitProposals(list => {
         const item = list.find(p => p.id === id);
         if (item) {
-          item.status = 'failed';
+          item.status = submitted ? 'unknown' : 'failed';
+          if (!submitted) item.finishedAt = new Date(this.now()).toISOString();
           item.error = String(error.message || 'Oprettelse fejlede').slice(0, 300);
         }
       });

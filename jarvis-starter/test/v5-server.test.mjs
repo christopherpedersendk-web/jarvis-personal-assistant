@@ -2101,3 +2101,33 @@ test('V10-D2/D3/D4 bootstrap and private owner commands stay local and ephemeral
   });
   assert.equal(events.trim(), '');
 });
+
+test('C28 owner history requires authentication and survives restart without exposing proposal content', { timeout: 20000 }, async t => {
+  const f = await fixture(t, { localOnly: true, withoutCloudKey: true, ollamaPort: await freePort(),
+    legacy: { calendarProposals: [{ id: 'interrupted', status: 'executing', decisionChannel: 'discord' }] } });
+  const url = '/api/actions/history';
+  await f.api('GET', url, undefined, 401, false);
+  assert.equal((await f.api('GET', url + '/calendar:interrupted')).data.action.stage, 'unknown');
+  const draft = (await f.api('POST', '/api/approvals', {
+    title: 'Private title', description: 'Private text', kind: 'other',
+  }, 201)).data.action;
+  const id = 'approval:' + draft.id;
+  const path = url + '/' + encodeURIComponent(id);
+  await f.api('GET', path, undefined, 401, false);
+  await f.api('GET', url + '/approval:missing', undefined, 404);
+  assert.equal((await f.api('GET', path)).data.action.stage, 'pending');
+  await f.api('POST', '/api/approvals/' + draft.id + '/decision', { decision: 'approve' });
+  await f.stop();
+  await f.start();
+  const action = (await f.api('GET', path)).data.action;
+  assert.equal(action.stage, 'approved');
+  assert.equal(action.finishedAt, null);
+  assert.equal(action.channel, 'web');
+  assert.ok(action.decidedAt);
+  const list = await f.api('GET', url);
+  assert.deepEqual(list.data.actions.filter(row => row.id === id), [action]);
+  assert.doesNotMatch(list.raw, /Private|description|title|basisHash|callId/);
+  const reply = (await f.api('POST', '/api/message', { message: '!beslutninger ' + id, privateLocal: true })).data.answer;
+  assert.ok(reply.includes(id));
+  assert.match(reply, /Godkendt uden udførelse/);
+});

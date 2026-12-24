@@ -202,7 +202,7 @@ export function splitDiscordMessage(value, max = 1900) {
 }
 
 export class DiscordGateway {
-  constructor({ onMessage, onInteraction = null, onVoiceUnavailable = () => {}, voiceEnabled = false, fetcher = fetch, socketFactory = url => new WebSocket(url),
+  constructor({ onMessage, onInteraction = null, getReceipt = null, onVoiceUnavailable = () => {}, voiceEnabled = false, fetcher = fetch, socketFactory = url => new WebSocket(url),
     dataDirectory = process.env.JARVIS_DATA_DIR || DEFAULT_DATA_DIR,
     scheduleRetry = (callback, ms) => setTimeout(callback, ms),
     scheduleHeartbeat = (callback, ms) => setTimeout(callback, ms), random = Math.random,
@@ -210,6 +210,7 @@ export class DiscordGateway {
     writeJournal = atomicStateWrite, maxWaiting = 8, maxJournalEntries = DEDUPE_LIMIT }) {
     if (!Number.isInteger(maxJournalEntries) || maxJournalEntries < 1 || maxJournalEntries > DEDUPE_LIMIT)
       throw new Error('Ugyldig grænse for Discord-journalen.');
+    this.getReceipt = getReceipt;
     this.onMessage = onMessage; this.onInteraction = onInteraction; this.onVoiceUnavailable=onVoiceUnavailable; this.voiceEnabled=voiceEnabled;
     this.voiceAdapters=new Map(); this.voiceStates=new Map();
     this.fetcher = fetcher;
@@ -834,6 +835,10 @@ export class DiscordGateway {
       }
       return false;
     }
+    if (parsed.kind !== 'pulse' && event.guild_id) {
+      await respond(4, { content: 'Brug en privat besked til godkendelser.', flags: 64 });
+      return false;
+    }
     if (typeof this.onInteraction !== 'function') {
       await respond(4, { content: 'Interaktive knapper er ikke aktive på serveren.', flags: 64 });
       return false;
@@ -859,30 +864,21 @@ export class DiscordGateway {
         decision: parsed.decision,
         approvalId: parsed.approvalId,
       });
-      const statusLabel = parsed.decision === 'approve'
-        ? (parsed.kind === 'grocery'
-          ? (action?.status === 'completed' ? '✅ Kurv opdateret (betal selv i butikken)' : 'Kontrollér kurven hos butikken. Opdateringen er ikke fuldt bekræftet.')
-          : parsed.kind === 'mcp'
-            ? '✅ MCP-handling godkendt og udført'
-            : parsed.kind === 'playbook'
-              ? '✅ Playbook godkendt og aktiveret'
-              : parsed.kind === 'email_send'
-                ? '✅ E-mail godkendt og sendt'
-                : parsed.kind === 'email_sort'
-                  ? '✅ Batch-sortering godkendt og udført'
-                  : parsed.kind === 'calendar'
-                    ? '✅ Kalenderaftale godkendt og oprettet'
-                    : '✅ Godkendt (uden automatisk betaling) · ikke udført')
-        : '❌ Afvist';
+      const receipt = this.getReceipt?.(parsed.kind + ':' + parsed.approvalId);
+      const statusLabel = receipt?.result || (parsed.decision === 'reject'
+        ? 'Afvist' : 'Kontrollér udfaldet under Mine beslutninger.');
       const base = parsed.messageContent || `**${action?.title || action?.storeLabel || 'Handling'}**`;
       const updated = `${base.slice(0, 1700)}\n\n**Beslutning:** ${statusLabel}\n${parsed.kind}:${parsed.approvalId}`;
       await respond(7, {
         content: updated,
-        components: buildApprovalComponents(action || { id: parsed.approvalId }, { disabled: true, prefix: parsed.kind }),
+        allowed_mentions: { parse: [] },
+        components: buildApprovalComponents({ id: parsed.approvalId }, { disabled: true, prefix: parsed.kind }),
       });
       return true;
     } catch (error) {
-      const safeMsg = redactSecrets(String(error?.message || 'Kunne ikke behandle beslutning.'), [this.config.token]).slice(0, 300);
+      const receipt = parsed.kind !== 'pulse' && this.getReceipt?.(parsed.kind + ':' + parsed.approvalId);
+      const safeMsg = receipt && receipt.stage !== 'pending' ? receipt.id + ' · ' + receipt.result
+        : redactSecrets(String(error?.message || 'Kunne ikke behandle beslutning.'), [this.config.token]).slice(0, 300);
       await respond(4, { content: safeMsg, flags: 64 });
       return false;
     }
