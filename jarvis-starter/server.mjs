@@ -2360,7 +2360,6 @@ const DOCUMENTS_RECEIPTS_READ_TOOLS = new Set([
 
 const GROCERY_OFFERS_READ_TOOLS = new Set([
   'list_grocery_offers',
-  'get_delivery_slots',
   'query_handle_mcp',
   'list_price_watches',
 ]);
@@ -2410,6 +2409,8 @@ function selectChatTools({ message = '', history = [], allTools = assistantTools
   const isEnergyWeatherIntent = ENERGY_WEATHER_PATTERN.test(text);
   const isDocumentsReceiptsIntent = DOCUMENTS_RECEIPTS_PATTERN.test(text);
   const isGroceryOffersIntent = GROCERY_OFFERS_PATTERN.test(text);
+  const groceryTools = /\b(?:levering|leverer|afhentning|leveret|delivery|pickup)/iu.test(text)
+    ? new Set([...GROCERY_OFFERS_READ_TOOLS, 'get_delivery_slots']) : GROCERY_OFFERS_READ_TOOLS;
   const isAutomationsMcpIntent = AUTOMATIONS_MCP_PATTERN.test(text);
   const isCalendarBriefingIntent = CALENDAR_BRIEFING_PATTERN.test(text);
   const isEmailReadIntent = EMAIL_READ_PATTERN.test(text);
@@ -2420,7 +2421,7 @@ function selectChatTools({ message = '', history = [], allTools = assistantTools
     isTaskIntent ? ['pilot_task_status_read', TASK_STATUS_READ_TOOLS] : null,
     isEnergyWeatherIntent ? ['pilot_energy_weather_read', ENERGY_WEATHER_READ_TOOLS] : null,
     isDocumentsReceiptsIntent ? ['pilot_documents_receipts_read', DOCUMENTS_RECEIPTS_READ_TOOLS] : null,
-    isGroceryOffersIntent ? ['pilot_grocery_offers_read', GROCERY_OFFERS_READ_TOOLS] : null,
+    isGroceryOffersIntent ? ['pilot_grocery_offers_read', groceryTools] : null,
     isAutomationsMcpIntent ? ['pilot_automations_mcp_read', AUTOMATIONS_MCP_READ_TOOLS] : null,
     isCalendarBriefingIntent ? ['pilot_calendar_briefing_read', CALENDAR_BRIEFING_READ_TOOLS] : null,
     isEmailReadIntent ? ['pilot_email_read', EMAIL_READ_TOOLS] : null,
