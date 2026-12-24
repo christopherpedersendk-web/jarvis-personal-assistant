@@ -51,12 +51,45 @@ const localBoundary = `
 `;
 
 const strictMailBoundary = `
+const { GroceryMcpService } = await import(${JSON.stringify(new URL('../grocery-mcp-connector.mjs', import.meta.url).href)});
+// Preserve the real store adapter, argument validation and normalization. Stub the transport only.
+for (const method of ['offers', 'deliverySlots']) {
+  const original = GroceryMcpService.prototype[method];
+  GroceryMcpService.prototype[method] = function (args) {
+    if (args.query === 'offline') throw Error('PRIVATE_MARKER');
+    this.callTool = async (name, { stores }) => {
+      if (name === 'list_offers') return { [stores[0]]: [{ product_id: 'p7', name: 'Testpærer', price: 12 }] };
+      if (name === 'list_delivery_slots') return { [stores[0]]: { slots: [{ start: '2030-01-05T12:00', price: 39 }] } };
+      throw Error('unexpected write');
+    };
+    return original.call(this, args);
+  };
+}
 globalThis.fetch = async (input, options) => {
   if (String(input) !== 'https://api.openai.com/v1/responses') throw Error('unexpected provider');
   const body = JSON.parse(options.body);
-  if (body.input.length !== 1 || body.input[0].content !== 'Hvad er 2 plus 2?' ||
-      body.tools.length || body.store !== false || options.body.includes('PRIVATE_MARKER')) throw Error('unexpected context');
-  return Response.json({ model: 'synthetic-chat', output: [{ content: [{ type: 'output_text', text: 'Fire' }] }] });
+  const names = body.tools.map(t => t.name);
+  if (names.some(n => /email|archive|personal_knowledge|call_mcp_tool/.test(n)) ||
+      body.store !== false || options.body.includes('PRIVATE_MARKER')) throw Error('unexpected context');
+  const reply = text => Response.json({ model: 'synthetic-chat', output: [{ content: [{ type: 'output_text', text }] }] });
+  const prompt = body.input[0].content;
+  if (prompt === 'Hvad er 2 plus 2?' && body.input.length === 1) return reply('Fire');
+  const offers = prompt.includes('handleMCP');
+  const slots = prompt.includes('leveringstider');
+  const forbidden = prompt === 'Afprøv adgang';
+  const name = offers ? 'list_grocery_offers' : slots ? 'get_delivery_slots' : forbidden ? 'read_email' : 'list_collections';
+  if (body.input.length === 1) {
+    if (offers && body.tool_choice?.name !== name) throw Error('expected offer lookup');
+    if (!forbidden && !names.includes(name)) throw Error('tool missing');
+    return Response.json({ output: [{ type: 'function_call', call_id: 'demo', name,
+      arguments: JSON.stringify(slots ? { store: 'nemlig' } : prompt.includes('offline') ? { query: 'offline' } : {}) }] });
+  }
+  const output = JSON.parse(body.input.at(-1).output);
+  if (forbidden && !output.ok) return reply('Afvist');
+  if (offers && output.stores?.length === 3 && output.stores.every(s => s.offers[0]?.priceDkk === 12)) return reply('Testpærer 12 kr.');
+  if (slots && output.slots?.[0]?.priceDkk === 39) return reply('Levering 39 kr.');
+  if (Array.isArray(output.collections)) return reply('Lister hentet');
+  throw Error('unexpected tool output');
 };`;
 
 async function fixture(t, { strictMail = false, localOnly = false, withoutCloudKey = false, legacy = null, voice = false, kioskLanPort = null, githubHubPort = null, ollamaPort = null } = {}) {
@@ -2137,4 +2170,20 @@ test('10.0.1 global local-only overrides mail and an explicit false toggle', { t
   assert.equal(state.isolatedWeb, false);
   await f.api('POST', '/api/message', { message: 'Hvad er 2 plus 2?', privateLocal: false }, 503);
   assert.doesNotMatch(await readFile(join(f.dir, 'network.log'), 'utf8'), /blocked/);
+});
+
+test('10.0.2 strict mail allows HandleMCP offers, delivery and lists, rejects an unsolicited mail call', { timeout: 20000 }, async t => {
+  const f = await fixture(t, { strictMail: true, legacy: { preferences: 'PRIVATE_MARKER',
+    history: [{ role: 'user', text: 'PRIVATE_MARKER', channel: 'text', conversationScope: 'owner' }] } });
+  const res = await fetch(f.base + '/api/message/stream', { method: 'POST',
+    headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ message: 'Kan du bruge handleMCP til at se hvad tilbud der er ?' }) });
+  const events = await res.text();
+  assert.match(events, /list_grocery_offers/);
+  assert.match(events, /event: done\ndata: .*Testpærer 12 kr/);
+  for (const [message, expected] of [['Se leveringstider hos Nemlig', /Levering 39 kr/],
+    ['Vis mine lister', /Lister hentet/], ['Afprøv adgang', /Afvist/],
+    ['Hent tilbud via handleMCP offline', /HandleMCP er ikke aktiveret/]]) {
+    assert.match((await f.api('POST', '/api/message', { message })).data.answer, expected);
+  }
 });
