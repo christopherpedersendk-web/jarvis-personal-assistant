@@ -1,5 +1,11 @@
 # Candidate acceptance
 
+## Active v10.0.0 cycle · 24 December 2026
+
+[Coordination and acceptance](coordination.md) · [ChatGPT C24–C26](chatgpt-v10.md) · [Antigravity A6–A8](antigravity-v10.md)
+
+Released baseline [v9.12.0](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/pull/162) at `4595f5255b4633c6bedbb43c44d132055a1bae57` includes the observer. Both workstreams target `release/v10.0.0`. All v10 release checks start pending. Earlier assignments and candidate evidence below are historical.
+
 ## v10 acceptance preparation
 
 [9.12.0 PR #160](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/pull/160) passed all five workflows at d6daf28803630d0a0f98466c75f25aa652159d95, including [1,583 Node tests](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/actions/runs/51189673146/job/158105213809) with zero skips. A separate [staging observer and review checklist](staging-evidence.md) adds seven-day sampling, gap detection and a one-line report. Five synthetic tests exercise the helper. No Ubuntu observation, rollback or release approval is recorded. Recheck CI for any later release commit.
