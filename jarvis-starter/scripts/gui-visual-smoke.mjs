@@ -181,8 +181,7 @@ try {
           assert.equal(unauth.status, 401, `${name}: /api/actions/history must reject signed-out requests`);
           const missing = await fetch(`${origin}/api/actions/history/calendar%3Amissing`, { headers: { Authorization: `Bearer ${token}` } });
           assert.equal(missing.status, 404, `${name}: unknown action ID must return 404`);
-          await page.locator('#decision-log-summary').focus();
-          await page.keyboard.press('Enter');
+          await page.locator('#decision-log-summary').press('Space');
           await page.locator('#action-history-status').filter({ hasText: /handlinger registreret/i }).waitFor({ timeout: 5000 });
           await page.locator('#decision-log-summary').click();
         }
@@ -225,8 +224,8 @@ try {
           return route.continue();
         };
         await page.route('**/api/actions/history**', actionRoute);
-        await page.locator('#decision-log-summary').focus();
-        await page.keyboard.press('Enter');
+        await page.locator('#decision-log-summary').press('Space');
+        await page.locator('#decision-log[open]').waitFor({ timeout: 5000 });
         await page.locator('#action-history-list [data-action-id="calendar:one"]').waitFor({ timeout: 5000 });
         await page.locator('#action-history-list [data-action-id="approval:rev-1"]').filter({ hasText: 'Godkendt (kun beslutning)' }).waitFor({ timeout: 5000 });
         await page.locator('#action-history-list [data-action-id="calendar:unc-1"]').filter({ hasText: 'manuel kontrol' }).waitFor({ timeout: 5000 });
