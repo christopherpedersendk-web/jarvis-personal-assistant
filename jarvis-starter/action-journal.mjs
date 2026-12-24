@@ -70,6 +70,7 @@ export class ActionJournal {
         const entry = this.state.actionJournal.find(item => item.id === prepared.id);
         if (!entry) return;
         entry.status = error.noActionTaken === true ? 'failed' : 'unknown';
+        if (error.noActionTaken === true && error.code === 'ASSISTANT_STOPPED') entry.stopped = true;
         entry.note = error.noActionTaken === true ? 'Ingen handling udført.' : 'Resultatet kræver kontrol, før handlingen gentages.';
         entry.finishedAt = this.now().toISOString();
         await this.save();

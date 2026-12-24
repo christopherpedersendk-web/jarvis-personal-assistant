@@ -2,7 +2,7 @@ import { createRecoveryCentre } from './recovery-centre.mjs';
 import { ownerDay, reviewCommitment, formatOwnerDay } from './owner-day.mjs';
 import { changeRecommendation } from './recommendation-controls.mjs';
 import { buildTodayOverview, planningInsights } from './planning-advisor.mjs';
-import { createOwnerReview, decisionFeed } from './owner-review.mjs';
+import { createOwnerReview, decisionFeed, actionHistory, recoverInterruptedDecisions } from './owner-review.mjs';
 import { createOrganizerToolHandler, createVoiceExtraToolHandler } from './server-tool-dispatch.mjs';
 import { readSchedule, updateSchedule, scheduleOverlap } from './briefing-settings.mjs';
 import { approvalSummary } from './approval-summary.mjs';
@@ -289,6 +289,7 @@ let state = { schemaVersion: STATE_SCHEMA_VERSION, preferences: '', history: [],
 try {
   const saved = await loadVersionedState(dataPath);
   if (saved) {
+  recoverInterruptedDecisions(saved);
   state = {
     ...saved, // Preserve unknown legacy fields rather than deleting user data.
     schemaVersion: STATE_SCHEMA_VERSION,
@@ -2739,6 +2740,7 @@ let discordVoice,discordMedia,codexBridge;
 const discordVoiceEnabled=process.env.JARVIS_DISCORD_VOICE==='yes';
 const discord = new DiscordGateway({
   voiceEnabled: discordVoiceEnabled,
+  getReceipt: id => actionHistory(state).find(row => row.id === id),
   onVoiceUnavailable: () => discordVoice?.stop('gateway_unavailable'),
   onInteraction: async ({ kind, decision, approvalId }) => {
     if (kind === 'pulse') {
@@ -3577,6 +3579,15 @@ async function route(req, res) {
       });
     }
     if (deferredHomeRoute(path)) return json(res, 409, { code: 'CAPABILITY_DEFERRED', error: 'Smart Home afventer den lokale netværksagent. Ingen enhed er kontaktet.' });
+    if (req.method === 'GET' && path === '/api/actions/history') {
+      const actions = actionHistory(state);
+      return json(res, 200, { actions: actions.slice(0, 100), total: actions.length });
+    }
+    const detail = path.match(/^\/api\/actions\/history\/([a-z_]+(?::|%3[Aa])[A-Za-z0-9_-]{1,120})$/);
+    if (req.method === 'GET' && detail) {
+      const action = actionHistory(state).find(row => row.id === decodeURIComponent(detail[1]));
+      return action ? json(res, 200, { action }) : json(res, 404, { error: 'Handlingen blev ikke fundet.' });
+    }
     if (req.method === 'GET' && path === '/api/approvals/history') {
       return json(res, 200, decisionFeed(state));
     }
