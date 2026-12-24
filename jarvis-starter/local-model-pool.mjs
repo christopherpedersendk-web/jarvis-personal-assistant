@@ -11,7 +11,8 @@ const safeModel = model => typeof model === 'string' && model.length <= 160 &&
 // Only operator configuration selects a model. Never interpret the prompt as a route.
 export function createLocalModelPool({ env = process.env, control = null, fetcher = fetch,
   now = () => new Date(), freeBytes = freemem } = {}) {
-  let signature;
+  let signature, active = 0;
+  const samples = new Map();
   const clients = new Map();
   function config() {
     const url = String(env.OLLAMA_BASE_URL || '').trim();
@@ -19,9 +20,10 @@ export function createLocalModelPool({ env = process.env, control = null, fetche
     const overrides = Object.fromEntries(roles.map(role =>
       [role, String(env['ASTINUS_OLLAMA_' + role.toUpperCase() + '_MODEL'] || '').trim()]));
     const minFree = Number(env.ASTINUS_OLLAMA_MIN_FREE_MB || 0);
-    const key = JSON.stringify([url, model, overrides, minFree]);
-    if (signature !== key) { clients.clear(); signature = key; }
-    return { key, url, model, overrides, minFree };
+    const maxConcurrent = Number(env.ASTINUS_OLLAMA_MAX_CONCURRENT || 0);
+    const key = JSON.stringify([url, model, overrides, minFree, maxConcurrent]);
+    if (signature !== key) { clients.clear(); samples.clear(); signature = key; }
+    return { key, url, model, overrides, minFree, maxConcurrent };
   }
 
   function select(role, explicit) {
@@ -45,7 +47,48 @@ export function createLocalModelPool({ env = process.env, control = null, fetche
     return result;
   }
 
+  // Bounded per-role observations. Never retain prompts, completions, endpoints or error messages.
+  function performanceFor(role) {
+    const cfg = config();
+    const list = samples.get(role) || [];
+    const successfulMs = list.filter(x => x.outcome === 'ok').map(x => x.ms).sort((a, b) => a - b);
+    const mid = Math.floor(successfulMs.length / 2);
+    const blockedCount = list.filter(x => x.outcome === 'blocked').length;
+    return { requests: list.length, successes: successfulMs.length, blocked: blockedCount,
+      failures: list.length - successfulMs.length - blockedCount,
+      medianMs: successfulMs.length ? (successfulMs[mid] + successfulMs[(successfulMs.length - 1) >> 1]) / 2 : null,
+      lastMs: list.at(-1)?.ms ?? null, lastOutcome: list.at(-1)?.outcome ?? null,
+      active, maxConcurrent: cfg.maxConcurrent, minFreeMB: cfg.minFree };
+  }
+
   async function dispatch(role, explicit, operation) {
+    const cfg = config();
+    const started = performance.now();
+    let acquired = false, outcome = 'failed';
+    try {
+      control?.assertAllowed?.(control?.current?.());
+      if (!Number.isSafeInteger(cfg.maxConcurrent) || cfg.maxConcurrent < 0 ||
+          (cfg.maxConcurrent && active >= cfg.maxConcurrent)) throw blocked('OLLAMA_BUSY');
+      active++;
+      acquired = true;
+      const result = await invoke(role, explicit, operation);
+      outcome = 'ok';
+      return result;
+    } catch (error) {
+      if (['OLLAMA_BUSY', 'OLLAMA_COOLDOWN', 'OLLAMA_MEMORY_LIMIT', 'OLLAMA_MODEL_MISSING',
+        'OLLAMA_MODEL_INVALID', 'ASSISTANT_STOPPED'].includes(error?.code)) outcome = 'blocked';
+      throw error;
+    } finally {
+      if (acquired) active--;
+      if (config().key === cfg.key) {
+        const list = samples.get(role) || [];
+        list.push({ outcome, ms: Math.round(performance.now() - started) });
+        samples.set(role, list.slice(-32));
+      }
+    }
+  }
+
+  async function invoke(role, explicit, operation) {
     const { cfg, entry, url } = select(role, explicit);
     const scope = control?.current?.();
     control?.assertAllowed?.(scope);
@@ -93,6 +136,6 @@ export function createLocalModelPool({ env = process.env, control = null, fetche
   return {
     forTask,
     chat: (model, operation) => dispatch('chat', model, client => client.runInference(operation)),
-    status: () => Object.fromEntries(roles.map(role => [role, forTask(role).status()])),
+    status: () => Object.fromEntries(roles.map(role => [role, { ...forTask(role).status(), performance: performanceFor(role) }])),
   };
 }

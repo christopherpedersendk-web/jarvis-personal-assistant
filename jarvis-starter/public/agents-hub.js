@@ -12,14 +12,14 @@
 
     let latestLearningInstruction = '';
 
-    function styleButton(text, action, choice, claim) {
+    function styleButton(text, action, choice, claim, group = claim?.preference?.group) {
       return el('button', { type: 'button', className: 'secondary compact-btn', text,
         onClick: async event => {
           const button = event.currentTarget;
           button.disabled = true;
           try {
             await api('/api/agent-hub/learning/reply-style', { method: 'POST',
-              body: JSON.stringify({ action, choice, id: claim?.id, expectedRevision: claim?.revision }) });
+              body: JSON.stringify({ action, choice, group, id: claim?.id, expectedRevision: claim?.revision }) });
             toast(action === 'delete' ? 'Præferencen er slettet.' : 'Gennemgå forslaget, før du bekræfter.');
           } catch (error) { toast(error.message); }
           finally {
@@ -351,6 +351,14 @@
               styleButton('Foreslå korte svar', 'propose', 'concise'),
               styleButton('Foreslå udførlige svar', 'propose', 'detailed'))));
         }
+        for (const [key, spec] of Object.entries(queue.preferenceGroups || {})) {
+          if (key === 'reply' || [...proposedList, ...confirmedList].some(c => c.preference?.group === key)) continue;
+          proposalsHost.append(el('div', { className: 'stack-sm' },
+            el('h3', { text: spec.label }),
+            el('span', { className: 'small-text muted', text: spec.reason + ' Kræver din bekræftelse.' }),
+            el('div', { className: 'row-actions' }, ...Object.entries(spec.choices).map(([choice, label]) =>
+              styleButton(label, 'propose', choice, null, key)))));
+        }
         if (proposedList.length) {
           proposalsHost.append(el('h3', { text: `Afventer din godkendelse (${proposedList.length})` }));
           for (const c of proposedList) {
@@ -363,6 +371,9 @@
                 el('span', { className: 'muted small-text', text: c.reason || `${c.subject} · kilde: ${c.sourceId || 'agent'}` }),
               ),
               el('div', { className: 'row-actions' },
+                ...(c.preference && !c.replyStyle ? Object.entries(queue.preferenceGroups?.[c.preference.group]?.choices || {})
+                  .filter(([choice]) => choice !== c.preference.choice)
+                  .map(([choice, label]) => styleButton('Skift til · ' + label, 'edit', choice, c)) : []),
                 c.replyStyle && styleButton(c.replyStyle === 'concise' ? 'Skift til udførlige svar' : 'Skift til korte svar',
                   'edit', c.replyStyle === 'concise' ? 'detailed' : 'concise', c),
                 el('button', {
@@ -381,7 +392,7 @@
                     } catch (error) { toast(error.message); }
                   },
                 }),
-                c.replyStyle ? styleButton('Afvis og slet', 'delete', undefined, c) : el('button', {
+                c.preference || c.replyStyle ? styleButton('Afvis og slet', 'delete', undefined, c) : el('button', {
                   type: 'button',
                   className: 'ghost compact-btn',
                   text: 'Afvis',
@@ -418,7 +429,7 @@
                 el('span', { className: 'muted small-text', text: c.reason || `${c.subject} · kilde: ${c.sourceId || 'manual'}` }),
               ),
               el('div', { className: 'row-actions' },
-                c.replyStyle ? styleButton('Slet præference', 'delete', undefined, c) : el('button', {
+                c.preference || c.replyStyle ? styleButton('Slet præference', 'delete', undefined, c) : el('button', {
                   type: 'button',
                   className: 'ghost compact-btn',
                   text: 'Arkivér',

@@ -1,8 +1,29 @@
 # Candidate acceptance
 
+## v10 acceptance preparation
+
+[9.12.0 PR #160](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/pull/160) passed all five workflows at d6daf28803630d0a0f98466c75f25aa652159d95, including [1,583 Node tests](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/actions/runs/51189673146/job/158105213809) with zero skips. A separate [staging observer and review checklist](staging-evidence.md) adds seven-day sampling, gap detection and a one-line report. Five synthetic tests exercise the helper. No Ubuntu observation, rollback or release approval is recorded. Recheck CI for any later release commit.
+
+## 9.12.0 · Integrated development candidate
+
+22 December 2026 · Based on PR #159 (9.11.0) over main at c2baafa. [One combined staging pass](v9.12-staging.md) covers C15–C23. Older baselines below are historical.
+
+| Work | Implemented | Remaining evidence |
+| --- | --- | --- |
+| C20 | Persistent read-only research plans with separate start and result review | Ubuntu owner flow and restart |
+| C21 | Per-role timings, blocked and failed counts, optional shared concurrency limit | Actual host timings and capacity |
+| C22 | Update diagnostics and digest-bound temporary backup restore | Staging boot and rollback to a compatible prior build |
+| C23 | Task policy validation and step decisions extracted from the scheduler | Full candidate CI and staging regression |
+
+Local selection passed 99 tests including five new synthetic checks. Use GitHub checks for the exact combined head. No production deployment, paid provider call or hardware verification is recorded here.
+
+## 9.11.0 · C15–C19
+
+Ten new synthetic checks in test/v10-owner-day.test.mjs cover owner scope, combined rankings, deadline estimates, stale data, commitment review, durable storage failure, restart, duplicate actions, preferences, notification controls and a simulated Danish button interaction. Check the integrated PR workflows for final counts. [One Ubuntu acceptance pass](v9.11-staging.md) remains outstanding. No live mailbox, provider, hardware, backup restore or deployment result is implied.
+
 ## 9.10.0 consolidated candidate
 
-[PR #158 checks](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/pull/158/checks) are authoritative for the current candidate. A local subset of 84 tests passed on Node 24, including six new synthetic checks in test/v10-release-readiness.test.mjs. Earlier branch totals below describe separate commits.
+[PR #158 checks](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/pull/158/checks) apply to the 9.10.0 candidate. A local subset of 84 tests passed on Node 24, including six new synthetic checks in test/v10-release-readiness.test.mjs. Earlier branch totals below describe separate commits.
 
 1. With disposable owner data, compare owner web and DM chat with a guild. Verify a guild request cannot retrieve private information or submit model tools. Check dedicated command and voice permissions separately.
 2. Interrupt a simulated scheduled delivery after one provider accepts. Restart with the saved state. Confirm the same attempt ID, known channel result and unknown remaining outcomes. Verify no second send, including during the repeated Copenhagen hour. A manual send should have its own ID.

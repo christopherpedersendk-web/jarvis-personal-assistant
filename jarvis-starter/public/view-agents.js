@@ -41,6 +41,28 @@
         warnings,
       };
     },
+    operations(health, routes) {
+      const mb = n => Number.isFinite(n) ? Math.floor(n / 1048576) + ' MiB' : 'ukendt';
+      const lines = [
+        'Lager ' + (health?.storage?.ready === true ? 'klart' : health?.storage?.ready === false ? 'ikke klart' : 'ukendt'),
+        'Ledig disk ' + mb(health?.host?.availableDiskBytes) + ' · Ledig RAM ' + mb(health?.host?.freeMemoryBytes),
+        'Backuptjeneste ' + (health?.backup?.result || 'ukendt') + ' · ' + (health?.backup?.lastFinished || 'intet tidspunkt'),
+      ];
+      const pool = routes?.chat?.performance;
+      if (!pool) lines.push('Lokale målinger er ikke tilgængelige.');
+      else {
+        lines.push('Lokal AI · aktive ' + pool.active + ' · grænse ' + (pool.maxConcurrent || 'ingen') +
+          ' · RAM-reserve ' + pool.minFreeMB + ' MiB');
+        for (const [role, label] of Object.entries({ chat: 'Chat', mail: 'Mail', documents: 'Dokumenter', briefing: 'Briefing' })) {
+          const p = routes[role]?.performance;
+          if (!p) continue;
+          lines.push(label + ' · ' + p.successes + '/' + p.requests + ' lykkedes · ' + p.blocked +
+            ' afvist · ' + p.failures + ' fejl · median ' + (p.medianMs == null ? 'ukendt' : p.medianMs + ' ms'));
+        }
+      }
+      return lines.join('\n');
+    },
+
     updatePresentation(updates) {
       if (!updates) {
         return {
@@ -1117,6 +1139,41 @@
       );
     }
 
+    let archiveDigest = null, recoveryOwner = null, recoveryBusy = false;
+    async function recovery(test) {
+      const owner = getToken(), status = byId('recovery-status'), button = byId('recovery-test');
+      if (!owner || recoveryBusy || !status || !button) return;
+      if (test && (!archiveDigest || owner !== recoveryOwner)) return;
+      recoveryBusy = button.disabled = true;
+      status.textContent = test ? 'Prøvegendanner i midlertidig mappe …' : 'Henter backupstatus …';
+      try {
+        if (test) await api('/api/recovery-centre', { method: 'POST', body: JSON.stringify({ digest: archiveDigest }) });
+        if (owner !== getToken()) return;
+        const { archive, reportedCommit, last, busy, version } = await api('/api/recovery-centre');
+        if (owner !== getToken()) return;
+        archiveDigest = archive?.digest;
+        recoveryOwner = owner;
+        const date = value => value ? new Date(value).toLocaleString('da-DK') : 'ukendt';
+        status.textContent = [
+          'Aktiv version ' + version + ' · oplyst commit ' + (reportedCommit || 'ukendt'),
+          archive ? 'Seneste backup ' + date(archive.createdAt) : 'Ingen backup fundet',
+          busy ? 'Prøve kører' : !last ? 'Ingen godkendt prøve' :
+            (last.current ? 'Prøve bestået' : 'Tidligere prøve') + ' · ' + date(last.at) + ' · ' + last.files + ' filer · skema ' + last.schema,
+          'Ved fejl efter aktivering skal du stoppe udrulningen og kontrollere skemakompatibilitet før tilbagerulning.',
+        ].join(' · ');
+        button.disabled = busy || !archiveDigest;
+      } catch {
+        if (owner === getToken()) status.textContent = 'Status eller prøve kunne ikke bekræftes. Hent backupstatus igen.';
+      } finally { recoveryBusy = false; }
+    }
+    byId('operations-toggle')?.addEventListener('click', () => {
+      const info = byId('operations-info');
+      info.hidden = !info.hidden;
+      byId('operations-toggle').setAttribute('aria-expanded', String(!info.hidden));
+    });
+    byId('recovery-load')?.addEventListener('click', () => recovery(false));
+    byId('recovery-test')?.addEventListener('click', () => recovery(true));
+
     function renderUpdatesUI(updates) {
       latestUpdates = updates;
       const p = JarvisHealth.updatePresentation(updates);
@@ -1310,6 +1367,12 @@
       const grid = byId('agents-overview-grid');
       if (!grid) return;
 
+      const operations = byId('operations-panel');
+      if (operations) operations.replaceChildren(...JarvisHealth.operations(sysRes, ollamaRes?.routes).split('\n').map(text => {
+        const row = document.createElement('p');
+        row.textContent = text;
+        return row;
+      }));
       const healthPres = JarvisHealth.presentation(sysRes || {});
       const pendingCarts = (grocRes?.proposals || []).filter(p => p.status === 'pending').length;
       const enabledOpenClaw = (openclawSkills || []).filter(s => s.enabled).length;

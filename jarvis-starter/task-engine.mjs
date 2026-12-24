@@ -4,77 +4,8 @@ import { createJobTransitions } from './job-state-transition.mjs';
 import { rejectSecrets } from './privacy.mjs';
 import { skillContentHash as skillHash } from './skills-registry.mjs';
 
-const MIN_INTERVAL = 60;
-const MAX_INTERVAL = 30 * 24 * 60;
-const CLOCK = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
-const READ_CATEGORIES = ['research', 'briefing', 'monitor'];
-const READ_PERMISSIONS = Object.freeze(['web.search']);
-const DEFAULT_RETRY = Object.freeze({ maxRetries: 1, delayMinutes: 5 });
-const DEFAULT_MISSED = Object.freeze({ mode: 'coalesce', maxLatenessMinutes: 120 });
-const DEFAULT_DELIVERY = Object.freeze({ channel: 'inbox', quietStart: '22:00', quietEnd: '07:00', deduplicate: true });
-const DEFAULT_BUDGET = Object.freeze({ maxRunsPerDay: 10, maxOutputTokens: 3500 });
-
-function fields(value, allowed, message) {
-  if (!value || typeof value !== 'object' || Array.isArray(value) ||
-      Object.keys(value).some(key => !allowed.includes(key))) throw new Error(message);
-}
-
-function checkedRetry(value = {}) {
-  fields(value, ['maxRetries', 'delayMinutes'], 'Ugyldig genforsøgspolitik.');
-  const result = { ...DEFAULT_RETRY, ...value };
-  if (!Number.isInteger(result.maxRetries) || result.maxRetries < 0 || result.maxRetries > 3 ||
-      !Number.isInteger(result.delayMinutes) || result.delayMinutes < 1 || result.delayMinutes > 180) throw new Error('Ugyldig genforsøgspolitik.');
-  return result;
-}
-
-function checkedMissed(value = {}) {
-  fields(value, ['mode', 'maxLatenessMinutes'], 'Ugyldig politik for oversprungne kørsler.');
-  const result = { ...DEFAULT_MISSED, ...value };
-  if (!['coalesce', 'skip', 'pause'].includes(result.mode) || !Number.isInteger(result.maxLatenessMinutes) ||
-      result.maxLatenessMinutes < 1 || result.maxLatenessMinutes > MAX_INTERVAL) throw new Error('Ugyldig politik for oversprungne kørsler.');
-  return result;
-}
-
-function checkedDelivery(value = {}) {
-  fields(value, Object.keys(DEFAULT_DELIVERY), 'Ugyldig leveringspolitik.');
-  const result = { ...DEFAULT_DELIVERY, ...value };
-  // Job parameters cannot add a recipient, channel, integration or permission.
-  if (result.channel !== 'inbox' || !CLOCK.test(result.quietStart) || !CLOCK.test(result.quietEnd) ||
-      result.quietStart === result.quietEnd || typeof result.deduplicate !== 'boolean') throw new Error('Ugyldig leveringspolitik.');
-  return result;
-}
-
-function checkedBudget(value = {}) {
-  fields(value, Object.keys(DEFAULT_BUDGET), 'Ugyldigt opgavebudget.');
-  const result = { ...DEFAULT_BUDGET, ...value };
-  if (!Number.isInteger(result.maxRunsPerDay) || result.maxRunsPerDay < 1 || result.maxRunsPerDay > 100 ||
-      !Number.isInteger(result.maxOutputTokens) || result.maxOutputTokens < 256 || result.maxOutputTokens > 12000)
-    throw new Error('Ugyldigt opgavebudget.');
-  return result;
-}
-
-function checkedParameters(value = {}) {
-  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length > 20)
-    throw new Error('Opgaveparametre skal være et lille objekt med navngivne værdier.');
-  const scalar = item => item === null || typeof item === 'boolean' ||
-    typeof item === 'number' && Number.isFinite(item) || typeof item === 'string' && item.length <= 1000;
-  const result = {};
-  for (const key of Object.keys(value).sort()) {
-    const item = value[key];
-    if (!/^[a-zA-Z][a-zA-Z0-9_]{0,63}$/.test(key) || ['constructor', 'prototype', '__proto__'].includes(key) ||
-        !(scalar(item) || Array.isArray(item) && item.length <= 20 && item.every(scalar))) throw new Error('Ugyldige opgaveparametre.');
-    result[key] = structuredClone(item);
-  }
-  if (JSON.stringify(result).length > 4000) throw new Error('Opgaveparametrene er for store.');
-  return result;
-}
-
-function checkedZone(value = 'Europe/Copenhagen') {
-  if (typeof value !== 'string' || value.length > 80) throw new Error('Ugyldig tidszone.');
-  try { new Intl.DateTimeFormat('en', { timeZone: value }); }
-  catch { throw new Error('Ugyldig tidszone.'); }
-  return value;
-}
+import { MIN_INTERVAL, MAX_INTERVAL, CLOCK, READ_CATEGORIES, READ_PERMISSIONS, fields, checkedRetry, checkedMissed, checkedDelivery, checkedBudget, checkedParameters, checkedZone } from './task-policy.mjs';
+import { prepareSteps, stepPrompt, reviewStep, recordStep } from './task-steps.mjs';
 
 function localParts(now, timeZone) {
   const parts = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone,
@@ -210,7 +141,7 @@ export class TaskEngine {
       timeZone: checkedZone(task.timeZone), schedule: { dailyTime: task.dailyTime || null,
         intervalMinutes: task.intervalMinutes || 0 }, retryPolicy: checkedRetry(task.retryPolicy),
       missedRunPolicy: checkedMissed(task.missedRunPolicy), deliveryPolicy: checkedDelivery(task.deliveryPolicy),
-      category: task.category, prompt: task.prompt };
+      category: task.category, prompt: stepPrompt(task) };
     return { ...binding, skill: skill ? { ...skill, contentHash: binding.skillContentHash } : null,
       bindingHash: createHash('sha256').update(JSON.stringify(binding)).digest('hex') };
   }
@@ -222,7 +153,8 @@ export class TaskEngine {
     if (!title || title.length > 120) throw new Error('Titel skal være 1–120 tegn.');
     if (!prompt || prompt.length > 3500) throw new Error('Opgaven skal være 1–3.500 tegn.');
     rejectSecrets({ title, prompt, parameters: input.parameters });
-    const activation = input.activation ?? 'scheduled';
+    const plan = prepareSteps(input);
+    const activation = plan ? 'paused' : input.activation ?? 'scheduled';
     if (!['scheduled', 'paused'].includes(activation)) throw new Error('Vælg pauset kladde eller eksplicit planlagt aktivering.');
     const intervalMinutes = Number(input.intervalMinutes || 0);
     if (!Number.isInteger(intervalMinutes) || (intervalMinutes !== 0 && (intervalMinutes < MIN_INTERVAL || intervalMinutes > MAX_INTERVAL)))
@@ -256,6 +188,7 @@ export class TaskEngine {
       nextRunAt: new Date(Math.max(next.getTime(), now.getTime())).toISOString(),
       status: activation, archived: false, responseId: null, activeRun: null,
       runs: [], createdAt: now.toISOString(), updatedAt: now.toISOString() };
+    if (plan) task.plan = plan;
     task.skillContentHash = this.#execution(task).skillContentHash;
     return task;
   }
@@ -282,6 +215,7 @@ export class TaskEngine {
     return this.transact(['tasks'], async () => {
       const current = this.#task(id);
       this.#requireRevision(current, input.expectedRevision);
+      if (current.plan) throw new Error('Arkivér planen og opret en ny for at ændre trinnene.');
       if (current.archived || !['paused', 'interrupted'].includes(current.status))
         throw new Error('Pause jobbet, før du ændrer politik eller instruktioner.');
       if (current.responseId || [...this.pendingCheckpoints.keys()].some(key => key.includes(id)))
@@ -310,10 +244,22 @@ export class TaskEngine {
         { code: 'REVISION_CONFLICT', status: 409 });
   }
 
+  async decideStep(id, input) {
+    return this.transact(['tasks'], async () => {
+      const current = this.#task(id);
+      reviewStep(current, input, this.now().toISOString());
+      await this.save();
+      return current;
+    });
+  }
+
   async action(id, action, { expectedRevision } = {}) {
     const task = await this.transact(['tasks'], async () => {
       const current = this.#task(id);
       this.#requireRevision(current, expectedRevision);
+      if (current.plan && (!['archive', 'pause'].includes(action) || !Number.isInteger(expectedRevision) ||
+          (action === 'pause' && !['queued','scheduled'].includes(current.status))))
+        throw new Error('Brug planens egne handlinger og aktuelle revision.');
       if (current.archived) throw new Error('Opgaven findes ikke.');
       if (current.status === 'running') throw new Error('Opgaven er i gang. Vent på resultatet eller kontrollér et uafklaret lagerudfald.');
       if (action === 'pause') current.status = 'paused';
@@ -347,7 +293,7 @@ export class TaskEngine {
   async cancelWaiting(queueId) {
     const found = [...this.waiting].find(([_id, entry]) => entry.id === queueId);
     if (!found) return null;
-    await this.action(found[0], 'pause');
+    await this.action(found[0], 'pause', { expectedRevision: this.#task(found[0]).revision });
     return { id: queueId, taskId: found[0], state: 'cancelled' };
   }
 
@@ -432,7 +378,7 @@ export class TaskEngine {
       task.status = 'running'; task.updatedAt = now.toISOString();
       task.activeRun.status = 'running'; task.activeRun.startedAt = now.toISOString();
       await this.save();
-      return { ...structuredClone(task), execution };
+      return { ...structuredClone(task), prompt: execution.prompt, execution };
     });
     if (!snapshot) return;
     let outcome;
@@ -458,6 +404,8 @@ export class TaskEngine {
         catch (error) { checkpointError = error; throw error; }
       });
       if (checkpointError) throw checkpointError;
+      if (snapshot.plan && (typeof result !== 'string' || !result.trim()))
+        throw Object.assign(new Error('Trinnet gav intet læsbart resultat.'), { permanent: true, responseTerminal: true });
       const observation = result && typeof result === 'object' && result.observation ? normalizeObservation(result.observation, this.now()) : null;
       outcome = { id: runId, at: this.now().toISOString(), status: observation?.status === 'unknown' ? 'unknown' : 'completed',
         result: (typeof result === 'string' ? result : result?.summary || '').slice(0, 18000), ...(observation ? { observation } : {}) };
@@ -498,16 +446,18 @@ export class TaskEngine {
           task.status = recurring(task) ? 'paused' : 'failed'; task.nextRunAt = null; task.retryAttempt = 0;
         }
       }
-      const shouldDeliver = outcome.status === 'unknown' || outcome.status === 'completed' && outcome.observation?.status !== 'unchanged' && !repeated ||
-        outcome.status === 'failed' && (task.consecutiveFailures === 1 || task.status === 'paused');
+      if (task.plan) recordStep(task, outcome);
+      const shouldDeliver = !task.plan && (outcome.status === 'unknown' || outcome.status === 'completed' && outcome.observation?.status !== 'unchanged' && !repeated ||
+        outcome.status === 'failed' && (task.consecutiveFailures === 1 || task.status === 'paused'));
       // Quiet-period results coalesce instead of creating a backlog of messages.
       if (shouldDeliver) for (const prior of task.runs) if (prior.delivery?.status === 'pending') {
         prior.delivery.status = 'skipped'; prior.delivery.note = 'Erstattet af et nyere resultat før levering.';
       }
       task.runs.unshift({ ...outcome, scheduledAt: task.activeRun.scheduledAt, startedAt: task.activeRun.startedAt,
         binding: task.activeRun.binding, delivery: { status: shouldDeliver ? 'pending' : 'skipped',
-          note: shouldDeliver ? '' : 'Uændret eller allerede meddelt observation.' } });
-      task.runs = task.runs.slice(0, 10); task.activeRun = null;
+          note: shouldDeliver ? '' : task.plan ? 'Gennemgå resultatet i planen.' : 'Uændret eller allerede meddelt observation.' } });
+      task.runs = task.runs.filter((run, i) => i < 10 || task.plan?.accepted.some(a => a.runId === run.id));
+      task.activeRun = null;
       task.lastRunStatus = outcome.status; task.updatedAt = this.now().toISOString();
       await this.save();
     });

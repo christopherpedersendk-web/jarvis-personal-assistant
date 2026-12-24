@@ -1,3 +1,4 @@
+import { ownerChoice } from './personal-claims.mjs';
 import { randomUUID } from 'node:crypto';
 
 const VALID_ENERGIES = new Set(['low', 'normal', 'high']);
@@ -42,6 +43,11 @@ function isInQuietHours(quietHours, now = new Date()) {
   if (start === end) return false;
   if (start < end) return cur >= start && cur < end;
   return cur >= start || cur < end;
+}
+
+export function allowNudgeDM(state, now = new Date()) {
+  return ownerChoice(state, 'nudges', now) !== 'inbox' &&
+    !(state.pulse?.enabled && isInQuietHours(state.pulse.quietHours, now));
 }
 
 export function normalizePulseState(raw) {
@@ -144,7 +150,7 @@ export class PulseEngine {
     // 3. Open follow-up cases (FollowUpCases uses awaiting, nextCheckAt, stopCondition)
     const cases = Array.isArray(this.state.followUpCases) ? this.state.followUpCases : [];
     for (const c of cases) {
-      if (!c?.id || ['closed', 'completed', 'cancelled', 'archived'].includes(c.status) || c.archivedAt) continue;
+      if (!c?.id || c.reminderEnabled || ['closed', 'completed', 'cancelled', 'archived'].includes(c.status) || c.archivedAt) continue;
       const key = `case:${c.id}`;
       const ov = pulse.sourceOverrides[key];
       if (ov?.dropped || (ov?.snoozedUntil && Date.parse(ov.snoozedUntil) > nowMs)) continue;
@@ -336,25 +342,40 @@ export class PulseEngine {
   }
 
   async dueCheckIn(now = new Date(), { cooldownHours = 12, limit = 3 } = {}) {
-    const snap = this.snapshot(now);
-    if (!snap.enabled || snap.inQuietHours || snap.remainingNudgesToday <= 0) return [];
-    const nowMs = now.getTime();
-    const cooldownMs = cooldownHours * 3600 * 1000;
-    const due = snap.items
-      .filter(item => !item.lastNudgedAt || (nowMs - Date.parse(item.lastNudgedAt)) >= cooldownMs)
-      .slice(0, Math.min(limit, snap.remainingNudgesToday));
-    if (!due.length) return [];
+    const candidates = () => {
+      const snap = this.snapshot(now);
+      const policy = ownerChoice(this.state, 'nudges', now);
+      if (!snap.enabled || snap.inQuietHours || snap.remainingNudgesToday <= 0 ||
+          (!snap.channels.web && (!snap.channels.discord || policy === 'inbox'))) return [];
+      const selected = new Set(snap.items.filter(item => item.lastNudgedAt &&
+        now.getTime() - Date.parse(item.lastNudgedAt) < cooldownHours * 3600000)
+        .map(item => item.title.trim().toLocaleLowerCase('da-DK')));
+      return snap.items.filter(item => {
+        if (policy === 'important' && item.priority !== 'high') return false;
+        // A detected promise requires an explicit owner decision before any reminder.
+        if (item.source === 'session-wrapup' || (item.lastNudgedAt &&
+            !(now.getTime() - Date.parse(item.lastNudgedAt) >= cooldownHours * 3600000))) return false;
+        const key = item.title.trim().toLocaleLowerCase('da-DK');
+        if (selected.has(key)) return false;
+        selected.add(key);
+        return true;
+      }).sort((a, b) => Number(b.priority === 'high') - Number(a.priority === 'high') || b.score - a.score)
+        .slice(0, Math.min(limit, snap.remainingNudgesToday));
+    };
+    if (!candidates().length) return [];
     const nowIso = now.toISOString();
     const today = isoDateLocal(now);
-    await this.#commit(pulse => {
+    return this.#commit(pulse => {
+      const due = candidates();
+      if (!due.length) return [];
       if (pulse.nudgesToday.date !== today) pulse.nudgesToday = { date: today, count: 0 };
-      pulse.nudgesToday.count += 1;
+      pulse.nudgesToday.count += due.length;
       for (const item of due) {
         const custom = pulse.items.find(i => i.id === item.id);
         if (custom) custom.lastNudgedAt = nowIso;
         else pulse.sourceOverrides[item.id] = { ...(pulse.sourceOverrides[item.id] || {}), lastNudgedAt: nowIso };
       }
+      return due;
     });
-    return due;
   }
 }

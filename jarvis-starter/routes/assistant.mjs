@@ -700,6 +700,18 @@ export function createAssistantRoutes({
       }
       return true;
     }
+    const stepDecision = path.match(/^\/api\/tasks\/([0-9a-f-]{36})\/step$/);
+    if (req.method === 'POST' && stepDecision) {
+      try {
+        const input = await bodyJson(req, 2048);
+        if (input.action === 'start') providerControl.assertAllowed();
+        const task = await taskEngine.decideStep(stepDecision[1], input);
+        json(res, 200, { task });
+      } catch (error) {
+        json(res, error.status || 400, { error: error.message });
+      }
+      return true;
+    }
     const taskAction = path.match(/^\/api\/tasks\/([0-9a-f-]{36})\/action$/);
     const taskDelete = path.match(/^\/api\/tasks\/([0-9a-f-]{36})$/);
     if (req.method === 'PATCH' && taskDelete) {

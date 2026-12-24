@@ -1,3 +1,4 @@
+import { allowNudgeDM } from './pulse-engine.mjs';
 import { randomUUID } from 'node:crypto';
 import { redactSecrets, rejectSecrets } from './privacy.mjs';
 
@@ -76,7 +77,7 @@ export function createOwnerReview({ state, followUps, secretary, transact, save,
     // The local reminder and its deduplication marker commit together before any optional DM.
     for (const item of claimed) {
       const row = state.followUpCases.find(r => r.id === item.id);
-      if (!canRun() || state.settings?.discordAlertsEnabled !== true || !row?.discordReminder ||
+      if (!canRun() || !allowNudgeDM(state, now()) || state.settings?.discordAlertsEnabled !== true || !row?.discordReminder ||
           row.status !== 'open' || row.revision !== item.revision) continue;
       const key = ref(row);
       try {

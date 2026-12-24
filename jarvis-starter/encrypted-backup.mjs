@@ -275,8 +275,10 @@ export class EncryptedBackupService {
     return backups;
   }
 
-  async #validatedArchive(filename) {
+  async #validatedArchive(filename, expectedDigest) {
     const { filename: base, content } = await this.readBackupRaw(filename);
+    if (expectedDigest !== undefined && createHash('sha256').update(content).digest('hex') !== expectedDigest)
+      throw Object.assign(new Error('Backup er ændret.'), { status: 409 });
     const payload = decryptBackupEnvelope(JSON.parse(content.toString('utf8')), this.#keys());
     if (!Array.isArray(payload?.files)) throw new Error('Backup-manifest mangler filliste.');
     const seen = new Set();
@@ -312,9 +314,9 @@ export class EncryptedBackupService {
     };
   }
 
-  async restoreBackup(filename, { targetDir } = {}) {
+  async restoreBackup(filename, { targetDir, expectedDigest } = {}) {
     if (!targetDir) throw new Error('Angiv targetDir til gendannelse.');
-    const { base, payload, verifiedFiles } = await this.#validatedArchive(filename);
+    const { base, payload, verifiedFiles } = await this.#validatedArchive(filename, expectedDigest);
     await mkdir(targetDir, { recursive: true, mode: 0o700 });
     if (!(await lstat(targetDir)).isDirectory()) throw new Error('Ugyldig gendannelsesmappe.');
     // Offline only. Keep the original inodes until all replacements have succeeded.

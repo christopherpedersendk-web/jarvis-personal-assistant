@@ -1,10 +1,34 @@
 # ASTINUS v10 development
 
+## v10 acceptance preparation
+
+[9.12.0 PR #160](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/pull/160) passed all five workflows at d6daf28803630d0a0f98466c75f25aa652159d95, including [1,583 Node tests](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/actions/runs/51189673146/job/158105213809) with zero skips. A separate [staging observer and review checklist](staging-evidence.md) adds seven-day sampling, gap detection and a one-line report. Five synthetic tests exercise the helper. No Ubuntu observation, rollback or release approval is recorded. Recheck CI for any later release commit.
+
+## 9.12.0 · Integrated development candidate
+
+22 December 2026 · Based on PR #159 (9.11.0) over main at c2baafa. [One combined staging pass](v9.12-staging.md) covers C15–C23. Older baselines below are historical.
+
+| Work | Implemented | Remaining evidence |
+| --- | --- | --- |
+| C20 | Persistent read-only research plans with separate start and result review | Ubuntu owner flow and restart |
+| C21 | Per-role timings, blocked and failed counts, optional shared concurrency limit | Actual host timings and capacity |
+| C22 | Update diagnostics and digest-bound temporary backup restore | Staging boot and rollback to a compatible prior build |
+| C23 | Task policy validation and step decisions extracted from the scheduler | Full candidate CI and staging regression |
+
+Local selection passed 99 tests including five new synthetic checks. Use GitHub checks for the exact combined head. No production deployment, paid provider call or hardware verification is recorded here.
+
 22 December 2026 · [v9.9.0](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/tree/v9.9.0) and main both resolved to `858a1f6` at review. See [the next release plan](after-9.9.md) and [acceptance evidence](acceptance-register.md). The earlier candidate notes below are historical. The installed Ubuntu build needs separate verification.
 
-## 9.10.0 integration candidate
+## 9.11.0 · One candidate for C15–C19
 
-[PR #158](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/pull/158) builds on merged C8–C10 and Antigravity's capability discovery through #157. This is a staging candidate. Verify the running build separately.
+[Combined staging checklist](v9.11-staging.md) · [Acceptance evidence](acceptance-register.md)
+
+The owner day plan connects local context and deadline estimates (C15–16). Review detected commitments and choose local follow-up in Hjem (C17). Review planning focus and reminder preferences in Agent Hub (C18). Pulse applies priority, channel limits, deduplication and quiet hours (C19). One release candidate covers all five. No schema migration or new external service is required. Stage once and verify actual host recovery before promotion.
+
+## 9.10.0 baseline
+
+
+[PR #158](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/pull/158) builds on merged C8–C10 and Antigravity's capability discovery through #157. Merged into main. Verify the running build separately.
 
 - C8–C10 · [Check recommendation controls and local routing](c8-c9.md) and [review reply preferences](c10-reviewed-learning.md).
 - C11 · Ordinary shared Discord text uses channel history only. Owner instructions and model tools are excluded. Use owner DMs for private requests. Dedicated voice, administration and development commands have their own policies.
@@ -16,7 +40,7 @@
 
 | Target | Work remaining | Completion check |
 | --- | --- | --- |
-| 9.11 | C15–19 permission-aware context, daily planning, commitments, reviewed preferences and notification priority | Each recommendation has an attributable source and expiry. Revocation and quiet hours survive restart. |
+| 9.11 | C15–19 implemented for integrated review | Each recommendation has an attributable source and expiry. Revocation and quiet hours survive restart. |
 | 9.12 | C20–23 persistent task execution, local model measurements, deployment diagnostics and modularisation | Resume a stopped task safely, verify its outcome, and demonstrate update rollback on staging. |
 | 10.0 RC | Cross-channel acceptance, installation and recovery evidence | Full regression on the release commit, independent local-only traffic checks, restore rehearsal and seven days of staging observation. Keep unverified integrations disabled. |
 
