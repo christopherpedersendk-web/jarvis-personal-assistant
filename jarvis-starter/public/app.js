@@ -518,7 +518,6 @@
     }
   }
 
-  byId('logout')?.addEventListener('click', performLogout);
   byId('logout-settings')?.addEventListener('click', performLogout);
   // Initial route + session restore
   async function bootstrap() {

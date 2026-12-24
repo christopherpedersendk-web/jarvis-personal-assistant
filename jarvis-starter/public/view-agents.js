@@ -1173,20 +1173,18 @@
     });
     byId('recovery-load')?.addEventListener('click', () => recovery(false));
     byId('recovery-test')?.addEventListener('click', () => recovery(true));
-    for (const id of ['logout', 'logout-settings']) {
-      byId(id)?.addEventListener('click', () => {
-        archiveDigest = null;
-        recoveryOwner = null;
-        recoveryBusy = false;
-        const status = byId('recovery-status');
-        if (status) status.textContent = '';
-        const testBtn = byId('recovery-test');
-        if (testBtn) testBtn.disabled = true;
-        const info = byId('operations-info');
-        if (info) info.hidden = true;
-        byId('operations-toggle')?.setAttribute('aria-expanded', 'false');
-      });
-    }
+    byId('logout-settings')?.addEventListener('click', () => {
+      archiveDigest = null;
+      recoveryOwner = null;
+      recoveryBusy = false;
+      const status = byId('recovery-status');
+      if (status) status.textContent = '';
+      const testBtn = byId('recovery-test');
+      if (testBtn) testBtn.disabled = true;
+      const info = byId('operations-info');
+      if (info) info.hidden = true;
+      byId('operations-toggle')?.setAttribute('aria-expanded', 'false');
+    });
 
     function renderUpdatesUI(updates) {
       latestUpdates = updates;

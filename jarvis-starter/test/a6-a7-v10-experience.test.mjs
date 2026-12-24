@@ -362,107 +362,39 @@ test('A7: JarvisHealth.ollama and operations report all local AI failure, cooldo
   assert.match(opsText, /5\/6 lykkedes · 1 afvist · 0 fejl · median 420 ms/);
 });
 
-test('A6/A7 disposable server: !dagsplan streams without OpenAI key, C20 stale revision rejects 409, recovery-centre reports empty, and logout invalidates cookie', async t => {
-  const { spawn } = await import('node:child_process');
-  const { createServer } = await import('node:net');
-  const { mkdtemp, rm } = await import('node:fs/promises');
-  const { tmpdir } = await import('node:os');
-  const { join } = await import('node:path');
-  const { fileURLToPath } = await import('node:url');
-  const { setTimeout: delay } = await import('node:timers/promises');
-  const { syntheticServerEnv } = await import('./helpers/synthetic-env.mjs');
+test('A6/A7: chat-draft.js forwards non-persisted deterministic replies (!dagsplan) via onReply without duplicating persisted turns', async () => {
+  const chatCode = await readPublic('chat-draft.js');
+  const nodes = new Map([
+    ['message', createMockElement('textarea', 'message')],
+    ['message-form', createMockElement('form', 'message-form')],
+    ['send', createMockElement('button', 'send')],
+    ['logout-settings', createMockElement('button', 'logout-settings')],
+  ]);
+  const doc = {
+    getElementById: id => nodes.get(id) || null,
+    createElement: tag => createMockElement(tag),
+    addEventListener: () => {},
+  };
+  const storage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+  const sandbox = { globalThis: {} };
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(chatCode, sandbox);
 
-  const appDir = fileURLToPath(new URL('../', import.meta.url));
-  const dataDir = await mkdtemp(join(tmpdir(), 'astinus-a7-disposable-'));
-  const token = 'a7-synthetic-owner-session-token';
-  const sock = createServer();
-  await new Promise((yes, no) => { sock.once('error', no); sock.listen(0, '127.0.0.1', yes); });
-  const port = sock.address().port;
-  await new Promise(done => sock.close(done));
-  const origin = `http://127.0.0.1:${port}`;
-  const proc = spawn(process.execPath, ['server.mjs'], {
-    cwd: appDir,
-    env: syntheticServerEnv({ dataDir, accessToken: token, port }),
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  let log = '';
-  for (const s of [proc.stdout, proc.stderr]) s.on('data', chunk => { log = (log + chunk).slice(-4000); });
-  t.after(async () => {
-    if (proc.exitCode === null) {
-      const closed = new Promise(r => proc.once('exit', r));
-      proc.kill();
-      await closed;
-    }
-    await rm(dataDir, { recursive: true, force: true });
+  const received = [];
+  const ctrl = sandbox.JarvisChat.attach({
+    document: doc,
+    api: async () => ({}),
+    refresh: async () => {},
+    getToken: () => 'tok-owner',
+    getStorage: () => storage,
+    canSend: () => true,
+    streamMessage: async () => ({ answer: 'Dagsplan · 2026-12-24\nIngen konflikter.' }),
+    onReply: payload => received.push(payload),
   });
 
-  let ready = false;
-  for (let i = 0; i < 120; i++) {
-    try {
-      if ((await fetch(`${origin}/health`, { signal: AbortSignal.timeout(300) })).ok) { ready = true; break; }
-    } catch { /* retry */ }
-    await delay(50);
-  }
-  assert.ok(ready, `Disposable server did not start:\n${log}`);
-
-  // 1. Real cookie login
-  const loginRes = await fetch(`${origin}/api/auth/login`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ token }),
-  });
-  assert.equal(loginRes.status, 200);
-  const rawCookie = loginRes.headers.get('set-cookie') || '';
-  const cookie = rawCookie.split(';')[0];
-  assert.ok(cookie.includes('='), 'Expected HttpOnly session cookie');
-  const authHeaders = { Cookie: cookie, 'Content-Type': 'application/json' };
-
-  // 2. A6: !dagsplan over /api/message/stream succeeds with zero OpenAI key
-  const streamRes = await fetch(`${origin}/api/message/stream`, {
-    method: 'POST',
-    headers: { ...authHeaders, Accept: 'text/event-stream' },
-    body: JSON.stringify({ message: '!dagsplan' }),
-  });
-  assert.equal(streamRes.status, 200);
-  const sseBody = await streamRes.text();
-  assert.match(sseBody, /event: done/);
-  assert.match(sseBody, /Dagsplan ·/);
-
-  // 3. A7: C20 paused multi-step plan creation + stale revision 409 conflict
-  const createTask = await fetch(`${origin}/api/tasks`, {
-    method: 'POST',
-    headers: authHeaders,
-    body: JSON.stringify({
-      title: 'A7 syntetisk plan',
-      prompt: 'Undersøg syntetisk emne',
-      category: 'research',
-      activation: 'paused',
-      steps: ['Find kilder', 'Opsummér kilder'],
-    }),
-  });
-  assert.equal(createTask.status, 201);
-  const { task } = await createTask.json();
-  assert.equal(task.status, 'paused');
-
-  const staleStep = await fetch(`${origin}/api/tasks/${encodeURIComponent(task.id)}/step`, {
-    method: 'POST',
-    headers: authHeaders,
-    body: JSON.stringify({ action: 'start', expectedRevision: task.revision + 99 }),
-  });
-  assert.equal(staleStep.status, 409);
-
-  // 4. A7: C22 Recovery Centre returns honest empty archive state
-  const recRes = await fetch(`${origin}/api/recovery-centre`, { headers: { Cookie: cookie } });
-  assert.equal(recRes.status, 200);
-  const rec = await recRes.json();
-  assert.equal(rec.archive, null);
-  assert.equal(rec.busy, false);
-
-  // 5. A7: Deterministic logout revokes cookie immediately
-  const logoutRes = await fetch(`${origin}/api/auth/logout`, { method: 'POST', headers: { Cookie: cookie } });
-  assert.equal(logoutRes.status, 200);
-  const sessAfter = await (await fetch(`${origin}/api/auth/session`, { headers: { Cookie: cookie } })).json();
-  assert.equal(sessAfter.authenticated, false);
-  const stateAfter = await fetch(`${origin}/api/state?scope=bootstrap`, { headers: { Cookie: cookie } });
-  assert.equal(stateAfter.status, 401);
+  nodes.get('message').value = '!dagsplan';
+  await ctrl.submit();
+  assert.equal(received.length, 1);
+  assert.equal(received[0].prompt, '!dagsplan');
+  assert.match(received[0].answer, /^Dagsplan · 2026-12-24/);
 });

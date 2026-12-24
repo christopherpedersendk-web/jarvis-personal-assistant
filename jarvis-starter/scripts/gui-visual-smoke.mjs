@@ -376,7 +376,8 @@ try {
       // A7: Deterministic logout on phone (390px) and desktop (1280px) survives reload.
       if (width === 390 || width === 1280) {
         await page.locator('.conversation-header [data-view="agents"]').click();
-        await page.locator('button[data-agents-tab="settings"]').click();
+        await page.locator('button[data-agents-tab="security"]').click();
+        await page.locator('#agents-tab-security').waitFor({ state: 'visible' });
         const logoutDone = page.waitForResponse(r => r.url() === origin + '/api/auth/logout' && r.request().method() === 'POST');
         await page.locator('#logout-settings').click();
         assert.equal((await logoutDone).status(), 200);
