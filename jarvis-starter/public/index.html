@@ -111,7 +111,21 @@
             </div>
           </div>
         </details>
-        <details id="decision-log" class="hidden"><summary>Beslutninger og kvitteringer</summary><div id="decision-items"></div></details>
+        <details id="decision-log" class="decision-log-panel">
+          <summary id="decision-log-summary" tabindex="0">Beslutninger og kvitteringer</summary>
+          <div class="stack-sm">
+            <form id="action-history-form" class="inline-form">
+              <label class="sr-only" for="action-history-id">Slå handlings-ID op</label>
+              <input id="action-history-id" type="search" maxlength="140" autocomplete="off" placeholder="Slå ID op (fx calendar:one eller journal:…)">
+              <button id="action-history-lookup" type="submit" class="secondary compact-btn">Slå op</button>
+              <button id="action-history-refresh" type="button" class="ghost compact-btn">Opdater</button>
+            </form>
+            <div id="action-history-status" class="muted small-text" role="status" aria-live="polite"></div>
+            <div id="action-history-detail" class="stack-sm hidden" aria-label="Handlingskvittering"></div>
+            <div id="action-history-list" class="stack-sm" aria-label="Handlingshistorik på tværs af kanaler"></div>
+            <div id="decision-items" class="stack-sm"></div>
+          </div>
+        </details>
         <div class="command-grid">
           <section id="chat-panel" class="card chat-card" aria-label="Samtale og stemme">
             <div class="card-head">

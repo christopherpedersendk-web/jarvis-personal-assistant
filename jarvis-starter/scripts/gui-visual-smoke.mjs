@@ -115,7 +115,7 @@ try {
     report.browsers.push({ name, version: browser.version() });
 
     for (const width of widths) {
-      const context = await browser.newContext({ viewport: { width, height: 850 } });
+      const context = await browser.newContext({ viewport: { width, height: 850 }, serviceWorkers: 'block' });
       const page = await context.newPage();
       const consoleErrors = [];
       const pageErrors = [];
@@ -123,9 +123,13 @@ try {
       page.on('console', msg => { if (msg.type() === 'error') consoleErrors.push(msg.text()); });
       page.on('pageerror', err => pageErrors.push(err.message));
       page.on('response', res => { if (res.status() >= 400 && !res.url().includes('/api/auth/session')) httpFailures.push(`${res.status()} ${res.url()}`); });
+      let actionHistoryOverride = null;
       await context.route('**/*', async route => {
-        const reqOrigin = new URL(route.request().url()).origin;
-        if (reqOrigin !== origin) return route.abort();
+        const parsed = new URL(route.request().url());
+        if (parsed.origin !== origin) return route.abort();
+        if (actionHistoryOverride && /^\/api\/actions\/history(?:\/|$)/.test(parsed.pathname)) {
+          return actionHistoryOverride(route, parsed);
+        }
         if (name !== 'webkit' || route.request().resourceType() !== 'document') return route.continue();
         // WebKit Playwright synchronizes screenshots with an injected empty body rule.
         // Allow precisely that rule in the synthetic page while retaining the other CSP checks.
@@ -173,6 +177,90 @@ try {
         await page.waitForSelector('#send:enabled', { timeout: 5000 });
         await page.locator('#send').click();
         await page.locator('#messages').filter({ hasText: 'Dagsplan ·' }).waitFor({ timeout: 5000 });
+
+        // A10: Owner Action History & cross-channel receipts (narrow 320px viewport + keyboard + stage boundaries).
+        const c28Probe = await fetch(`${origin}/api/actions/history`, { headers: { Authorization: `Bearer ${token}` } });
+        if (c28Probe.status === 200) {
+          const unauth = await fetch(`${origin}/api/actions/history`);
+          assert.equal(unauth.status, 401, `${name}: /api/actions/history must reject signed-out requests`);
+          const missing = await fetch(`${origin}/api/actions/history/calendar%3Amissing`, { headers: { Authorization: `Bearer ${token}` } });
+          assert.equal(missing.status, 404, `${name}: unknown action ID must return 404`);
+          await page.locator('#decision-log-summary').press('Space');
+          await page.locator('#action-history-status').filter({ hasText: /handlinger registreret/i }).waitFor({ timeout: 5000 });
+          await page.locator('#decision-log-summary').click();
+        }
+        const syntheticActions = [
+          {
+            id: 'calendar:one', kind: 'calendar', stage: 'executed', result: 'Oprettet',
+            origin: 'web', channel: 'discord',
+            createdAt: '2026-12-24T08:00:00.000Z', decidedAt: '2026-12-24T08:01:00.000Z',
+            finishedAt: '2026-12-24T08:01:01.000Z', at: '2026-12-24T08:01:01.000Z', expiresAt: '2026-12-24T08:30:00.000Z',
+          },
+          {
+            id: 'approval:rev-1', kind: 'approval', stage: 'approved', result: 'Godkendt uden udførelse',
+            origin: 'web', channel: 'web',
+            createdAt: '2026-12-24T08:02:00.000Z', decidedAt: '2026-12-24T08:03:00.000Z',
+            finishedAt: null, at: '2026-12-24T08:03:00.000Z', expiresAt: null,
+          },
+          {
+            id: 'calendar:unc-1', kind: 'calendar', stage: 'unknown', result: 'Ukendt udfald',
+            origin: 'web', channel: 'discord',
+            createdAt: '2026-12-24T08:04:00.000Z', decidedAt: '2026-12-24T08:05:00.000Z',
+            finishedAt: null, at: '2026-12-24T08:05:00.000Z', expiresAt: null,
+          },
+          {
+            id: 'grocery:one', kind: 'grocery', stage: 'pending', result: 'Afventer',
+            origin: 'voice', channel: null,
+            createdAt: '2026-12-24T08:06:00.000Z', decidedAt: null,
+            finishedAt: null, at: '2026-12-24T08:06:00.000Z', expiresAt: '2026-12-24T09:00:00.000Z',
+          },
+        ];
+        actionHistoryOverride = async (route, url) => {
+          if (url.pathname === '/api/actions/history') {
+            return route.fulfill({
+              status: 200,
+              contentType: 'application/json',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ actions: syntheticActions, total: syntheticActions.length }),
+            });
+          }
+          const m = url.pathname.match(/^\/api\/actions\/history\/(.+)$/);
+          if (m) {
+            const found = syntheticActions.find(a => a.id === decodeURIComponent(m[1]));
+            return route.fulfill({
+              status: 200,
+              contentType: 'application/json',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ action: found || null }),
+            });
+          }
+          return route.continue();
+        };
+        try {
+          await page.locator('#decision-log-summary').press('Space');
+          await page.locator('#decision-log[open]').waitFor({ timeout: 5000 });
+          await page.locator('#action-history-list [data-action-id="calendar:one"]').waitFor({ timeout: 5000 });
+          await page.locator('#action-history-list [data-action-id="approval:rev-1"]').filter({ hasText: 'Godkendt (kun beslutning)' }).waitFor({ timeout: 5000 });
+          await page.locator('#action-history-list [data-action-id="calendar:unc-1"]').filter({ hasText: 'manuel kontrol' }).waitFor({ timeout: 5000 });
+          await page.locator('#action-history-list [data-action-id="grocery:one"]').filter({ hasText: 'Gå til gennemgang' }).waitFor({ timeout: 5000 });
+          await page.locator('#action-history-id').fill('calendar:one');
+          await page.locator('#action-history-id').press('Enter');
+          await page.locator('#action-history-detail [data-action-id="calendar:one"]').waitFor({ timeout: 5000 });
+          const detailText = await page.locator('#action-history-detail').innerText();
+          assert.match(detailText, /Oprindelse:\s*Web/);
+          assert.match(detailText, /Beslutningskanal:\s*Discord/);
+          assert.match(detailText, /Afsluttet:/);
+          await checkLayout(page, `${name}-${width}-action-history`);
+          await page.locator('#action-history-detail').getByRole('button', { name: 'Luk kvittering' }).click();
+          await page.locator('#action-history-detail').waitFor({ state: 'hidden', timeout: 5000 });
+          await page.locator('#action-history-id').fill('ugyldigt id');
+          await page.locator('#action-history-id').press('Enter');
+          await page.locator('#action-history-status').filter({ hasText: /gyldigt handlings-ID/i }).waitFor({ timeout: 5000 });
+          await page.locator('#action-history-id').fill('');
+          await page.locator('#decision-log-summary').click();
+        } finally {
+          actionHistoryOverride = null;
+        }
       }
 
       // Verify a real paused draft without authorizing any research requests.
