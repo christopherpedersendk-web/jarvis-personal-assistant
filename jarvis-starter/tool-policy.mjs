@@ -15,6 +15,7 @@ export function deferredHomeRoute(path) {
 // Review new sources before adding them. Mail, archives, combined knowledge,
 // arbitrary MCP/agent dispatch and mail-derived reviews never enter this set.
 const mailIsolatedTools = new Set([
+  'list_openclaw_skills', 'run_openclaw_skill', 'search_web', 'propose_browser_read',
   'discover_capabilities', 'get_next_departures', 'get_energy_and_weather', 'get_elspot_windows',
   'get_maps_link', 'get_home_network_health', 'control_home_device',
   'list_grocery_offers', 'query_handle_mcp', 'compare_grocery_basket', 'get_delivery_slots',

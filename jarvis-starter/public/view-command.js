@@ -443,6 +443,80 @@
     const { api, toast, el, pill, appendSafeLinks, getToken } = globalThis.JarvisApi;
     const byId = id => document.getElementById(id);
 
+    const webPanel = byId('web-workspace');
+    const webUrl = byId('web-url'), webJs = byId('web-js'), webRead = byId('web-read');
+    const webApprove = byId('web-approve'), webResult = byId('web-result');
+    let webEpoch = 0, webSites = null, webReview = null;
+
+    function resetWeb(clear = false) {
+      webEpoch++;
+      webReview = null;
+      if (!webPanel) return;
+      webRead.hidden = true;
+      webResult.textContent = '';
+      webApprove.hidden = true;
+      if (clear) {
+        webSites = null;
+        webUrl.value = '';
+        webJs.checked = false;
+        byId('web-sites').replaceChildren();
+        byId('web-dynamic').hidden = true;
+        return;
+      }
+      let url;
+      try { url = new URL(webUrl.value); } catch { return; }
+      if (!webSites || url.protocol !== 'https:' || url.username || url.password || url.search || url.hash
+          || webSites.origins.includes(url.origin)) return;
+      webApprove.textContent = 'Godkend ' + url.origin;
+      webApprove.hidden = false;
+    }
+
+    async function webAction(action, input) {
+      const owner = getToken();
+      if (!owner || !webPanel.open) return;
+      resetWeb();
+      const sitesRequest = !action || action === '/sites';
+      webUrl.disabled = webJs.disabled = byId('web-preview').disabled = webApprove.disabled = sitesRequest;
+      const epoch = webEpoch;
+      const current = () => epoch === webEpoch && owner === getToken() && webPanel.open;
+      webResult.textContent = 'Arbejder …';
+      try {
+        const data = await api('/api/browser' + action, input ? { method:'POST', body:JSON.stringify(input) } : {});
+        if (!current()) return;
+        if (action === '/preview') {
+          webReview = data.intentId;
+          webResult.textContent = data.url + ' · ' + data.effect + ' Bekræft inden to minutter.';
+          webRead.hidden = false;
+        } else if (action === '/read') {
+          const { title, url, text, notice } = data.page;
+          webResult.replaceChildren(...[title, url, notice, text].map(value => el('p', { text:value })));
+        } else {
+          webSites = { revision:data.revision, origins:data.origins };
+          byId('web-dynamic').hidden = !data.capabilities.javascript;
+          byId('web-sites').replaceChildren(...data.origins.map(site => el('button', {
+            type:'button', className:'ghost compact-btn', text:'Fjern godkendelse af ' + site,
+            onClick: () => changeSites(data.origins.filter(item => item !== site)),
+          })));
+          resetWeb();
+        }
+      } catch (error) {
+        if (current()) webResult.textContent = error.message || 'Webarbejde mislykkedes. Luk og åbn panelet igen.';
+      } finally {
+        if (sitesRequest && current()) webUrl.disabled = webJs.disabled = byId('web-preview').disabled = webApprove.disabled = false;
+      }
+    }
+    function changeSites(origins) {
+      return webAction('/sites', { origins, expectedRevision:webSites.revision });
+    }
+    webPanel?.addEventListener('toggle', () => webPanel.open ? webAction('') : resetWeb(true));
+    webUrl?.addEventListener('input', () => resetWeb());
+    webJs?.addEventListener('change', () => resetWeb());
+    webApprove?.addEventListener('click', () => changeSites([...webSites.origins, new URL(webUrl.value).origin]));
+    byId('web-preview')?.addEventListener('click', () => webAction('/preview', {url:webUrl.value, javascript:webJs.checked}));
+    webRead?.addEventListener('click', () => {
+      if (webReview) webAction('/read', {intentId:webReview});
+    });
+
     let planRequest = 0;
     const plans = byId('research-plans');
     const planList = byId('research-plan-list');
@@ -2154,6 +2228,8 @@
       caseBusy = false;
       caseSignature = null;
       planRequest++;
+      resetWeb(true);
+      if (webPanel) webPanel.open = false;
       if (plans) plans.hidden = true;
       byId('plan-toggle')?.setAttribute('aria-expanded', 'false');
       planList?.replaceChildren();
