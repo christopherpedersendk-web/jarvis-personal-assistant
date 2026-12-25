@@ -1531,8 +1531,8 @@ async function handleLiveTool(name, args, { scope, isolated = false } = {}) {
     }
     case 'list_openclaw_skills': {
       return {
-        mode: typeof commerceBrowser !== 'undefined' && commerceBrowser
-          ? (process.env.JARVIS_OPENCLAW_CONTAINER === 'yes' ? 'contained_container' : 'browser_reader') : 'disabled',
+        mode: process.env.JARVIS_OPENCLAW_CONTAINER === 'yes' ? 'contained_container'
+          : typeof commerceBrowser !== 'undefined' && commerceBrowser ? 'browser_reader' : 'disabled',
         searchProvider: typeof openJarvis !== 'undefined' && openJarvis.status().enabled ? 'openclaw' : 'openai',
         skills: openClawSkillPolicy?.list?.() || [],
       };
@@ -1887,7 +1887,7 @@ async function handleLiveTool(name, args, { scope, isolated = false } = {}) {
         throw err;
       }
       if (authorized.tool === 'web_search') {
-        const result = await (isolated ? isolatedResearchSearch : researchSearch)(authorized.args.query);
+        const result = await (isolated ? isolatedResearchSearch : researchSearch)(authorized.args);
         return {
           skillId: authorized.skillId,
           version: authorized.version,
@@ -2395,7 +2395,7 @@ const EMAIL_READ_TOOLS = new Set([
 function selectChatTools({ message = '', history = [], allTools = assistantTools, round = 0, widenToAll = false } = {}) {
   if (round === 3) return { intent: 'final_no_tools', tools: [] };
   const mappedAll = allTools.map(tool => ({ ...tool, strict: false }));
-  if (/\b(?:openclaw|browser\w*|websøg\w*)/iu.test(message)) return { intent: 'public_web', tools: mappedAll };
+  if (/\b(?:openclaw|browser\w*|websøg\w*)/iu.test(message)) return { intent: 'full_default', tools: mappedAll };
   if (widenToAll) return { intent: 'full_fallback', tools: mappedAll };
   const text = String(message || '').trim();
   if (!text || text.length > 220 || EXPLICIT_ESCALATION_PATTERN.test(text) || COMPLEX_PROMPT_PATTERN.test(text) || PILOT_EXCLUDED_PATTERN.test(text)) {

@@ -19,13 +19,19 @@ export function selectResearchProfile(query) {
 export function createResearchWorkflow({openJarvis,localSearch,now=()=>new Date()}) {
   // Backend is captured from server configuration, never supplied by the model.
   const hybrid=openJarvis.status().enabled;
-  return async query=>{
+  return async input=>{
+    // Skills pass a validated {query,count}. Direct public search passes plain text.
+    const options = input && typeof input === 'object' && !Array.isArray(input);
+    if (options && Object.keys(input).some(key => !['query','count'].includes(key))) throw new Error('Ukendte søgefelter.');
+    const query = options ? input.query : input;
+    const count = options ? input.count : 5;
+    if (!Number.isInteger(count) || count < 1 || count > 5) throw new Error('Antal resultater skal være 1–5.');
     if(typeof query!=='string'||!query.trim()||query.length>240)throw new Error('Søgningen skal være 1–240 tegn.');
     rejectSecrets(query);
     const profile=selectResearchProfile(query),started=now(),taskId=randomUUID();
-    const result=await (hybrid?openJarvis.search(query):localSearch(query));
+    const result=await (hybrid?openJarvis.search(query, count):localSearch(query));
     const sourced=Array.isArray(result.sources)&&result.sources.length>0;
-    return {...result,contractVersion:1,taskId,kind:'public-research',profile:{id:profile,version:RESEARCH_PROFILES[profile].version},
+    return {...result,...(options && sourced ? {sources:result.sources.slice(0,count)} : {}),contractVersion:1,taskId,kind:'public-research',profile:{id:profile,version:RESEARCH_PROFILES[profile].version},
       status:result.searched!==false&&sourced?'completed':'partial',
       uncertainty:sourced?(result.uncertainty||[]):['Aktuelle oplysninger mangler brugbare kilder.'],
       startedAt:started.toISOString(),completedAt:now().toISOString(),durationMs:Math.max(0,now()-started),

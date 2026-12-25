@@ -448,8 +448,8 @@
     const webApprove = byId('web-approve'), webResult = byId('web-result');
     let webEpoch = 0, webSites = null, webReview = null;
 
-    function resetWeb(clear = false) {
-      webEpoch++;
+    function resetWeb(clear = false, invalidate = true) {
+      if (invalidate) webEpoch++;
       webReview = null;
       if (!webPanel) return;
       webRead.hidden = true;
@@ -497,7 +497,7 @@
             type:'button', className:'ghost compact-btn', text:'Fjern godkendelse af ' + site,
             onClick: () => changeSites(data.origins.filter(item => item !== site)),
           })));
-          resetWeb();
+          resetWeb(false, false);
         }
       } catch (error) {
         if (current()) webResult.textContent = error.message || 'Webarbejde mislykkedes. Luk og åbn panelet igen.';
