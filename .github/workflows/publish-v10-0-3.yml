@@ -1,0 +1,24 @@
+name: Publish ASTINUS v10.0.3
+on:
+  push:
+    branches: ['ops/publish-v10.0.3-11b149b4']
+permissions:
+  contents: write
+jobs:
+  publish:
+    if: github.repository == 'christopherpedersendk-web/jarvis-personal-assistant'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Publish only the reviewed merge commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TARGET: 11b149b4747c6ac1f272d20ad9877eb24af4ea17
+        run: |
+          set -eu
+          test "$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)" = "$TARGET"
+          test "$(gh api "repos/$GH_REPO/contents/jarvis-starter/package.json?ref=$TARGET" --jq .content | base64 -d | jq -r .version)" = 10.0.3
+          gh api --method POST "repos/$GH_REPO/git/refs" -f ref=refs/tags/v10.0.3 -f sha="$TARGET"
+          gh release create v10.0.3 --verify-tag --title "ASTINUS v10.0.3" --notes "Webarbejde under chatten giver adgang til offentlige HTML-sider efter websitegodkendelse og gennemgang. Webchat med lokal mail kan bruge godkendte OpenClaw-funktioner og websøgning. Skriv !web status for at se udbyder og browseropsætning. Chatlæsning kræver JARVIS_BROWSER_RESEARCH=yes. OpenClaw kræver en konfigureret gateway. Ingen login, formularer eller køb."
+          gh release view v10.0.3 --json url,isDraft,isPrerelease
