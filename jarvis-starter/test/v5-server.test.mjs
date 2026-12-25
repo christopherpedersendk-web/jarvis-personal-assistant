@@ -51,6 +51,12 @@ const localBoundary = `
 `;
 
 const strictMailBoundary = `
+const { BrowserWorkspace } = await import(${JSON.stringify(new URL('../browser-workspace.mjs', import.meta.url).href)});
+const originalRead = BrowserWorkspace.prototype.read;
+BrowserWorkspace.prototype.read = function(input) {
+  this.fetchResource = async url => ({url, buffer:Buffer.from('<html><title>Test</title><body><p>Offentlig prøve med kilde på en testside.</p></body></html>')});
+  return originalRead.call(this,input);
+};
 const { GroceryMcpService } = await import(${JSON.stringify(new URL('../grocery-mcp-connector.mjs', import.meta.url).href)});
 // Preserve the real store adapter, argument validation and normalization. Stub the transport only.
 for (const method of ['offers', 'deliverySlots']) {
@@ -72,7 +78,23 @@ globalThis.fetch = async (input, options) => {
   if (names.some(n => /email|archive|personal_knowledge|call_mcp_tool/.test(n)) ||
       body.store !== false || options.body.includes('PRIVATE_MARKER')) throw Error('unexpected context');
   const reply = text => Response.json({ model: 'synthetic-chat', output: [{ content: [{ type: 'output_text', text }] }] });
+  if (body.tools[0]?.type === 'web_search' && body.input === 'testprodukt')
+    return Response.json({status:'completed',output:[{type:'web_search_call',status:'completed'},
+      {content:[{type:'output_text',text:'Produkt fundet',annotations:[{type:'url_citation',url:'https://example.org/item'}]}]}]});
   const prompt = body.input[0].content;
+  if (!names.length && body.tool_choice === 'none' && prompt.includes('Offentlig prøve')) return reply('Testresumé');
+  if (['Brug OpenClaw','Prøv websøgning','Brug browser'].includes(prompt)) {
+    const name = prompt === 'Brug OpenClaw' ? 'run_openclaw_skill' : prompt === 'Brug browser' ? 'propose_browser_read' : 'search_web';
+    if (body.input.length === 1) {
+      if (!names.includes(name) || !names.includes('list_openclaw_skills')) throw Error('missing research tool');
+      return Response.json({output:[{type:'function_call',name,call_id:'test',arguments:JSON.stringify(
+        name === 'propose_browser_read' ? {url:'https://example.org/'} : name === 'search_web' ? {query:'testprodukt'} :
+          {skillId:'openclaw-product',tool:'web_search',query:'testprodukt'})}]});
+    }
+    const out = JSON.parse(body.input.at(-1).output);
+    const result = out.result || out;
+    return reply(result.status === 'completed' && result.provider === 'openai' && result.sources.length ? 'Kilde fundet' : JSON.stringify(out));
+  }
   if (prompt === 'Hvad er 2 plus 2?' && body.input.length === 1) return reply('Fire');
   const offers = prompt.includes('handleMCP');
   const slots = prompt.includes('leveringstider');
@@ -92,7 +114,7 @@ globalThis.fetch = async (input, options) => {
   throw Error('unexpected tool output');
 };`;
 
-async function fixture(t, { strictMail = false, localOnly = false, withoutCloudKey = false, legacy = null, voice = false, kioskLanPort = null, githubHubPort = null, ollamaPort = null } = {}) {
+async function fixture(t, { browserResearch = false, strictMail = false, localOnly = false, withoutCloudKey = false, legacy = null, voice = false, kioskLanPort = null, githubHubPort = null, ollamaPort = null } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'jarvis-v5-http-'));
   if (legacy) await writeFile(join(dir, 'state.json'), JSON.stringify(legacy));
   let child = null, exit = null, base = '';
@@ -107,7 +129,7 @@ async function fixture(t, { strictMail = false, localOnly = false, withoutCloudK
   async function start() {
     const port = await freePort(); base = `http://127.0.0.1:${port}`;
     child = spawn(process.execPath, [...((strictMail || voice || localOnly) ? ['--import', 'data:text/javascript,' + encodeURIComponent(localOnly ? localBoundary : strictMail ? strictMailBoundary : realtimeNetworkFixture)] : []),'server.mjs'], { cwd: appRoot,
-      env: syntheticServerEnv({ strictMail, dataDir: dir, accessToken: token, port, kioskLanPort, githubHubPort, ollamaPort, localOnly,
+      env: syntheticServerEnv({ browserResearch, strictMail, dataDir: dir, accessToken: token, port, kioskLanPort, githubHubPort, ollamaPort, localOnly,
         ...((strictMail || voice || localOnly) && !withoutCloudKey ? { modelKey: 'sk-synthetic-voice-http-key-32-characters' } : {}) }),
       stdio: ['ignore', 'pipe', 'pipe'] });
     child.stdout.on('data', chunk => logs.push(String(chunk)));
@@ -2170,6 +2192,23 @@ test('10.0.1 global local-only overrides mail and an explicit false toggle', { t
   assert.equal(state.isolatedWeb, false);
   await f.api('POST', '/api/message', { message: 'Hvad er 2 plus 2?', privateLocal: false }, 503);
   assert.doesNotMatch(await readFile(join(f.dir, 'network.log'), 'utf8'), /blocked/);
+});
+
+test('10.0.3 isolated research uses public queries and reviewed HTML without JavaScript', {timeout:20000}, async t => {
+  const f = await fixture(t, {strictMail:true, browserResearch:true, legacy:{preferences:'PRIVATE_MARKER'}});
+  const ask = async message => (await f.api('POST','/api/message',{message})).data.answer;
+  assert.match(await ask('!web status'), /OpenAI.*[\s\S]*offentlig HTML/);
+  for (const prompt of ['Brug OpenClaw','Prøv websøgning']) assert.match(await ask(prompt), /Kilde fundet/);
+  const snapshot = async () => (await f.api('GET','/api/browser')).data;
+  assert.match(await ask('Brug browser'), /Webarbejde/);
+  await f.api('POST','/api/browser/sites',{origins:['https://example.org'], expectedRevision:(await snapshot()).revision});
+  assert.match(await ask('!web https://example.org/'), /!web læs/);
+  const review = await ask('Brug browser');
+  assert.match(review,/https:\/\/example.org\/.*[\s\S]*!web læs/);
+  assert.ok((await snapshot()).reads.every(r => !r.page));
+  const command = review.split('\n').at(-1);
+  assert.match(await ask(command), /Testresumé/);
+  assert.equal((await f.api('POST','/api/message',{message:command},502)).data.code,'BROWSER_USED');
 });
 
 test('10.0.2 strict mail allows HandleMCP offers, delivery and lists, rejects an unsolicited mail call', { timeout: 20000 }, async t => {

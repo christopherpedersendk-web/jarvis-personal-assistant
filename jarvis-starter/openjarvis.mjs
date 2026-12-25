@@ -78,7 +78,8 @@ export function createOpenJarvis({ env = process.env, fetcher = fetch, control }
     },
     status: () => ({ ...observed, diagnostics:openJarvisDiagnostics(env,observed), product: 'OpenJarvis', enabled, contractVersion: 1, gatewayMode: restricted ? 'restricted-v1' : 'legacy-unverified', expectedVersion, capabilities: enabled ? ['public-web-search'] : [],
       dataOwner: 'jarvis', discordOwner: 'jarvis', browserAutomation: 'not-enabled' }),
-    async search(query) {
+    async search(query, count = 5) {
+      if (!Number.isInteger(count) || count < 1 || count > 5) throw new Error('Antal resultater skal være 1–5.');
       if (!enabled) throw new Error('OpenJarvis er ikke aktiveret.');
       if (typeof query !== 'string' || !query.trim() || query.length > 240) throw new Error('Søgningen skal være 1–240 tegn.');
       rejectSecrets(query);
@@ -88,7 +89,7 @@ export function createOpenJarvis({ env = process.env, fetcher = fetch, control }
         signal.throwIfAborted();
         const result = await boundedJson(fetcher, new URL('/tools/invoke', endpoint), {
           method:'POST', headers,
-          body:JSON.stringify({tool:'web_search',args:{query:query.trim(),count:5}}),
+          body:JSON.stringify({tool:'web_search',args:{query:query.trim(),count}}),
         }, {signal});
         if (!result || result.ok !== true || !result.result || typeof result.result !== 'object' || Array.isArray(result.result))
           throw new OpenJarvisError('INVALID_RESPONSE', 'OpenClaw returnerede et ugyldigt værktøjssvar.', 'unknown');
