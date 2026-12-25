@@ -23,7 +23,13 @@ export function createContainedOpenClawBrowser({env=process.env,control,skillPol
  const image=env.JARVIS_BROWSER_IMAGE||'';if(!/^sha256:[a-f0-9]{64}$/.test(image))throw Error('Angiv præcist browserimage.');
  mountPath(env.JARVIS_OPENCLAW_RUNTIME_DIRECTORY);mountPath(env.JARVIS_OPENCLAW_NODE);
  const environment=dockerProcessEnvironment(env);let busy=false,reads=0;
- return {status:()=>({backend:'openclaw-contained',profile:'jarvis-commerce',rights:['public-product-read'],isolation:'network-none/bounded-GET-broker',reads,liveVerified:false,usageNote:'En operation reserveres i fælles journal. Tokens/pris og ekstern providerlukning er ukendt.'}),async read(url,store,{signal,skillId='openclaw-price-compare'}={}){
+ return {async preflight(){
+   await runtimePaths(env);
+   const endpoint=await localDockerEndpoint((binary,args,timeoutMs)=>run(binary,args,{environment,timeoutMs,maxOutputBytes:1024}),{environment:env});
+   if(!endpoint.ok)throw Error('Lokal Docker mangler.');
+   const result=await run('docker',['--host',endpoint.host,'image','inspect','--format','{{.Id}}',image],{environment,timeoutMs:5000,maxOutputBytes:1024});
+   if(!result.ok||result.output.trim()!==image)throw Error('Browserimage mangler.');
+ },status:()=>({backend:'openclaw-contained',profile:'jarvis-commerce',rights:['public-product-read'],isolation:'network-none/bounded-GET-broker',reads,liveVerified:false,usageNote:'En operation reserveres i fælles journal. Tokens/pris og ekstern providerlukning er ukendt.'}),async read(url,store,{signal,skillId='openclaw-price-compare'}={}){
   const approved=browserUrl(storeUrl(url,store)),scope=control.current();control.assertAllowed(scope);
   if(skillPolicy)skillPolicy.authorize({skillId,tool:'contained_product_read',args:{url:approved.href,store}});
   if(busy)throw Error('En OpenClaw-browserlæsning er allerede aktiv.');busy=true;let reservation;

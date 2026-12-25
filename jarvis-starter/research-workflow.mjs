@@ -17,9 +17,9 @@ export function selectResearchProfile(query) {
   return 'general';
 }
 export function createResearchWorkflow({openJarvis,localSearch,now=()=>new Date()}) {
-  // Backend is captured from server configuration, never supplied by the model.
-  const hybrid=openJarvis.status().enabled;
+  // Read the owner's server configuration once per lookup, never from model arguments.
   return async input=>{
+    const hybrid=openJarvis.status().enabled;
     // Skills pass a validated {query,count}. Direct public search passes plain text.
     const options = input && typeof input === 'object' && !Array.isArray(input);
     if (options && Object.keys(input).some(key => !['query','count'].includes(key))) throw new Error('Ukendte søgefelter.');

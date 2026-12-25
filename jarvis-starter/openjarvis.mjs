@@ -85,7 +85,12 @@ export function createOpenJarvis({ env = process.env, fetcher = fetch, control }
       rejectSecrets(query);
       if (query.includes(token)) throw new Error('Søgningen indeholder en hemmelighed.');
       return control.externalSearch(async signal => {
-        await check(signal);
+        try { await check(signal); }
+        catch (error) {
+          observed={connectionStatus:'unavailable',lastCheckedAt:new Date().toISOString(),
+            connectionError:'OpenClaw · gatewaykontrol mislykkedes. Ingen søgning startet.'};
+          throw error;
+        }
         signal.throwIfAborted();
         const result = await boundedJson(fetcher, new URL('/tools/invoke', endpoint), {
           method:'POST', headers,

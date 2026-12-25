@@ -3,6 +3,7 @@ export function createCommerceRoutes({
   bodyJson,
   commerce,
   commerceBrowser,
+  getCommerceBrowser = () => commerceBrowser,
   STORES,
   getMasterData,
   saveMasterData,
@@ -148,7 +149,7 @@ export function createCommerceRoutes({
         status: commerce.status(),
         stores: commerce.stores || STORES,
         orders: commerce.list(),
-        browser: commerceBrowser?.status() || { enabled: false },
+        browser: getCommerceBrowser()?.status() || { enabled: false },
       });
       return true;
     }
@@ -230,13 +231,14 @@ export function createCommerceRoutes({
 
     if (path === '/api/commerce/read' && req.method === 'POST') {
       try {
-        if (!commerceBrowser) {
+        const reader = getCommerceBrowser();
+        if (!reader) {
           throw new Error(
             'Den særskilte isolerede OpenClaw-browser er ikke konfigureret. Offentlig research er fortsat tilgængelig gennem eksisterende funktioner.'
           );
         }
         const input = await bodyJson(req);
-        json(res, 200, await commerceBrowser.read(input.url, input.store));
+        json(res, 200, await reader.read(input.url, input.store));
       } catch {
         json(res, 400, {
           error: 'Produktlæsningen kunne ikke udføres sikkert. Ingen fallback, bestilling eller betaling er udført.',

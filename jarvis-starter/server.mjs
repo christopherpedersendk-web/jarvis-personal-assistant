@@ -98,7 +98,7 @@ import { createIsolatedMedia } from './isolated-media.mjs';
 import { deferredHomeRoute, allowedWithLocalMail } from './tool-policy.mjs';
 import { createIsolatedBrowser } from './isolated-browser.mjs';
 import { VoiceSessions } from './voice-sessions.mjs';
-import { createOpenJarvis } from './openjarvis.mjs';
+import { createOpenClawConnection } from './openclaw-connection.mjs';
 import { createWebResearch } from './web-research.mjs';
 import { createResearchWorkflow, prepareReportResearch } from './research-workflow.mjs';
 import { assistantTools, homeTools, liveTools, voiceExtraTools, validateAssistantTool } from './assistant-tools.mjs';
@@ -410,7 +410,7 @@ const masterDataReviews=new MasterDataReviews({read:()=>masterDataConfig,write:s
 
 const commerce=new Commerce({state,save,transact:mutateV5,control:providerControl,masterData:()=>masterDataConfig,enabled:process.env.JARVIS_COMMERCE==='yes',guestEnabled:process.env.JARVIS_PROSHOP_GUEST==='yes',proshopSession:process.env.JARVIS_PROSHOP_CART==='yes'?id=>createProshopSession({file:join(dirname(dataPath),'proshop-sessions',id+'.json'),allowGuestContact:process.env.JARVIS_PROSHOP_GUEST==='yes'}):null});
 const openClawSkillPolicy = new OpenClawSkillPolicy({ state, save, transact: mutateV5 });
-const commerceBrowser=process.env.JARVIS_OPENCLAW_CONTAINER==='yes'?createContainedOpenClawBrowser({control:providerControl,skillPolicy:openClawSkillPolicy}):createOpenClawBrowserReader({control:providerControl});
+let commerceBrowser=process.env.JARVIS_OPENCLAW_CONTAINER==='yes'?createContainedOpenClawBrowser({control:providerControl,skillPolicy:openClawSkillPolicy}):createOpenClawBrowserReader({control:providerControl});
 await commerce.recover();
 
 const {
@@ -442,7 +442,7 @@ function knownSecrets() {
     process.env.GROQ_API_KEY, process.env.LOCAL_STT_API_KEY, process.env.ASTINUS_SIRI_TOKEN,
     discordConfig.token, homeConfig.sonosToken, homeConfig.sonosRefreshToken, process.env.SONOS_CLIENT_SECRET, hueConfig.applicationKey,
     googleConfig.refreshToken, pushConfig.token, pushConfig.user, vapidConfig?.privateKey, process.env.VAPID_PRIVATE_KEY,
-    process.env.JARVIS_DEV_GITHUB_TOKEN, process.env.OPENCLAW_BROWSER_CONTROL_TOKEN,
+    process.env.JARVIS_DEV_GITHUB_TOKEN, process.env.OPENCLAW_BROWSER_CONTROL_TOKEN, process.env.OPENJARVIS_GATEWAY_TOKEN,
     process.env.REJSEPLANEN_API_KEY, process.env.JARVIS_LAN_READ_TOKEN, process.env.JARVIS_LAN_WRITE_TOKEN,
     process.env.JARVIS_IMAP_PASSWORD, process.env.JARVIS_SMTP_PASSWORD,
     process.env.ASTINUS_MAIL_IMAP_PASSWORD, process.env.ASTINUS_MAIL_SMTP_PASSWORD,
@@ -1531,8 +1531,10 @@ async function handleLiveTool(name, args, { scope, isolated = false } = {}) {
     }
     case 'list_openclaw_skills': {
       return {
-        mode: process.env.JARVIS_OPENCLAW_CONTAINER === 'yes' ? 'contained_container'
+        mode: process.env.JARVIS_OPENCLAW_CONTAINER === 'yes' ||
+          (typeof commerceBrowser !== 'undefined' && commerceBrowser?.status?.().backend === 'openclaw-contained') ? 'contained_container'
           : typeof commerceBrowser !== 'undefined' && commerceBrowser ? 'browser_reader' : 'disabled',
+        connection: typeof openJarvis !== 'undefined' ? openJarvis.snapshot?.() : undefined,
         searchProvider: typeof openJarvis !== 'undefined' && openJarvis.status().enabled ? 'openclaw' : 'openai',
         skills: openClawSkillPolicy?.list?.() || [],
       };
@@ -2094,7 +2096,13 @@ async function handleLiveTool(name, args, { scope, isolated = false } = {}) {
 
 const handleOrganizerTool = createOrganizerToolHandler({ knowledge, organizer, reminders, logError });
 
-const openJarvis = createOpenJarvis({ control: providerControl });
+const openJarvis = createOpenClawConnection({
+  vault: configVault, control: providerControl, hostBrowser: commerceBrowser,
+  makeBrowser: () => createContainedOpenClawBrowser({
+    env: { ...process.env, JARVIS_OPENCLAW_CONTAINER:'yes' }, control:providerControl, skillPolicy:openClawSkillPolicy,
+  }),
+  setBrowser: reader => { commerceBrowser = reader; },
+});
 const researchSearch = createResearchWorkflow({openJarvis, localSearch:createWebResearch({request:openaiJson,model:()=>process.env.OPENAI_TEXT_MODEL||'gpt-6.1-sol'})});
 const isolatedResearchSearch = createResearchWorkflow({ openJarvis,
   localSearch: createWebResearch({ request: isolatedWebRequest, model: () => process.env.OPENAI_TEXT_MODEL || 'gpt-6.1-sol' }) });
@@ -2688,10 +2696,13 @@ function processTextMessage(message, channel = 'text', conversationScope = chann
   privateLocal = privateLocal || (isolated ? webChatLocalOnly() : localProvidersOnly());
   if (conversationScope === 'owner' && !privateLocal && /^!web status$/iu.test(message.trim())) {
     const skills = openClawSkillPolicy.list();
+    const connection = openJarvis.snapshot();
     return Promise.resolve([
       'OpenClaw-funktioner slået til ' + skills.filter(s => s.enabled).length + '/' + skills.length,
-      'Søgning sat op til ' + (openJarvis.status().enabled ? 'OpenClaw' : 'OpenAI') + ' (forbindelsen er ikke testet)',
-      'OpenClaw-produktbrowser ' + (commerceBrowser ? 'til' : 'fra'),
+      'Søgning · ' + connection.search,
+      'Seneste OpenClaw-opslag · ' + connection.test,
+      'OpenClaw-produktbrowser · ' + connection.product,
+      'Opsætning · Agenter → OpenClaw',
       'Webarbejde · offentlig HTML' + (browserWorkspace.snapshot().capabilities.javascript ? ' og JavaScript' : ''),
       browserResearch.enabled ? 'Chat · !web https://example.org/' : 'Chatlæsning slået fra · brug Webarbejde',
     ].join('\n'));
@@ -2998,7 +3009,7 @@ const apiRouteHandlers = [
     json,
     bodyJson,
     commerce,
-    commerceBrowser,
+    getCommerceBrowser: () => commerceBrowser,
     STORES,
     getMasterData: () => masterDataConfig,
     saveMasterData,
@@ -3641,6 +3652,21 @@ async function route(req, res) {
         return json(res, 429, { error: 'For mange chatanmodninger. Vent et øjeblik og prøv igen.' }, { 'Retry-After': String(chatLimit.retryAfterSec) });
       }
       chatLimit.record();
+    }
+    if (path === '/api/openclaw/connection') {
+      if (req.method === 'GET') return json(res, 200, openJarvis.snapshot());
+      if (req.method !== 'POST') return json(res, 405, { error: 'Ugyldig metode.' });
+      const limit = checkRateLimit('openclaw-connection', clientIpKey(req), 12, 60000);
+      if (!limit.allowed) return json(res, 429, {error:'Vent et minut før næste kontrol.'});
+      limit.record();
+      try {
+        const input = await bodyJson(req, 2048);
+        if (input?.action === 'connect' && knownSecrets().some(secret => secret && secret === input.token &&
+            input.token !== configVault.openClawInternal().token)) return json(res, 400, {error:'Brug en separat researchnøgle.'});
+        return json(res, 200, await openJarvis.action(input));
+      } catch (error) {
+        return json(res, 409, {error:error.safeMessage || 'Kontrol mislykkedes. Tjek stopstatus og serveropsætning.'});
+      }
     }
     if (path.startsWith('/api/movia/')) {
       const limit = checkRateLimit('movia', clientIpKey(req), 60, 60000);
