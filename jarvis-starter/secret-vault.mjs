@@ -450,6 +450,7 @@ function normalizeVaultConfig(raw) {
     backupOffsite,
     agentPeers,
     githubHub: normalizeGithubHubConfig(raw.githubHub),
+    openClaw: raw.openClaw || {},
     movia: raw.movia || {},
     sentinel: {
       hibpApiKey: cleanSecret(raw.sentinel?.hibpApiKey),
@@ -1095,6 +1096,12 @@ export class EncryptedConfigVault {
     });
   }
 
+  openClawInternal() { return structuredClone(this.config.openClaw || {}); }
+
+  async setOpenClaw(settings) {
+    await this.#mutate(next => { next.openClaw = structuredClone(settings); });
+  }
+
   moviaInternal() {
     return structuredClone(this.config.movia || {});
   }
@@ -1188,6 +1195,7 @@ export class EncryptedConfigVault {
       c.voice.siriToken,
       c.calendar.clientSecret,
       c.limits.rejseplanenApiKey,
+      c.openClaw?.token,
       c.movia?.secret,
       c.limits.lanReadToken,
       c.limits.lanWriteToken,

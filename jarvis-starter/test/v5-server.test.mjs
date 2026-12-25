@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
+import { createServer as httpGateway } from 'node:http';
 import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
@@ -2192,6 +2193,57 @@ test('10.0.1 global local-only overrides mail and an explicit false toggle', { t
   assert.equal(state.isolatedWeb, false);
   await f.api('POST', '/api/message', { message: 'Hvad er 2 plus 2?', privateLocal: false }, 503);
   assert.doesNotMatch(await readFile(join(f.dir, 'network.log'), 'utf8'), /blocked/);
+});
+
+test('OpenClaw owner connection verifies restricted gateway, persists and disconnects without leaking secrets', {timeout:30000}, async t => {
+  const credential = 'synthetic-only-research-gateway-key-001';
+  const calls = [];
+  let healthy = true;
+  const gateway = httpGateway(async (req,res) => {
+    res.setHeader('content-type','application/json');
+    if (req.headers.authorization !== 'Bearer ' + credential) {
+      res.writeHead(401); res.end(credential); return;
+    }
+    if (req.url === '/health') {
+      res.end(JSON.stringify({contractVersion:1,runtimeVersion:'2026.11.1',status:'ready',
+        tools:healthy ? ['web_search'] : ['web_search','write']}));
+      return;
+    }
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    calls.push([req.url,JSON.parse(body)]);
+    res.end(JSON.stringify({ok:true,result:{results:[{url:'https://example.org/',title:'Synthetic'}]}}));
+  });
+  await new Promise(resolve => gateway.listen(0,'127.0.0.1',resolve));
+  t.after(() => gateway.close());
+  const f = await fixture(t);
+  const path = '/api/openclaw/connection';
+  const connect = {action:'connect',port:gateway.address().port,token:credential};
+  const post = async (input,code=200) => {
+    const {raw,data} = await f.api('POST',path,input,code);
+    assert.ok(!raw.includes(credential));
+    return data;
+  };
+  await f.api('GET',path,undefined,401,false);
+  await post({...connect,port:80},409);
+  await post({...connect,url:'https://example.org'},409);
+  await post({...connect,token:credential+'x'},409);
+  assert.equal((await post(connect)).verified,true);
+  assert.equal(calls.length,0);
+  healthy = false;
+  await post(connect,409);
+  await post({action:'test'},409);
+  assert.equal(calls.length,0);
+  healthy = true;
+  assert.match((await post({action:'test'})).test,/Kilder modtaget/);
+  assert.deepEqual(calls,[['/tools/invoke',{tool:'web_search',args:{query:'OpenClaw documentation',count:5}}]]);
+  await f.stop(); await f.start();
+  assert.equal((await post({action:'check'})).verified,true);
+  assert.ok(!(await f.api('GET','/api/settings')).raw.includes(credential));
+  assert.equal((await post({action:'disconnect'})).enabled,false);
+  await post({action:'test'},409);
+  await post({action:'browserOn'},409);
+  assert.equal(calls.length,1);
 });
 
 test('10.0.3 isolated research uses public queries and reviewed HTML without JavaScript', {timeout:20000}, async t => {
