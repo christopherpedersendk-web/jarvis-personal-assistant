@@ -154,6 +154,18 @@ try {
 
       // A6/A8: V10-D2 bootstrap flags, keyboard toggle, V10-D4 private !beslutninger, and !dagsplan without OpenAI key.
       if (width === widths[0]) {
+        // Exercise the real workspace without contacting a public site.
+        await page.locator('#web-toggle').click();
+        await page.locator('#web-url').fill('https://example.org/');
+        await page.locator('#web-approve').click();
+        await page.locator('#web-sites button').waitFor();
+        await page.locator('#web-preview').click();
+        await page.locator('#web-read').waitFor();
+        await page.locator('#web-url').fill('https://example.org/changed');
+        assert.equal(await page.locator('#web-read').isVisible(), false);
+        await page.locator('#web-sites button').click();
+        await page.locator('#web-sites button').waitFor({ state: 'detached' });
+        await page.locator('#web-toggle').click();
         const boot = await page.evaluate(async () => (await fetch('/api/state?scope=bootstrap', { credentials: 'same-origin' })).json());
         assert.equal(typeof boot.localOnly, 'boolean', `${name}: bootstrap must expose boolean localOnly (V10-D2)`);
         assert.equal(typeof boot.ollamaConfigured, 'boolean', `${name}: bootstrap must expose boolean ollamaConfigured (V10-D2)`);

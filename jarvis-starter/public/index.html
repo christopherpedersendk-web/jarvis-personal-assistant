@@ -141,9 +141,8 @@
                 <button id="send" type="submit" class="primary">Send ↗</button>
               </div>
             </form>
-            <details id="web-workspace">
-              <summary>Webarbejde · læs en offentlig side</summary>
-              <div class="stack-sm">
+            <button type="button" class="secondary" id="web-toggle" aria-expanded="false" aria-controls="web-workspace">Webarbejde · læs en offentlig side</button>
+            <div class="stack-sm" id="web-workspace" hidden>
                 <p class="muted small-text">Godkend først et website. Gennemgå derefter linket, før serveren henter siden. Ingen login, formularer eller køb. Brug !web status i chatten for at se opsætningen.</p>
                 <label for="web-url">Offentligt HTTPS-link uden søgeparametre</label>
                 <input id="web-url" type="url" autocomplete="off" maxlength="2048" placeholder="https://example.org/">
@@ -153,8 +152,7 @@
                 <button id="web-preview" type="button" class="secondary">Gennemgå link</button>
                 <div id="web-result" class="small-text" role="status"></div>
                 <button id="web-read" type="button" class="primary" hidden>Læs siden én gang</button>
-              </div>
-            </details>
+            </div>
             <p id="history-status" class="muted small-text" role="status" aria-live="polite"></p>
           </section>
 

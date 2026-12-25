@@ -473,12 +473,12 @@
 
     async function webAction(action, input) {
       const owner = getToken();
-      if (!owner || !webPanel.open) return;
+      if (!owner || webPanel.hidden) return;
       resetWeb();
       const sitesRequest = !action || action === '/sites';
       webUrl.disabled = webJs.disabled = byId('web-preview').disabled = webApprove.disabled = sitesRequest;
       const epoch = webEpoch;
-      const current = () => epoch === webEpoch && owner === getToken() && webPanel.open;
+      const current = () => epoch === webEpoch && owner === getToken() && !webPanel.hidden;
       webResult.textContent = 'Arbejder …';
       try {
         const data = await api('/api/browser' + action, input ? { method:'POST', body:JSON.stringify(input) } : {});
@@ -508,7 +508,12 @@
     function changeSites(origins) {
       return webAction('/sites', { origins, expectedRevision:webSites.revision });
     }
-    webPanel?.addEventListener('toggle', () => webPanel.open ? webAction('') : resetWeb(true));
+    byId('web-toggle')?.addEventListener('click', () => {
+      webPanel.hidden = !webPanel.hidden;
+      byId('web-toggle').setAttribute('aria-expanded', String(!webPanel.hidden));
+      if (webPanel.hidden) resetWeb(true);
+      else webAction('');
+    });
     webUrl?.addEventListener('input', () => resetWeb());
     webJs?.addEventListener('change', () => resetWeb());
     webApprove?.addEventListener('click', () => changeSites([...webSites.origins, new URL(webUrl.value).origin]));
@@ -2229,7 +2234,8 @@
       caseSignature = null;
       planRequest++;
       resetWeb(true);
-      if (webPanel) webPanel.open = false;
+      if (webPanel) webPanel.hidden = true;
+      byId('web-toggle')?.setAttribute('aria-expanded', 'false');
       if (plans) plans.hidden = true;
       byId('plan-toggle')?.setAttribute('aria-expanded', 'false');
       planList?.replaceChildren();
