@@ -1551,7 +1551,7 @@
           title: 'OpenClaw Skills',
           level: 'neutral',
           badge: `${enabledOpenClaw}/${(openclawSkills || []).length} tilladt`,
-          metric: 'Se søgning og produktbrowser under OpenClaw Skills',
+          metric: 'Read-only offentlige skills · se forbindelser under OpenClaw Skills',
         }),
         agentCard({
           title: 'Ollama Lokal Fallback',
