@@ -94,14 +94,15 @@ export function createOpenJarvis({ env = process.env, fetcher = fetch, control }
         signal.throwIfAborted();
         const result = await boundedJson(fetcher, new URL('/tools/invoke', endpoint), {
           method:'POST', headers,
-          body:JSON.stringify({tool:'web_search',args:{query:query.trim(),count}}),
+          // The pinned restricted-v1 gateway only accepts count=5.
+          body:JSON.stringify({tool:'web_search',args:{query:query.trim(),count:restricted ? 5 : count}}),
         }, {signal});
         if (!result || result.ok !== true || !result.result || typeof result.result !== 'object' || Array.isArray(result.result))
           throw new OpenJarvisError('INVALID_RESPONSE', 'OpenClaw returnerede et ugyldigt værktøjssvar.', 'unknown');
         if (result.result.isError || result.result.error || result.result.details?.kind === 'error' || result.result.details?.error)
           throw new OpenJarvisError('SEARCH_FAILED', 'OpenClaw kunne ikke gennemføre søgningen.', 'rejected');
         signal.throwIfAborted();
-        return { text: redactSecrets(JSON.stringify(result.result), [token]).slice(0, 16000), sources: openJarvisSources(result.result, [token]),
+        return { text: redactSecrets(JSON.stringify(result.result), [token]).slice(0, 16000), sources: openJarvisSources(result.result, [token]).slice(0,count),
           provider: 'openclaw', contractVersion: 1, searched: true, untrustedData: true,
           status: openJarvisSources(result.result, [token]).length ? 'completed' : 'partial',
           uncertainty: openJarvisSources(result.result, [token]).length ? [] : ['Ingen brugbare kilder i søgeresultatet.'],

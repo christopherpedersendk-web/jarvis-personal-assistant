@@ -40,7 +40,7 @@ export function createOpenClawConnection({ vault, control, env = process.env, fe
       : browser ? 'Aktiveret · ikke kontrolleret' : 'Fra';
     const test = lastSearch ? (lastSearch.ok ? 'Kilder modtaget' : 'Ingen bekræftede kilder') + ' · ' + lastSearch.at : 'Ingen søgning testet';
     return { managed, managedBrowser, enabled:s.enabled, verified, browserEnabled:Boolean(browser),
-      browserSaved:!managedBrowser && Boolean(saved.browser), port:managed ? null : saved.port || 18789,
+      browserSaved:!managedBrowser && Boolean(saved.browser), port:managed ? null : saved.port || 18790,
       localOnly:webChatLocalOnly(env), search, product, test, checkedAt:s.lastCheckedAt };
   }
 

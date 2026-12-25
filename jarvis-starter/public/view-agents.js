@@ -1313,7 +1313,7 @@
       connectionOwner = '';
       if (!byId('oc-token')) return;
       byId('oc-token').value = '';
-      byId('oc-port').value = '18789';
+      byId('oc-port').value = '18790';
       delete byId('oc-port').dataset.edited;
       byId('oc-feedback').textContent = '';
       byId('oc-status').textContent = '';
@@ -1352,7 +1352,7 @@
           data.localOnly && 'Global lokaltilstand er aktiv.',
         ].filter(Boolean).map(text => el('span',{text})));
         if (!port.dataset.edited || action === 'connect' || action === 'disconnect') {
-          port.value = String(data.port || 18789);
+          port.value = String(data.port || 18790);
           delete port.dataset.edited;
         }
         byId('oc-settings').hidden = data.managed;

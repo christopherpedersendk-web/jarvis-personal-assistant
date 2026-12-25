@@ -2236,7 +2236,7 @@ test('OpenClaw owner connection verifies restricted gateway, persists and discon
   assert.equal(calls.length,0);
   healthy = true;
   assert.match((await post({action:'test'})).test,/Kilder modtaget/);
-  assert.deepEqual(calls,[['/tools/invoke',{tool:'web_search',args:{query:'OpenClaw documentation',count:1}}]]);
+  assert.deepEqual(calls,[['/tools/invoke',{tool:'web_search',args:{query:'OpenClaw documentation',count:5}}]]);
   await f.stop(); await f.start();
   assert.equal((await post({action:'check'})).verified,true);
   assert.ok(!(await f.api('GET','/api/settings')).raw.includes(credential));

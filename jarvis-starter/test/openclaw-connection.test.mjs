@@ -18,7 +18,7 @@ function fixture(env={}) {
       assert.equal(options.redirect,'error');
       calls.push(url.pathname);
       if (url.pathname==='/health') return Response.json({status:healthy?'ready':'offline',runtimeVersion:'2026.11.1',contractVersion:1,tools:['web_search']});
-      assert.deepEqual(JSON.parse(options.body),{tool:'web_search',args:{query:'public topic',count:2}});
+      assert.deepEqual(JSON.parse(options.body),{tool:'web_search',args:{query:'public topic',count:5}});
       return Response.json({ok:true,result:{results:[{url:'https://example.org/article'}]}});
     },
   });
@@ -63,4 +63,26 @@ test('product browser uses preflight only and stays independent of search creden
   assert.equal(f.saved().token,connect.token);
   const managed=fixture({JARVIS_OPENCLAW_CONTAINER:'no'});
   await assert.rejects(managed.connection.action({action:'browserOn'}));
+});
+
+import { researchGateway } from '../openclaw-runtime/gateway.mjs';
+test('bundled restricted-v1 gateway accepts smaller display limits via the fixed wire count',async t=>{
+  let count;
+  const runtime=researchGateway({token:connect.token,upstreamToken:'synthetic-operator-only-secret-654321',upstreamUrl:'http://127.0.0.1:18791',
+    runtimeVersion:'2026.11.1',fetcher:async(url,options)=>{
+      if(url.pathname==='/readyz')return Response.json({ok:true});
+      count=JSON.parse(options.body).args.count;
+      return Response.json({ok:true,result:{results:[{url:'https://example.org/a'},{url:'https://example.org/b'}]}});
+    }});
+  await new Promise(resolve=>runtime.server.listen(0,'127.0.0.1',resolve));
+  t.after(()=>runtime.stop());
+  const controlled=fn=>fn(new AbortController().signal);
+  const c=createOpenClawConnection({env:{},vault:{openClawInternal:()=>({}),setOpenClaw:async()=>{}},
+    control:{assertAllowed(){},controlled,externalSearch:controlled}});
+  assert.equal(c.snapshot().port,18790);
+  await c.action({...connect,port:runtime.server.address().port});
+  const result=await c.search('public topic',1);
+  assert.equal(count,5);
+  assert.equal(result.sources.length,1);
+  assert.equal(result.provider,'openclaw');
 });
