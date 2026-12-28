@@ -1,0 +1,24 @@
+name: Publish ASTINUS v10.1.0
+on:
+  push:
+    branches: ['ops/publish-v10.1.0-8e9caed3']
+permissions:
+  contents: write
+jobs:
+  publish:
+    if: github.repository == 'christopherpedersendk-web/jarvis-personal-assistant'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Publish only the reviewed merge commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TARGET: 8e9caed3f581f3df63a41a7f3ef1364df0a29ae6
+        run: |
+          set -eu
+          test "$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)" = "$TARGET"
+          test "$(gh api "repos/$GH_REPO/contents/jarvis-starter/package.json?ref=$TARGET" --jq .content | base64 -d | jq -r .version)" = 10.1.0
+          gh api --method POST "repos/$GH_REPO/git/refs" -f ref=refs/tags/v10.1.0 -f sha="$TARGET"
+          gh release create v10.1.0 --verify-tag --title "ASTINUS v10.1.0" --notes "Se værktøjer, adgang og seneste kontrol under Agenter. Gennemgå tidligere handlinger og kvitteringer. Bed om både tilbud og leveringstider, eller vælg OpenClaw til søgning. Pulse skjuler gamle prisobservationer. Automatisk prisaflæsning afventer fortsat en verificeret kilde. [Udgivelsesnoter og opdatering](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/blob/v10.1.0/docs/releases/v10.1.0.md)"
+          gh release view v10.1.0 --json url,isDraft,isPrerelease
