@@ -115,7 +115,31 @@ globalThis.fetch = async (input, options) => {
   throw Error('unexpected tool output');
 };`;
 
-async function fixture(t, { browserResearch = false, strictMail = false, localOnly = false, withoutCloudKey = false, legacy = null, voice = false, kioskLanPort = null, githubHubPort = null, ollamaPort = null } = {}) {
+const accessBoundary = `
+GroceryMcpService.prototype.enabled = () => true;
+
+globalThis.fetch = async (input, options) => {
+  if (String(input).startsWith('http://127.0.0.1:')) {
+    if (new URL(input).pathname === '/health')
+      return Response.json({status:'ready',runtimeVersion:'2026.11.1',contractVersion:1,tools:['web_search']});
+    if (new URL(input).pathname === '/tools/invoke') {
+      const args = JSON.parse(options.body).args;
+      if (args.query !== 'danske nyheder') throw Error('unexpected query');
+      return Response.json({ok:true,result:{results:[{url:'https://example.org/news'}]}});
+    }
+    throw Error('unexpected route');
+  }
+  const body = JSON.parse(options.body);
+  if (body.input?.[0]?.content !== 'Brug OpenClaw til at finde danske nyheder') throw Error('unexpected model call');
+  if (body.input.length === 1 && body.tools.length === 1 && body.tool_choice.name === 'search_web')
+    return Response.json({output:[{type:'function_call',name:'search_web',call_id:'search',arguments:JSON.stringify({query:'danske nyheder'})}]});
+  if (!body.tools.length && body.tool_choice === 'none' && JSON.parse(body.input.at(-1).output).provider === 'openclaw')
+    return Response.json({output:[{content:[{type:'output_text',text:'Dagens prøve'}]}]});
+  throw Error('unexpected payload');
+};
+`;
+
+async function fixture(t, { toolAccess = false, browserResearch = false, strictMail = false, localOnly = false, withoutCloudKey = false, legacy = null, voice = false, kioskLanPort = null, githubHubPort = null, ollamaPort = null } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'jarvis-v5-http-'));
   if (legacy) await writeFile(join(dir, 'state.json'), JSON.stringify(legacy));
   let child = null, exit = null, base = '';
@@ -129,7 +153,7 @@ async function fixture(t, { browserResearch = false, strictMail = false, localOn
   }
   async function start() {
     const port = await freePort(); base = `http://127.0.0.1:${port}`;
-    child = spawn(process.execPath, [...((strictMail || voice || localOnly) ? ['--import', 'data:text/javascript,' + encodeURIComponent(localOnly ? localBoundary : strictMail ? strictMailBoundary : realtimeNetworkFixture)] : []),'server.mjs'], { cwd: appRoot,
+    child = spawn(process.execPath, [...((strictMail || voice || localOnly) ? ['--import', 'data:text/javascript,' + encodeURIComponent(localOnly ? localBoundary : strictMail ? strictMailBoundary + (toolAccess ? accessBoundary : '') : realtimeNetworkFixture)] : []),'server.mjs'], { cwd: appRoot,
       env: syntheticServerEnv({ browserResearch, strictMail, dataDir: dir, accessToken: token, port, kioskLanPort, githubHubPort, ollamaPort, localOnly,
         ...((strictMail || voice || localOnly) && !withoutCloudKey ? { modelKey: 'sk-synthetic-voice-http-key-32-characters' } : {}) }),
       stdio: ['ignore', 'pipe', 'pipe'] });
@@ -2277,4 +2301,56 @@ test('10.0.2 strict mail allows HandleMCP offers, delivery and lists, rejects an
     ['Hent tilbud via handleMCP offline', /HandleMCP er ikke aktiveret/]]) {
     assert.match((await f.api('POST', '/api/message', { message })).data.answer, expected);
   }
+});
+
+
+test('C28 owner history requires authentication and survives restart without exposing proposal content', { timeout: 20000 }, async t => {
+  const f = await fixture(t, { localOnly: true, withoutCloudKey: true, ollamaPort: await freePort(),
+    legacy: { calendarProposals: [{ id: 'interrupted', status: 'executing', decisionChannel: 'discord' }] } });
+  const url = '/api/actions/history';
+  await f.api('GET', url, undefined, 401, false);
+  assert.equal((await f.api('GET', url + '/calendar:interrupted')).data.action.stage, 'unknown');
+  const draft = (await f.api('POST', '/api/approvals', {
+    title: 'Private title', description: 'Private text', kind: 'other',
+  }, 201)).data.action;
+  const id = 'approval:' + draft.id;
+  const path = url + '/' + encodeURIComponent(id);
+  await f.api('GET', path, undefined, 401, false);
+  await f.api('GET', url + '/approval:missing', undefined, 404);
+  assert.equal((await f.api('GET', path)).data.action.stage, 'pending');
+  await f.api('POST', '/api/approvals/' + draft.id + '/decision', { decision: 'approve' });
+  await f.stop();
+  await f.start();
+  const action = (await f.api('GET', path)).data.action;
+  assert.equal(action.stage, 'approved');
+  assert.equal(action.finishedAt, null);
+  assert.equal(action.channel, 'web');
+  assert.ok(action.decidedAt);
+  const list = await f.api('GET', url);
+  assert.deepEqual(list.data.actions.filter(row => row.id === id), [action]);
+  assert.doesNotMatch(list.raw, /Private|description|title|basisHash|callId/);
+  const reply = (await f.api('POST', '/api/message', { message: '!beslutninger ' + id, privateLocal: true })).data.answer;
+  assert.ok(reply.includes(id));
+  assert.match(reply, /Godkendt uden udførelse/);
+});
+
+
+test('C29 C31 owner capability endpoint and provider-pinned web reads', {timeout:20000},async t=>{
+  const f=await fixture(t,{strictMail:true,toolAccess:true});
+  const path='/api/assistant/capabilities';
+  await f.api('GET',path,undefined,401,false);
+  const snapshot=(await f.api('GET',path)).data;
+  assert.equal(snapshot.mode,'isolated_mail');
+  assert.equal(snapshot.tools.find(t=>t.name==='read_email').allowed,false);
+  assert.ok((await f.api('GET',path+'?privateLocal=1')).data.tools.every(t=>!t.allowed));
+  const ask=async message=>(await f.api('POST','/api/message',{message})).data.answer;
+  const pair=await ask('Hvilke tilbud har Nemlig, og hvornår kan de levere?');
+  assert.match(pair,/Testpærer/);assert.match(pair,/39 kr/);
+  const prompt='Brug OpenClaw til at finde danske nyheder';
+  assert.match(await ask(prompt),/Ingen anden søgeudbyder/);
+  await f.api('POST','/api/openclaw/connection',{action:'connect',port:18790,token:'synthetic-local-only-research-gateway-key'});
+  const answer=await ask(prompt);
+  assert.match(answer,/Kildeopslag · OpenClaw/);assert.match(answer,/Dagens prøve/);
+  assert.ok(answer.includes('https://example.org/news'));
+  assert.equal((await f.api('GET',path)).data.tools.find(t=>t.name==='search_web').state,'verified');
 });

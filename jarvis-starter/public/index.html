@@ -111,7 +111,21 @@
             </div>
           </div>
         </details>
-        <details id="decision-log" class="hidden"><summary>Beslutninger og kvitteringer</summary><div id="decision-items"></div></details>
+        <details id="decision-log" class="decision-log-panel">
+          <summary id="decision-log-summary" tabindex="0">Beslutninger og kvitteringer</summary>
+          <div class="stack-sm">
+            <form id="action-history-form" class="inline-form">
+              <label class="sr-only" for="action-history-id">Slå handlings-ID op</label>
+              <input id="action-history-id" type="search" maxlength="140" autocomplete="off" placeholder="Slå ID op (fx calendar:one eller journal:…)">
+              <button id="action-history-lookup" type="submit" class="secondary compact-btn">Slå op</button>
+              <button id="action-history-refresh" type="button" class="ghost compact-btn">Opdater</button>
+            </form>
+            <div id="action-history-status" class="muted small-text" role="status" aria-live="polite"></div>
+            <div id="action-history-detail" class="stack-sm hidden" aria-label="Handlingskvittering"></div>
+            <div id="action-history-list" class="stack-sm" aria-label="Handlingshistorik på tværs af kanaler"></div>
+            <div id="decision-items" class="stack-sm"></div>
+          </div>
+        </details>
         <div class="command-grid">
           <section id="chat-panel" class="card chat-card" aria-label="Samtale og stemme">
             <div class="card-head">
@@ -699,6 +713,40 @@
           <section class="stack-md">
             <h2 class="section-title">Agenter &amp; Funktioner</h2>
             <div id="agents-overview-grid" class="agents-grid"></div>
+          </section>
+
+          <section id="tools-capabilities-card" class="card stack-md" aria-labelledby="heading-tools-capabilities">
+            <div class="card-head">
+              <h2 id="heading-tools-capabilities">Værktøjer</h2>
+              <div class="row-actions">
+                <span id="tools-cap-mode-pill" class="pill pill-neutral">Standard</span>
+                <span id="tools-cap-stop-pill" class="pill pill-red hidden">Stoppet</span>
+                <button id="tools-cap-refresh" type="button" class="secondary compact-btn">Opdater værktøjsstatus</button>
+              </div>
+            </div>
+            <div id="tools-cap-mode-note" class="muted small-text" role="status" aria-live="polite"></div>
+            <div id="tools-cap-lanes" class="tools-lanes-grid" aria-label="Kerneværktøjer"></div>
+            <div class="row-actions">
+              <span id="tools-cap-counts" class="muted small-text"></span>
+              <button id="tools-cap-toggle-detail" type="button" class="ghost compact-btn" aria-expanded="false" aria-controls="tools-cap-detail-panel">Vis alle værktøjer</button>
+            </div>
+            <div id="tools-cap-detail-panel" class="stack-sm hidden">
+              <div class="inline-form">
+                <label class="sr-only" for="tools-cap-search">Filtrér værktøjer</label>
+                <input id="tools-cap-search" type="search" maxlength="80" autocomplete="off" placeholder="Filtrér værktøj, udbyder eller status …">
+                <button id="tools-cap-search-clear" type="button" class="ghost compact-btn hidden">Ryd</button>
+              </div>
+              <div id="tools-cap-filters" class="row-actions" role="group" aria-label="Filtrér efter værktøjsstatus">
+                <button type="button" class="secondary compact-btn active" data-tool-filter="all" aria-pressed="true">Alle</button>
+                <button type="button" class="secondary compact-btn" data-tool-filter="allowed" aria-pressed="false">Kan anmodes</button>
+                <button type="button" class="secondary compact-btn" data-tool-filter="verified" aria-pressed="false">Bekræftet</button>
+                <button type="button" class="secondary compact-btn" data-tool-filter="configured" aria-pressed="false">Konfigureret</button>
+                <button type="button" class="secondary compact-btn" data-tool-filter="unverified" aria-pressed="false">Ikke bekræftet</button>
+                <button type="button" class="secondary compact-btn" data-tool-filter="blocked" aria-pressed="false">Blokeret</button>
+                <button type="button" class="secondary compact-btn" data-tool-filter="disabled" aria-pressed="false">Deaktiveret</button>
+              </div>
+              <div id="tools-cap-list" class="stack-sm" role="list" aria-label="Værktøjsdetaljer"></div>
+            </div>
           </section>
 
           <section class="card stack-md">

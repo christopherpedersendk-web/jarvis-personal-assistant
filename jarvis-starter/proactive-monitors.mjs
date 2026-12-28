@@ -1,3 +1,4 @@
+import { currentTargetPrice } from './price-watch-evidence.mjs';
 import { householdSnapshot } from './cross-module-intelligence.mjs';
 import { randomUUID } from 'node:crypto';
 import { checkStorePrice } from './price-monitor.mjs';
@@ -114,6 +115,7 @@ export class PriceWatchService {
     const alerts = [];
     try {
       const currentTime = this.now();
+      const scope = this.control?.current?.();
       for (const watch of watches) {
         if (this.control?.isStopped?.()) break;
         if (!force && watch.lastCheckedAt) {
@@ -122,6 +124,16 @@ export class PriceWatchService {
             continue;
           }
         }
+        const currentWatch = () => {
+          if (this.control?.isStopped?.()) return null;
+          try { this.control?.assertAllowed?.(scope); } catch { return null; }
+          return (this.state.priceWatches || []).find(item =>
+            item.id === watch.id && item.url === watch.url && item.updatedAt === watch.updatedAt &&
+            item.targetPriceDkk === watch.targetPriceDkk && item.store === watch.store &&
+            item.title === watch.title && item.checkIntervalMinutes === watch.checkIntervalMinutes);
+        };
+        if (!currentWatch()) continue;
+        let recorded = false;
         try {
           const result = await this.checker({
             url: watch.url,
@@ -129,18 +141,20 @@ export class PriceWatchService {
             targetPriceDkk: watch.targetPriceDkk,
             previousPriceDkk: watch.lastPriceDkk,
           });
-          const observedPrice = result.priceDkk ?? null;
+          const observedPrice = Number.isFinite(result.priceDkk) && result.priceDkk > 0 ? result.priceDkk : null;
           const hitTarget = watch.targetPriceDkk !== null && observedPrice !== null && observedPrice <= watch.targetPriceDkk;
           const dropped = Boolean(result.dropped);
           const alreadyAlertedSamePrice = observedPrice !== null && watch.lastAlertPriceDkk !== null && observedPrice >= watch.lastAlertPriceDkk;
           const shouldAlert = observedPrice !== null && (dropped || hitTarget) && !alreadyAlertedSamePrice;
 
           await this.transact(['priceWatches'], async () => {
-            const live = (this.state.priceWatches || []).find(item => item.id === watch.id);
+            const live = currentWatch();
             if (!live) return;
             live.lastCheckedAt = currentTime.toISOString();
             live.lastError = null;
+            live.lastObservationStatus = observedPrice === null ? 'unavailable' : 'ok';
             if (observedPrice !== null) {
+              live.lastObservedAt = live.lastCheckedAt;
               live.lastPriceDkk = observedPrice;
               live.lowestPriceDkk = live.lowestPriceDkk === null ? observedPrice : Math.min(live.lowestPriceDkk, observedPrice);
             }
@@ -148,9 +162,10 @@ export class PriceWatchService {
               live.lastAlertPriceDkk = observedPrice;
             }
             await this.save();
+            recorded = true;
           });
 
-          if (shouldAlert) {
+          if (recorded && shouldAlert && currentWatch()) {
             const reason = hitTarget
               ? `under målpris (${watch.targetPriceDkk} kr.)`
               : `faldt fra ${watch.lastPriceDkk} kr.`;
@@ -161,9 +176,10 @@ export class PriceWatchService {
           }
         } catch (error) {
           await this.transact(['priceWatches'], async () => {
-            const live = (this.state.priceWatches || []).find(item => item.id === watch.id);
+            const live = currentWatch();
             if (!live) return;
             live.lastCheckedAt = currentTime.toISOString();
+            live.lastObservationStatus = 'failed';
             live.lastError = String(error?.message || 'Kunne ikke læse pris.').slice(0, 180);
             await this.save();
           });
@@ -281,6 +297,7 @@ export function createDailyBriefingExtras({
   lanAgentClient,
   rejseplanenClient,
   priceWatchService,
+  now = () => new Date(),
   energyWeatherClient = null,
   receiptVault = null,
   topicBriefings = null,
@@ -370,7 +387,8 @@ export function createDailyBriefingExtras({
 
     const watches = priceWatchService?.list?.() || [];
     if (watches.length) {
-      const belowTarget = watches.filter(w => w.targetPriceDkk !== null && w.lastPriceDkk !== null && w.lastPriceDkk <= w.targetPriceDkk);
+      const nowMs = now().getTime();
+      const belowTarget = watches.filter(w => currentTargetPrice(w, nowMs));
       if (belowTarget.length) {
         extras.push({
           priority: 'high',

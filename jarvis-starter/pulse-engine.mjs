@@ -1,3 +1,4 @@
+import { currentTargetPrice } from './price-watch-evidence.mjs';
 import { ownerChoice } from './personal-claims.mjs';
 import { randomUUID } from 'node:crypto';
 
@@ -212,7 +213,7 @@ export class PulseEngine {
     // 6. Triggered price watches (observed price at or below target)
     const watches = Array.isArray(this.state.priceWatches) ? this.state.priceWatches : [];
     for (const w of watches) {
-      if (!w?.id || w.lastPriceDkk == null || w.targetPriceDkk == null || Number(w.lastPriceDkk) > Number(w.targetPriceDkk)) continue;
+      if (!w?.id || !currentTargetPrice(w, nowMs)) continue;
       const key = `price:${w.id}`;
       const ov = pulse.sourceOverrides[key];
       if (ov?.dropped || (ov?.snoozedUntil && Date.parse(ov.snoozedUntil) > nowMs)) continue;
