@@ -145,6 +145,18 @@ def prepare():
         build('tar', '-xJf', archive, '--strip-components=1', '-C', NODE)
         build('npm', 'ci', '--ignore-scripts', '--no-fund', '--no-audit')
         build('npm', 'audit', '--omit=dev', '--audit-level=high')
+        # OpenClaw prepares its package on first CLI use. Do it before the
+        # service's read-only mount, without any service or operator secrets.
+        build('node', '--input-type=module', '-e', '''
+            import { gatewayConfig } from './config.mjs';
+            import { writeFileSync } from 'node:fs';
+            import { randomBytes } from 'node:crypto';
+            const cfg = gatewayConfig({port:18791, token:randomBytes(32).toString('hex'),
+                workspace:process.env.HOME, pluginPath:process.cwd()+'/node_modules/@openclaw/parallel-plugin'});
+            writeFileSync(process.env.HOME+'/openclaw.json', JSON.stringify(cfg), {mode:0o600});
+        ''')
+        build('OPENCLAW_CONFIG_PATH=' + str(cache / 'openclaw.json'), 'OPENCLAW_NO_AUTO_UPDATE=1',
+              'node', 'node_modules/openclaw/openclaw.mjs', 'config', 'validate', '--json')
     finally:
         subprocess.run(['userdel', user], check=True)
     subprocess.run(['chown', '-hR', 'root:root', NODE, RUNTIME], check=True)
