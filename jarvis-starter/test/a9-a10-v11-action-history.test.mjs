@@ -160,9 +160,12 @@ test('A9 persona.md aligns with C28 cross-channel receipts, DM-only Discord appr
     assert.ok(personaMd.includes(stage), `persona.md must document C28 stage ${stage}`);
   }
   // app.js deterministic send guard accepts !beslutninger <kind>:<id> without OpenAI key
-  const sendPatternMatch = appJs.match(/\/\^\(\?:!dagsplan\|!beslutninger[\s\S]*?\)\$\/iu/);
+  const sendPatternMatch = appJs.match(/\/\^\(\?:!web status\|!dagsplan\|!beslutninger[\s\S]*?\)\$\/iu/);
   assert.ok(sendPatternMatch, 'app.js must keep deterministic local command pattern');
   const sendRegex = vm.runInNewContext(sendPatternMatch[0]);
+  assert.equal(sendRegex.test('!web status'), true);
+  assert.equal(sendRegex.test('!dagsplan'), true);
+  assert.equal(sendRegex.test('!beslutninger calendar:one extra'), false);
   assert.equal(sendRegex.test('!beslutninger calendar:one'), true);
   assert.equal(sendRegex.test('!beslutninger journal:abc-123'), true);
 });

@@ -98,6 +98,7 @@ test('Discord approval buttons enforce owner-only authorization and update messa
   const decisions = [];
   const gateway = new DiscordGateway({
     onMessage: async () => '',
+    getReceipt: id => decisions.some(d => id === `approval:${d.approvalId}`) ? { id, stage: "approved", result: "Godkendt uden udførelse" } : null,
     onInteraction: async payload => {
       decisions.push(payload);
       return { id: payload.approvalId, title: 'Gave til Anna', url: 'https://www.proshop.dk/p/123' };
@@ -150,7 +151,28 @@ test('Discord approval buttons enforce owner-only authorization and update messa
   assert.equal(decisions[0].decision, 'approve');
   assert.equal(decisions[0].approvalId, approvalId);
   assert.equal(callbacks[3].body.type, 7);
-  assert.match(callbacks[3].body.data.content, /Godkendt \(uden automatisk betaling\)/);
+  assert.match(callbacks[3].body.data.content, /Godkendt uden udførelse/);
+  assert.ok(callbacks[3].body.data.content.includes('approval:' + approvalId));
   assert.equal(callbacks[3].body.data.components[0].components[0].disabled, true);
   assert.equal(callbacks[3].body.data.components[0].components[1].disabled, true);
+});
+
+test('Discord never confirms execution or approval when a receipt is missing', async () => {
+  const replies = [];
+  const gateway = new DiscordGateway({
+    onMessage: async () => '',
+    onInteraction: async () => ({}),
+    getReceipt: () => undefined,
+    fetcher: async (_, init) => { replies.push(JSON.parse(init.body)); return Response.json({ok:true}); },
+  });
+  gateway.config = {userId:'123456789012345678'};
+  const id = '11111111-2222-4333-8444-555555555555';
+  await gateway.handleInteraction({
+    id:'555555555555555555', token:'fake', type:3, user:{id:gateway.config.userId},
+    data:{custom_id:'jarvis:approval:approve:' + id},
+  }, gateway.generation);
+  const text = replies[0].data.content;
+  assert.ok(text.includes('approval:' + id));
+  assert.match(text, /Kontrollér udfaldet under Mine beslutninger/);
+  assert.doesNotMatch(text, /Godkendt|Udført/);
 });
