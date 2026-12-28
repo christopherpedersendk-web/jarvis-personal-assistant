@@ -16,6 +16,12 @@ The hallway screen should let the household turn off selected lights and pause o
 
 **C32-K/A14-K** build scoped actions, owner verification and the 480×320 interaction preview. **C33-K/A15-K** connect Hue, Sonos and Pulse to the device. **C34/A16** gate release on provider readback, duplicate-tap tests, privacy and a physical panel check. The K suffix denotes a kiosk work package inside the existing segment.
 
+## Priority milestone — [Client watchlist and Nordic assurance briefing](client-watchlist.md)
+
+Every morning, show **Kunder og driftsrisici** for new or changed incidents relevant to the owner's client portfolio and **Nordisk revision og assurance** for wider professional news. Keep the two sections independent. A cloud service outage is a reason to check a dependency, never proof of a client breach.
+
+**C29-W/A11-W** maintain private client, supplier, software and cloud-service relationships. **C30-W/A12-W** match public evidence locally and build the daily report. **C33-W/A15-W** deliver opt-in, time-sensitive notices. **C34/A16** verify coverage, confidentiality, deduplication and recovery. W identifies watchlist work within existing segments. Keep client information off the hallway display and shared channels.
+
 ## Integration comes first
 
 At review, release/v11.0.0 still points to dc23125, before the final v10 merge and subsequent fixes. Take the published v10.0.4 commit into the integration branch first. Preserve both workstreams and their existing review history. Bring each branch up to date, then run one combined candidate before claiming integration.
