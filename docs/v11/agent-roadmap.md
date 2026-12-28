@@ -61,3 +61,9 @@ Use five lines for each PR handoff.
 3. Checks and evidence on that head.
 4. Dependency, blocker or missing live evidence.
 5. Next owner and release decision.
+
+## Implementation checkpoint · 28 December · [draft #173](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/pull/173)
+
+- **C29** Owner capability inventory v1 distinguishes policy, configuration and observed gateway health. [A11/A13 handoff](antigravity-a11-a13.md). Approved personal preferences and per-integration readiness still need work.
+- **C31** The owner web chat handles narrow combined offers and delivery queries and selected explicit OpenClaw search phrases. Check other phrasings and clarify missing dates or stores before broadening direct routing.
+- **C30** Pulse and the daily briefing suppress old, failed and ambiguous price observations. Legacy cached prices need a new successful observation. Replay coverage uses an injected checker. The scheduled default currently supplies a URL without the store ID and HTML required by checkStorePrice, which returns structured minor units instead of priceDkk. Before enabling live suggestions, connect a reviewed product reader, verify exact product, store, variant and DKK basis, and test a real page in shadow mode. No new outbound checks or notifications are enabled by this work.
