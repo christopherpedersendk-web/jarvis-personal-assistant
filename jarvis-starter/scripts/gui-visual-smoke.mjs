@@ -295,6 +295,9 @@ try {
       await page.locator('a[data-view="agents"]:visible').first().click();
       await page.locator('#view-agents').waitFor({ state: 'visible' });
       await page.waitForFunction(() => document.querySelectorAll('#agents-overview-grid > *').length === 12);
+      await page.locator('#oc-status').filter({hasText:'OpenAI valgt'}).waitFor({timeout:5000});
+      assert.equal(await page.locator('#oc-token').getAttribute('type'),'password');
+      assert.equal(await page.locator('#oc-test').isVisible(),false);
       await checkLayout(page, `${name}-${width}-agents-overview`);
       await page.screenshot({ caret: 'initial', path: join(artifacts, `${name}-${width}-agents.png`), fullPage: true });
 

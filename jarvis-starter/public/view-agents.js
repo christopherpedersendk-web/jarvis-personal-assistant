@@ -1305,7 +1305,81 @@
       }
     });
 
+    let connectionEpoch = 0, connectionBusy = false, connectionOwner = '';
+    const ocActions = ['connect','disconnect','check','test','browserOn','browserOff','browserCheck'];
+    function resetConnection() {
+      connectionEpoch++;
+      connectionBusy = false;
+      connectionOwner = '';
+      if (!byId('oc-token')) return;
+      byId('oc-token').value = '';
+      byId('oc-port').value = '18790';
+      delete byId('oc-port').dataset.edited;
+      byId('oc-feedback').textContent = '';
+      byId('oc-status').textContent = '';
+      byId('oc-settings').hidden = true;
+      for (const action of ocActions) byId('oc-' + action).hidden = true;
+    }
+    for (const id of ['logout','logout-settings']) byId(id)?.addEventListener('click', resetConnection);
+    async function connection(action) {
+      const owner = getToken();
+      if (!owner || !byId('oc-status')) return;
+      if (connectionOwner !== owner) { resetConnection(); connectionOwner = owner; }
+      if (connectionBusy) return;
+      const epoch = ++connectionEpoch;
+      const current = () => epoch === connectionEpoch && getToken() === owner;
+      const feedback = byId('oc-feedback');
+      const port = byId('oc-port'), token = byId('oc-token');
+      const body = {action};
+      if (action === 'connect') {
+        body.port = Number(port.value);
+        body.token = token.value;
+        token.value = '';
+      }
+      if (action) {
+        connectionBusy = true;
+        feedback.textContent = 'Arbejder …';
+        for (const name of ocActions) byId('oc-' + name).disabled = true;
+      }
+      try {
+        const data = await api('/api/openclaw/connection', action ? {method:'POST',body:JSON.stringify(body)} : {});
+        if (!current()) return;
+        byId('oc-status').replaceChildren(...[
+          'Søgning · ' + data.search, 'Seneste OpenClaw-opslag · ' + data.test,
+          'Produktbrowser · ' + data.product,
+          data.managed && 'Gateway styres på serveren.',
+          data.managedBrowser && 'Produktbrowser styres på serveren.',
+          data.localOnly && 'Global lokaltilstand er aktiv.',
+        ].filter(Boolean).map(text => el('span',{text})));
+        if (!port.dataset.edited || action === 'connect' || action === 'disconnect') {
+          port.value = String(data.port || 18790);
+          delete port.dataset.edited;
+        }
+        byId('oc-settings').hidden = data.managed;
+        byId('oc-connect').hidden = data.localOnly;
+        byId('oc-disconnect').hidden = !data.enabled || data.managed;
+        byId('oc-check').hidden = byId('oc-test').hidden = !data.enabled || data.localOnly;
+        byId('oc-browserOn').hidden = data.managedBrowser || data.browserEnabled || data.localOnly;
+        byId('oc-browserOff').hidden = !data.browserSaved;
+        byId('oc-browserCheck').hidden = !data.browserEnabled || data.localOnly;
+        if (action) feedback.textContent = action === 'test' ? data.test : action === 'check' ? data.search : 'Opsætning opdateret.';
+      } catch (error) {
+        if (current()) {
+          feedback.textContent = error.message;
+          if (!action) byId('oc-status').textContent = 'Status utilgængelig.';
+        }
+      } finally {
+        if (current()) {
+          connectionBusy = false;
+          for (const name of ocActions) byId('oc-' + name).disabled = false;
+        }
+      }
+    }
+    byId('oc-port')?.addEventListener('input', event => { event.target.dataset.edited = 'yes'; });
+    for (const action of ocActions) byId('oc-' + action)?.addEventListener('click', () => connection(action));
+
     async function refreshOpenClawSkills() {
+      void connection();
       const list = byId('openclaw-skills-list');
       if (!list || !getToken()) return null;
       try {
@@ -1475,9 +1549,9 @@
         }),
         agentCard({
           title: 'OpenClaw Skills',
-          level: enabledOpenClaw ? 'green' : 'neutral',
-          badge: `${enabledOpenClaw}/${(openclawSkills || []).length} aktive`,
-          metric: 'Read-only offentlige skills med timebegrænsning',
+          level: 'neutral',
+          badge: `${enabledOpenClaw}/${(openclawSkills || []).length} tilladt`,
+          metric: 'Read-only offentlige skills · se forbindelser under OpenClaw Skills',
         }),
         agentCard({
           title: 'Ollama Lokal Fallback',
