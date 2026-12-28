@@ -1,0 +1,24 @@
+name: Publish ASTINUS v10.0.4
+on:
+  push:
+    branches: ['ops/publish-v10.0.4-69332624']
+permissions:
+  contents: write
+jobs:
+  publish:
+    if: github.repository == 'christopherpedersendk-web/jarvis-personal-assistant'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Publish only the reviewed merge commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TARGET: 69332624d99018cbcd7dee94f64820fa816f8f59
+        run: |
+          set -eu
+          test "$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)" = "$TARGET"
+          test "$(gh api "repos/$GH_REPO/contents/jarvis-starter/package.json?ref=$TARGET" --jq .content | base64 -d | jq -r .version)" = 10.0.4
+          gh api --method POST "repos/$GH_REPO/git/refs" -f ref=refs/tags/v10.0.4 -f sha="$TARGET"
+          gh release create v10.0.4 --verify-tag --title "ASTINUS v10.0.4" --notes "Agenter viser OpenClaw-tilladelser, gateway, søgeresultater og produktbrowser hver for sig. Ny separat Ubuntu-installation med lokal kontrol og tilbagerulning. Ingen automatisk installation ved opdatering. [Opsætning](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/blob/v10.0.4/jarvis-starter/OPENCLAW_SETUP.md) · [Plan for v11](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/blob/v10.0.4/docs/v11/agent-roadmap.md)"
+          gh release view v10.0.4 --json url,isDraft,isPrerelease
