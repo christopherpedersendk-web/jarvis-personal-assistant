@@ -757,6 +757,14 @@
       label: 'Rejseplanen API-opsætning',
       description: 'Valgfri Rejseplanen-forbindelse til afgangstavle under Stemme, Kalender & Tjenester.',
     },
+    {
+      id: 'tools-capabilities',
+      category: 'connections',
+      tab: 'overview',
+      targetId: 'tools-capabilities-card',
+      label: 'Værktøjer · udbydere, tilladelser og privatlivstilstand',
+      description: 'Se adskilt status for søgning, produktlæser, chat-browser, HandleMCP, OpenClaw-skills og stop-tilstand.',
+    },
   ]);
 
   function normalizeSearchText(value) {
@@ -802,6 +810,333 @@
     ENTRIES: SETTINGS_INDEX_ENTRIES,
     search: searchSettingsIndex,
     findByHash: findSettingsEntryByHash,
+  });
+
+  // --- A11 & A13: Compact Danish Tool Capabilities & Privacy/Stop Visibility ---
+  const TOOL_MODES = Object.freeze({
+    standard: Object.freeze({
+      badge: 'Standard',
+      level: 'neutral',
+      note: 'Standard ejertilstand: tilladte værktøjer følger serverens værktøjspolitik og godkendelseskrav.',
+    }),
+    isolated_mail: Object.freeze({
+      badge: 'Isoleret lokal mail',
+      level: 'yellow',
+      note: 'Isoleret lokal mail er aktiv: mailværktøjer og ubegrænsede eksterne kald holdes adskilt fra webchatten.',
+    }),
+    private_local: Object.freeze({
+      badge: 'Privat lokal tilstand',
+      level: 'yellow',
+      note: 'Privat lokal tilstand (Ollama): eksterne værktøjer, sky-søgning, OpenClaw og afsendelser er blokeret. Den lokale model udfører ikke generelle værktøjskald.',
+    }),
+  });
+
+  const TOOL_STATES = Object.freeze({
+    verified: Object.freeze({ label: 'Bekræftet', level: 'green' }),
+    configured: Object.freeze({ label: 'Konfigureret', level: 'neutral' }),
+    unverified: Object.freeze({ label: 'Ikke bekræftet', level: 'yellow' }),
+    blocked: Object.freeze({ label: 'Blokeret', level: 'red' }),
+    disabled: Object.freeze({ label: 'Deaktiveret', level: 'neutral' }),
+  });
+
+  const TOOL_PROVIDERS = Object.freeze({
+    openclaw: 'OpenClaw',
+    openai: 'OpenAI',
+    handlemcp: 'HandleMCP',
+    handle_mcp: 'HandleMCP',
+    mcp: 'MCP',
+    local: 'Lokal',
+    ollama: 'Ollama (lokal)',
+    browser: 'Webarbejde (chat-browser)',
+    webworkspace: 'Webarbejde (chat-browser)',
+    web_workspace: 'Webarbejde (chat-browser)',
+    openclaw_browser: 'OpenClaw produktbrowser',
+    product_browser: 'OpenClaw produktbrowser',
+  });
+
+  const TOOL_REASONS = Object.freeze({
+    stopped: 'Blokeret mens ASTINUS er sat på stop.',
+    private_local: 'Blokeret i privat lokal tilstand — den lokale model kører uden eksterne værktøjer.',
+    unknown_mode: 'Ukendt privatlivstilstand — værktøjer er blokeret af sikkerhedshensyn.',
+    mail_isolation: 'Begrænset af isoleret lokal mail-tilstand.',
+    deferred: 'Funktionen er udskudt i serverpolitikken.',
+    adapter_configured: 'HandleMCP-adapter er konfigureret (ikke live-kontrolleret; aldrig automatisk betaling).',
+    adapter_disabled: 'HandleMCP-adapter er slået fra på serveren.',
+    search_not_tested: 'OpenAI-søgning valgt — ikke live-testet.',
+    gateway_verified: 'OpenClaw-gateway bekræftet (bekræfter ikke særskilt sidelæsning).',
+    gateway_unverified: 'OpenClaw-gateway er konfigureret, men afventer bekræftet kontrol.',
+    review_required: 'Webarbejde (chat-browser) kræver eksplicit godkendelse pr. offentlig URL.',
+    chat_browser_disabled: 'Chat-browser (Webarbejde) er slået fra på serveren.',
+    check_individual_skill: 'Kræver godkendt skill og overholdelse af rate- og tidsgrænser pr. skill (antal skills beviser ikke forbindelse).',
+    skills_disabled: 'Ingen OpenClaw-skills er aktiveret.',
+    runtime_check_required: 'Tilladt i politikken, men kræver kørselskontrol mod udbyderen.',
+    gateway_unreachable: 'OpenClaw-gateway kunne ikke nås.',
+    browser_preflight_ok: 'Produktbrowserens miljø er kontrolleret (ingen side er læst).',
+    browser_unverified: 'Produktbrowser er aktiveret, men miljøkontrol mangler.',
+    browser_disabled: 'Isoleret produktbrowser er slået fra.',
+  });
+
+  const STALE_CHECK_MS = 24 * 60 * 60 * 1000;
+
+  function toolModePresentation(mode, stopped = false) {
+    const key = Object.hasOwn(TOOL_MODES, mode) ? mode : 'standard';
+    const base = TOOL_MODES[key];
+    return {
+      mode: key,
+      badge: base.badge,
+      level: stopped ? 'red' : base.level,
+      note: stopped
+        ? `ASTINUS er sat på stop: værktøjskald er midlertidigt blokeret, indtil stop ophæves. ${base.note}`
+        : base.note,
+      stopped: Boolean(stopped),
+    };
+  }
+
+  function toolStatePresentation(state) {
+    const key = String(state || '').toLowerCase();
+    return Object.hasOwn(TOOL_STATES, key)
+      ? { state: key, ...TOOL_STATES[key] }
+      : { state: 'unverified', label: 'Ikke bekræftet', level: 'yellow' };
+  }
+
+  function toolProviderLabel(provider) {
+    if (provider == null || String(provider).trim() === '') return 'Ingen udbyder';
+    const key = String(provider).trim().toLowerCase();
+    return Object.hasOwn(TOOL_PROVIDERS, key) ? TOOL_PROVIDERS[key] : String(provider).trim().slice(0, 60);
+  }
+
+  function toolReasonText(reason) {
+    const key = String(reason || '').trim().toLowerCase();
+    if (!key) return 'Statusårsag ikke nærmere angivet.';
+    return Object.hasOwn(TOOL_REASONS, key) ? TOOL_REASONS[key] : 'Statusårsag ikke nærmere angivet.';
+  }
+
+  function formatToolCheckedAt(checkedAt, nowMs = Date.now()) {
+    if (typeof checkedAt !== 'string' || !Number.isFinite(Date.parse(checkedAt))) {
+      return { text: 'Ikke kontrolleret', stale: false };
+    }
+    const parsed = Date.parse(checkedAt);
+    const formatted = new Date(parsed).toLocaleString('da-DK', {
+      timeZone: 'Europe/Copenhagen',
+      dateStyle: 'short',
+      timeStyle: 'short',
+    });
+    const stale = (nowMs - parsed) > STALE_CHECK_MS;
+    return { text: stale ? `${formatted} (forældet kontrol)` : formatted, stale };
+  }
+
+  function classifyToolLane(row) {
+    const name = String(row?.name || '').toLowerCase();
+    const provider = String(row?.provider || '').toLowerCase();
+    if (name === 'run_openclaw_skill' || name === 'list_openclaw_skills') return 'openclaw_skill';
+    if (name === 'search_web' || name === 'get_maps_link') return 'search';
+    if (name.includes('product_page') || name.includes('product_reader') || provider === 'openclaw_browser' || provider === 'product_browser') {
+      return 'product_reader';
+    }
+    if (name === 'propose_browser_read' || name.includes('browser_read') || provider === 'webworkspace' || provider === 'browser' || provider === 'web_workspace') {
+      return 'chat_browser';
+    }
+    if (provider === 'handlemcp' || provider === 'handle_mcp' || name === 'get_delivery_slots' || name === 'query_handle_mcp' || name.includes('grocery') || name.includes('nemlig')) {
+      return 'handlemcp';
+    }
+    return 'other';
+  }
+
+  function toolPermissionLabel(allowed) {
+    return allowed === true ? 'Kan anmodes (tilladt)' : 'Ikke tilladt';
+  }
+
+  function toolRecoveryAction(row, { mode = 'standard', stopped = false } = {}) {
+    const lane = classifyToolLane(row);
+    const state = String(row?.state || '').toLowerCase();
+    const provider = String(row?.provider || '').toLowerCase();
+    if (stopped) {
+      return { label: 'Åbn stop/genoptag', view: 'agents', tab: 'overview', targetId: 'agents-overview-grid' };
+    }
+    if (mode === 'private_local' && state === 'blocked') {
+      return { label: 'Skift privat tilstand i chat', view: 'home', tab: '', targetId: 'chat-private-toggle' };
+    }
+    if (mode === 'isolated_mail' && state === 'blocked') {
+      return { label: 'Se mail-privatliv', view: 'agents', tab: 'integrations', targetId: 'email-privacy-pill' };
+    }
+    if (lane === 'openclaw_skill') {
+      return { label: 'Se skill-tilladelser', view: 'agents', tab: 'overview', targetId: 'openclaw-skills-list' };
+    }
+    if (lane === 'product_reader') {
+      return { label: 'Åbn produktbrowser', view: 'agents', tab: 'overview', targetId: 'oc-status' };
+    }
+    if (lane === 'search' || provider === 'openclaw') {
+      return { label: 'Åbn OpenClaw-gateway', view: 'agents', tab: 'overview', targetId: 'oc-status' };
+    }
+    if (lane === 'chat_browser') {
+      return { label: 'Se Webarbejde', view: 'agents', tab: 'overview', targetId: 'oc-status' };
+    }
+    if (lane === 'handlemcp') {
+      return { label: 'Åbn Mad & Indkøb', view: 'food', tab: 'meals', targetId: 'food-tab-meals' };
+    }
+    if (provider === 'mcp') {
+      return { label: 'Åbn MCP-servere', view: 'agents', tab: 'integrations', targetId: 'mcp-servers-list' };
+    }
+    return { label: 'Se indstillinger', view: 'agents', tab: 'settings', targetId: 'config-center-card' };
+  }
+
+  function sanitizeCapabilityRow(row) {
+    if (!row || typeof row !== 'object' || typeof row.name !== 'string' || !row.name.trim()) return null;
+    const state = Object.hasOwn(TOOL_STATES, String(row.state || '').toLowerCase())
+      ? String(row.state).toLowerCase()
+      : 'unverified';
+    return {
+      name: row.name.trim().slice(0, 80),
+      allowed: row.allowed === true,
+      provider: row.provider == null ? null : String(row.provider).trim().slice(0, 60),
+      state,
+      reason: typeof row.reason === 'string' ? row.reason.trim().slice(0, 80) : '',
+      checkedAt: typeof row.checkedAt === 'string' && Number.isFinite(Date.parse(row.checkedAt)) ? row.checkedAt : null,
+    };
+  }
+
+  function buildCoreLanes({ capabilities = null, openClawConn = null, openclawSkills = [], mode = 'standard', stopped = false } = {}) {
+    const tools = Array.isArray(capabilities?.tools) ? capabilities.tools.map(sanitizeCapabilityRow).filter(Boolean) : [];
+    const byLane = lane => tools.find(t => classifyToolLane(t) === lane) || null;
+    const enabledSkills = Array.isArray(openclawSkills) ? openclawSkills.filter(s => s?.enabled).length : 0;
+    const totalSkills = Array.isArray(openclawSkills) ? openclawSkills.length : 0;
+
+    const searchRow = byLane('search');
+    const productRow = byLane('product_reader');
+    const browserRow = byLane('chat_browser');
+    const handleRow = byLane('handlemcp');
+    const skillRow = byLane('openclaw_skill');
+
+    const ocGatewayDetail = openClawConn
+      ? `${openClawConn.search || 'Ukendt'} · ${openClawConn.test || 'Ingen søgning testet'}`
+      : 'Gateway-kontrol er ikke hentet endnu.';
+    const ocProductDetail = openClawConn
+      ? `${openClawConn.product || 'Fra'} (separat fra gateway-sundhed)`
+      : 'Produktbrowser-kontrol er ikke hentet endnu.';
+
+    const buildLane = ({ id, title, row, fallbackState, fallbackProvider, fallbackNote, extraDetail }) => {
+      const st = toolStatePresentation(row ? row.state : fallbackState);
+      const allowed = row ? row.allowed : false;
+      const permText = row ? toolPermissionLabel(allowed) : 'Afventer serverstatus';
+      const note = row ? toolReasonText(row.reason) : fallbackNote;
+      const checked = row
+        ? formatToolCheckedAt(row.checkedAt)
+        : (id === 'search' && openClawConn?.checkedAt ? formatToolCheckedAt(openClawConn.checkedAt) : { text: 'Ikke kontrolleret', stale: false });
+      const recovery = toolRecoveryAction(row || { name: id === 'openclaw_skill' ? 'run_openclaw_skill' : id === 'search' ? 'search_web' : id === 'product_reader' ? 'read_product_page' : id === 'chat_browser' ? 'propose_browser_read' : 'propose_grocery_cart', state: st.state, provider: fallbackProvider }, { mode, stopped });
+      return {
+        id,
+        title,
+        provider: toolProviderLabel(row ? row.provider : fallbackProvider),
+        permission: permText,
+        allowed,
+        state: st.state,
+        stateLabel: st.label,
+        level: st.level,
+        note,
+        extraDetail: extraDetail || '',
+        checkedText: checked.text,
+        stale: checked.stale,
+        recovery,
+      };
+    };
+
+    return [
+      buildLane({
+        id: 'search',
+        title: 'Søgning',
+        row: searchRow,
+        fallbackState: stopped || mode === 'private_local' ? 'blocked' : openClawConn?.verified ? 'verified' : openClawConn?.enabled ? 'unverified' : 'configured',
+        fallbackProvider: openClawConn?.enabled ? 'openclaw' : 'openai',
+        fallbackNote: 'Gateway-sundhed bekræfter aldrig en særskilt sidelæsning.',
+        extraDetail: ocGatewayDetail,
+      }),
+      buildLane({
+        id: 'product_reader',
+        title: 'Produktlæser',
+        row: productRow,
+        fallbackState: stopped || mode === 'private_local' ? 'blocked' : openClawConn?.browserEnabled ? 'unverified' : 'disabled',
+        fallbackProvider: 'openclaw_browser',
+        fallbackNote: 'Kontrolleres separat fra gateway-forbindelsen.',
+        extraDetail: ocProductDetail,
+      }),
+      buildLane({
+        id: 'chat_browser',
+        title: 'Chat-browser (Webarbejde)',
+        row: browserRow,
+        fallbackState: stopped || mode === 'private_local' ? 'blocked' : 'configured',
+        fallbackProvider: 'browser',
+        fallbackNote: 'Supplerer Webarbejde-panelet via særskilt godkendt sidelæsning.',
+        extraDetail: 'Kræver eksplicit URL-godkendelse pr. læsning.',
+      }),
+      buildLane({
+        id: 'handlemcp',
+        title: 'HandleMCP (Indkøb)',
+        row: handleRow,
+        fallbackState: stopped || mode === 'private_local' ? 'blocked' : 'configured',
+        fallbackProvider: 'handlemcp',
+        fallbackNote: 'Tilbud, leveringsvinduer og kurvforslag — aldrig automatisk betaling.',
+        extraDetail: 'Delvise eller mislykkede opslag vises separat.',
+      }),
+      buildLane({
+        id: 'openclaw_skill',
+        title: 'OpenClaw-skills (run_openclaw_skill)',
+        row: skillRow,
+        fallbackState: stopped || mode === 'private_local' ? 'blocked' : openClawConn?.verified ? 'verified' : 'unverified',
+        fallbackProvider: 'openclaw',
+        fallbackNote: 'Begrænset pr. skill og timekvote — et antal skills beviser ikke forbindelse.',
+        extraDetail: totalSkills ? `${enabledSkills}/${totalSkills} skills tilladt (beviser ikke tilgængelighed)` : 'Tilladelser styres pr. skill nedenfor.',
+      }),
+    ];
+  }
+
+  function readPrivateLocalToggle(doc, storage) {
+    const btn = doc?.getElementById?.('chat-private-toggle');
+    if (btn && typeof btn.getAttribute === 'function') {
+      const pressed = btn.getAttribute('aria-pressed');
+      if (pressed === 'true' || pressed === 'false') return pressed === 'true';
+    }
+    try {
+      return storage?.getItem?.('astinus_chat_private_local') === '1';
+    } catch {
+      return false;
+    }
+  }
+
+  function filterCapabilityTools(tools, { query = '', filter = 'all' } = {}) {
+    const cleanQuery = normalizeSearchText(query);
+    const terms = cleanQuery ? cleanQuery.split(' ').filter(Boolean) : [];
+    return (Array.isArray(tools) ? tools : []).filter(row => {
+      if (filter === 'allowed' && !row.allowed) return false;
+      if (filter !== 'all' && filter !== 'allowed' && row.state !== filter) return false;
+      if (!terms.length) return true;
+      const st = toolStatePresentation(row.state);
+      const hay = normalizeSearchText([
+        row.name,
+        toolProviderLabel(row.provider),
+        st.label,
+        toolPermissionLabel(row.allowed),
+        toolReasonText(row.reason),
+      ].join(' '));
+      return terms.every(term => hay.includes(term));
+    });
+  }
+
+  globalThis.JarvisToolCapabilities = Object.freeze({
+    MODES: TOOL_MODES,
+    STATES: TOOL_STATES,
+    REASONS: TOOL_REASONS,
+    modePresentation: toolModePresentation,
+    statePresentation: toolStatePresentation,
+    providerLabel: toolProviderLabel,
+    reasonText: toolReasonText,
+    formatCheckedAt: formatToolCheckedAt,
+    classifyLane: classifyToolLane,
+    permissionLabel: toolPermissionLabel,
+    recoveryAction: toolRecoveryAction,
+    sanitizeRow: sanitizeCapabilityRow,
+    buildCoreLanes,
+    readPrivateLocalToggle,
+    filterTools: filterCapabilityTools,
   });
 
   if (typeof document === 'undefined') return;
@@ -1344,6 +1679,7 @@
       try {
         const data = await api('/api/openclaw/connection', action ? {method:'POST',body:JSON.stringify(body)} : {});
         if (!current()) return;
+        latestOcConn = data;
         byId('oc-status').replaceChildren(...[
           'Søgning · ' + data.search, 'Seneste OpenClaw-opslag · ' + data.test,
           'Produktbrowser · ' + data.product,
@@ -1363,6 +1699,7 @@
         byId('oc-browserOff').hidden = !data.browserSaved;
         byId('oc-browserCheck').hidden = !data.browserEnabled || data.localOnly;
         if (action) feedback.textContent = action === 'test' ? data.test : action === 'check' ? data.search : 'Opsætning opdateret.';
+        renderToolCapabilities();
       } catch (error) {
         if (current()) {
           feedback.textContent = error.message;
@@ -1377,6 +1714,313 @@
     }
     byId('oc-port')?.addEventListener('input', event => { event.target.dataset.edited = 'yes'; });
     for (const action of ocActions) byId('oc-' + action)?.addEventListener('click', () => connection(action));
+
+    // --- A11 & A13: Værktøjer capabilities panel controller ---
+    let capEpoch = 0;
+    let capOwner = '';
+    let capPayload = null;
+    let capError = '';
+    let capDetailOpen = false;
+    let capFilter = 'all';
+    let capQuery = '';
+    let latestOcConn = null;
+    let latestControl = null;
+    let latestOcSkills = [];
+
+    function focusRecoveryTarget(recovery) {
+      if (!recovery) return;
+      if (recovery.view && recovery.view !== 'agents') {
+        navigate(recovery.view, recovery.tab ? { tab: recovery.tab } : {});
+      } else if (recovery.tab) {
+        setTab(recovery.tab);
+      }
+      if (recovery.targetId) {
+        const focusIt = () => {
+          const node = byId(recovery.targetId);
+          if (!node) return;
+          node.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+          if (typeof node.focus === 'function') {
+            if (!node.hasAttribute?.('tabindex') && !['BUTTON', 'INPUT', 'A', 'TEXTAREA'].includes(node.tagName)) {
+              node.setAttribute?.('tabindex', '-1');
+            }
+            node.focus();
+          }
+        };
+        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(focusIt);
+        else focusIt();
+      }
+    }
+
+    function resetToolCapabilities() {
+      capEpoch++;
+      capOwner = '';
+      capPayload = null;
+      capError = '';
+      capDetailOpen = false;
+      capFilter = 'all';
+      capQuery = '';
+      latestOcConn = null;
+      latestControl = null;
+      latestOcSkills = [];
+      byId('tools-cap-lanes')?.replaceChildren();
+      byId('tools-cap-list')?.replaceChildren();
+      if (byId('tools-cap-mode-note')) byId('tools-cap-mode-note').textContent = '';
+      if (byId('tools-cap-counts')) byId('tools-cap-counts').textContent = '';
+      if (byId('tools-cap-search')) byId('tools-cap-search').value = '';
+      byId('tools-cap-search-clear')?.classList.add('hidden');
+      byId('tools-cap-detail-panel')?.classList.add('hidden');
+      byId('tools-cap-stop-pill')?.classList.add('hidden');
+      const toggleBtn = byId('tools-cap-toggle-detail');
+      if (toggleBtn) {
+        toggleBtn.setAttribute('aria-expanded', 'false');
+        toggleBtn.textContent = 'Vis alle værktøjer';
+      }
+      const modePill = byId('tools-cap-mode-pill');
+      if (modePill) {
+        modePill.className = 'pill pill-neutral';
+        modePill.textContent = 'Standard';
+      }
+      const filterBtns = typeof document.querySelectorAll === 'function'
+        ? document.querySelectorAll('#tools-cap-filters [data-tool-filter]')
+        : [];
+      for (const btn of filterBtns) {
+        const active = btn.dataset?.toolFilter === 'all';
+        btn.classList?.toggle('active', active);
+        btn.setAttribute?.('aria-pressed', String(active));
+      }
+    }
+    byId('logout-settings')?.addEventListener('click', resetToolCapabilities);
+
+    function currentPrivateLocalState() {
+      const storage = typeof localStorage !== 'undefined' ? localStorage : null;
+      return readPrivateLocalToggle(document, storage);
+    }
+
+    function renderToolCapabilities() {
+      const card = byId('tools-capabilities-card');
+      if (!card) return;
+      const privateLocal = currentPrivateLocalState();
+      const effectiveMode = capPayload?.mode || (privateLocal || latestOcConn?.localOnly ? 'private_local' : 'standard');
+      const effectiveStopped = capPayload ? Boolean(capPayload.stopped) : Boolean(latestControl?.stopped);
+      const modeInfo = toolModePresentation(effectiveMode, effectiveStopped);
+
+      const modePill = byId('tools-cap-mode-pill');
+      if (modePill) {
+        modePill.className = `pill pill-${modeInfo.level}`;
+        modePill.textContent = modeInfo.badge;
+      }
+      const stopPill = byId('tools-cap-stop-pill');
+      if (stopPill) stopPill.classList.toggle('hidden', !effectiveStopped);
+
+      const modeNote = byId('tools-cap-mode-note');
+      if (modeNote) {
+        modeNote.textContent = capError ? `${capError} ${modeInfo.note}` : modeInfo.note;
+      }
+
+      const lanesHost = byId('tools-cap-lanes');
+      if (lanesHost) {
+        const lanes = buildCoreLanes({
+          capabilities: capPayload,
+          openClawConn: latestOcConn,
+          openclawSkills: latestOcSkills,
+          mode: modeInfo.mode,
+          stopped: effectiveStopped,
+        });
+        lanesHost.replaceChildren(...lanes.map(lane => {
+          const stateClass = lane.state === 'blocked' ? ' is-blocked' : lane.state === 'unverified' ? ' is-unverified' : '';
+          return el('article', {
+            className: `tool-lane-card${stateClass}`,
+            dataset: { toolLane: lane.id, toolState: lane.state },
+          },
+          el('div', { className: 'card-head' },
+            el('strong', { text: lane.title }),
+            pill(lane.level, lane.stateLabel),
+          ),
+          el('div', { className: 'tool-cap-meta' },
+            el('span', {}, 'Udbyder: ', el('strong', { text: lane.provider })),
+            el('span', {}, 'Tilladelse: ', el('strong', { text: lane.permission })),
+            el('span', {}, 'Seneste tjek: ', el('strong', { text: lane.checkedText })),
+          ),
+          el('div', { className: 'muted small-text', text: lane.note }),
+          lane.extraDetail ? el('div', { className: 'muted small-text', text: lane.extraDetail }) : null,
+          el('div', { className: 'row-actions' },
+            el('button', {
+              type: 'button',
+              className: 'ghost compact-btn',
+              text: lane.recovery.label,
+              onClick: () => focusRecoveryTarget(lane.recovery),
+            }),
+          ));
+        }));
+      }
+
+      const tools = Array.isArray(capPayload?.tools)
+        ? capPayload.tools.map(sanitizeCapabilityRow).filter(Boolean)
+        : [];
+      const countsNode = byId('tools-cap-counts');
+      if (countsNode) {
+        if (capError) {
+          countsNode.textContent = capError;
+        } else if (!capPayload) {
+          countsNode.textContent = 'Tryk på "Opdater værktøjsstatus" eller "Vis alle værktøjer" for fuld serverstatus.';
+        } else {
+          const allowedCount = tools.filter(t => t.allowed).length;
+          const verifiedCount = tools.filter(t => t.state === 'verified').length;
+          const blockedCount = tools.filter(t => t.state === 'blocked').length;
+          const unverifiedCount = tools.filter(t => t.state === 'unverified').length;
+          countsNode.textContent = `${tools.length} værktøjer · ${allowedCount} kan anmodes · ${verifiedCount} bekræftet · ${unverifiedCount} ikke bekræftet · ${blockedCount} blokeret`;
+        }
+      }
+
+      const detailPanel = byId('tools-cap-detail-panel');
+      const toggleBtn = byId('tools-cap-toggle-detail');
+      if (detailPanel) detailPanel.classList.toggle('hidden', !capDetailOpen);
+      if (toggleBtn) {
+        toggleBtn.setAttribute('aria-expanded', String(capDetailOpen));
+        toggleBtn.textContent = capDetailOpen ? 'Skjul værktøjsdetaljer' : 'Vis alle værktøjer';
+      }
+      const clearSearchBtn = byId('tools-cap-search-clear');
+      if (clearSearchBtn) clearSearchBtn.classList.toggle('hidden', !capQuery.trim());
+
+      const listHost = byId('tools-cap-list');
+      if (!listHost || !capDetailOpen) return;
+      if (capError) {
+        listHost.replaceChildren(el('div', { className: 'text-error small-text', text: capError }));
+        return;
+      }
+      if (!capPayload) {
+        listHost.replaceChildren(el('div', { className: 'muted small-text', text: 'Henter værktøjsstatus …' }));
+        return;
+      }
+      const filtered = filterCapabilityTools(tools, { query: capQuery, filter: capFilter });
+      if (!filtered.length) {
+        listHost.replaceChildren(el('div', {
+          className: 'muted small-text',
+          text: tools.length ? 'Ingen værktøjer matchede filteret.' : 'Ingen værktøjer returneret fra serveren.',
+        }));
+        return;
+      }
+      listHost.replaceChildren(...filtered.map(row => {
+        const st = toolStatePresentation(row.state);
+        const checked = formatToolCheckedAt(row.checkedAt);
+        const recovery = toolRecoveryAction(row, { mode: modeInfo.mode, stopped: effectiveStopped });
+        const stateClass = st.state === 'blocked' ? ' is-blocked' : st.state === 'unverified' ? ' is-unverified' : '';
+        return el('article', {
+          className: `tool-cap-row${stateClass}`,
+          role: 'listitem',
+          dataset: { toolName: row.name, toolState: st.state, toolAllowed: String(row.allowed) },
+        },
+        el('div', { className: 'card-head' },
+          el('strong', { className: 'mono-data', text: row.name }),
+          pill(st.level, st.label),
+        ),
+        el('div', { className: 'tool-cap-meta' },
+          el('span', {}, 'Udbyder: ', el('strong', { text: toolProviderLabel(row.provider) })),
+          el('span', {}, 'Tilladelse: ', el('strong', { text: toolPermissionLabel(row.allowed) })),
+          el('span', {}, 'Seneste tjek: ', el('strong', { text: checked.text })),
+        ),
+        el('div', { className: 'muted small-text', text: toolReasonText(row.reason) }),
+        el('div', { className: 'row-actions' },
+          el('button', {
+            type: 'button',
+            className: 'ghost compact-btn',
+            text: recovery.label,
+            onClick: () => focusRecoveryTarget(recovery),
+          }),
+        ));
+      }));
+    }
+
+    async function refreshToolCapabilities() {
+      const owner = getToken();
+      if (!owner) {
+        resetToolCapabilities();
+        capError = 'Status utilgængelig — log ind igen.';
+        renderToolCapabilities();
+        return { ok: false, status: 401 };
+      }
+      if (capOwner && capOwner !== owner) resetToolCapabilities();
+      capOwner = owner;
+      const requestedPrivate = currentPrivateLocalState();
+      const epoch = ++capEpoch;
+      const isCurrent = () => epoch === capEpoch && getToken() === owner && currentPrivateLocalState() === requestedPrivate;
+      const path = requestedPrivate ? '/api/assistant/capabilities?privateLocal=1' : '/api/assistant/capabilities';
+      capError = '';
+      if (byId('tools-cap-mode-note')) byId('tools-cap-mode-note').textContent = 'Henter værktøjsstatus …';
+      try {
+        const data = await api(path);
+        if (!isCurrent()) return { ok: false, stale: true };
+        if (!data || data.version !== 1 || !Array.isArray(data.tools)) {
+          capPayload = null;
+          capError = 'Status utilgængelig.';
+          renderToolCapabilities();
+          return { ok: false, status: 500 };
+        }
+        capPayload = {
+          version: 1,
+          mode: Object.hasOwn(TOOL_MODES, data.mode) ? data.mode : (requestedPrivate ? 'private_local' : 'standard'),
+          stopped: Boolean(data.stopped),
+          tools: data.tools.map(sanitizeCapabilityRow).filter(Boolean),
+        };
+        capError = '';
+        renderToolCapabilities();
+        return { ok: true, data: capPayload };
+      } catch (error) {
+        if (!isCurrent()) return { ok: false, stale: true };
+        capPayload = null;
+        const status = Number(error?.status || 0);
+        capError = (status === 401 || status === 403)
+          ? 'Status utilgængelig — adgang nægtet.'
+          : 'Status utilgængelig.';
+        renderToolCapabilities();
+        return { ok: false, status };
+      }
+    }
+
+    byId('tools-cap-refresh')?.addEventListener('click', () => {
+      refreshToolCapabilities().catch(() => {});
+    });
+    byId('tools-cap-toggle-detail')?.addEventListener('click', () => {
+      capDetailOpen = !capDetailOpen;
+      renderToolCapabilities();
+      if (capDetailOpen && !capPayload && getToken()) {
+        refreshToolCapabilities().catch(() => {});
+      }
+    });
+    byId('tools-cap-search')?.addEventListener('input', event => {
+      capQuery = String(event.target?.value || '');
+      renderToolCapabilities();
+    });
+    byId('tools-cap-search-clear')?.addEventListener('click', () => {
+      capQuery = '';
+      const input = byId('tools-cap-search');
+      if (input) { input.value = ''; input.focus?.(); }
+      renderToolCapabilities();
+    });
+    byId('tools-cap-filters')?.addEventListener('click', event => {
+      const btn = event.target?.closest?.('[data-tool-filter]') || (event.target?.dataset?.toolFilter ? event.target : null);
+      if (!btn?.dataset?.toolFilter) return;
+      capFilter = btn.dataset.toolFilter;
+      const allBtns = typeof document.querySelectorAll === 'function'
+        ? document.querySelectorAll('#tools-cap-filters [data-tool-filter]')
+        : [];
+      for (const b of allBtns) {
+        const active = b.dataset?.toolFilter === capFilter;
+        b.classList?.toggle('active', active);
+        b.setAttribute?.('aria-pressed', String(active));
+      }
+      renderToolCapabilities();
+    });
+    byId('chat-private-toggle')?.addEventListener('click', () => {
+      // Invalidate any in-flight capability request immediately on mode change.
+      capEpoch++;
+      if (!getToken()) return;
+      if (capDetailOpen || capPayload !== null) {
+        setTimeout(() => { refreshToolCapabilities().catch(() => {}); }, 0);
+      } else {
+        setTimeout(() => { renderToolCapabilities(); }, 0);
+      }
+    });
 
     async function refreshOpenClawSkills() {
       void connection();
@@ -1443,6 +2087,13 @@
         api('/api/self-development').catch(() => null),
         api('/api/updates').catch(() => null),
       ]);
+
+      latestControl = controlRes;
+      latestOcSkills = Array.isArray(openclawSkills) ? openclawSkills : [];
+      renderToolCapabilities();
+      if (capDetailOpen) {
+        refreshToolCapabilities().catch(() => {});
+      }
 
       renderAssistantControl(controlRes);
       renderUpdatesUI(updatesRes);
@@ -1551,7 +2202,7 @@
           title: 'OpenClaw Skills',
           level: 'neutral',
           badge: `${enabledOpenClaw}/${(openclawSkills || []).length} tilladt`,
-          metric: 'Read-only offentlige skills · se forbindelser under OpenClaw Skills',
+          metric: 'Read-only offentlige skills (antal beviser ikke forbindelse) · se Værktøjer',
         }),
         agentCard({
           title: 'Ollama Lokal Fallback',
@@ -4457,7 +5108,7 @@
       refresh().then(() => toast('Agentstatus opdateret.')).catch(error => toast(error.message));
     });
 
-    return Object.freeze({ refresh, setTab });
+    return Object.freeze({ refresh, setTab, refreshToolCapabilities, resetToolCapabilities });
   }
 
   globalThis.JarvisAgentsView = Object.freeze({ mount });
