@@ -10,6 +10,12 @@ Before the family leaves, can ASTINUS see that rain is likely during the school 
 
 **C30/A12** own the periodic check, tool selection and private preview. **C33/A15** own opt-in delivery to the kiosk and other channels. C29 supplies approved routines and preferences. C31 checks tool availability and local privacy. C32 handles requested follow-up actions. C34/A16 verify the [six household scenarios and silence tests](pulse.md#acceptance-scenarios) on a combined build. No new scheduler or automatic purchases.
 
+## Priority milestone — [Kiosk touch controls](kiosk-touch.md)
+
+The hallway screen should let the household turn off selected lights and pause or resume music without opening a phone. An authenticated owner can review and decide eligible proposals. Pulse can offer “Senere” on a shared reminder without granting authority over unrelated tasks.
+
+**C32-K/A14-K** build scoped actions, owner verification and the 480×320 interaction preview. **C33-K/A15-K** connect Hue, Sonos and Pulse to the device. **C34/A16** gate release on provider readback, duplicate-tap tests, privacy and a physical panel check. The K suffix denotes a kiosk work package inside the existing segment.
+
 ## Integration comes first
 
 At review, release/v11.0.0 still points to dc23125, before the final v10 merge and subsequent fixes. Take the published v10.0.4 commit into the integration branch first. Preserve both workstreams and their existing review history. Bring each branch up to date, then run one combined candidate before claiming integration.
