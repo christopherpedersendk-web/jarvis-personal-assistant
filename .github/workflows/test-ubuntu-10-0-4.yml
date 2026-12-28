@@ -1,0 +1,36 @@
+name: Test ASTINUS Ubuntu first install
+on:
+  push:
+    branches: ['ops/ubuntu-10-0-4-ecd29f66']
+permissions:
+  contents: read
+jobs:
+  ubuntu:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ecd29f6637b09001db6db8f5ca5b78893974dc2f
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Synthetic ASTINUS service, real pinned gateway and rollback
+        working-directory: jarvis-starter
+        run: |
+          set -euo pipefail
+          python3 -B test/openclaw_installer_test.py
+          node scripts/check-release-version.mjs v10.0.4
+          export JARVIS_ACCESS_TOKEN="$(openssl rand -hex 32)"
+          echo "::add-mask::$JARVIS_ACCESS_TOKEN"
+          sudo systemd-run --unit=astinus.service -p "User=$(id -un)" -p "WorkingDirectory=$PWD" --setenv=JARVIS_ACCESS_TOKEN="$JARVIS_ACCESS_TOKEN" --setenv=JARVIS_PORT=8787 --setenv=JARVIS_HOST=127.0.0.1 --setenv=JARVIS_DATA_DIR="$RUNNER_TEMP/astinus-fixture" "$(command -v node)" "$PWD/server.mjs"
+          curl -fsS --retry 10 --retry-connrefused --retry-delay 2 http://127.0.0.1:8787/health
+          sudo /usr/bin/python3 -I scripts/install-openclaw.py
+          sudo /usr/bin/python3 -I scripts/install-openclaw.py --install
+          curl -fsS -H "Authorization: Bearer $JARVIS_ACCESS_TOKEN" -H 'Content-Type: application/json' --data '{"action":"check"}' http://127.0.0.1:8787/api/openclaw/connection | jq -e '.enabled and .managed and .verified'
+          sudo /usr/bin/python3 -I scripts/install-openclaw.py --rollback
+          curl -fsS --retry 10 --retry-connrefused --retry-delay 2 http://127.0.0.1:8787/health
+          test ! -e /etc/openjarvis-research.env
+          test ! -d /opt/astinus-openclaw-10.0.4
+          ! systemctl is-active --quiet openjarvis-research.service
