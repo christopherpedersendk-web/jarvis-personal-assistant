@@ -115,17 +115,34 @@ try {
     report.browsers.push({ name, version: browser.version() });
 
     for (const width of widths) {
-      const context = await browser.newContext({ viewport: { width, height: 850 } });
+      const context = await browser.newContext({ viewport: { width, height: 850 }, serviceWorkers: 'block' });
       const page = await context.newPage();
       const consoleErrors = [];
       const pageErrors = [];
       const httpFailures = [];
-      page.on('console', msg => { if (msg.type() === 'error') consoleErrors.push(msg.text()); });
+      let capabilitiesOverride = null;
+      let allowExpectedCapError = false;
+      page.on('console', msg => {
+        if (msg.type() !== 'error') return;
+        if (allowExpectedCapError && /403|Failed to load resource/i.test(msg.text())) return;
+        consoleErrors.push(msg.text());
+      });
       page.on('pageerror', err => pageErrors.push(err.message));
-      page.on('response', res => { if (res.status() >= 400 && !res.url().includes('/api/auth/session')) httpFailures.push(`${res.status()} ${res.url()}`); });
+      let actionHistoryOverride = null;
+      page.on('response', res => {
+        if (res.status() < 400 || res.url().includes('/api/auth/session')) return;
+        if (allowExpectedCapError && res.url().includes('/api/assistant/capabilities')) return;
+        httpFailures.push(`${res.status()} ${res.url()}`);
+      });
       await context.route('**/*', async route => {
-        const reqOrigin = new URL(route.request().url()).origin;
-        if (reqOrigin !== origin) return route.abort();
+        const parsed = new URL(route.request().url());
+        if (parsed.origin !== origin) return route.abort();
+        if (actionHistoryOverride && /^\/api\/actions\/history(?:\/|$)/.test(parsed.pathname)) {
+          return actionHistoryOverride(route, parsed);
+        }
+        if (capabilitiesOverride && parsed.pathname === '/api/assistant/capabilities') {
+          return capabilitiesOverride(route, parsed);
+        }
         if (name !== 'webkit' || route.request().resourceType() !== 'document') return route.continue();
         // WebKit Playwright synchronizes screenshots with an injected empty body rule.
         // Allow precisely that rule in the synthetic page while retaining the other CSP checks.
@@ -185,6 +202,90 @@ try {
         await page.waitForSelector('#send:enabled', { timeout: 5000 });
         await page.locator('#send').click();
         await page.locator('#messages').filter({ hasText: 'Dagsplan ·' }).waitFor({ timeout: 5000 });
+
+        // A10: Owner Action History & cross-channel receipts (narrow 320px viewport + keyboard + stage boundaries).
+        const c28Probe = await fetch(`${origin}/api/actions/history`, { headers: { Authorization: `Bearer ${token}` } });
+        if (c28Probe.status === 200) {
+          const unauth = await fetch(`${origin}/api/actions/history`);
+          assert.equal(unauth.status, 401, `${name}: /api/actions/history must reject signed-out requests`);
+          const missing = await fetch(`${origin}/api/actions/history/calendar%3Amissing`, { headers: { Authorization: `Bearer ${token}` } });
+          assert.equal(missing.status, 404, `${name}: unknown action ID must return 404`);
+          await page.locator('#decision-log-summary').press('Space');
+          await page.locator('#action-history-status').filter({ hasText: /handlinger registreret/i }).waitFor({ timeout: 5000 });
+          await page.locator('#decision-log-summary').click();
+        }
+        const syntheticActions = [
+          {
+            id: 'calendar:one', kind: 'calendar', stage: 'executed', result: 'Oprettet',
+            origin: 'web', channel: 'discord',
+            createdAt: '2026-12-24T08:00:00.000Z', decidedAt: '2026-12-24T08:01:00.000Z',
+            finishedAt: '2026-12-24T08:01:01.000Z', at: '2026-12-24T08:01:01.000Z', expiresAt: '2026-12-24T08:30:00.000Z',
+          },
+          {
+            id: 'approval:rev-1', kind: 'approval', stage: 'approved', result: 'Godkendt uden udførelse',
+            origin: 'web', channel: 'web',
+            createdAt: '2026-12-24T08:02:00.000Z', decidedAt: '2026-12-24T08:03:00.000Z',
+            finishedAt: null, at: '2026-12-24T08:03:00.000Z', expiresAt: null,
+          },
+          {
+            id: 'calendar:unc-1', kind: 'calendar', stage: 'unknown', result: 'Ukendt udfald',
+            origin: 'web', channel: 'discord',
+            createdAt: '2026-12-24T08:04:00.000Z', decidedAt: '2026-12-24T08:05:00.000Z',
+            finishedAt: null, at: '2026-12-24T08:05:00.000Z', expiresAt: null,
+          },
+          {
+            id: 'grocery:one', kind: 'grocery', stage: 'pending', result: 'Afventer',
+            origin: 'voice', channel: null,
+            createdAt: '2026-12-24T08:06:00.000Z', decidedAt: null,
+            finishedAt: null, at: '2026-12-24T08:06:00.000Z', expiresAt: '2026-12-24T09:00:00.000Z',
+          },
+        ];
+        actionHistoryOverride = async (route, url) => {
+          if (url.pathname === '/api/actions/history') {
+            return route.fulfill({
+              status: 200,
+              contentType: 'application/json',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ actions: syntheticActions, total: syntheticActions.length }),
+            });
+          }
+          const m = url.pathname.match(/^\/api\/actions\/history\/(.+)$/);
+          if (m) {
+            const found = syntheticActions.find(a => a.id === decodeURIComponent(m[1]));
+            return route.fulfill({
+              status: 200,
+              contentType: 'application/json',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ action: found || null }),
+            });
+          }
+          return route.continue();
+        };
+        try {
+          await page.locator('#decision-log-summary').press('Space');
+          await page.locator('#decision-log[open]').waitFor({ timeout: 5000 });
+          await page.locator('#action-history-list [data-action-id="calendar:one"]').waitFor({ timeout: 5000 });
+          await page.locator('#action-history-list [data-action-id="approval:rev-1"]').filter({ hasText: 'Godkendt (kun beslutning)' }).waitFor({ timeout: 5000 });
+          await page.locator('#action-history-list [data-action-id="calendar:unc-1"]').filter({ hasText: 'manuel kontrol' }).waitFor({ timeout: 5000 });
+          await page.locator('#action-history-list [data-action-id="grocery:one"]').filter({ hasText: 'Gå til gennemgang' }).waitFor({ timeout: 5000 });
+          await page.locator('#action-history-id').fill('calendar:one');
+          await page.locator('#action-history-id').press('Enter');
+          await page.locator('#action-history-detail [data-action-id="calendar:one"]').waitFor({ timeout: 5000 });
+          const detailText = await page.locator('#action-history-detail').innerText();
+          assert.match(detailText, /Oprindelse:\s*Web/);
+          assert.match(detailText, /Beslutningskanal:\s*Discord/);
+          assert.match(detailText, /Afsluttet:/);
+          await checkLayout(page, `${name}-${width}-action-history`);
+          await page.locator('#action-history-detail').getByRole('button', { name: 'Luk kvittering' }).click();
+          await page.locator('#action-history-detail').waitFor({ state: 'hidden', timeout: 5000 });
+          await page.locator('#action-history-id').fill('ugyldigt id');
+          await page.locator('#action-history-id').press('Enter');
+          await page.locator('#action-history-status').filter({ hasText: /gyldigt handlings-ID/i }).waitFor({ timeout: 5000 });
+          await page.locator('#action-history-id').fill('');
+          await page.locator('#decision-log-summary').click();
+        } finally {
+          actionHistoryOverride = null;
+        }
       }
 
       // Verify a real paused draft without authorizing any research requests.
@@ -301,6 +402,108 @@ try {
       await checkLayout(page, `${name}-${width}-agents-overview`);
       await page.screenshot({ caret: 'initial', path: join(artifacts, `${name}-${width}-agents.png`), fullPage: true });
 
+      // A11/A13: Compact Værktøjer view on 320px, 390px and 1280px (keyboard, lanes, states, stale check, privateLocal, stop, 403).
+      if (width === 320 || width === 390 || width === 1280) {
+        const capLive = await fetch(`${origin}/api/assistant/capabilities`, { headers: { Authorization: `Bearer ${token}` } });
+        if (capLive.status === 200) {
+          const capUnauth = await fetch(`${origin}/api/assistant/capabilities`);
+          assert.equal(capUnauth.status, 401, `${name}: /api/assistant/capabilities must require auth`);
+          const capJson = await capLive.json();
+          assert.equal(capJson.version, 1);
+          assert.ok(Array.isArray(capJson.tools));
+        }
+        let capScenario = 'isolated';
+        const capRequestedUrls = [];
+        capabilitiesOverride = async (route, url) => {
+          capRequestedUrls.push(url.pathname + url.search);
+          if (capScenario === 'denied') {
+            return route.fulfill({
+              status: 403,
+              contentType: 'application/json',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ error: 'Adgang nægtet.' }),
+            });
+          }
+          const isPriv = url.searchParams.get('privateLocal') === '1' || capScenario === 'private';
+          const isStopped = capScenario === 'stopped';
+          const payload = {
+            version: 1,
+            mode: isPriv ? 'private_local' : 'isolated_mail',
+            stopped: isStopped,
+            tools: [
+              { name: 'search_web', allowed: !isPriv && !isStopped, provider: 'openclaw', state: isPriv || isStopped ? 'blocked' : 'verified', reason: isStopped ? 'stopped' : isPriv ? 'private_local' : 'gateway_verified', checkedAt: '2026-12-28T15:56:08.780Z' },
+              { name: 'read_product_page', allowed: !isPriv && !isStopped, provider: 'openclaw_browser', state: isPriv || isStopped ? 'blocked' : 'unverified', reason: 'browser_unverified', checkedAt: '2026-12-20T09:00:00.000Z' },
+              { name: 'propose_browser_read', allowed: !isPriv && !isStopped, provider: 'webworkspace', state: isPriv || isStopped ? 'blocked' : 'configured', reason: 'review_required', checkedAt: null },
+              { name: 'propose_grocery_cart', allowed: !isPriv && !isStopped, provider: 'handlemcp', state: isPriv || isStopped ? 'blocked' : 'configured', reason: 'adapter_configured', checkedAt: null },
+              { name: 'run_openclaw_skill', allowed: !isPriv && !isStopped, provider: 'openclaw', state: isPriv || isStopped ? 'blocked' : 'unverified', reason: 'check_individual_skill', checkedAt: null },
+              { name: 'read_email', allowed: false, provider: null, state: 'blocked', reason: 'mail_isolation', checkedAt: null },
+              { name: 'control_home_device_forlaenget_dansk_testnavn', allowed: false, provider: null, state: 'disabled', reason: 'unknown_future_reason_code', checkedAt: null },
+            ],
+          };
+          return route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          });
+        };
+        try {
+          // Keyboard open detail panel
+          await page.locator('#tools-cap-toggle-detail').press('Space');
+          await page.locator('#tools-cap-detail-panel').waitFor({ state: 'visible', timeout: 5000 });
+          assert.equal(await page.locator('#tools-cap-toggle-detail').getAttribute('aria-expanded'), 'true');
+          await page.locator('#tools-cap-list [data-tool-name="search_web"]').waitFor({ timeout: 5000 });
+          await page.locator('#tools-cap-mode-pill').filter({ hasText: 'Isoleret lokal mail' }).waitFor({ timeout: 5000 });
+          await page.locator('#tools-cap-list [data-tool-name="read_product_page"]').filter({ hasText: 'forældet kontrol' }).waitFor({ timeout: 5000 });
+          await page.locator('#tools-cap-list [data-tool-name="control_home_device_forlaenget_dansk_testnavn"]').filter({ hasText: 'Statusårsag ikke nærmere angivet.' }).waitFor({ timeout: 5000 });
+          await checkLayout(page, `${name}-${width}-tools-capabilities`);
+
+          // Filter by state & search
+          await page.locator('#tools-cap-filters [data-tool-filter="blocked"]').click();
+          await page.locator('#tools-cap-list [data-tool-name="read_email"]').waitFor({ timeout: 5000 });
+          assert.equal(await page.locator('#tools-cap-list [data-tool-name="search_web"]').count(), 0);
+          await page.locator('#tools-cap-filters [data-tool-filter="all"]').click();
+          await page.locator('#tools-cap-search').fill('handlemcp');
+          await page.locator('#tools-cap-list [data-tool-name="propose_grocery_cart"]').waitFor({ timeout: 5000 });
+          await page.locator('#tools-cap-search-clear').click();
+
+          // Private local mode toggle requests ?privateLocal=1 and explains no local tool execution
+          await page.evaluate(() => {
+            const btn = document.getElementById('chat-private-toggle');
+            if (btn) btn.setAttribute('aria-pressed', 'true');
+          });
+          await page.locator('#tools-cap-refresh').click();
+          await page.locator('#tools-cap-mode-pill').filter({ hasText: 'Privat lokal tilstand' }).waitFor({ timeout: 5000 });
+          assert.ok(capRequestedUrls.some(u => u === '/api/assistant/capabilities?privateLocal=1'), `${name}-${width}: must pass privateLocal=1 when private toggle is on`);
+          await page.evaluate(() => {
+            const btn = document.getElementById('chat-private-toggle');
+            if (btn) btn.setAttribute('aria-pressed', 'false');
+          });
+
+          // Stopped state
+          capScenario = 'stopped';
+          await page.locator('#tools-cap-refresh').click();
+          await page.locator('#tools-cap-stop-pill').waitFor({ state: 'visible', timeout: 5000 });
+
+          // Access denied (403) shows "Status utilgængelig"
+          capScenario = 'denied';
+          allowExpectedCapError = true;
+          await page.locator('#tools-cap-refresh').click();
+          await page.locator('#tools-cap-mode-note').filter({ hasText: 'Status utilgængelig' }).waitFor({ timeout: 5000 });
+          allowExpectedCapError = false;
+
+          // Restore clean isolated state and collapse details before continuing
+          capScenario = 'isolated';
+          await page.locator('#tools-cap-refresh').click();
+          await page.locator('#tools-cap-list [data-tool-name="search_web"]').waitFor({ timeout: 5000 });
+          await page.locator('#tools-cap-toggle-detail').click();
+          await page.locator('#tools-cap-detail-panel').waitFor({ state: 'hidden', timeout: 5000 });
+        } finally {
+          allowExpectedCapError = false;
+          capabilitiesOverride = null;
+        }
+      }
+
       for (const tab of ['hub', 'integrations', 'kiosk', 'security', 'settings']) {
         await page.locator(`button[data-agents-tab="${tab}"]`).click();
         await page.locator(`#agents-tab-${tab}`).waitFor({ state: 'visible' });
@@ -406,6 +609,12 @@ try {
         assert.equal((await logoutDone).status(), 200);
         await page.locator('#login').waitFor({ state: 'visible', timeout: 5000 });
         await page.locator('#workspace').waitFor({ state: 'hidden', timeout: 5000 });
+        const clearedTools = await page.evaluate(() => ({
+          lanes: document.getElementById('tools-cap-lanes')?.childElementCount || 0,
+          list: document.getElementById('tools-cap-list')?.childElementCount || 0,
+          detailHidden: document.getElementById('tools-cap-detail-panel')?.classList.contains('hidden'),
+        }));
+        assert.deepEqual(clearedTools, { lanes: 0, list: 0, detailHidden: true }, `${name}-${width}: logout must clear Værktøjer state`);
         await page.reload({ waitUntil: 'domcontentloaded' });
         await page.locator('#login').waitFor({ state: 'visible', timeout: 5000 });
         await page.locator('#workspace').waitFor({ state: 'hidden', timeout: 5000 });

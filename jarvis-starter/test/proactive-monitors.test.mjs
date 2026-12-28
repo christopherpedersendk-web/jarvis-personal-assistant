@@ -185,13 +185,15 @@ test('ProactivePlanner enriches daily briefing with transit, home health, and pr
     inbox: [],
     proactiveDigests: [],
     priceWatches: [
-      { id: 'w1', title: 'Philips Hue Bridge', targetPriceDkk: 400, lastPriceDkk: 349 },
+      { id: 'w1', title: 'Philips Hue Bridge', targetPriceDkk: 400, lastPriceDkk: 349,
+        lastObservationStatus: 'ok', lastCheckedAt: '2026-12-02T06:40:00Z', lastObservedAt: '2026-12-02T06:40:00Z' },
     ],
   });
 
   const organizer = { upcoming: () => [] };
   const delivered = [];
   const extras = createDailyBriefingExtras({
+    now: () => new Date('2026-12-02T06:45:00.000Z'),
     rejseplanenClient: {
       status: () => ({ configured: true, defaultStopQuery: 'Emdrup St.' }),
       nextNear: async () => ({

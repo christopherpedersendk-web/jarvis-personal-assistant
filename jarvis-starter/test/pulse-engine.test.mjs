@@ -80,7 +80,9 @@ test('PulseEngine aligns with real ReceiptVault, FollowUpCases, PersonalTasks, f
       { id: 'job-1', title: 'Morgenrapport', status: 'failed', lastError: 'HTTP 429' },
     ],
     priceWatches: [
-      { id: 'pw-1', title: 'Sonos Era 100', store: 'HiFi', targetPriceDkk: 1800, lastPriceDkk: 1699 },
+      { id: 'pw-1', title: 'Sonos Era 100', store: 'HiFi', targetPriceDkk: 1800, lastPriceDkk: 1699,
+        lastObservationStatus: 'ok', checkIntervalMinutes: 720,
+        lastCheckedAt: cetDayUtc.toISOString(), lastObservedAt: cetDayUtc.toISOString() },
     ],
   });
 
