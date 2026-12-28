@@ -138,13 +138,16 @@ def prepare():
         for path in [NODE, RUNTIME, cache]:
             path.chmod(0o755)
             os.chown(path, uid, 0)
-        def build(*command):
-            subprocess.run(['runuser', '-u', user, '--', 'env', '-i', 'HOME=' + str(cache),
+        def build(*command, capture=False):
+            return subprocess.run(['runuser', '-u', user, '--', 'env', '-i', 'HOME=' + str(cache),
                             'PATH=' + str(NODE / 'bin') + ':' + PATH, *command],
-                           cwd=RUNTIME, env={'PATH':PATH}, timeout=900, check=True, umask=0o022)
+                           cwd=RUNTIME, env={'PATH':PATH}, timeout=900, check=True, umask=0o022,
+                           stdout=subprocess.PIPE if capture else None)
         build('tar', '-xJf', archive, '--strip-components=1', '-C', NODE)
         build('npm', 'ci', '--ignore-scripts', '--no-fund', '--no-audit')
         build('npm', 'audit', '--omit=dev', '--audit-level=high')
+        # Reject permissive dependency directories before plugin discovery.
+        build('chmod', '-R', 'go-w', 'node_modules')
         # OpenClaw prepares its package on first CLI use. Do it before the
         # service's read-only mount, without any service or operator secrets.
         build('node', '--input-type=module', '-e', '''
@@ -155,8 +158,12 @@ def prepare():
                 workspace:process.env.HOME, pluginPath:process.cwd()+'/node_modules/@openclaw/parallel-plugin'});
             writeFileSync(process.env.HOME+'/openclaw.json', JSON.stringify(cfg), {mode:0o600});
         ''')
-        build('OPENCLAW_CONFIG_PATH=' + str(cache / 'openclaw.json'), 'OPENCLAW_NO_AUTO_UPDATE=1',
-              'node', 'node_modules/openclaw/openclaw.mjs', 'config', 'validate', '--json')
+        validated = build('OPENCLAW_CONFIG_PATH=' + str(cache / 'openclaw.json'), 'OPENCLAW_NO_AUTO_UPDATE=1',
+              'node', 'node_modules/openclaw/openclaw.mjs', 'config', 'validate', '--json', capture=True)
+        report = json.loads(validated.stdout)
+        require(report.get('valid') is True and not any(
+            row.get('path', '').startswith(('plugins.', 'tools.web.search'))
+            for row in report.get('warnings', [])), 'OpenClaw search plugin validation failed.')
     finally:
         subprocess.run(['userdel', user], check=True)
     subprocess.run(['chown', '-hR', 'root:root', NODE, RUNTIME], check=True)
