@@ -1645,7 +1645,11 @@ async function handleLiveTool(name, args, { scope, isolated = false } = {}) {
           tools: ['list_mcp_servers', 'call_mcp_tool'],
         },
         openclaw: {
-          mode: process.env.JARVIS_OPENCLAW_CONTAINER === 'yes' ? 'contained_container' : 'browser_reader',
+          mode: process.env.JARVIS_OPENCLAW_CONTAINER === 'yes' ||
+            (typeof commerceBrowser !== 'undefined' && commerceBrowser?.status?.().backend === 'openclaw-contained') ? 'contained_container'
+            : typeof commerceBrowser !== 'undefined' && commerceBrowser ? 'browser_reader' : 'disabled',
+          connection: typeof openJarvis !== 'undefined' ? openJarvis.snapshot?.() : undefined,
+          searchProvider: typeof openJarvis !== 'undefined' && openJarvis.status().enabled ? 'openclaw' : 'openai',
           browserAvailable: Boolean(typeof commerceBrowser !== 'undefined' && commerceBrowser),
           enabledCount: enabledOpenClaw.length,
           totalCount: openClawList.length,
@@ -2651,7 +2655,8 @@ async function textReply(message, channel = 'text', progress = {}, scope = chann
         if (isolated && call.name === 'search_web') handler = (_, input) => isolatedResearchSearch(input.query);
         if (isolated && call.name === 'discover_capabilities') {
           handler = () => ({ tools: assistantTools.map(tool => tool.name).filter(allowedWithLocalMail),
-            email: 'local_only', handleMcpConfigured: groceryMcp.enabled() });
+            email: 'local_only', handleMcpConfigured: groceryMcp.enabled(),
+            openclaw: openJarvis.snapshot() });
         }
         if (call.name === 'search_web' || call.name === 'run_openclaw_skill') progress.research = true;
         progress.effectsPossible = true; // Conservative once any dispatcher is entered.
