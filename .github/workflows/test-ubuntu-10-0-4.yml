@@ -1,0 +1,48 @@
+name: Test ASTINUS Ubuntu first install
+on:
+  push:
+    branches: ['ops/ubuntu-10-0-4-5a2a0b3f']
+permissions:
+  contents: read
+jobs:
+  ubuntu:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 5a2a0b3f39f2d58daeb6e4084a3a6f82717e5257
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Synthetic ASTINUS service, real pinned gateway and rollback
+        working-directory: jarvis-starter
+        run: |
+          set -euo pipefail
+          python3 -B test/openclaw_installer_test.py
+          node scripts/check-release-version.mjs v10.0.4
+          export JARVIS_ACCESS_TOKEN="$(openssl rand -hex 32)"
+          echo "::add-mask::$JARVIS_ACCESS_TOKEN"
+          sudo tee /etc/systemd/system/astinus.service >/dev/null <<UNIT
+          [Service]
+          User=$(id -un)
+          WorkingDirectory=$PWD
+          Environment=JARVIS_ACCESS_TOKEN=$JARVIS_ACCESS_TOKEN
+          Environment=JARVIS_PORT=8787
+          Environment=JARVIS_HOST=127.0.0.1
+          Environment=JARVIS_DATA_DIR=$RUNNER_TEMP/astinus-fixture
+          ExecStart=$(command -v node) $PWD/server.mjs
+          UNIT
+          sudo systemctl daemon-reload
+          sudo systemctl start astinus.service
+          curl -fsS --retry 10 --retry-connrefused --retry-delay 2 http://127.0.0.1:8787/health
+          sudo /usr/bin/python3 -I scripts/install-openclaw.py
+          sudo /usr/bin/python3 -I scripts/install-openclaw.py --install
+          curl -fsS -H "Authorization: Bearer $JARVIS_ACCESS_TOKEN" -H 'Content-Type: application/json' --data '{"action":"check"}' http://127.0.0.1:8787/api/openclaw/connection | jq -e '.enabled and .managed and .verified'
+          curl -fsS -H "Authorization: Bearer $JARVIS_ACCESS_TOKEN" -H 'Content-Type: application/json' --data '{"action":"test"}' http://127.0.0.1:8787/api/openclaw/connection | jq -e '.test | startswith("Kilder modtaget")'
+          sudo /usr/bin/python3 -I scripts/install-openclaw.py --rollback
+          curl -fsS --retry 10 --retry-connrefused --retry-delay 2 http://127.0.0.1:8787/health
+          test ! -e /etc/openjarvis-research.env
+          test ! -d /opt/astinus-openclaw-10.0.4
+          ! systemctl is-active --quiet openjarvis-research.service
