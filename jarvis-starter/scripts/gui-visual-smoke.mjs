@@ -1402,7 +1402,7 @@ try {
 
       await a12Page.route('**/*', async route => {
         const parsed = new URL(route.request().url());
-        if (/^\/api\/(notifications|briefing\/daily\/send|discord)/.test(parsed.pathname)) {
+        if (route.request().method() !== 'GET' && /^\/api\/(notifications|briefing\/daily\/send|discord|email\/send|push)/.test(parsed.pathname)) {
           outboundNoticeCalls.push(`${route.request().method()} ${parsed.pathname}`);
         }
         if (parsed.pathname === '/api/assistant/pulse-preview') {
