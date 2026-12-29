@@ -751,6 +751,27 @@ try {
           watchlistOverride = null;
         }
 
+        // Combined build check: verify real /api/assistant/professional-briefing auth, query rejection, no-store header, and unconfigured default.
+        if (width === 390) {
+          const pbUnauth = await fetch(`${origin}/api/assistant/professional-briefing`);
+          assert.equal(pbUnauth.status, 401, `${name}: /api/assistant/professional-briefing must reject signed-out requests`);
+          const pbQuery = await fetch(`${origin}/api/assistant/professional-briefing?client=test`, {
+            headers: { Authorization: `Bearer ${token}` },
+          });
+          assert.equal(pbQuery.status, 400, `${name}: /api/assistant/professional-briefing must reject query params`);
+          const pbLive = await fetch(`${origin}/api/assistant/professional-briefing`, {
+            headers: { Authorization: `Bearer ${token}` },
+          });
+          assert.equal(pbLive.status, 200, `${name}: owner GET /api/assistant/professional-briefing must return 200`);
+          assert.match(pbLive.headers.get('cache-control') || '', /private.*no-store/i);
+          const pbLiveJson = await pbLive.json();
+          assert.equal(pbLiveJson.version, 1);
+          assert.equal(pbLiveJson.mode, 'private_preview');
+          assert.equal(pbLiveJson.dataMode, 'unconfigured');
+          assert.deepEqual(pbLiveJson.incidents.items, []);
+          assert.deepEqual(pbLiveJson.nordic.items, []);
+        }
+
         // A12-W: Private Professional Morning Briefing (isolated canonical v10.3 fixture + variants; zero leakage to kiosk/home)
         let pbScenario = 'example';
         const pbRequestedUrls = [];
