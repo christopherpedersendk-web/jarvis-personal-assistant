@@ -306,7 +306,8 @@
       || Boolean(commandView.isPrivateLocal?.())
       || (!serverLocalOnly && !chatContext && canSendGroceryRead(byId('message')?.value || '', Date.now() < storeChoiceUntil))
       || (!serverLocalOnly && !chatContext && /^(?:(?:vis|find|hent|tjek) (?:tilbud og (?:leverings|afhentnings)tider|(?:leverings|afhentnings)tider og tilbud)(?: (?:hos|fra|på) (?:nemlig(?:\.com)?|bilkatogo|rema ?1000))?|(?:brug handlemcp til at (?:hente|finde)|vis|hent|find) (?:fem|5) (?:aktuelle )?tilbud(?: med priser)? (?:fra|hos) (?:henholdsvis )?nemlig(?:\.com)? og rema ?1000(?: med priser)?|brug handlemcp til at (?:undersøge|finde|tjekke|hente) (?:aktuelle )?tilbud på .{1,80} hos (?:alle butikker|de butikker,? du har adgang til))[?.!]?$/iu.test((byId('message')?.value || '').trim().replace(/\s+/gu, ' ')))
-      || /^(?:!sonos status|!web status|!dagsplan|!beslutninger(?:\s+[a-z_]+:[a-z0-9_-]{1,120})?|!opfølg(?:\s+\d+)?|hvad skal jeg være opmærksom på i dag[?]?)$/iu.test((byId('message')?.value || '').trim())
+      || /^!sonos status$/iu.test((byId('message')?.value || '').trim())
+      || /^(?:!web status|!dagsplan|!beslutninger(?:\s+[a-z_]+:[a-z0-9_-]{1,120})?|!opfølg(?:\s+\d+)?|hvad skal jeg være opmærksom på i dag[?]?)$/iu.test((byId('message')?.value || '').trim())
       || /^(?:!værktøjer|værktøjsstatus|hvilke værktøjer har du adgang til(?:,? hvilke virker,? og hvilke kræver yderligere opsætning)?)[?.!]?$/iu.test((byId('message')?.value || '').trim().replace(/\s+/gu, ' ')),
     streamMessage,
     onReply: ({ prompt, answer, execution }) => {
