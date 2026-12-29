@@ -2441,3 +2441,37 @@ test('C30-W owner briefing stays local, excludes kiosk, survives restart and rec
   assert.deepEqual((await f.api('GET',path)).data.incidents.items,[]);
   assert.doesNotMatch(f.serverLogs(),/SyntheticCanaryX/);
 });
+
+test('10.4 owner asks about actual tools and all-store offers without cloud inference', {timeout:30000}, async t=>{
+  const f=await fixture(t,{strictMail:true,toolAccess:true,withoutCloudKey:true});
+  const ask=async message=>(await f.api('POST','/api/message',{message})).data.answer;
+  const status=await ask('Hvilke værktøjer har du adgang til, hvilke virker,\nog hvilke kræver yderligere opsætning?');
+  assert.match(status,/HandleMCP · konfigureret · ikke testet/);
+  assert.match(status,/OpenClaw-produktbrowser/);
+  assert.doesNotMatch(status,/read_email|undefined/);
+  const capabilities='/api/assistant/capabilities';
+  const pair=await ask('Brug HandleMCP til at hente fem aktuelle tilbud med priser fra henholdsvis Nemlig og REMA 1000.');
+  assert.equal(pair.match(/Testpærer/g)?.length,2);
+  assert.doesNotMatch(pair,/Bilka/);
+  const stores=(await f.api('GET',capabilities)).data.groceryOffers;
+  assert.deepEqual(stores.map(r=>r.state),['connected','not_verified','connected']);
+  assert.equal((await f.api('GET',capabilities+'?privateLocal=1')).data.groceryOffers,undefined);
+  assert.match(await ask('!værktøjer'),/BilkaToGo · tilbud · ikke testet/);
+  const query='Brug handleMCP til at undersøge aktuelle tilbud på\nkylling hos de butikker, du har adgang til.';
+  assert.equal((await ask(query)).match(/ingen match/g)?.length,3);
+  assert.equal((await ask(query.replace('kylling','pærer'))).match(/Testpærer/g)?.length,3);
+  assert.match(await ask('!værktøjer'),/seneste opslag lykkedes/);
+  const failed=await ask(query.replace('kylling','offline'));
+  assert.equal(failed.match(/opslag mislykkedes/g)?.length,3);
+  assert.doesNotMatch(failed,/PRIVATE_MARKER|ingen match/);
+});
+
+test('10.4 owner delivery follow-up uses a fresh read without cloud and asks after two stores', {timeout:30000}, async t=>{
+  const f=await fixture(t,{strictMail:true,toolAccess:true,withoutCloudKey:true});
+  const ask=async message=>(await f.api('POST','/api/message',{message})).data.answer;
+  assert.match(await ask('Vis tilbud fra Nemlig'),/Testpærer/);
+  assert.match(await ask('Hvornår kan de levere?'),/Nemlig.com · Levering/);
+  await ask('Vis fem tilbud fra Nemlig og REMA 1000');
+  assert.match(await ask('Hvornår kan de levere i morgen?'),/Hvilken butik/);
+  assert.match(await ask('REMA 1000'),/REMA 1000 · Afhentning · \d{4}-\d{2}-\d{2}/);
+});

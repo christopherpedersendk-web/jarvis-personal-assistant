@@ -903,6 +903,159 @@
   });
 
   const STALE_CHECK_MS = 24 * 60 * 60 * 1000;
+  const GROCERY_OFFER_FRESH_MS = 5 * 60 * 1000;
+  const ISO_INSTANT_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/;
+
+  const GROCERY_STORE_LABELS = Object.freeze({
+    nemlig: 'Nemlig.com',
+    bilkatogo: 'BilkaToGo',
+    rema1000: 'REMA 1000',
+  });
+
+  const GROCERY_OFFER_STATES = Object.freeze({
+    connected: Object.freeze({
+      icon: '✓',
+      label: 'Seneste tilbudsopslag lykkedes',
+      level: 'green',
+      tone: 'is-ok',
+      guidance: 'Gælder kun seneste tilbudsopslag — bekræfter ikke priser, kurv, betaling eller leveringstider.',
+    }),
+    not_configured: Object.freeze({
+      icon: '○',
+      label: 'Mangler opsætning',
+      level: 'neutral',
+      tone: '',
+      guidance: 'Kontrollér HandleMCP-opsætningen i serverkonfigurationen.',
+    }),
+    not_verified: Object.freeze({
+      icon: '·',
+      label: 'Ikke testet',
+      level: 'neutral',
+      tone: '',
+      guidance: 'Ingen nylig kontrol registreret — status opdateres efter næste tilbudsopslag i chatten.',
+    }),
+    stale: Object.freeze({
+      icon: '⏱',
+      label: 'Forældet kontrol',
+      level: 'yellow',
+      tone: 'is-warn',
+      guidance: 'Seneste kontrol er over 5 minutter gammel — opdater efter et nyt tilbudsopslag i chatten.',
+    }),
+    timeout: Object.freeze({
+      icon: '⏱',
+      label: 'Tidsgrænse overskredet',
+      level: 'yellow',
+      tone: 'is-warn',
+      guidance: 'Butikken svarede ikke inden tidsfristen — forsøg igen senere fra chatten.',
+    }),
+    unavailable: Object.freeze({
+      icon: '!',
+      label: 'Opslag mislykkedes',
+      level: 'red',
+      tone: 'is-error',
+      guidance: 'Seneste tilbudsopslag fejlede — ingen tilbud er bekræftet.',
+    }),
+    access_denied: Object.freeze({
+      icon: '✕',
+      label: 'Adgang afvist',
+      level: 'red',
+      tone: 'is-error',
+      guidance: 'Kontrollér login og tilladelser i konfigurationen.',
+    }),
+    cache_read_only: Object.freeze({
+      icon: '⚠',
+      label: 'UV-cachen er skrivebeskyttet',
+      level: 'red',
+      tone: 'is-error',
+      guidance: 'Kontrollér tjenestens skriveadgang til UV-cachen på serveren.',
+    }),
+  });
+
+  const GROCERY_OFFER_UNKNOWN = Object.freeze({
+    icon: '?',
+    label: 'Ikke bekræftet',
+    level: 'yellow',
+    tone: 'is-warn',
+    guidance: 'Ukendt eller ugyldig kontrolstatus — behandles som ikke bekræftet.',
+  });
+
+  function formatCopenhagenInstant(value) {
+    if (typeof value !== 'string' || !ISO_INSTANT_RE.test(value.trim())) return null;
+    const ms = Date.parse(value.trim());
+    if (!Number.isFinite(ms)) return null;
+    return {
+      ms,
+      text: new Date(ms).toLocaleString('da-DK', {
+        timeZone: 'Europe/Copenhagen',
+        dateStyle: 'short',
+        timeStyle: 'short',
+        hourCycle: 'h23',
+      }),
+    };
+  }
+
+  function sanitizeGroceryOfferRow(row, nowMs = Date.now()) {
+    if (!row || typeof row !== 'object' || typeof row.store !== 'string' || !row.store.trim()) return null;
+    const storeKey = row.store.trim().toLowerCase().replace(/[\x00-\x1f\x7f]+/g, '').slice(0, 40);
+    if (!storeKey) return null;
+    const storeLabel = Object.hasOwn(GROCERY_STORE_LABELS, storeKey) ? GROCERY_STORE_LABELS[storeKey] : storeKey;
+    const rawState = typeof row.state === 'string' ? row.state.trim().toLowerCase() : '';
+    const hasCheckedValue = row.checkedAt !== null && row.checkedAt !== undefined && row.checkedAt !== '';
+    const parsedTime = hasCheckedValue ? formatCopenhagenInstant(row.checkedAt) : null;
+    const invalidTime = hasCheckedValue && !parsedTime;
+
+    let state = Object.hasOwn(GROCERY_OFFER_STATES, rawState) ? rawState : 'unknown';
+    let expiresAtMs = null;
+    if (['connected','unavailable','timeout','access_denied','cache_read_only'].includes(state)) {
+      if (!parsedTime || parsedTime.ms > nowMs) {
+        state = 'unknown';
+      } else if ((nowMs - parsedTime.ms) >= GROCERY_OFFER_FRESH_MS) {
+        state = 'stale';
+      } else {
+        expiresAtMs = parsedTime.ms + GROCERY_OFFER_FRESH_MS;
+      }
+    }
+    const meta = Object.hasOwn(GROCERY_OFFER_STATES, state) ? GROCERY_OFFER_STATES[state] : GROCERY_OFFER_UNKNOWN;
+    const checkedText = parsedTime
+      ? (state === 'stale' ? `${parsedTime.text} (udløbet >5 min.)` : parsedTime.text)
+      : (invalidTime ? 'Ugyldigt tidspunkt' : 'Ikke kontrolleret');
+
+    return Object.freeze({
+      store: storeKey,
+      storeLabel,
+      rawState: rawState || 'unknown',
+      state,
+      icon: meta.icon,
+      label: meta.label,
+      level: meta.level,
+      tone: meta.tone,
+      guidance: meta.guidance,
+      checkedAt: parsedTime ? row.checkedAt.trim() : null,
+      checkedText,
+      expiresAtMs,
+    });
+  }
+
+  function sanitizeGroceryOffers(rawOffers, nowMs = Date.now()) {
+    if (rawOffers === undefined || rawOffers === null) return null;
+    if (!Array.isArray(rawOffers)) return null;
+    return Object.freeze(rawOffers.slice(0, 12).map(row => sanitizeGroceryOfferRow(row, nowMs)).filter(Boolean));
+  }
+
+  function toolApprovalRequirement(name, reason = '') {
+    const key = String(name || '').trim().toLowerCase();
+    const r = String(reason || '').trim().toLowerCase();
+    if (key === 'propose_browser_read' || r === 'review_required') {
+      return Object.freeze({ required: true, label: 'Kræver URL-godkendelse' });
+    }
+    if (/^(?:propose_|github_hub_propose_|send_|add_|create_|update_|delete_)/.test(key) || key === 'call_mcp_tool') {
+      return Object.freeze({ required: true, label: 'Kræver ejergodkendelse' });
+    }
+    if (/^(?:list_|get_|search_|read_|discover_|run_openclaw_skill|run_lan_port_audit|run_password_breach_scan)/.test(key)) {
+      return Object.freeze({ required: false, label: 'Skrivebeskyttet' });
+    }
+    return Object.freeze({ required: false, label: 'Politikstyret' });
+  }
 
   function toolModePresentation(mode, stopped = false) {
     const key = Object.hasOwn(TOOL_MODES, mode) ? mode : 'standard';
@@ -1034,13 +1187,13 @@
     const skillRow = byLane('openclaw_skill');
 
     const ocGatewayDetail = openClawConn
-      ? `${openClawConn.search || 'Ukendt'} · ${openClawConn.test || 'Ingen søgning testet'}`
+      ? `Gateway: ${openClawConn.search || 'Ukendt'} · Seneste søgetest: ${openClawConn.test || 'Ingen søgning testet'}`
       : 'Gateway-kontrol er ikke hentet endnu.';
     const ocProductDetail = openClawConn
-      ? `${openClawConn.product || 'Fra'} (separat fra gateway-sundhed)`
+      ? `Produktbrowser: ${openClawConn.product || 'Fra'} (separat fra gateway-sundhed)`
       : 'Produktbrowser-kontrol er ikke hentet endnu.';
 
-    const buildLane = ({ id, title, row, fallbackState, fallbackProvider, fallbackNote, extraDetail }) => {
+    const buildLane = ({ id, title, row, fallbackName, fallbackState, fallbackProvider, fallbackNote, extraDetail, approvalOverride }) => {
       const st = toolStatePresentation(row ? row.state : fallbackState);
       const allowed = row ? row.allowed : false;
       const permText = row ? toolPermissionLabel(allowed) : 'Afventer serverstatus';
@@ -1048,12 +1201,15 @@
       const checked = row
         ? formatToolCheckedAt(row.checkedAt)
         : (id === 'search' && openClawConn?.checkedAt ? formatToolCheckedAt(openClawConn.checkedAt) : { text: 'Ikke kontrolleret', stale: false });
-      const recovery = toolRecoveryAction(row || { name: id === 'openclaw_skill' ? 'run_openclaw_skill' : id === 'search' ? 'search_web' : id === 'product_reader' ? 'read_product_page' : id === 'chat_browser' ? 'propose_browser_read' : 'propose_grocery_cart', state: st.state, provider: fallbackProvider }, { mode, stopped });
+      const approval = approvalOverride || toolApprovalRequirement(row ? row.name : fallbackName, row?.reason || '');
+      const recovery = toolRecoveryAction(row || { name: fallbackName, state: st.state, provider: fallbackProvider }, { mode, stopped });
       return {
         id,
         title,
         provider: toolProviderLabel(row ? row.provider : fallbackProvider),
         permission: permText,
+        approval: approval.label,
+        requiresApproval: approval.required,
         allowed,
         state: st.state,
         stateLabel: st.label,
@@ -1071,15 +1227,17 @@
         id: 'search',
         title: 'Søgning',
         row: searchRow,
+        fallbackName: 'search_web',
         fallbackState: stopped || mode === 'private_local' ? 'blocked' : openClawConn?.verified ? 'verified' : openClawConn?.enabled ? 'unverified' : 'configured',
         fallbackProvider: openClawConn?.enabled ? 'openclaw' : 'openai',
-        fallbackNote: 'Gateway-sundhed bekræfter aldrig en særskilt sidelæsning.',
+        fallbackNote: 'Gateway-sundhed bekræfter aldrig en særskilt sidelæsning eller individuelle skills.',
         extraDetail: ocGatewayDetail,
       }),
       buildLane({
         id: 'product_reader',
         title: 'Produktlæser',
         row: productRow,
+        fallbackName: 'read_product_page',
         fallbackState: stopped || mode === 'private_local' ? 'blocked' : openClawConn?.browserEnabled ? 'unverified' : 'disabled',
         fallbackProvider: 'openclaw_browser',
         fallbackNote: 'Kontrolleres separat fra gateway-forbindelsen.',
@@ -1089,6 +1247,7 @@
         id: 'chat_browser',
         title: 'Chat-browser (Webarbejde)',
         row: browserRow,
+        fallbackName: 'propose_browser_read',
         fallbackState: stopped || mode === 'private_local' ? 'blocked' : 'configured',
         fallbackProvider: 'browser',
         fallbackNote: 'Supplerer Webarbejde-panelet via særskilt godkendt sidelæsning.',
@@ -1098,19 +1257,22 @@
         id: 'handlemcp',
         title: 'HandleMCP (Indkøb)',
         row: handleRow,
+        fallbackName: 'list_grocery_offers',
         fallbackState: stopped || mode === 'private_local' ? 'blocked' : 'configured',
         fallbackProvider: 'handlemcp',
-        fallbackNote: 'Tilbud, leveringsvinduer og kurvforslag — aldrig automatisk betaling.',
-        extraDetail: 'Delvise eller mislykkede opslag vises separat.',
+        fallbackNote: 'Tilbud og tider er skrivebeskyttede; kurvforslag kræver ejergodkendelse og stopper altid før betaling.',
+        extraDetail: 'Se seneste tilbudsopslag pr. butik ovenfor — én butik bekræfter aldrig de øvrige.',
+        approvalOverride: { required: true, label: 'Tilbud skrivebeskyttet · kurv kræver godkendelse' },
       }),
       buildLane({
         id: 'openclaw_skill',
         title: 'OpenClaw-skills (run_openclaw_skill)',
         row: skillRow,
-        fallbackState: stopped || mode === 'private_local' ? 'blocked' : openClawConn?.verified ? 'verified' : 'unverified',
+        fallbackName: 'run_openclaw_skill',
+        fallbackState: stopped || mode === 'private_local' ? 'blocked' : 'unverified',
         fallbackProvider: 'openclaw',
-        fallbackNote: 'Begrænset pr. skill og timekvote — et antal skills beviser ikke forbindelse.',
-        extraDetail: totalSkills ? `${enabledSkills}/${totalSkills} skills tilladt (beviser ikke tilgængelighed)` : 'Tilladelser styres pr. skill nedenfor.',
+        fallbackNote: 'Begrænset pr. skill og timekvote — et antal tilladte skills eller gateway-status beviser ikke forbindelse.',
+        extraDetail: totalSkills ? `${enabledSkills}/${totalSkills} skills tilladt (ikke individuelt testet — beviser ikke tilgængelighed)` : 'Tilladelser styres pr. skill nedenfor (ikke individuelt testet).',
       }),
     ];
   }
@@ -1128,19 +1290,25 @@
     }
   }
 
-  function filterCapabilityTools(tools, { query = '', filter = 'all' } = {}) {
+  function filterCapabilityTools(tools, { query = '', filter = 'all', nowMs = Date.now() } = {}) {
     const cleanQuery = normalizeSearchText(query);
     const terms = cleanQuery ? cleanQuery.split(' ').filter(Boolean) : [];
     return (Array.isArray(tools) ? tools : []).filter(row => {
       if (filter === 'allowed' && !row.allowed) return false;
-      if (filter !== 'all' && filter !== 'allowed' && row.state !== filter) return false;
+      if (filter === 'stale') {
+        if (!formatToolCheckedAt(row.checkedAt, nowMs).stale) return false;
+      } else if (filter !== 'all' && filter !== 'allowed' && row.state !== filter) {
+        return false;
+      }
       if (!terms.length) return true;
       const st = toolStatePresentation(row.state);
+      const approval = toolApprovalRequirement(row.name, row.reason);
       const hay = normalizeSearchText([
         row.name,
         toolProviderLabel(row.provider),
         st.label,
         toolPermissionLabel(row.allowed),
+        approval.label,
         toolReasonText(row.reason),
       ].join(' '));
       return terms.every(term => hay.includes(term));
@@ -1151,11 +1319,17 @@
     MODES: TOOL_MODES,
     STATES: TOOL_STATES,
     REASONS: TOOL_REASONS,
+    GROCERY_OFFER_FRESH_MS,
+    GROCERY_STORE_LABELS,
+    GROCERY_OFFER_STATES,
     modePresentation: toolModePresentation,
     statePresentation: toolStatePresentation,
     providerLabel: toolProviderLabel,
     reasonText: toolReasonText,
     formatCheckedAt: formatToolCheckedAt,
+    sanitizeGroceryOfferRow,
+    sanitizeGroceryOffers,
+    approvalRequirement: toolApprovalRequirement,
     classifyLane: classifyToolLane,
     permissionLabel: toolPermissionLabel,
     recoveryAction: toolRecoveryAction,
@@ -2235,11 +2409,17 @@
           body: JSON.stringify({ stopped }),
         });
         if (stopped === true && typeof onStopVoice === 'function') onStopVoice();
+        latestControl = data;
         renderAssistantControl(data);
-        if (stopped !== undefined && typeof invalidateProfessionalBriefing === 'function') {
-          invalidateProfessionalBriefing(watchlistRevision);
+        if (stopped !== undefined) {
+          if (typeof invalidateToolCapabilitiesOnModeChange === 'function') {
+            invalidateToolCapabilitiesOnModeChange({ reload: !data?.stopped });
+          }
+          if (typeof invalidateProfessionalBriefing === 'function') {
+            invalidateProfessionalBriefing(watchlistRevision);
+          }
+          toast(stopped ? 'Alt er stoppet.' : 'ASTINUS er genoptaget.');
         }
-        if (stopped !== undefined) toast(stopped ? 'Alt er stoppet.' : 'ASTINUS er genoptaget.');
       } catch (error) {
         toast(error.message);
       } finally {
@@ -2371,7 +2551,23 @@
       }
     }
 
+    let capExpiryTimer = null;
+    function clearCapExpiryTimer() {
+      if (capExpiryTimer !== null) {
+        clearTimeout(capExpiryTimer);
+        capExpiryTimer = null;
+      }
+    }
+
+    function clearGroceryOffersDom() {
+      const host = byId('tools-cap-grocery-offers');
+      if (!host) return;
+      host.replaceChildren();
+      host.classList.add('hidden');
+    }
+
     function resetToolCapabilities() {
+      clearCapExpiryTimer();
       capEpoch++;
       capOwner = '';
       capPayload = null;
@@ -2382,6 +2578,7 @@
       latestOcConn = null;
       latestControl = null;
       latestOcSkills = [];
+      clearGroceryOffersDom();
       byId('tools-cap-lanes')?.replaceChildren();
       byId('tools-cap-list')?.replaceChildren();
       byId('tools-cap-health-summary')?.replaceChildren();
@@ -2412,14 +2609,111 @@
       }
     }
 
+    function invalidateToolCapabilitiesOnModeChange({ reload = true } = {}) {
+      const hadSnapshot = capDetailOpen || capPayload !== null;
+      clearCapExpiryTimer();
+      capEpoch++;
+      capPayload = null;
+      capError = '';
+      clearGroceryOffersDom();
+      renderToolCapabilities();
+      if (reload && hadSnapshot && getToken()) {
+        setTimeout(() => { refreshToolCapabilities().catch(() => {}); }, 0);
+      }
+    }
+
     function currentPrivateLocalState() {
       const storage = typeof localStorage !== 'undefined' ? localStorage : null;
       return readPrivateLocalToggle(document, storage);
     }
 
+    function renderGroceryOffersPanel({ effectiveMode, effectiveStopped, tools, nowMs }) {
+      const host = byId('tools-cap-grocery-offers');
+      clearCapExpiryTimer();
+      if (!host) return;
+      const offersTool = tools.find(t => t.name === 'list_grocery_offers');
+      const offersAllowed = offersTool ? offersTool.allowed === true : true;
+      if (!capPayload || capError || effectiveStopped || effectiveMode === 'private_local' || !offersAllowed) {
+        clearGroceryOffersDom();
+        return;
+      }
+
+      if (capPayload.rawGroceryOffers === null) {
+        host.classList.remove('hidden');
+        host.replaceChildren(
+          el('div', { className: 'card-head' },
+            el('strong', { text: 'HandleMCP · tilbudsstatus pr. butik' }),
+            pill('neutral', 'Ikke tilgængelig i v10.3.1'),
+          ),
+          el('div', {
+            className: 'muted small-text',
+            text: 'Serveren leverer ikke per-butik tilbudsstatus endnu (v10.3.1-kompatibel visning). Ingen butikker er bekræftet.',
+          }),
+        );
+        return;
+      }
+
+      const stores = sanitizeGroceryOffers(capPayload.rawGroceryOffers, nowMs) || [];
+      let soonestExpiry = null;
+      for (const s of stores) {
+        if (Number.isFinite(s.expiresAtMs)) {
+          soonestExpiry = soonestExpiry === null ? s.expiresAtMs : Math.min(soonestExpiry, s.expiresAtMs);
+        }
+      }
+      if (soonestExpiry !== null && typeof setTimeout === 'function') {
+        const delayMs = Math.max(50, soonestExpiry - nowMs + 25);
+        capExpiryTimer = setTimeout(() => {
+          capExpiryTimer = null;
+          if (!capPayload) return;
+          renderToolCapabilities();
+        }, delayMs);
+      }
+
+      host.classList.remove('hidden');
+      const header = el('div', { className: 'card-head' },
+        el('strong', { text: 'HandleMCP · seneste tilbudsopslag pr. butik' }),
+        pill('neutral', `${stores.filter(s => s.state === 'connected').length}/${stores.length} bekræftet (<5 min.)`),
+      );
+      const scopeNote = el('div', {
+        className: 'muted small-text',
+        text: 'Viser kun seneste list_grocery_offers-kald pr. butik (inkl. tomme svar). Bekræfter ikke priser, kurv, betaling, leveringstider eller andre butikker.',
+      });
+
+      if (!stores.length) {
+        host.replaceChildren(
+          header,
+          scopeNote,
+          el('div', { className: 'muted small-text', text: 'Ingen butikskontroller registreret endnu.' }),
+        );
+        return;
+      }
+
+      const grid = el('div', { className: 'grocery-offers-grid', role: 'list', 'aria-label': 'HandleMCP butikker' },
+        ...stores.map(store => el('article', {
+          className: `grocery-store-row${store.tone ? ` ${store.tone}` : ''}`,
+          role: 'listitem',
+          dataset: { groceryStore: store.store, groceryState: store.state },
+        },
+        el('div', { className: 'card-head' },
+          el('strong', {},
+            el('span', { className: 'grocery-store-icon', 'aria-hidden': 'true', text: store.icon }),
+            store.storeLabel,
+          ),
+          pill(store.level, store.label),
+        ),
+        el('div', { className: 'tool-cap-meta' },
+          el('span', {}, 'Seneste kontrol: ', el('strong', { className: 'mono-data', text: store.checkedText })),
+        ),
+        el('div', { className: 'muted small-text', text: store.guidance }))),
+      );
+
+      host.replaceChildren(header, scopeNote, grid);
+    }
+
     function renderToolCapabilities() {
       const card = byId('tools-capabilities-card');
       if (!card) return;
+      const nowMs = Date.now();
       const privateLocal = currentPrivateLocalState();
       const effectiveMode = capPayload?.mode || (privateLocal || latestOcConn?.localOnly ? 'private_local' : 'standard');
       const effectiveStopped = capPayload ? Boolean(capPayload.stopped) : Boolean(latestControl?.stopped);
@@ -2453,7 +2747,7 @@
       const healthSummary = byId('tools-cap-health-summary');
       if (healthSummary) {
         const unavailableLanes = lanes.filter(l => l.state === 'disabled' || l.state === 'blocked' || l.state === 'unverified');
-        const staleTools = tools.filter(t => formatToolCheckedAt(t.checkedAt).stale);
+        const staleTools = tools.filter(t => formatToolCheckedAt(t.checkedAt, nowMs).stale);
         const badges = [];
         if (effectiveStopped) badges.push(pill('red', 'Stop aktiv · alle kald blokeret'));
         if (unavailableLanes.length) {
@@ -2478,6 +2772,8 @@
         }
       }
 
+      renderGroceryOffersPanel({ effectiveMode: modeInfo.mode, effectiveStopped, tools, nowMs });
+
       const lanesHost = byId('tools-cap-lanes');
       if (lanesHost) {
         lanesHost.replaceChildren(...lanes.map(lane => {
@@ -2493,6 +2789,7 @@
           el('div', { className: 'tool-cap-meta' },
             el('span', {}, 'Udbyder: ', el('strong', { text: lane.provider })),
             el('span', {}, 'Tilladelse: ', el('strong', { text: lane.permission })),
+            el('span', {}, 'Godkendelse: ', el('strong', { text: lane.approval })),
             el('span', {}, 'Seneste tjek: ', el('strong', { text: lane.checkedText })),
           ),
           el('div', { className: 'muted small-text', text: lane.note }),
@@ -2518,7 +2815,8 @@
           const verifiedCount = tools.filter(t => t.state === 'verified').length;
           const blockedCount = tools.filter(t => t.state === 'blocked').length;
           const unverifiedCount = tools.filter(t => t.state === 'unverified').length;
-          countsNode.textContent = `${tools.length} værktøjer · ${allowedCount} kan anmodes · ${verifiedCount} bekræftet · ${unverifiedCount} ikke bekræftet · ${blockedCount} blokeret`;
+          const approvalCount = tools.filter(t => toolApprovalRequirement(t.name, t.reason).required).length;
+          countsNode.textContent = `${tools.length} værktøjer · ${allowedCount} kan anmodes · ${verifiedCount} bekræftet · ${unverifiedCount} ikke bekræftet · ${blockedCount} blokeret · ${approvalCount} kræver godkendelse`;
         }
       }
 
@@ -2542,7 +2840,7 @@
         listHost.replaceChildren(el('div', { className: 'muted small-text', text: 'Henter værktøjsstatus …' }));
         return;
       }
-      const filtered = filterCapabilityTools(tools, { query: capQuery, filter: capFilter });
+      const filtered = filterCapabilityTools(tools, { query: capQuery, filter: capFilter, nowMs });
       if (!filtered.length) {
         listHost.replaceChildren(el('div', {
           className: 'muted small-text',
@@ -2552,21 +2850,23 @@
       }
       listHost.replaceChildren(...filtered.map(row => {
         const st = toolStatePresentation(row.state);
-        const checked = formatToolCheckedAt(row.checkedAt);
+        const checked = formatToolCheckedAt(row.checkedAt, nowMs);
+        const approval = toolApprovalRequirement(row.name, row.reason);
         const recovery = toolRecoveryAction(row, { mode: modeInfo.mode, stopped: effectiveStopped });
-        const stateClass = st.state === 'blocked' ? ' is-blocked' : st.state === 'unverified' ? ' is-unverified' : '';
+        const stateClass = st.state === 'blocked' ? ' is-blocked' : (st.state === 'unverified' || checked.stale) ? ' is-unverified' : '';
         return el('article', {
           className: `tool-cap-row${stateClass}`,
           role: 'listitem',
-          dataset: { toolName: row.name, toolState: st.state, toolAllowed: String(row.allowed) },
+          dataset: { toolName: row.name, toolState: st.state, toolAllowed: String(row.allowed), toolApproval: String(approval.required) },
         },
         el('div', { className: 'card-head' },
           el('strong', { className: 'mono-data', text: row.name }),
-          pill(st.level, st.label),
+          pill(st.level, checked.stale && st.state === 'verified' ? `${st.label} · Forældet` : st.label),
         ),
         el('div', { className: 'tool-cap-meta' },
           el('span', {}, 'Udbyder: ', el('strong', { text: toolProviderLabel(row.provider) })),
           el('span', {}, 'Tilladelse: ', el('strong', { text: toolPermissionLabel(row.allowed) })),
+          el('span', {}, 'Godkendelse: ', el('strong', { text: approval.label })),
           el('span', {}, 'Seneste tjek: ', el('strong', { text: checked.text })),
         ),
         el('div', { className: 'muted small-text', text: toolReasonText(row.reason) }),
@@ -2600,23 +2900,34 @@
       try {
         const data = await api(path);
         if (!isCurrent()) return { ok: false, stale: true };
-        if (!data || data.version !== 1 || !Array.isArray(data.tools)) {
+        if (!data || data.version !== 1 || !Array.isArray(data.tools)
+            || !Object.hasOwn(TOOL_MODES, data.mode) || (requestedPrivate && data.mode !== 'private_local')) {
+          clearCapExpiryTimer();
           capPayload = null;
           capError = 'Status utilgængelig.';
           renderToolCapabilities();
           return { ok: false, status: 500 };
         }
+        const resolvedMode = data.mode;
+        const resolvedStopped = Boolean(data.stopped);
+        const sanitizedTools = data.tools.map(sanitizeCapabilityRow).filter(Boolean);
+        const offersAllowed = sanitizedTools.find(t => t.name === 'list_grocery_offers')?.allowed === true;
+        const rawGroceryOffers = (!resolvedStopped && resolvedMode !== 'private_local' && offersAllowed && Array.isArray(data.groceryOffers))
+          ? data.groceryOffers.slice(0, 12)
+          : null;
         capPayload = {
           version: 1,
-          mode: Object.hasOwn(TOOL_MODES, data.mode) ? data.mode : (requestedPrivate ? 'private_local' : 'standard'),
-          stopped: Boolean(data.stopped),
-          tools: data.tools.map(sanitizeCapabilityRow).filter(Boolean),
+          mode: resolvedMode,
+          stopped: resolvedStopped,
+          tools: sanitizedTools,
+          rawGroceryOffers,
         };
         capError = '';
         renderToolCapabilities();
         return { ok: true, data: capPayload };
       } catch (error) {
         if (!isCurrent()) return { ok: false, stale: true };
+        clearCapExpiryTimer();
         capPayload = null;
         const status = Number(error?.status || 0);
         capError = (status === 401 || status === 403)
@@ -2624,6 +2935,13 @@
           : 'Status utilgængelig.';
         renderToolCapabilities();
         return { ok: false, status };
+      }
+    }
+
+    function notifyToolActivity() {
+      if (!getToken()) return;
+      if (capPayload !== null || capDetailOpen) {
+        refreshToolCapabilities().catch(() => {});
       }
     }
 
@@ -2662,14 +2980,8 @@
       renderToolCapabilities();
     });
     byId('chat-private-toggle')?.addEventListener('click', () => {
-      // Invalidate any in-flight capability request immediately on mode change.
-      capEpoch++;
-      if (!getToken()) return;
-      if (capDetailOpen || capPayload !== null) {
-        setTimeout(() => { refreshToolCapabilities().catch(() => {}); }, 0);
-      } else {
-        setTimeout(() => { renderToolCapabilities(); }, 0);
-      }
+      // Clear previously displayed private/store capability snapshots immediately on mode change.
+      invalidateToolCapabilitiesOnModeChange({ reload: true });
       setTimeout(() => {
         renderPersonalMemory();
         renderWatchlist();
@@ -4135,7 +4447,7 @@
           list.append(el('div', { className: 'list-row' },
             el('div', { className: 'stack-sm' },
               el('strong', { text: `${skill.skillId} (${skill.callsLastHour}/${skill.maxCallsPerHour} t)` }),
-              el('span', { className: 'muted small-text', text: skill.description || '' }),
+              el('span', { className: 'muted small-text', text: `${skill.description ? `${skill.description} · ` : ''}${skill.enabled ? 'Tilladt i politik (ikke individuelt testet)' : 'Deaktiveret i politik'}` }),
             ),
             el('button', {
               type: 'button',
@@ -4236,9 +4548,9 @@
         }),
         agentCard({
           title: 'HandleMCP Dagligvarer',
-          level: grocRes?.provider ? 'green' : 'neutral',
-          badge: pendingCarts ? `${pendingCarts} kurv(e)` : '3-butik klar',
-          metric: 'Nemlig.com · BilkaToGo · REMA 1000 (aldrig auto-betaling)',
+          level: 'neutral',
+          badge: pendingCarts ? `${pendingCarts} kurv(e)` : (grocRes?.provider ? 'Konfigureret' : 'Ikke opsat'),
+          metric: 'Nemlig.com · BilkaToGo · REMA 1000 · se Værktøjer for butikskontrol (aldrig auto-betaling)',
           actionLabel: 'Åbn Indkøb',
           onAction: () => navigate('food', { tab: 'meals' }),
         }),
@@ -7215,6 +7527,7 @@
       setTab,
       refreshToolCapabilities,
       resetToolCapabilities,
+      notifyToolActivity,
       refreshPersonalMemory,
       refreshWatchlist,
       refreshProfessionalBriefing,

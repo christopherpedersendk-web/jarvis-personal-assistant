@@ -308,6 +308,10 @@ try {
         await page.locator('#chat-private-toggle').click();
         assert.equal(await page.locator('#chat-private-toggle').getAttribute('aria-pressed'), 'false');
         await page.locator('#chat-readiness').filter({ hasText: 'OpenAI API-nøgle mangler' }).waitFor({ timeout: 5000 });
+        for (const prompt of ['Vis tilbud fra Nemlig', 'Hvornår kan de levere i morgen?', 'Vis afhentningstider hos REMA 1000']) {
+          await page.locator('#message').fill(prompt);
+          await page.waitForSelector('#send:enabled', { timeout: 5000 });
+        }
         await page.locator('#message').fill('Vis tilbud og leveringstider');
         await page.waitForSelector('#send:enabled', { timeout: 5000 });
         await page.locator('#message').fill('!dagsplan');
@@ -1077,6 +1081,7 @@ try {
           lanes: document.getElementById('tools-cap-lanes')?.childElementCount || 0,
           list: document.getElementById('tools-cap-list')?.childElementCount || 0,
           detailHidden: document.getElementById('tools-cap-detail-panel')?.classList.contains('hidden'),
+          groceryOffersHidden: document.getElementById('tools-cap-grocery-offers')?.classList.contains('hidden'),
           pulseSuggestions: document.getElementById('pulse-suggestions-list')?.childElementCount || 0,
           memoryApproved: document.getElementById('memory-approved-list')?.childElementCount || 0,
           watchlistItems: document.getElementById('watchlist-list')?.childElementCount || 0,
@@ -1087,6 +1092,7 @@ try {
           lanes: 0,
           list: 0,
           detailHidden: true,
+          groceryOffersHidden: true,
           pulseSuggestions: 0,
           memoryApproved: 0,
           watchlistItems: 0,
@@ -1105,6 +1111,228 @@ try {
       report.cases.push({ browser: name, width, views: 4, foodTabs: 3, agentsTabs: 6, agents: 12, searchModal: true, contrast: 'passed', errors: 0 });
       await context.close();
     }
+
+    // A13 v10.4: Isolated mobile (390px) & desktop (1280px) owner tool status, HandleMCP per-store offers,
+    // 5-minute clock expiry, legacy v10.3.1 fallback, denied/late replies, logout wipe, and exact Danish chat questions.
+    for (const width of [390, 1280]) {
+      const a13Ctx = await browser.newContext({ viewport: { width, height: 850 }, serviceWorkers: 'block' });
+      const a13Page = await a13Ctx.newPage();
+      const a13ConsoleErrors = [];
+      const a13PageErrors = [];
+      let allowDenied = false;
+      a13Page.on('console', msg => {
+        if (msg.type() !== 'error') return;
+        if (allowDenied && /403|Failed to load resource/i.test(msg.text())) return;
+        a13ConsoleErrors.push(msg.text());
+      });
+      a13Page.on('pageerror', err => a13PageErrors.push(err.message));
+
+      let capMode = 'legacy_10_3_1';
+      let releaseSlowCap = null;
+      const seenCapUrls = [];
+      const seenShopWrites = [];
+      const seenMessages = [];
+      const baseTools = [
+        { name: 'search_web', allowed: true, provider: 'openclaw', state: 'verified', reason: 'gateway_verified', checkedAt: '2026-12-29T16:15:00.000Z' },
+        { name: 'read_product_page', allowed: true, provider: 'openclaw_browser', state: 'unverified', reason: 'browser_unverified', checkedAt: '2026-12-27T10:00:00.000Z' },
+        { name: 'run_openclaw_skill', allowed: true, provider: 'openclaw', state: 'unverified', reason: 'check_individual_skill', checkedAt: null },
+        { name: 'propose_browser_read', allowed: true, provider: 'webworkspace', state: 'configured', reason: 'review_required', checkedAt: null },
+        { name: 'list_grocery_offers', allowed: true, provider: 'handlemcp', state: 'configured', reason: 'adapter_configured', checkedAt: null },
+        { name: 'propose_grocery_cart', allowed: true, provider: 'handlemcp', state: 'configured', reason: 'adapter_configured', checkedAt: null },
+      ];
+      const canonicalOffers = [
+        { store: 'nemlig', state: 'connected', checkedAt: '2026-12-29T16:17:47.000Z' },
+        { store: 'bilkatogo', state: 'not_verified', checkedAt: null },
+        { store: 'rema1000', state: 'cache_read_only', checkedAt: '2026-12-29T16:18:00.000Z' },
+      ];
+
+      await a13Ctx.route('**/*', async route => {
+        const parsed = new URL(route.request().url());
+        if (parsed.origin !== origin) return route.abort();
+        if (/^\/api\/grocery\/(offers|cart|slots|compare|search)/i.test(parsed.pathname)) {
+          seenShopWrites.push(parsed.pathname);
+        }
+        if (parsed.pathname === '/api/assistant/capabilities') {
+          seenCapUrls.push(parsed.pathname + parsed.search);
+          if (capMode === 'denied') {
+            return route.fulfill({ status: 403, contentType: 'application/json', body: JSON.stringify({ error: 'Adgang nægtet.' }) });
+          }
+          if (capMode === 'slow') {
+            await new Promise(resolve => { releaseSlowCap = resolve; });
+            return route.fulfill({
+              status: 200,
+              contentType: 'application/json',
+              body: JSON.stringify({ version: 1, mode: 'standard', stopped: false, tools: baseTools, groceryOffers: canonicalOffers }),
+            });
+          }
+          if (capMode === 'legacy_10_3_1') {
+            return route.fulfill({
+              status: 200,
+              contentType: 'application/json',
+              body: JSON.stringify({ version: 1, mode: 'standard', stopped: false, tools: baseTools }),
+            });
+          }
+          if (capMode === 'mixed_failures') {
+            return route.fulfill({
+              status: 200,
+              contentType: 'application/json',
+              body: JSON.stringify({
+                version: 1,
+                mode: 'standard',
+                stopped: false,
+                tools: baseTools,
+                groceryOffers: [
+                  { store: 'nemlig', state: 'access_denied', checkedAt: '2026-12-29T16:22:30.000Z' },
+                  { store: 'bilkatogo', state: 'timeout', checkedAt: '2026-12-29T16:22:30.000Z' },
+                  { store: 'rema1000', state: 'unavailable', checkedAt: '2026-12-29T16:22:30.000Z' },
+                ],
+              }),
+            });
+          }
+          if (parsed.searchParams.get('privateLocal') === '1') {
+            return route.fulfill({
+              status: 200,
+              contentType: 'application/json',
+              body: JSON.stringify({
+                version: 1,
+                mode: 'private_local',
+                stopped: false,
+                tools: baseTools.map(t => ({ ...t, allowed: false, state: 'blocked', reason: 'private_local' })),
+              }),
+            });
+          }
+          return route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({ version: 1, mode: 'standard', stopped: false, tools: baseTools, groceryOffers: canonicalOffers }),
+          });
+        }
+        if ((parsed.pathname === '/api/message' || parsed.pathname === '/api/message/stream') && route.request().method() === 'POST') {
+          const body = JSON.parse(route.request().postData() || '{}');
+          const prompt = String(body.message || '');
+          seenMessages.push(prompt);
+          if (/Hvilke værktøjer har du adgang til/i.test(prompt)) {
+            return route.fulfill({
+              status: 200,
+              contentType: 'application/json',
+              body: JSON.stringify({
+                answer: 'Værktøjsstatus · aktivering alene bekræfter ikke forbindelse.\nNemlig.com · tilbud · opslag lykkedes · 29.12.2026, 17.17\nBilkaToGo · tilbud · ikke testet\nREMA 1000 · tilbud · UV-cachen er skrivebeskyttet · 29.12.2026, 17.18',
+              }),
+            });
+          }
+          if (/Nemlig og REMA 1000/i.test(prompt)) {
+            return route.fulfill({
+              status: 200,
+              contentType: 'application/json',
+              body: JSON.stringify({
+                answer: 'HandleMCP · op til 5 tilbud pr. butik. Viser højst fem fund pr. butik.\nNemlig.com · Testæbler · 19 kr.\nREMA 1000 · UV-cachen er skrivebeskyttet. Kontrollér tjenestens skriveadgang.',
+              }),
+            });
+          }
+        }
+        return route.continue();
+      });
+
+      // Freeze clock at 2026-12-29T16:19:00Z while letting real timers flow until fastForward.
+      await a13Page.clock.install({ time: new Date('2026-12-29T16:19:00Z') });
+      await a13Page.goto(origin, { waitUntil: 'domcontentloaded' });
+      await a13Page.locator('#token').fill(token);
+      await a13Page.locator('#login-submit').click();
+      await a13Page.locator('#workspace').waitFor({ state: 'visible', timeout: 8000 });
+
+      // 1) Viewing Agenter page must NOT initiate shopping requests or extra capabilities probes
+      await a13Page.locator('.conversation-header [data-view="agents"]').click();
+      await a13Page.locator('#view-agents').waitFor({ state: 'visible' });
+      await a13Page.locator('#tools-capabilities-card').waitFor({ state: 'visible' });
+      assert.equal(seenCapUrls.length, 0, `${name}-${width}: viewing Agenter must not auto-probe /api/assistant/capabilities`);
+      assert.deepEqual(seenShopWrites, [], `${name}-${width}: viewing Agenter must never initiate shopping requests`);
+
+      // 2) Legacy v10.3.1 response without groceryOffers
+      await a13Page.locator('#tools-cap-refresh').click();
+      await a13Page.locator('#tools-cap-grocery-offers').filter({ hasText: 'Ikke tilgængelig i v10.3.1' }).waitFor({ timeout: 5000 });
+      await a13Page.locator('#tools-cap-grocery-offers').filter({ hasText: 'Ingen butikker er bekræftet' }).waitFor({ timeout: 5000 });
+
+      // 3) Canonical v10.4 mixed results at frozen clock 16:19:00Z + zero store retry buttons + layout check
+      capMode = 'v10_4';
+      await a13Page.locator('#tools-cap-refresh').click();
+      await a13Page.locator('#tools-cap-grocery-offers [data-grocery-store="nemlig"][data-grocery-state="connected"]').filter({ hasText: 'Seneste tilbudsopslag lykkedes' }).waitFor({ timeout: 5000 });
+      await a13Page.locator('#tools-cap-grocery-offers [data-grocery-store="bilkatogo"][data-grocery-state="not_verified"]').filter({ hasText: 'Ikke testet' }).waitFor({ timeout: 5000 });
+      await a13Page.locator('#tools-cap-grocery-offers [data-grocery-store="rema1000"][data-grocery-state="cache_read_only"]').filter({ hasText: 'UV-cachen er skrivebeskyttet' }).waitFor({ timeout: 5000 });
+      assert.equal(await a13Page.locator('#tools-cap-grocery-offers button').count(), 0, `${name}-${width}: UI must not offer store retry buttons`);
+      await checkLayout(a13Page, `${name}-${width}-a13-v104-offers`);
+
+      // 4) Advance frozen clock past both expirations (16:19:00Z -> 16:23:10Z, crossing 5-min boundary for 16:17:47Z) WITHOUT refreshing!
+      const callsBeforeExpiry = seenCapUrls.length;
+      await a13Page.clock.fastForward('04:10');
+      await a13Page.locator('#tools-cap-grocery-offers [data-grocery-store="nemlig"][data-grocery-state="stale"]').filter({ hasText: 'Forældet kontrol' }).waitFor({ timeout: 5000 });
+      assert.equal(seenCapUrls.length, callsBeforeExpiry, `${name}-${width}: 5-min expiry must happen client-side without extra probes`);
+
+      await a13Page.locator('#tools-cap-grocery-offers [data-grocery-store="rema1000"][data-grocery-state="stale"]').waitFor({ timeout: 5000 });
+
+      // 5) Timeout, access_denied (without password guessing), and unavailable states
+      capMode = 'mixed_failures';
+      await a13Page.locator('#tools-cap-refresh').click();
+      await a13Page.locator('#tools-cap-grocery-offers [data-grocery-store="nemlig"][data-grocery-state="access_denied"]').filter({ hasText: 'Adgang afvist' }).waitFor({ timeout: 5000 });
+      const deniedCardText = await a13Page.locator('#tools-cap-grocery-offers [data-grocery-store="nemlig"]').textContent();
+      assert.doesNotMatch(deniedCardText || '', /adgangskode|password|kodeord/i, `${name}-${width}: access_denied must not guess password issues`);
+      await a13Page.locator('#tools-cap-grocery-offers [data-grocery-store="bilkatogo"][data-grocery-state="timeout"]').filter({ hasText: 'Tidsgrænse overskredet' }).waitFor({ timeout: 5000 });
+      await a13Page.locator('#tools-cap-grocery-offers [data-grocery-store="rema1000"][data-grocery-state="unavailable"]').filter({ hasText: 'Opslag mislykkedes' }).waitFor({ timeout: 5000 });
+
+      // 6) Late out-of-order reply discarded after 403 denied
+      capMode = 'slow';
+      await a13Page.locator('#tools-cap-refresh').click();
+      await a13Page.waitForFunction(() => document.getElementById('tools-cap-mode-note')?.textContent?.includes('Henter'), null, { timeout: 5000 });
+      capMode = 'denied';
+      allowDenied = true;
+      await a13Page.locator('#tools-cap-refresh').click();
+      await a13Page.locator('#tools-cap-mode-note').filter({ hasText: 'adgang nægtet' }).waitFor({ timeout: 5000 });
+      await a13Page.locator('#tools-cap-grocery-offers').waitFor({ state: 'hidden', timeout: 5000 });
+      if (releaseSlowCap) releaseSlowCap();
+      await a13Page.waitForTimeout(100);
+      await a13Page.locator('#tools-cap-grocery-offers').waitFor({ state: 'hidden', timeout: 5000 });
+      allowDenied = false;
+
+      // 7) Exact Danish chat questions with fixtures only + post-chat refresh + zero localStorage persistence
+      capMode = 'v10_4';
+      await a13Page.locator('#tools-cap-refresh').click();
+      await a13Page.locator('#tools-cap-grocery-offers [data-grocery-store="nemlig"]').waitFor({ timeout: 5000 });
+      await a13Page.locator('a[data-view="home"]:visible').first().click();
+      await a13Page.locator('#view-home').waitFor({ state: 'visible' });
+      const q1 = 'Hvilke værktøjer har du adgang til, hvilke virker, og hvilke kræver yderligere opsætning?';
+      await a13Page.locator('#message').fill(q1);
+      await a13Page.waitForSelector('#send:enabled', { timeout: 5000 });
+      await a13Page.locator('#send').click();
+      await a13Page.locator('#messages').filter({ hasText: 'UV-cachen er skrivebeskyttet' }).waitFor({ timeout: 5000 });
+
+      const capCallsBeforeQ2 = seenCapUrls.length;
+      const q2 = 'Brug HandleMCP til at hente fem aktuelle tilbud med priser fra henholdsvis Nemlig og REMA 1000.';
+      await a13Page.locator('#message').fill(q2);
+      await a13Page.waitForSelector('#send:enabled', { timeout: 5000 });
+      await a13Page.locator('#send').click();
+      await a13Page.locator('#messages').filter({ hasText: 'Testæbler · 19 kr.' }).waitFor({ timeout: 5000 });
+      await a13Page.waitForTimeout(150);
+      assert.ok(seenCapUrls.length > capCallsBeforeQ2, `${name}-${width}: relevant HandleMCP chat reply should refresh loaded capability view`);
+      assert.ok(seenMessages.includes(q1) && seenMessages.includes(q2), `${name}-${width}: both exact Danish prompts must be submitted`);
+      assert.deepEqual(seenShopWrites, [], `${name}-${width}: no direct UI shopping requests initiated`);
+
+      const storedDump = await a13Page.evaluate(() => JSON.stringify({ ...localStorage }));
+      assert.doesNotMatch(storedDump, /groceryOffers|cache_read_only|Seneste tilbudsopslag/i, `${name}-${width}: never persist capability snapshots in localStorage`);
+
+      // 8) Logout clears store offers cleanly
+      await a13Page.locator('.conversation-header [data-view="agents"]').click();
+      await a13Page.locator('button[data-agents-tab="security"]').click();
+      await a13Page.locator('#logout-settings').click();
+      await a13Page.locator('#login').waitFor({ state: 'visible', timeout: 5000 });
+      const offersAfterLogout = await a13Page.evaluate(() => ({
+        hidden: document.getElementById('tools-cap-grocery-offers')?.classList.contains('hidden'),
+        text: document.getElementById('tools-cap-grocery-offers')?.textContent || '',
+      }));
+      assert.deepEqual(offersAfterLogout, { hidden: true, text: '' }, `${name}-${width}: logout must wipe HandleMCP store offers`);
+      assert.deepEqual(a13ConsoleErrors, [], `${name}-${width} A13 v10.4 console errors`);
+      assert.deepEqual(a13PageErrors, [], `${name}-${width} A13 v10.4 page errors`);
+      await a13Ctx.close();
+    }
+
     await browser.close();
     browser = null;
   }

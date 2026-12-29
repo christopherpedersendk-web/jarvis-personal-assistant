@@ -75,3 +75,23 @@ Use five lines for each PR handoff.
 ## 2026-12-29 · C30-W private professional briefing
 
 10.3 draft on the 10.2 integration baseline. Nine focused checks passed locally using synthetic data, including encrypted migration and restore, owner isolation, service matching, source outages and independent Nordic coverage. [Replay instructions and recovery limits](../v10.3/backend-replay.md). Next is A12-W private browser review, then combined regression. Live feeds, broader coverage, retention review and delivery remain pending.
+
+## 2026-12-29 · v10.4 C29/C31 and A13
+
+v10.3.1 is released. The installed owner reported successful chat offers from Nemlig and REMA after allowing the UV cache in systemd. BilkaToGo login investigation is deferred. This observation does not verify delivery or price units.
+
+[PR #183](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/pull/183) adds owner-only status, per-store offer evidence, selected Danish read-only routes, and cache lock diagnostics. [A13 handoff](../v10.4/antigravity.md) covers the UI and browser tests. Next gate is combined review of partial failures and stale or missing data. Remaining work includes validated package quantities and comparable unit prices, follow-up questions and proactive suggestions.
+
+For future installations only, ASTINUS_HANDLE_MCP_CACHE=yes opts the existing bootstrap into granting write access to /opt/astinus/.cache/uv when that cache exists at its canonical path. The default stays off. Existing 31-handlemcp-cache.conf files are preserved. This neither installs nor enables HandleMCP. Do not rerun the full bootstrap on a working service for this change.
+
+### C31 follow-up and price evidence · 29 December 2026
+
+Owner web chat can read one named store and ask for fresh delivery or pickup times in Danish without a cloud model. The immediate prior explicit user turn is eligible for five minutes. Multiple stores, private turns and missing context require clarification. Today and tomorrow use Copenhagen time. REMA times are labelled as pickup. Direct offer replies distinguish supplied kg prices from calculations using a single explicit package weight. No parsing of product names or multipacks. Store data conventions and live delivery still need verification.
+
+Acceptance replay in test/v10-4-owner-tools.test.mjs and test/v5-server.test.mjs covers store selection, time boundaries, local price calculations, and two-store clarification without a cloud key. Next is A13 integration against the unchanged capability contract. No automatic external fallback or booking.
+
+### v10.4.0 integration candidate · 29 December 2026
+
+Combined [C29/C31 #183](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/pull/183) at c0c3dc71 with [A13 #184](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/pull/184) at e6a9209c on 31b64898. This candidate replaces the need to merge the two source PRs separately. See the integration PR for exact CI evidence. The owner chat can submit the additional delivery queries without a cloud key and the UI ages failed observations as well as successful ones. Unknown modes cannot expose store evidence.
+
+Before rollout, verify the release commit and lightweight tag. After owner-controlled staging, check !værktøjer, one named store, “Hvornår kan de levere i morgen?” and a two-store clarification. Confirm privacy mode clears the panel and leaving it open expires old results without probing stores. Live packaging, fulfilment and BilkaToGo login remain outside the test evidence. No automatic external fallback. Next planned milestone is a private Pulse preview with a seven-day evaluation before any opt-in notification.
