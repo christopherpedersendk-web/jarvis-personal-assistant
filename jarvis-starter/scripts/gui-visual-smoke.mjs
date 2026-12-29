@@ -1203,7 +1203,7 @@ try {
             body: JSON.stringify({ version: 1, mode: 'standard', stopped: false, tools: baseTools, groceryOffers: canonicalOffers }),
           });
         }
-        if (parsed.pathname === '/api/message' && route.request().method() === 'POST') {
+        if ((parsed.pathname === '/api/message' || parsed.pathname === '/api/message/stream') && route.request().method() === 'POST') {
           const body = JSON.parse(route.request().postData() || '{}');
           const prompt = String(body.message || '');
           seenMessages.push(prompt);
