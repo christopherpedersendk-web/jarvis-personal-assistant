@@ -683,7 +683,8 @@ let lastShadowCheck = null;
 function shadowCheck() {
   const stopped = providerControl.isStopped();
   const view = previewPulse(state, {stopped,price:previewReader?.peek(), forecast:stopped ? null : energyWeatherClient.peekForecast(),
-    upcoming:!stopped && ownerChoice(state,'gamePrep') ? organizer.upcoming(1) : []});
+    upcoming:!stopped && ownerChoice(state,'gamePrep') ? organizer.upcoming(1) : [],
+    calendar:!stopped && ownerChoice(state,'gamePrep')==='calendar' ? googleCalendar.cached({days:2}) : null});
   lastShadowCheck = {checkedAt:view.checkedAt,nextCheckAt:view.nextCheckAt};
   return view;
 }

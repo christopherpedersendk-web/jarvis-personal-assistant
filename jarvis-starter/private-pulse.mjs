@@ -31,7 +31,7 @@ export function preferences(state, now = new Date()) {
   return {groups:preferenceGroups,records};
 }
 
-export function previewPulse(state, {now=new Date(),stopped=false,price=null,forecast=null,upcoming=[]}={}) {
+export function previewPulse(state, {now=new Date(),stopped=false,price=null,forecast=null,upcoming=[],calendar=null}={}) {
   const ms = now.getTime();
   const day = local(ms).slice(0,10);
   const tomorrow = iso(Date.parse(day)+24*hour).slice(0,10);
@@ -49,7 +49,9 @@ export function previewPulse(state, {now=new Date(),stopped=false,price=null,for
     const id = digest([kind,day,record.id,key].join('|'));
     const stored = state.previewDecisions?.[id];
     const hidden = stored && Date.parse(stored.until)>ms;
-    const item = {id,kind,title,reason,source,observedAt:iso(observed),expiresAt:iso(expiry),priority,
+    const basis = record === pref('laundry') || record === pref('newYear') || record === pref('gamePrep')
+      ? 'reviewed_routine' : 'observation';
+    const item = {id,kind,title,reason,source,basis,observedAt:iso(observed),expiresAt:iso(expiry),priority,
       decision:hidden ? stored.action : null,snoozedUntil:hidden && stored.action==='snooze' ? stored.until : null};
     view[hidden?'hidden':'items'].push(item);
     view.nextCheckAt = iso(Math.min(Date.parse(view.nextCheckAt),expiry,hidden?Date.parse(stored.until):Infinity));
@@ -69,9 +71,24 @@ export function previewPulse(state, {now=new Date(),stopped=false,price=null,for
   if (laundry && weekday===(laundry.choice==='saturday'?6:0))
     add('laundry','Skal der sættes en vask over?','I dag er din valgte vaskedag.','Godkendt rutine',laundry);
   const game = pref('gamePrep');
-  const event = game && upcoming.find(e=>e.date===tomorrow && /\b(?:d&d|dnd|dungeons (?:and|&) dragons)\b/i.test(e.title));
+  const gameTitle = title => /\b(?:d&d|dnd|dungeons (?:and|&) dragons)\b/i.test(title);
+  const event = game && upcoming.find(e=>e.date===tomorrow && gameTitle(e.title));
   if (event) add('game','Skal du læse op på D&D-reglerne?','Du har D&D på listen i morgen.',
     'Planlægning · godkendt valg',game,end,'normal',event.itemId);
+  if (!event && game?.choice==='calendar' && calendar?.ready && calendar.coverage?.complete &&
+      calendar.rangeCovered && !calendar.lastReadError && Date.parse(calendar.expiresAt)>ms &&
+      Date.parse(calendar.fetchedAt)<=ms && ms-Date.parse(calendar.fetchedAt)<hour) {
+    const meeting = calendar.events.find(e=>{
+      if (!e.id || e.status==='cancelled' || !gameTitle(e.title)) return false;
+      if (!e.allDay && !/(?:Z|[+-]\d\d:\d\d)$/.test(e.start)) return false;
+      const at = e.allDay && e.start===tomorrow ? boundary(tomorrow,'00:00') : Date.parse(e.start);
+      return Number.isFinite(at) && local(at).slice(0,10)===tomorrow &&
+        at>=Date.parse(calendar.coverage.start) && at<Date.parse(calendar.coverage.end);
+    });
+    if (meeting) add('game','Skal du læse op på D&D-reglerne?','Du har D&D i kalenderen i morgen.',
+      'Google Kalender · lokalt gemt',{...game,observedAt:calendar.fetchedAt},
+      Math.min(Date.parse(calendar.expiresAt),Date.parse(calendar.fetchedAt)+hour),'normal',meeting.id);
+  }
   const holiday = pref('newYear');
   if (holiday && /^12-(28|29|30)$/.test(day.slice(5)))
     add('newYear','Har du husket champagne til nytår?','Nytår nærmer sig.','Godkendt årsvalg',holiday);

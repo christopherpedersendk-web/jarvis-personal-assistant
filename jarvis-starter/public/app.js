@@ -255,9 +255,19 @@
           try { payload = JSON.parse(dataStr); } catch { /* ignore malformed frame */ }
           if (eventName === 'progress' && payload.label) {
             onStep?.(payload.label);
+            commandView.updateExecutionProgress?.(payload);
+          } else if (['tool_start', 'tool_result', 'provider', 'fallback'].includes(eventName)) {
+            if (payload.label) onStep?.(payload.label);
+            commandView.updateExecutionProgress?.(payload);
           } else if (eventName === 'done') {
             finished = payload;
           } else if (eventName === 'error') {
+            commandView.renderExecutionTrace?.({
+              provider: payload.provider || '',
+              fallbackFrom: payload.fallbackFrom || '',
+              unavailableIntegrations: payload.unavailableIntegrations || [],
+              steps: [{ label: payload.label || 'Anmodning', status: 'failed', provider: payload.provider || '', note: payload.error || 'Samtalen kunne ikke færdiggøres.' }],
+            }, { live: false });
             throw Object.assign(new Error(payload.error || 'Samtalen kunne ikke færdiggøres.'), {
               code: payload.code,
               outcome: payload.outcome || 'unknown',
@@ -284,9 +294,10 @@
     canSend: () => aiReady
       || (serverLocalOnly && ollamaConfigured)
       || Boolean(commandView.isPrivateLocal?.())
+      || (!serverLocalOnly && !chatContext && /^(?:vis|find|hent|tjek) (?:tilbud og (?:leverings|afhentnings)tider|(?:leverings|afhentnings)tider og tilbud)(?: (?:hos|fra|på) (?:nemlig(?:\.com)?|bilkatogo|rema ?1000))?[?.!]?$/iu.test((byId('message')?.value || '').trim()))
       || /^(?:!web status|!dagsplan|!beslutninger(?:\s+[a-z_]+:[a-z0-9_-]{1,120})?|!opfølg(?:\s+\d+)?|hvad skal jeg være opmærksom på i dag[?]?)$/iu.test((byId('message')?.value || '').trim()),
     streamMessage,
-    onReply: ({ prompt, answer }) => commandView.showEphemeralTurn?.(prompt, answer),
+    onReply: ({ prompt, answer, execution }) => commandView.showEphemeralTurn?.(prompt, answer, execution),
   });
 
   function applyRoute(route, { fromHistory = false, replace = false } = {}) {
@@ -508,6 +519,7 @@
     const btn = byId('logout-settings');
     if (btn) btn.disabled = true;
     commandView.clearState();
+    agentsView.clearPrivateState?.();
     chatController.clearDraft();
     try {
       await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin', keepalive: true });

@@ -165,3 +165,31 @@ test('C31 private chat reserves the whole question and skips retrieval while coo
   await ask(exact);
   assert.equal(request.prompt,exact);
 });
+
+test('C30 Google calendar requires consent and fresh complete coverage, handles local midnight without revealing an event',async()=>{
+  const now=new Date('2026-03-28T15:00:00Z');
+  const calendar={ready:true,rangeCovered:true,coverage:{complete:true,start:now.toISOString(),end:'2026-03-30T00:00:00Z'},
+    fetchedAt:now.toISOString(),expiresAt:'2026-03-28T15:05:00.000Z',
+    events:[{id:'secret-id',title:'D&D PRIVATE',start:'2026-03-28T23:30:00Z'}]};
+  const state=await approved('gamePrep','calendar');
+  const read=overrides=>previewPulse(state,{now,calendar:{...calendar,...overrides}}).items;
+  assert.equal(previewPulse(await approved('gamePrep','dayBefore'),{now,calendar}).items.length,0);
+  assert.equal(read()[0].expiresAt,calendar.expiresAt);
+  assert.equal(read()[0].kind,'game');
+  assert.doesNotMatch(JSON.stringify(read()),/secret-id|PRIVATE/);
+  for(const change of [{ready:false},{rangeCovered:false},{lastReadError:'offline'},{expiresAt:now.toISOString()},
+    {coverage:{...calendar.coverage,complete:false}},{events:[{...calendar.events[0],status:'cancelled'}]},
+    {events:[{...calendar.events[0],start:'2026-03-29T02:30:00'}]}]) assert.deepEqual(read(change),[]);
+  assert.equal(read({events:[{...calendar.events[0],allDay:true,start:'2026-03-29'}]})[0].kind,'game');
+});
+
+test('A12 a long-standing approved routine remains valid on its scheduled day',async()=>{
+  const {runInNewContext}=await import('node:vm');
+  const {readFile}=await import('node:fs/promises');
+  const sandbox={URL,Intl,Date,console};
+  runInNewContext(await readFile(new URL('../public/view-command.js',import.meta.url),'utf8'),sandbox);
+  const now=new Date('2026-12-27T09:00:00Z');
+  const [routine]=previewPulse(await approved('laundry','sunday'),{now}).items;
+  assert.equal(sandbox.JarvisPulse.sanitizeSuggestion(routine,+now).stale,false);
+  assert.equal(sandbox.JarvisPulse.sanitizeSuggestion({...routine,basis:'observation'},+now).stale,true);
+});
