@@ -1232,12 +1232,12 @@ try {
       // Freeze clock at 2026-12-29T16:19:00Z while letting real timers flow until fastForward.
       await a13Page.clock.install({ time: new Date('2026-12-29T16:19:00Z') });
       await a13Page.goto(origin, { waitUntil: 'domcontentloaded' });
-      await a13Page.fill('#token', token);
-      await a13Page.click('#login-btn');
+      await a13Page.locator('#token').fill(token);
+      await a13Page.locator('#login-submit').click();
       await a13Page.locator('#workspace').waitFor({ state: 'visible', timeout: 8000 });
 
       // 1) Viewing Agenter page must NOT initiate shopping requests or extra capabilities probes
-      await a13Page.locator('a[data-view="agents"]:visible').first().click();
+      await a13Page.locator('.conversation-header [data-view="agents"]').click();
       await a13Page.locator('#view-agents').waitFor({ state: 'visible' });
       await a13Page.locator('#tools-capabilities-card').waitFor({ state: 'visible' });
       assert.equal(seenCapUrls.length, 0, `${name}-${width}: viewing Agenter must not auto-probe /api/assistant/capabilities`);
@@ -1313,7 +1313,7 @@ try {
       assert.doesNotMatch(storedDump, /groceryOffers|cache_read_only|Seneste tilbudsopslag/i, `${name}-${width}: never persist capability snapshots in localStorage`);
 
       // 8) Logout clears store offers cleanly
-      await a13Page.locator('a[data-view="agents"]:visible').first().click();
+      await a13Page.locator('.conversation-header [data-view="agents"]').click();
       await a13Page.locator('button[data-agents-tab="security"]').click();
       await a13Page.locator('#logout-settings').click();
       await a13Page.locator('#login').waitFor({ state: 'visible', timeout: 5000 });
