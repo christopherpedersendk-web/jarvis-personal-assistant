@@ -2059,7 +2059,11 @@
         const badges = [];
         if (effectiveStopped) badges.push(pill('red', 'Stop aktiv · alle kald blokeret'));
         if (unavailableLanes.length) {
-          badges.push(pill('yellow', `Utilgængelige/ubekræftede områder: ${unavailableLanes.map(l => l.title).join(', ')}`));
+          badges.push(pill('yellow', `${unavailableLanes.length} ubekræftede/utilgængelige`));
+          badges.push(el('span', {
+            className: 'muted small-text',
+            text: unavailableLanes.map(l => l.title).join(' · '),
+          }));
         }
         if (staleTools.length) {
           badges.push(pill('yellow', `${staleTools.length} forældede kontroller (>24t)`));
