@@ -95,3 +95,11 @@ Acceptance replay in test/v10-4-owner-tools.test.mjs and test/v5-server.test.mjs
 Combined [C29/C31 #183](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/pull/183) at c0c3dc71 with [A13 #184](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/pull/184) at e6a9209c on 31b64898. This candidate replaces the need to merge the two source PRs separately. See the integration PR for exact CI evidence. The owner chat can submit the additional delivery queries without a cloud key and the UI ages failed observations as well as successful ones. Unknown modes cannot expose store evidence.
 
 Before rollout, verify the release commit and lightweight tag. After owner-controlled staging, check !værktøjer, one named store, “Hvornår kan de levere i morgen?” and a two-store clarification. Confirm privacy mode clears the panel and leaving it open expires old results without probing stores. Live packaging, fulfilment and BilkaToGo login remain outside the test evidence. No automatic external fallback. Next planned milestone is a private Pulse preview with a seven-day evaluation before any opt-in notification.
+
+## v10.4.0 released · 29 December 2026
+
+[Release](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/releases/tag/v10.4.0) points directly to a3b84ad2. The merge tree equals the tested #185 candidate, including #183 and #184. All 11 candidate CI jobs and the main workflow passed. Ubuntu staging and live acceptance remain with the owner.
+
+## v10.5 · C30 and A12 private Pulse
+
+Build from a3b84ad2. [A12 instructions and shared response contract](../v10.5/antigravity.md). First backend increment ranks one private suggestion and keeps a New Year decision through the full Dec 28–30 window. No delivery. Next backend work is a seven-day private evaluation with bounded retention, explicit opt-in, suppression explanations and a delete control. Keep that separate from the existing scheduled check-in engine. Do not send anything to a shared channel or change the kiosk firmware. The broader planning topics in #172 still need independent review.

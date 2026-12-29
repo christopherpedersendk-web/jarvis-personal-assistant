@@ -193,3 +193,48 @@ test('A12 a long-standing approved routine remains valid on its scheduled day',a
   assert.equal(sandbox.JarvisPulse.sanitizeSuggestion(routine,+now).stale,false);
   assert.equal(sandbox.JarvisPulse.sanitizeSuggestion({...routine,basis:'observation'},+now).stale,true);
 });
+
+test('C30 10.5 annual decision covers Dec 28–30, survives restart and can be undone',async()=>{
+  for (const action of ['complete','dismiss','snooze']) {
+    const state=await approved('newYear','champagne');
+    const read=stamp=>previewPulse(JSON.parse(JSON.stringify(state)),{now:new Date(stamp)});
+    const first=read('2026-12-28T15:00Z'), id=first.items[0].id;
+    state.previewDecisions=decidePreview(state,first,{id,action});
+    assert.equal(read('2026-12-28T16:00Z').selection.status,'handled');
+    const later=read('2026-12-30T10:00Z');
+    if(action==='snooze') {
+      assert.equal(read('2026-12-28T17:00Z').items[0].id,id);
+      assert.equal(later.items[0].id,id);
+    } else {
+      assert.equal(later.items.length,0);
+      assert.equal(later.hidden[0].id,id);
+      assert.equal(later.hidden[0].decision,action);
+      state.previewDecisions=decidePreview(state,later,{id,action:'undo'});
+      assert.equal(read('2026-12-30T10:01Z').items[0].id,id);
+    }
+    assert.equal(read('2026-12-31T10:00Z').selection.status,'no_suggestion');
+    assert.notEqual(read('2027-12-28T10:00Z').items[0].id,id);
+  }
+});
+
+test('C30 10.5 prioritizes commitments over routine and deals, never publishes the queue',async()=>{
+  const state=await approved('laundry','sunday');
+  state.personalClaims.push(...(await approved('gamePrep','dayBefore')).personalClaims);
+  const now=new Date('2026-12-27T09:00:00Z');
+  const upcoming=[{itemId:'id',date:'2026-12-28',title:'D&D PRIVATE'}];
+  state.priceWatches=[{id:'SHOP_SECRET',lastObservedAt:now.toISOString(),lastCheckedAt:now.toISOString(),
+    lastObservationStatus:'ok',lastPriceDkk:22,targetPriceDkk:25,checkIntervalMinutes:5}];
+  const before=structuredClone(state);
+  const read=()=>previewPulse(state,{now,upcoming});
+  const first=read();
+  assert.deepEqual(first.selection,{status:'suggestion',deferredCount:2});
+  assert.deepEqual(first.items.map(i=>i.kind),['game']);
+  assert.doesNotMatch(JSON.stringify(first),/PRIVATE|SHOP_SECRET|målprisen/);
+  assert.deepEqual(state,before);
+  state.previewDecisions=decidePreview(state,first,{id:first.items[0].id,action:'complete'});
+  assert.equal(read().items[0].kind,'laundry');
+  now.setMinutes(now.getMinutes()+6);
+  assert.equal(read().selection.deferredCount,0);
+  assert.deepEqual(previewPulse(state,{now,stopped:true}).selection,{status:'stopped',deferredCount:0});
+  assert.equal(previewPulse(state,{now:new Date('2026-12-27T21:00Z')}).selection.status,'quiet_hours');
+});
