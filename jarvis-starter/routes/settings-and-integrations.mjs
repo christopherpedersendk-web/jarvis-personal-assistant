@@ -1059,7 +1059,7 @@ export function createSettingsAndIntegrationsRoutes({
         const deviceId = new URL(req.url, 'http://localhost').searchParams.get('deviceId') || '';
         const device = deviceId ? configVault.getKioskDeviceInternal(deviceId) : null;
         const preview = typeof buildLiveKioskSnapshot === 'function'
-          ? await buildLiveKioskSnapshot({ device })
+          ? await buildLiveKioskSnapshot({ device, includeMedia: true })
           : null;
         json(res, 200, { kiosk: configVault.kioskPublicSnapshot(), preview });
       } catch (error) {
@@ -1080,7 +1080,7 @@ export function createSettingsAndIntegrationsRoutes({
         const layout = await configVault.setKioskLayout(layoutInput, { deviceId });
         const device = deviceId ? configVault.getKioskDeviceInternal(deviceId) : null;
         const preview = typeof buildLiveKioskSnapshot === 'function'
-          ? await buildLiveKioskSnapshot({ device, layout })
+          ? await buildLiveKioskSnapshot({ device, layout, includeMedia: true })
           : null;
         json(res, 200, { ok: true, layout, kiosk: configVault.kioskPublicSnapshot(), preview });
       } catch (error) {

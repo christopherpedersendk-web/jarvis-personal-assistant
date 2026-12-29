@@ -30,10 +30,10 @@ test('v8.6.0 evaluateChatPrivacy detects explicit !privat/toggle and automatic C
   assert.equal(p3.redactedPrompt.includes('010203-4567'), false);
   assert.equal(p3.redactedPrompt.includes('DK5000400440116243'), false);
 
-  // Automatic PII detection when Ollama is OFF -> does NOT route local, but scrubs PII before cloud fallback
+  // Automatic PII detection without Ollama still routes local and fails closed
   const p4 = evaluateChatPrivacy('Engangskode er 918273', { ollamaClient: ollamaOff });
   assert.equal(p4.autoDetectedSensitive, true);
-  assert.equal(p4.shouldRouteLocal, false);
+  assert.equal(p4.shouldRouteLocal, true);
   assert.equal(p4.redactedPrompt.includes('918273'), false);
   assert.match(p4.redactedPrompt, /\[ENGANGSKODE skjult\]/);
 });

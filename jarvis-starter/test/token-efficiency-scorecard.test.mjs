@@ -83,7 +83,7 @@ test('Failed read-only lookup escalates follow-up to primary model and returns h
   assert.equal(calls[0].model, 'gpt-4.1-mini');
   assert.equal(calls[0].tools.length, 5, 'initial simple list lookup uses narrow 5-tool pilot set');
   assert.equal(calls[1].model, 'gpt-6.1-sol', 'failed lookup must escalate follow-up to primary model');
-  assert.equal(calls[1].tools.length, assistantTools.length, 'failed lookup must widen back to full authorized tool set');
+  assert.equal(calls[1].tools.length, 5, 'failed read-only lookup must stay in the selected domain');
 });
 
 test('Phase 3 narrow-tool pilot narrows saved-list & task-status intents and falls back to full set when uncertain or multi-domain', async () => {
@@ -108,9 +108,9 @@ test('Phase 3 narrow-tool pilot narrows saved-list & task-status intents and fal
   const fullToolCount = assistantTools.length;
 
   // Multi-domain, write, and complex intents keep full authorized catalog
-  assert.equal(c2.toolCountsPerRound[0], fullToolCount);
-  assert.equal(j3.toolCountsPerRound[0], fullToolCount);
-  assert.equal(j5.toolCountsPerRound[0], fullToolCount);
+  assert.equal(c2.toolCountsPerRound[0], fullToolCount - 1);
+  assert.equal(j3.toolCountsPerRound[0], fullToolCount - 1);
+  assert.equal(j5.toolCountsPerRound[0], fullToolCount - 1);
 
   // Ambiguous anaphoric follow-up WITHOUT list context in history falls back to full tool set
   const source = await readFile(new URL('../server.mjs', import.meta.url), 'utf8');

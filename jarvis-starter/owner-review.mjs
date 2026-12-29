@@ -56,6 +56,9 @@ export function decisionFeed(state, now = Date.now(), withTimes = false) {
 // Called only on a freshly loaded snapshot, before any provider can run.
 // A lost response cannot be recovered by reissuing the write.
 export function recoverInterruptedDecisions(saved) {
+  for (const item of Array.isArray(saved.approvals) ? saved.approvals : []) {
+    if (item?.homeAction && item.status==='executing') item.status='unknown';
+  }
   for (const list of [saved.calendarProposals, saved.emailAssistant?.drafts,
     saved.emailAssistant?.sortBatches, saved.mcpRegistry?.approvals]) {
     if (!Array.isArray(list)) continue;

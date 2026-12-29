@@ -66,6 +66,8 @@
 
   onUnauthorized(() => {
     setToken('');
+    commandView.clearState();
+    agentsView.clearPrivateState?.();
     showLogin();
   });
 
@@ -306,6 +308,7 @@
       || Boolean(commandView.isPrivateLocal?.())
       || (!serverLocalOnly && !chatContext && canSendGroceryRead(byId('message')?.value || '', Date.now() < storeChoiceUntil))
       || (!serverLocalOnly && !chatContext && /^(?:(?:vis|find|hent|tjek) (?:tilbud og (?:leverings|afhentnings)tider|(?:leverings|afhentnings)tider og tilbud)(?: (?:hos|fra|på) (?:nemlig(?:\.com)?|bilkatogo|rema ?1000))?|(?:brug handlemcp til at (?:hente|finde)|vis|hent|find) (?:fem|5) (?:aktuelle )?tilbud(?: med priser)? (?:fra|hos) (?:henholdsvis )?nemlig(?:\.com)? og rema ?1000(?: med priser)?|brug handlemcp til at (?:undersøge|finde|tjekke|hente) (?:aktuelle )?tilbud på .{1,80} hos (?:alle butikker|de butikker,? du har adgang til))[?.!]?$/iu.test((byId('message')?.value || '').trim().replace(/\s+/gu, ' ')))
+      || (!serverLocalOnly && !chatContext && /^!(?:(?:sonos|lys) status|hjem(?: (?:status|(?:pause|afspil|lydstyrke|tænd|sluk|scene) [a-z_]+\.[a-z0-9_]{1,120}(?: \d{1,2})?))?)[?.!]?$/iu.test((byId('message')?.value || '').trim().replace(/\s+/gu, ' ')))
       || /^(?:!web status|!dagsplan|!beslutninger(?:\s+[a-z_]+:[a-z0-9_-]{1,120})?|!opfølg(?:\s+\d+)?|hvad skal jeg være opmærksom på i dag[?]?)$/iu.test((byId('message')?.value || '').trim())
       || /^(?:!værktøjer|værktøjsstatus|hvilke værktøjer har du adgang til(?:,? hvilke virker,? og hvilke kræver yderligere opsætning)?)[?.!]?$/iu.test((byId('message')?.value || '').trim().replace(/\s+/gu, ' ')),
     streamMessage,
@@ -536,6 +539,8 @@
   async function performLogout() {
     if (logoutInProgress) return;
     logoutInProgress = true;
+    // Invalidate the client session before awaiting server cookie revocation.
+    setToken('');
     const btn = byId('logout-settings');
     if (btn) btn.disabled = true;
     commandView.clearState();

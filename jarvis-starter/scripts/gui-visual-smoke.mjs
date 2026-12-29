@@ -1333,6 +1333,559 @@ try {
       await a13Ctx.close();
     }
 
+    // A12 v10.5: Private Pulse selection status, Danish copy, New Year annual policy, snooze/undo,
+    // quiet hours, stopped, failure, out-of-order/mode-change discard, legacy v10.4.0, logout wipe,
+    // zero localStorage persistence, and zero outbound notification requests on mobile (390px) & desktop (1280px).
+    for (const width of [390, 1280]) {
+      const a12Ctx = await browser.newContext({ viewport: { width, height: 900 }, serviceWorkers: 'block' });
+      const a12Page = await a12Ctx.newPage();
+      const a12ConsoleErrors = [];
+      const a12PageErrors = [];
+      let allowPulseError = false;
+      a12Page.on('console', msg => {
+        if (msg.type() === 'error') {
+          const text = msg.text();
+          if (allowPulseError && /(?:403|503|Failed to load resource)/i.test(text)) return;
+          a12ConsoleErrors.push(text);
+        }
+      });
+      a12Page.on('pageerror', err => a12PageErrors.push(String(err)));
+
+      const outboundNoticeCalls = [];
+      let pulseScenario = 'rain';
+      let releaseSlowPulse = null;
+      let markSlowPulseStarted = null;
+      const slowPulseStarted = new Promise(resolve => { markSlowPulseStarted = resolve; });
+
+      const a12NowMs = Date.now();
+      const a12Iso = mins => new Date(a12NowMs + mins * 60_000).toISOString();
+
+      const rainItem = {
+        id: 'pulse:rain:2026-12-29',
+        kind: 'rain',
+        basis: 'observation',
+        title: 'Husk regntøj før skoletid',
+        reason: 'Regn ventes omkring kl. 07:45 før afgang til skole.',
+        source: 'DMI via Open-Meteo',
+        observedAt: a12Iso(-10),
+        expiresAt: a12Iso(90),
+        priority: 'high',
+        decision: null,
+        snoozedUntil: null,
+      };
+      const dndItem = {
+        id: 'pulse:game:2026-12-30',
+        kind: 'game',
+        basis: 'reviewed_routine',
+        title: 'Forbered D&D til i morgen',
+        reason: 'Spilaften er planlagt i morgen kl. 18:30.',
+        source: 'Godkendt D&D-rutine',
+        observedAt: a12Iso(-5),
+        expiresAt: a12Iso(24 * 60),
+        priority: 'normal',
+        decision: null,
+        snoozedUntil: null,
+      };
+      const newYearItem = {
+        id: 'pulse:newyear:2026',
+        kind: 'newYear',
+        basis: 'reviewed_routine',
+        title: 'Husk champagne og nytårsindkøb',
+        reason: 'Det er mellem 28. og 30. december.',
+        source: 'Godkendt nytårsrutine',
+        observedAt: a12Iso(-5),
+        expiresAt: a12Iso(36 * 60),
+        priority: 'normal',
+        decision: null,
+        snoozedUntil: null,
+      };
+
+      await a12Ctx.route('**/*', async route => {
+        const parsed = new URL(route.request().url());
+        if (parsed.origin !== origin) return route.abort();
+        if (route.request().method() !== 'GET' && /^\/api\/(notifications|briefing\/daily\/send|discord|email\/send|push)/.test(parsed.pathname)) {
+          outboundNoticeCalls.push(`${route.request().method()} ${parsed.pathname}`);
+        }
+        if (parsed.pathname === '/api/assistant/pulse-preview') {
+          if (route.request().method() === 'POST') {
+            const body = JSON.parse(route.request().postData() || '{}');
+            if (body.action === 'complete') {
+              return route.fulfill({
+                status: 200,
+                contentType: 'application/json',
+                body: JSON.stringify({
+                  shadow: true,
+                  stopped: false,
+                  checkedAt: '2026-12-29T07:05:00Z',
+                  nextCheckAt: '2026-12-29T07:35:00Z',
+                  selection: { status: 'handled', deferredCount: 0 },
+                  items: [],
+                  hidden: [{ ...newYearItem, decision: 'complete' }],
+                }),
+              });
+            }
+            if (body.action === 'snooze') {
+              return route.fulfill({
+                status: 200,
+                contentType: 'application/json',
+                body: JSON.stringify({
+                  shadow: true,
+                  stopped: false,
+                  checkedAt: '2026-12-29T07:06:00Z',
+                  nextCheckAt: '2026-12-29T07:36:00Z',
+                  selection: { status: 'handled', deferredCount: 0 },
+                  items: [],
+                  hidden: [{ ...newYearItem, decision: 'snooze', snoozedUntil: '2026-12-29T09:06:00Z' }],
+                }),
+              });
+            }
+            if (body.action === 'undo') {
+              return route.fulfill({
+                status: 200,
+                contentType: 'application/json',
+                body: JSON.stringify({
+                  shadow: true,
+                  stopped: false,
+                  checkedAt: '2026-12-29T07:07:00Z',
+                  nextCheckAt: '2026-12-29T07:37:00Z',
+                  selection: { status: 'suggestion', deferredCount: 0 },
+                  items: [newYearItem],
+                  hidden: [],
+                }),
+              });
+            }
+          }
+          if (pulseScenario === 'slow') {
+            if (markSlowPulseStarted) markSlowPulseStarted();
+            await new Promise(resolve => { releaseSlowPulse = resolve; });
+            return route.fulfill({
+              status: 200,
+              contentType: 'application/json',
+              body: JSON.stringify({
+                shadow: true,
+                stopped: false,
+                checkedAt: '2026-12-29T08:00:00Z',
+                nextCheckAt: '2026-12-29T08:30:00Z',
+                selection: { status: 'suggestion', deferredCount: 0 },
+                items: [dndItem],
+                hidden: [],
+              }),
+            });
+          }
+          if (pulseScenario === 'failed') {
+            return route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'Midlertidig fejl.' }) });
+          }
+          if (pulseScenario === 'denied') {
+            return route.fulfill({ status: 403, contentType: 'application/json', body: JSON.stringify({ error: 'Adgang nægtet.' }) });
+          }
+          if (pulseScenario === 'dnd') {
+            return route.fulfill({
+              status: 200,
+              contentType: 'application/json',
+              body: JSON.stringify({
+                shadow: true,
+                stopped: false,
+                checkedAt: '2026-12-29T07:00:00Z',
+                nextCheckAt: '2026-12-29T07:30:00Z',
+                selection: { status: 'suggestion', deferredCount: 1 },
+                items: [dndItem],
+                hidden: [],
+              }),
+            });
+          }
+          if (pulseScenario === 'newYear') {
+            return route.fulfill({
+              status: 200,
+              contentType: 'application/json',
+              body: JSON.stringify({
+                shadow: true,
+                stopped: false,
+                checkedAt: '2026-12-29T07:04:00Z',
+                nextCheckAt: '2026-12-29T07:34:00Z',
+                selection: { status: 'suggestion', deferredCount: 0 },
+                items: [newYearItem],
+                hidden: [],
+              }),
+            });
+          }
+          if (pulseScenario === 'quiet_hours') {
+            return route.fulfill({
+              status: 200,
+              contentType: 'application/json',
+              body: JSON.stringify({
+                shadow: true,
+                stopped: false,
+                checkedAt: '2026-12-29T22:15:00Z',
+                nextCheckAt: '2026-12-30T05:00:00Z',
+                selection: { status: 'quiet_hours', deferredCount: 0 },
+                items: [],
+                hidden: [],
+              }),
+            });
+          }
+          if (pulseScenario === 'stopped') {
+            return route.fulfill({
+              status: 200,
+              contentType: 'application/json',
+              body: JSON.stringify({
+                shadow: true,
+                stopped: true,
+                checkedAt: '2026-12-29T08:00:00Z',
+                nextCheckAt: null,
+                selection: { status: 'stopped', deferredCount: 0 },
+                items: [],
+                hidden: [],
+              }),
+            });
+          }
+          if (pulseScenario === 'unknown_selection') {
+            return route.fulfill({
+              status: 200,
+              contentType: 'application/json',
+              body: JSON.stringify({
+                shadow: true,
+                stopped: false,
+                checkedAt: '2026-12-29T08:05:00Z',
+                nextCheckAt: '2026-12-29T08:35:00Z',
+                selection: { status: 'future_unrecognized', deferredCount: 2 },
+                items: [rainItem],
+                hidden: [{ ...newYearItem, decision: 'complete' }],
+              }),
+            });
+          }
+          if (pulseScenario === 'legacy_v10_4') {
+            return route.fulfill({
+              status: 200,
+              contentType: 'application/json',
+              body: JSON.stringify({
+                shadow: true,
+                stopped: false,
+                checkedAt: '2026-12-29T08:10:00Z',
+                nextCheckAt: '2026-12-29T08:40:00Z',
+                items: [rainItem],
+                hidden: [],
+              }),
+            });
+          }
+          return route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({
+              shadow: true,
+              stopped: false,
+              checkedAt: '2026-12-29T06:45:00Z',
+              nextCheckAt: '2026-12-29T07:15:00Z',
+              selection: { status: 'suggestion', deferredCount: 0 },
+              items: [rainItem],
+              hidden: [],
+            }),
+          });
+        }
+        return route.continue();
+      });
+
+      await a12Page.goto(origin, { waitUntil: 'domcontentloaded' });
+      await a12Page.locator('#token').fill(token);
+      await a12Page.locator('#login-submit').click();
+      await a12Page.locator('#workspace').waitFor({ state: 'visible', timeout: 8000 });
+      await a12Page.locator('#pulse-panel').waitFor({ state: 'visible', timeout: 5000 });
+
+      // 1) Rain before school (observation + Hvorfor nu? + layout check)
+      await a12Page.locator('#pulse-check-now-btn').click();
+      await a12Page.locator('#pulse-suggestions-list [data-pulse-suggestion="pulse:rain:2026-12-29"]').waitFor({ timeout: 5000 });
+      await a12Page.locator('#pulse-suggestions-list').filter({ hasText: 'Lokal observation' }).waitFor({ timeout: 5000 });
+      await a12Page.locator('#pulse-suggestions-list button', { hasText: 'Hvorfor nu?' }).click();
+      await a12Page.locator('#pulse-suggestions-list').filter({ hasText: 'Regn ventes omkring kl. 07:45' }).waitFor({ timeout: 5000 });
+      await checkLayout(a12Page, `${name}-${width}-a12-v105-rain`);
+
+      // 2) D&D vs laundry prioritization (deferredCount: 1 -> exact Danish copy, zero invented titles)
+      pulseScenario = 'dnd';
+      await a12Page.locator('#pulse-check-now-btn').click();
+      await a12Page.locator('#pulse-suggestions-list [data-pulse-suggestion="pulse:game:2026-12-30"]').waitFor({ timeout: 5000 });
+      await a12Page.locator('#pulse-suggestions-list [data-pulse-deferred="true"]').filter({ hasText: 'Andre forslag vurderes igen senere.' }).waitFor({ timeout: 5000 });
+      const dndCardText = await a12Page.locator('#pulse-suggestions-list').innerText();
+      assert.doesNotMatch(dndCardText, /vasketøj|laundry|notifikationskø/i, `${name}-${width}: must not invent deferred titles or queue`);
+      await checkLayout(a12Page, `${name}-${width}-a12-v105-dnd-deferred`);
+
+      // 3) New Year reminder -> Complete -> handled with Dec 28-30 rule -> toggle collapse/expand -> Undo
+      pulseScenario = 'newYear';
+      await a12Page.locator('#pulse-check-now-btn').click();
+      await a12Page.locator('#pulse-suggestions-list [data-pulse-suggestion="pulse:newyear:2026"]').filter({ hasText: '28.–30. dec.' }).waitFor({ timeout: 5000 });
+      await a12Page.locator('#pulse-suggestions-list button', { hasText: 'Udført' }).click();
+      await a12Page.locator('#pulse-status-pill').filter({ hasText: 'Forhåndsvisning · Håndteret' }).waitFor({ timeout: 5000 });
+      await a12Page.locator('#pulse-undo-bar').filter({ hasText: '28.–30. dec.' }).waitFor({ timeout: 5000 });
+      await a12Page.locator('#pulse-suppressed-list [data-pulse-hidden="pulse:newyear:2026"]').filter({ hasText: 'Gælder 28.–30. dec.' }).waitFor({ timeout: 5000 });
+      await checkLayout(a12Page, `${name}-${width}-a12-v105-handled`);
+      await a12Page.locator('#pulse-suppressed-toggle').click();
+      await a12Page.locator('#pulse-suppressed-list').waitFor({ state: 'hidden', timeout: 5000 });
+      await a12Page.locator('#pulse-suppressed-toggle').click();
+      await a12Page.locator('#pulse-suppressed-list').waitFor({ state: 'visible', timeout: 5000 });
+      await a12Page.locator('#pulse-suppressed-list button', { hasText: 'Fortryd' }).click();
+      await a12Page.locator('#pulse-suggestions-list [data-pulse-suggestion="pulse:newyear:2026"]').waitFor({ timeout: 5000 });
+
+      // 4) Snooze (up to 2 hours) + Undo
+      await a12Page.locator('#pulse-suggestions-list button', { hasText: 'Senere (2t)' }).click();
+      await a12Page.locator('#pulse-suppressed-list').filter({ hasText: 'Udsat til' }).waitFor({ timeout: 5000 });
+      await a12Page.locator('#pulse-undo-bar button', { hasText: 'Fortryd' }).click();
+      await a12Page.locator('#pulse-suggestions-list [data-pulse-suggestion="pulse:newyear:2026"]').waitFor({ timeout: 5000 });
+
+      // 5) Quiet hours & stopped & unknown selection
+      pulseScenario = 'quiet_hours';
+      await a12Page.locator('#pulse-check-now-btn').click();
+      await a12Page.locator('#pulse-status-pill').filter({ hasText: 'Stilletid (22–06)' }).waitFor({ timeout: 5000 });
+      await a12Page.locator('#pulse-suggestions-list').filter({ hasText: '22:00–06:00 dansk tid' }).waitFor({ timeout: 5000 });
+
+      pulseScenario = 'stopped';
+      await a12Page.locator('#pulse-check-now-btn').click();
+      await a12Page.locator('#pulse-status-pill').filter({ hasText: 'Stoppet' }).waitFor({ timeout: 5000 });
+
+      pulseScenario = 'unknown_selection';
+      await a12Page.locator('#pulse-check-now-btn').click();
+      await a12Page.locator('#pulse-status-pill').filter({ hasText: 'Forhåndsvisning · Ukendt' }).waitFor({ timeout: 5000 });
+      assert.equal(await a12Page.locator('#pulse-suggestions-list [data-pulse-suggestion]').count(), 0);
+      assert.equal(await a12Page.locator('#pulse-suppressed-toggle').isVisible(), false);
+
+      // 6) Legacy v10.4.0 (missing selection) keeps working
+      pulseScenario = 'legacy_v10_4';
+      await a12Page.locator('#pulse-check-now-btn').click();
+      await a12Page.locator('#pulse-suggestions-list [data-pulse-suggestion="pulse:rain:2026-12-29"]').waitFor({ timeout: 5000 });
+
+      // 7) Failure (503) & Access denied (403) wipe stale cards
+      allowPulseError = true;
+      pulseScenario = 'failed';
+      await a12Page.locator('#pulse-check-now-btn').click();
+      await a12Page.locator('#pulse-status-pill').filter({ hasText: 'Utilgængelig' }).waitFor({ timeout: 5000 });
+      assert.equal(await a12Page.locator('#pulse-suggestions-list [data-pulse-suggestion]').count(), 0);
+
+      pulseScenario = 'denied';
+      await a12Page.locator('#pulse-check-now-btn').click();
+      await a12Page.locator('#pulse-mode-note').filter({ hasText: 'Adgang nægtet' }).waitFor({ timeout: 5000 });
+      allowPulseError = false;
+
+      // 8) Out-of-order late response discarded after mode change (#chat-private-toggle)
+      pulseScenario = 'slow';
+      await a12Page.locator('#pulse-check-now-btn').click();
+      await slowPulseStarted;
+      await a12Page.locator('#chat-private-toggle').click();
+      if (releaseSlowPulse) releaseSlowPulse();
+      await a12Page.waitForTimeout(120);
+      assert.equal(await a12Page.locator('#pulse-suggestions-list [data-pulse-suggestion]').count(), 0, `${name}-${width}: late pre-mode-change Pulse response must be discarded`);
+      await a12Page.locator('#chat-private-toggle').click();
+
+      // 9) Zero localStorage Pulse persistence & zero outbound notifications & logout wipe
+      const a12Storage = await a12Page.evaluate(() => JSON.stringify({ ...localStorage }));
+      assert.doesNotMatch(a12Storage, /pulse:rain|pulse:newyear|champagne|Forbered D&D/i, `${name}-${width}: never store Pulse suggestions in localStorage`);
+      assert.deepEqual(outboundNoticeCalls, [], `${name}-${width}: Pulse preview must never send live notifications`);
+
+      pulseScenario = 'rain';
+      await a12Page.locator('#pulse-check-now-btn').click();
+      await a12Page.locator('#pulse-suggestions-list [data-pulse-suggestion="pulse:rain:2026-12-29"]').waitFor({ timeout: 5000 });
+      await a12Page.locator('.conversation-header [data-view="agents"]').click();
+      await a12Page.locator('button[data-agents-tab="security"]').click();
+      await a12Page.locator('#logout-settings').click();
+      await a12Page.locator('#login').waitFor({ state: 'visible', timeout: 5000 });
+      const pulseAfterLogout = await a12Page.evaluate(() => ({
+        suggestions: document.getElementById('pulse-suggestions-list')?.childElementCount || 0,
+        suppressed: document.getElementById('pulse-suppressed-list')?.childElementCount || 0,
+        undoHidden: document.getElementById('pulse-undo-bar')?.classList.contains('hidden'),
+      }));
+      assert.deepEqual(pulseAfterLogout, { suggestions: 0, suppressed: 0, undoHidden: true }, `${name}-${width}: logout must wipe Pulse preview state`);
+      assert.deepEqual(a12ConsoleErrors, [], `${name}-${width} A12 v10.5 console errors`);
+      assert.deepEqual(a12PageErrors, [], `${name}-${width} A12 v10.5 page errors`);
+      await a12Ctx.close();
+    }
+
+    // Kiosk Sonos Zones (Home Assistant): Now Playing, explicit Play/Pause + readback, empty-queue safety,
+    // interactive 480x320/480x480 preview tile, pin to screen, simulation guard, and logout wipe on 390px & 1280px.
+    for (const width of [390, 1280]) {
+      const sonosCtx = await browser.newContext({ viewport: { width, height: 900 }, serviceWorkers: 'block' });
+      const sonosPage = await sonosCtx.newPage();
+      const sonosConsoleErrors = [];
+      const sonosPageErrors = [];
+      sonosPage.on('console', msg => { if (msg.type() === 'error') sonosConsoleErrors.push(msg.text()); });
+      sonosPage.on('pageerror', err => sonosPageErrors.push(String(err)));
+
+      const sonosState = {
+        kokkenPlaying: true,
+        stuePlaying: false,
+      };
+      const seenKioskActions = [];
+
+      const buildSonosSnapshot = () => ({
+        v: 1,
+        ts: new Date().toISOString(),
+        status: { stopped: false, banner: '', nightMode: false, brightness: 100, refreshSec: 30 },
+        media: {
+          configured: true,
+          available: true,
+          observedAt: new Date().toISOString(),
+          stale: false,
+          canControl: true,
+          zones: [
+            {
+              entityId: 'media_player.kokken',
+              name: 'Køkken',
+              state: sonosState.kokkenPlaying ? 'playing' : 'paused',
+              stateLabel: sonosState.kokkenPlaying ? 'Spiller' : 'På pause',
+              isPlaying: sonosState.kokkenPlaying,
+              nowPlaying: 'DR P3 – Eftermiddag',
+              groupCount: 2,
+              volumePct: 35,
+              desiredService: sonosState.kokkenPlaying ? 'media_pause' : 'media_play',
+            },
+            {
+              entityId: 'media_player.stue',
+              name: 'Stue',
+              state: sonosState.stuePlaying ? 'playing' : 'paused',
+              stateLabel: sonosState.stuePlaying ? 'Spiller' : 'På pause',
+              isPlaying: sonosState.stuePlaying,
+              nowPlaying: 'Coldplay – Clocks',
+              groupCount: 0,
+              volumePct: 24,
+              desiredService: sonosState.stuePlaying ? 'media_pause' : 'media_play',
+            },
+            {
+              entityId: 'media_player.sovevaerelse',
+              name: 'Soveværelse',
+              state: 'idle',
+              stateLabel: 'Inaktiv',
+              isPlaying: false,
+              nowPlaying: '',
+              groupCount: 0,
+              volumePct: 15,
+              desiredService: null,
+            },
+          ],
+        },
+        layout: {
+          preset: 'custom',
+          theme: 'dark',
+          columns: 2,
+          header: [{ type: 'clock', text: '20:15' }],
+          pages: [
+            {
+              id: 'home',
+              title: 'Overblik',
+              tiles: [
+                {
+                  id: 'w-sonos-kokken',
+                  type: 'sonos_zone',
+                  title: 'Køkken (+1)',
+                  value: sonosState.kokkenPlaying ? 'Spiller · Pause' : 'På pause · Afspil',
+                  sub: 'DR P3 – Eftermiddag',
+                  level: sonosState.kokkenPlaying ? 'green' : 'amber',
+                  action: {
+                    type: 'ha_action',
+                    domain: 'media_player',
+                    service: sonosState.kokkenPlaying ? 'media_pause' : 'media_play',
+                    entityId: 'media_player.kokken',
+                  },
+                },
+                {
+                  id: 'w-clock',
+                  type: 'clock_weather',
+                  title: 'Vejr & Tid',
+                  value: '20:15 · 7°C',
+                  sub: 'Let skyet',
+                  level: 'neutral',
+                  action: null,
+                },
+              ],
+            },
+          ],
+        },
+      });
+
+      await sonosCtx.route('**/*', async route => {
+        const parsed = new URL(route.request().url());
+        if (parsed.origin !== origin) return route.abort();
+        if (parsed.pathname === '/api/config/center/kiosk' && route.request().method() === 'GET') {
+          const origRes = await route.fetch();
+          const data = await origRes.json();
+          const snap = buildSonosSnapshot();
+          data.preview = snap;
+          if (data.kiosk?.layout?.pages?.[0]) {
+            data.kiosk.layout.pages[0].widgets = [
+              { id: 'w-sonos-kokken', type: 'sonos_zone', title: 'Sonos', config: { entityId: 'media_player.kokken' } },
+              { id: 'w-clock', type: 'clock_weather', title: 'Vejr & Tid', config: {} },
+            ];
+          }
+          return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(data) });
+        }
+        if (parsed.pathname === '/api/kiosk/snapshot' && route.request().method() === 'GET') {
+          return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(buildSonosSnapshot()) });
+        }
+        if (parsed.pathname === '/api/kiosk/action' && route.request().method() === 'POST') {
+          const body = JSON.parse(route.request().postData() || '{}');
+          seenKioskActions.push(body);
+          if (body.entityId === 'media_player.kokken') {
+            sonosState.kokkenPlaying = body.service === 'media_play';
+          } else if (body.entityId === 'media_player.stue') {
+            sonosState.stuePlaying = body.service === 'media_play';
+          }
+          return route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({
+              ok: true,
+              type: 'ha_action',
+              message: body.service === 'media_pause' ? `Pause sendt til ${body.entityId}.` : `Afspilning sendt til ${body.entityId}.`,
+            }),
+          });
+        }
+        return route.continue();
+      });
+
+      await sonosPage.goto(origin, { waitUntil: 'domcontentloaded' });
+      await sonosPage.locator('#token').fill(token);
+      await sonosPage.locator('#login-submit').click();
+      await sonosPage.locator('#workspace').waitFor({ state: 'visible', timeout: 8000 });
+      await sonosPage.locator('.conversation-header [data-view="agents"]').click();
+      await sonosPage.locator('#view-agents').waitFor({ state: 'visible' });
+      await sonosPage.locator('button[data-agents-tab="kiosk"]').click();
+      await sonosPage.locator('#kiosk-sonos-panel').waitFor({ state: 'visible', timeout: 5000 });
+
+      // 1) All 3 zones render with Now Playing & empty-queue guard
+      await sonosPage.locator('#kiosk-sonos-zones-list [data-sonos-zone="media_player.kokken"]').filter({ hasText: 'DR P3 – Eftermiddag' }).waitFor({ timeout: 5000 });
+      await sonosPage.locator('#kiosk-sonos-zones-list [data-sonos-zone="media_player.stue"]').filter({ hasText: 'Coldplay – Clocks' }).waitFor({ timeout: 5000 });
+      await sonosPage.locator('#kiosk-sonos-zones-list [data-sonos-zone="media_player.sovevaerelse"]').filter({ hasText: 'Vælg musik på telefonen' }).waitFor({ timeout: 5000 });
+      assert.equal(await sonosPage.locator('[data-sonos-toggle="media_player.sovevaerelse"]').isDisabled(), true, `${name}-${width}: idle zone with empty queue must be disabled`);
+      await checkLayout(sonosPage, `${name}-${width}-kiosk-sonos`);
+
+      // 2) Press Pause on Køkken -> sends media_pause + reads back På pause & Afspil
+      await sonosPage.locator('[data-sonos-toggle="media_player.kokken"]').click();
+      await sonosPage.locator('[data-sonos-toggle="media_player.kokken"]').filter({ hasText: 'Afspil' }).waitFor({ timeout: 5000 });
+      assert.deepEqual(seenKioskActions[0], { type: 'ha_action', domain: 'media_player', service: 'media_pause', entityId: 'media_player.kokken' });
+
+      // 3) Press interactive live Sonos tile in 480x320/480x480 preview -> sends media_play + reads back Spiller
+      await sonosPage.locator('#kiosk-preview-frame button[data-sonos-entity="media_player.kokken"]').click();
+      await sonosPage.locator('[data-sonos-toggle="media_player.kokken"]').filter({ hasText: 'Pause' }).waitFor({ timeout: 5000 });
+      assert.deepEqual(seenKioskActions[1], { type: 'ha_action', domain: 'media_player', service: 'media_play', entityId: 'media_player.kokken' });
+
+      // 4) Press Afspil on Stue -> sends media_play + reads back Pause
+      await sonosPage.locator('[data-sonos-toggle="media_player.stue"]').click();
+      await sonosPage.locator('[data-sonos-toggle="media_player.stue"]').filter({ hasText: 'Pause' }).waitFor({ timeout: 5000 });
+
+      // 5) Pin Stue to screen via + På skærm
+      await sonosPage.locator('[data-sonos-pin="media_player.stue"]').click();
+      await sonosPage.locator('[data-sonos-pin="media_player.stue"]').filter({ hasText: 'På skærm' }).waitFor({ timeout: 5000 });
+
+      // 6) Simulated Sonos scenario shows banner & never makes preview tile clickable
+      await sonosPage.locator('#kiosk-preview-scenarios-row [data-preview-scenario="sonos_playing"]').click();
+      await sonosPage.locator('#kiosk-preview-sim-banner').filter({ hasText: 'SIMULERET' }).waitFor({ timeout: 5000 });
+      assert.equal(await sonosPage.locator('#kiosk-preview-frame button[data-sonos-entity]').count(), 0, `${name}-${width}: simulated Sonos scenario must never expose live actions`);
+
+      // 7) Logout clears Sonos zones cleanly
+      await sonosPage.locator('button[data-agents-tab="security"]').click();
+      await sonosPage.locator('#logout-settings').click();
+      await sonosPage.locator('#login').waitFor({ state: 'visible', timeout: 5000 });
+      const sonosAfterLogout = await sonosPage.evaluate(() => document.getElementById('kiosk-sonos-zones-list')?.childElementCount || 0);
+      assert.equal(sonosAfterLogout, 0, `${name}-${width}: logout must clear Kiosk Sonos zones`);
+      assert.deepEqual(sonosConsoleErrors, [], `${name}-${width} Kiosk Sonos console errors`);
+      assert.deepEqual(sonosPageErrors, [], `${name}-${width} Kiosk Sonos page errors`);
+      await sonosCtx.close();
+    }
+
     await browser.close();
     browser = null;
   }

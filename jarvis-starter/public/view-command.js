@@ -711,17 +711,69 @@
       : { key: 'low', ...PULSE_URGENCY.low };
   }
 
+  const PULSE_BASIS_LABELS = Object.freeze({
+    reviewed_routine: 'Godkendt rutine',
+    observation: 'Lokal observation',
+  });
+
+  const PULSE_SELECTION_STATUSES = Object.freeze([
+    'suggestion',
+    'handled',
+    'quiet_hours',
+    'stopped',
+    'no_suggestion',
+  ]);
+
+  function normalizePulseSelection(rawSelection, { items = [], hidden = [], stopped = false } = {}) {
+    if (stopped === true) {
+      return Object.freeze({ legacy: false, valid: true, status: 'stopped', deferredCount: 0 });
+    }
+    if (rawSelection === undefined || rawSelection === null) {
+      return Object.freeze({ legacy: true, valid: true, status: null, deferredCount: 0 });
+    }
+    if (typeof rawSelection !== 'object' || Array.isArray(rawSelection)) {
+      return Object.freeze({ legacy: false, valid: false, status: 'unknown', deferredCount: 0 });
+    }
+    const status = typeof rawSelection.status === 'string' ? rawSelection.status.trim().toLowerCase() : '';
+    if (!PULSE_SELECTION_STATUSES.includes(status)) {
+      return Object.freeze({ legacy: false, valid: false, status: 'unknown', deferredCount: 0 });
+    }
+    let deferredCount = 0;
+    if (rawSelection.deferredCount !== undefined && rawSelection.deferredCount !== null) {
+      if (typeof rawSelection.deferredCount !== 'number' || !Number.isInteger(rawSelection.deferredCount) || rawSelection.deferredCount < 0) {
+        return Object.freeze({ legacy: false, valid: false, status: 'unknown', deferredCount: 0 });
+      }
+      deferredCount = rawSelection.deferredCount;
+    }
+    if (status === 'suggestion' && (!Array.isArray(items) || items.length === 0)) {
+      return Object.freeze({ legacy: false, valid: false, status: 'unknown', deferredCount: 0 });
+    }
+    if (status === 'handled' && (!Array.isArray(hidden) || hidden.length === 0)) {
+      return Object.freeze({ legacy: false, valid: false, status: 'unknown', deferredCount: 0 });
+    }
+    return Object.freeze({
+      legacy: false,
+      valid: true,
+      status,
+      deferredCount: status === 'suggestion' ? deferredCount : 0,
+    });
+  }
+
   function sanitizePulseSuggestion(raw, nowMs = Date.now()) {
     if (!raw || typeof raw !== 'object') return null;
     const id = pulseSafeText(String(raw.occurrenceId || raw.id || ''), 120);
     const title = pulseSafeText(String(raw.title || raw.summary || ''), 180);
     if (!id || !title) return null;
+    const rawKind = pulseSafeText(String(raw.kind || raw.topic || raw.category || ''), 40).toLowerCase();
     const topic = normalizePulseTopic(raw.topic || raw.category || raw.kind);
     const urgency = normalizePulseUrgency(raw.urgency || raw.priority);
+    const basisKey = typeof raw.basis === 'string' ? raw.basis.trim().toLowerCase() : '';
+    const basis = Object.hasOwn(PULSE_BASIS_LABELS, basisKey) ? basisKey : '';
+    const basisLabel = basis ? PULSE_BASIS_LABELS[basis] : '';
     const observedAt = typeof raw.observedAt === 'string' && Number.isFinite(Date.parse(raw.observedAt)) ? raw.observedAt : null;
     const expiresAt = typeof raw.expiresAt === 'string' && Number.isFinite(Date.parse(raw.expiresAt)) ? raw.expiresAt : null;
     const expired = Boolean(raw.expired) || (expiresAt ? Date.parse(expiresAt) <= nowMs : false);
-    const stale = Boolean(raw.stale) || (raw.basis !== 'reviewed_routine' && observedAt ? (nowMs - Date.parse(observedAt)) > PULSE_STALE_MS : false);
+    const stale = Boolean(raw.stale) || (basis !== 'reviewed_routine' && observedAt ? (nowMs - Date.parse(observedAt)) > PULSE_STALE_MS : false);
     const evidenceList = Array.isArray(raw.evidence)
       ? raw.evidence.map(entry => {
         if (typeof entry === 'string') return { label: pulseSafeText(entry, 180), source: '', observedAt: null, missing: false };
@@ -732,17 +784,26 @@
         return label || source ? { label: label || source, source, observedAt: ts, missing: entry.missing === true } : null;
       }).filter(Boolean).slice(0, 5)
       : [];
-    const source = pulseSafeText(raw.source || raw.provider || evidenceList[0]?.source || '', 100) || 'Lokal observation';
+    const source = pulseSafeText(raw.source || raw.provider || evidenceList[0]?.source || '', 100) || (basisLabel || 'Lokal observation');
     const whyNow = pulseSafeText(raw.whyNow || raw.reason || raw.explanation || '', 300)
-      || 'Tidsfølsomt forslag baseret på dine godkendte rutiner og seneste observationer.';
+      || 'Begrundelse ikke oplyst.';
     const missingEvidence = pulseSafeText(raw.missingEvidence || '', 180);
     const privacyKey = Object.hasOwn(PULSE_PRIVACY, String(raw.privacyClass || '').toLowerCase())
       ? String(raw.privacyClass).toLowerCase()
       : 'private';
     const nextAction = pulseSafeText(raw.suggestedAction || raw.nextAction || '', 160);
     const feedback = ['helpful', 'not_helpful'].includes(raw.feedback) ? raw.feedback : null;
+    const isNewYear = rawKind === 'newyear' || rawKind === 'new_year';
+    const annualPolicyNote = isNewYear
+      ? 'Udført og Ikke relevant gælder 28.–30. dec. · Senere udsætter i op til 2 timer.'
+      : '';
     return Object.freeze({
       id,
+      rawKind,
+      isNewYear,
+      annualPolicyNote,
+      basis,
+      basisLabel,
       recommendationId: typeof raw.recommendationId === 'string' ? raw.recommendationId.slice(0, 120) : null,
       title,
       topic: topic.key,
@@ -790,7 +851,7 @@
     });
   }
 
-  function presentPulseMode(pulse, { privateLocal = false, unavailable = false, error = '' } = {}) {
+  function presentPulseMode(pulse, { privateLocal = false, unavailable = false, error = '', selection = null } = {}) {
     if (unavailable) {
       return {
         level: 'yellow',
@@ -802,11 +863,55 @@
     const activeCount = Array.isArray(pulse?.suggestions)
       ? pulse.suggestions.filter(s => s && !s.expired).length
       : Number(pulse?.openCount || 0);
+    if (selection && !selection.legacy) {
+      if (selection.status === 'stopped') {
+        return {
+          level: 'red',
+          badge: 'Stoppet',
+          note: 'Pulse-kontroller er sat på pause, mens ASTINUS er stoppet.',
+        };
+      }
+      if (selection.status === 'quiet_hours') {
+        return {
+          level: 'neutral',
+          badge: 'Stilletid (22–06)',
+          note: 'Stilletid mellem kl. 22 og 06 dansk tid — Pulse venter med forslag til næste kontrolvindue.',
+        };
+      }
+      if (!selection.valid || selection.status === 'unknown') {
+        return {
+          level: 'yellow',
+          badge: 'Forhåndsvisning · Ukendt',
+          note: 'Ukendt eller ufuldstændig udvælgelsesstatus fra serveren — ingen ekstra forslag eller handlinger vises.',
+        };
+      }
+    }
     if (privateLocal) {
       return {
         level: 'yellow',
         badge: `Privat (Lokal) · ${activeCount}`,
         note: 'Privat lokal tilstand: eksterne vejr- og tilbudsopslag er sat på pause. Kun lokale observationer vises.',
+      };
+    }
+    if (selection && !selection.legacy) {
+      if (selection.status === 'handled') {
+        return {
+          level: 'neutral',
+          badge: 'Forhåndsvisning · Håndteret',
+          note: 'Relevante forslag er skjult af dine beslutninger. Brug Fortryd for at gendanne et forslag.',
+        };
+      }
+      if (selection.status === 'suggestion') {
+        return {
+          level: 'neutral',
+          badge: `Forhåndsvisning · ${activeCount || 1}`,
+          note: 'Privat forhåndsvisning: ét relevant forslag ad gangen. Ingen automatiske notifikationer sendes.',
+        };
+      }
+      return {
+        level: 'neutral',
+        badge: 'Forhåndsvisning · 0',
+        note: 'Privat forhåndsvisning: ingen automatiske notifikationer sendes. Intet forslag lige nu (ikke alle kilder er nødvendigvis kontrolleret).',
       };
     }
     if (mode === 'shadow' || pulse?.shadowMode === true) {
@@ -834,8 +939,11 @@
     TOPICS: PULSE_TOPICS,
     URGENCY: PULSE_URGENCY,
     PRIVACY: PULSE_PRIVACY,
+    BASIS_LABELS: PULSE_BASIS_LABELS,
+    SELECTION_STATUSES: PULSE_SELECTION_STATUSES,
     normalizeTopic: normalizePulseTopic,
     normalizeUrgency: normalizePulseUrgency,
+    normalizeSelection: normalizePulseSelection,
     sanitizeSuggestion: sanitizePulseSuggestion,
     sanitizeSuppressed: sanitizeSuppressedPulse,
     presentMode: presentPulseMode,
@@ -1273,6 +1381,7 @@
       try { localStorage.setItem('astinus_chat_private_local', privateLocalMode ? '1' : '0'); } catch { /* ignore */ }
       syncPrivateToggleUi();
       renderAiReadiness(lastAiReady, { localOnly: lastServerLocalOnly, ollamaConfigured: lastOllamaConfigured });
+      clearPulsePreviewState();
       void refreshPulse({ preview: false });
       document.dispatchEvent(new CustomEvent('jarvis:refreshed'));
       toast(privateLocalMode
@@ -1693,7 +1802,8 @@
       }
     }
 
-    let pulseRequestId = 0;
+    let pulsePreviewRequestId = 0;
+    let pulseStateRequestId = 0;
     let pulseUndoState = null;
     let pulseSuppressedOpen = false;
     let latestPulsePreview = null;
@@ -1725,7 +1835,26 @@
       );
     }
 
+    function clearPulsePreviewState() {
+      pulsePreviewRequestId++;
+      pulseStateRequestId++;
+      pulseSuppressedOpen = false;
+      latestPulsePreview = null;
+      expandedPulseWhy.clear();
+      pulseFeedbackState.clear();
+      setPulseUndo(null);
+      byId('pulse-suggestions-list')?.replaceChildren();
+      byId('pulse-suppressed-list')?.replaceChildren();
+      byId('pulse-suppressed-list')?.classList.add('hidden');
+      byId('pulse-suppressed-toggle')?.classList.add('hidden');
+    }
+
     function renderPulseUnavailable(error) {
+      latestPulsePreview = null;
+      pulseSuppressedOpen = false;
+      expandedPulseWhy.clear();
+      pulseFeedbackState.clear();
+      setPulseUndo(null);
       const statusPill = byId('pulse-status-pill');
       const modeNote = byId('pulse-mode-note');
       const suggestionsList = byId('pulse-suggestions-list');
@@ -1738,7 +1867,7 @@
       const msg = isDenied
         ? 'Adgang nægtet til Pulse-status. Log ind igen som ejer.'
         : isMissing
-          ? 'Privat Pulse-forhåndsvisning (/api/assistant/pulse-preview) afventer v10.2-serveren — ingen fiktive forslag vises.'
+          ? 'Privat Pulse-forhåndsvisning (/api/assistant/pulse-preview) afventer understøttet server — ingen fiktive forslag vises.'
           : 'Pulse-status utilgængelig lige nu. Ingen forslag er opdigtet lokalt.';
       const mode = presentPulseMode(null, { unavailable: true, error: msg });
       if (statusPill) {
@@ -1759,7 +1888,7 @@
       if (!preview || typeof preview !== 'object') return base;
       const previewItems = Array.isArray(preview.items) ? preview.items : [];
       const hiddenItems = Array.isArray(preview.hidden) ? preview.hidden : [];
-      return {
+      const merged = {
         ...base,
         shadowMode: preview.shadow !== false,
         stopped: preview.stopped === true,
@@ -1768,51 +1897,72 @@
         suggestions: previewItems,
         hiddenPreview: hiddenItems,
       };
+      if (Object.hasOwn(preview, 'selection')) {
+        merged.selection = preview.selection;
+      } else {
+        delete merged.selection;
+      }
+      return merged;
     }
 
     async function refreshPulse({ preview = false } = {}) {
       const panel = byId('pulse-panel');
       if (!panel || !getToken()) return;
-      const reqId = ++pulseRequestId;
       const epoch = sessionEpoch;
+      const pEpoch = privacyEpoch;
       const isPrivate = Boolean(privateLocalMode || lastServerLocalOnly);
       void refreshTelemetry();
-      try {
-        if (preview) {
+      if (preview) {
+        const reqId = ++pulsePreviewRequestId;
+        try {
           const qs = isPrivate ? '?privateLocal=1' : '';
           const previewRes = await api(`/api/assistant/pulse-preview${qs}`);
-          if (reqId !== pulseRequestId || epoch !== sessionEpoch || !getToken()) return;
+          if (reqId !== pulsePreviewRequestId || epoch !== sessionEpoch || pEpoch !== privacyEpoch || !getToken()) return;
           latestPulsePreview = previewRes;
+          if (previewRes?.selection?.status === 'handled') pulseSuppressedOpen = true;
           renderPulse(mergePreviewIntoPulse(latestPulseState, previewRes));
-          return;
+        } catch (error) {
+          if (reqId !== pulsePreviewRequestId || epoch !== sessionEpoch || pEpoch !== privacyEpoch) return;
+          renderPulseUnavailable(error);
         }
+        return;
+      }
+      const reqId = ++pulseStateRequestId;
+      try {
         const qs = isPrivate ? '?privateLocal=1' : '';
         const res = await api(`/api/pulse${qs}`);
-        if (reqId !== pulseRequestId || epoch !== sessionEpoch || !getToken()) return;
+        if (reqId !== pulseStateRequestId || epoch !== sessionEpoch || pEpoch !== privacyEpoch || !getToken()) return;
         const pulseData = res?.pulse || (res && typeof res === 'object' ? res : null);
         renderPulse(latestPulsePreview ? mergePreviewIntoPulse(pulseData, latestPulsePreview) : pulseData);
       } catch (error) {
-        if (reqId !== pulseRequestId || epoch !== sessionEpoch) return;
+        if (reqId !== pulseStateRequestId || epoch !== sessionEpoch || pEpoch !== privacyEpoch) return;
         renderPulseUnavailable(error);
       }
     }
 
-    async function runPulsePreviewAction(id, actionName, title = '') {
+    async function runPulsePreviewAction(id, actionName, title = '', rawKind = '') {
       if (!getToken()) return;
-      const reqId = ++pulseRequestId;
+      const reqId = ++pulsePreviewRequestId;
       const epoch = sessionEpoch;
+      const pEpoch = privacyEpoch;
+      const isNewYear = String(rawKind || '').toLowerCase() === 'newyear' || String(rawKind || '').toLowerCase() === 'new_year';
       const actionLabels = {
-        complete: `Markeret udført (kun denne forhåndsvisning): ${title}`,
-        snooze: `Udsat i 2 timer: ${title}`,
-        dismiss: `Afvist som ikke relevant i dag: ${title}`,
+        complete: isNewYear
+          ? `Markeret udført (gælder 28.–30. dec., kun denne forhåndsvisning): ${title}`
+          : `Markeret udført (kun denne forhåndsvisning): ${title}`,
+        snooze: `Udsat i op til 2 timer: ${title}`,
+        dismiss: isNewYear
+          ? `Afvist som ikke relevant (gælder 28.–30. dec.): ${title}`
+          : `Afvist som ikke relevant i dag: ${title}`,
       };
       try {
         const res = await api('/api/assistant/pulse-preview', {
           method: 'POST',
           body: JSON.stringify({ id, action: actionName }),
         });
-        if (reqId !== pulseRequestId || epoch !== sessionEpoch || !getToken()) return;
+        if (reqId !== pulsePreviewRequestId || epoch !== sessionEpoch || pEpoch !== privacyEpoch || !getToken()) return;
         latestPulsePreview = res;
+        if (res?.selection?.status === 'handled') pulseSuppressedOpen = true;
         if (actionName === 'undo') {
           setPulseUndo(null);
           toast('Pulse-beslutning fortrudt.');
@@ -1821,7 +1971,11 @@
         }
         renderPulse(mergePreviewIntoPulse(latestPulseState, res));
       } catch (error) {
-        if (reqId !== pulseRequestId || epoch !== sessionEpoch) return;
+        if (reqId !== pulsePreviewRequestId || epoch !== sessionEpoch || pEpoch !== privacyEpoch) return;
+        if (Number(error?.status) === 401 || Number(error?.status) === 403) {
+          renderPulseUnavailable(error);
+          return;
+        }
         if (Number(error?.status) === 409) {
           toast('Forslaget har ændret sig — henter seneste status.');
           await refreshPulse({ preview: true });
@@ -1851,7 +2005,6 @@
         .filter(Boolean)
         .sort((a, b) => Number(a.expired) - Number(b.expired) || b.urgencyRank - a.urgencyRank);
       const visibleSuggestions = pulse.shadowMode ? suggestions.slice(0, 1) : suggestions.slice(0, 6);
-      const activeSuggestions = visibleSuggestions.filter(s => !s.expired);
       const hiddenPreview = (Array.isArray(pulse.hiddenPreview) ? pulse.hiddenPreview : [])
         .map(item => {
           const clean = sanitizePulseSuggestion(item);
@@ -1866,6 +2019,16 @@
         })
         .filter(Boolean);
 
+      const selection = normalizePulseSelection(pulse.selection, {
+        items: visibleSuggestions,
+        hidden: hiddenPreview,
+        stopped: isStopped,
+      });
+      const renderableSuggestions = (!selection.legacy && (!selection.valid || selection.status !== 'suggestion'))
+        ? []
+        : visibleSuggestions;
+      const activeSuggestions = renderableSuggestions.filter(s => !s.expired);
+
       const modeInfo = isStopped
         ? {
           level: 'red',
@@ -1874,12 +2037,12 @@
         }
         : presentPulseMode(
           { ...pulse, suggestions: activeSuggestions },
-          { privateLocal: isPrivate, unavailable: pulse.unavailable === true, error: pulse.unavailableReason || '' },
+          { privateLocal: isPrivate, unavailable: pulse.unavailable === true, error: pulse.unavailableReason || '', selection },
         );
 
       const timingBits = [];
-      if (pulse.checkedAt) timingBits.push(`Kontrolleret ${pulseFormatTime(pulse.checkedAt)}`);
-      if (pulse.nextCheckAt) timingBits.push(`Næste tjek ${pulseFormatTime(pulse.nextCheckAt)}`);
+      if (pulse.checkedAt && pulseFormatTime(pulse.checkedAt)) timingBits.push(`Kontrolleret ${pulseFormatTime(pulse.checkedAt)}`);
+      if (pulse.nextCheckAt && pulseFormatTime(pulse.nextCheckAt)) timingBits.push(`Næste tjek ${pulseFormatTime(pulse.nextCheckAt)}`);
 
       const headerPulse = byId('telemetry-pulse');
       if (headerPulse) {
@@ -1898,17 +2061,30 @@
       }
 
       if (suggestionsHost) {
-        if (!visibleSuggestions.length) {
+        if (!renderableSuggestions.length) {
+          let emptyText = 'Alt er roligt lige nu — ingen proaktive forslag i dette vindue (ikke alle kilder er nødvendigvis kontrolleret).';
+          if (isStopped || selection.status === 'stopped') {
+            emptyText = 'Pulse-forslag er sat på pause under stop-tilstand.';
+          } else if (pulse.unavailable === true) {
+            emptyText = pulse.unavailableReason || 'Pulse-forslag er utilgængelige lige nu.';
+          } else if (!selection.legacy) {
+            if (!selection.valid || selection.status === 'unknown') {
+              emptyText = 'Ukendt eller ufuldstændig udvælgelsesstatus fra serveren — ingen ekstra forslag eller handlinger vises.';
+            } else if (selection.status === 'quiet_hours') {
+              emptyText = 'Stilletid (22:00–06:00 dansk tid) — ingen proaktive forslag vises før næste kontrolvindue.';
+            } else if (selection.status === 'handled') {
+              emptyText = 'Relevante forslag er skjult af dine beslutninger. Brug Fortryd nedenfor for at gendanne et forslag.';
+            } else if (selection.status === 'no_suggestion') {
+              emptyText = 'Alt er roligt lige nu — intet relevant forslag i dette vindue (ikke alle kilder er nødvendigvis kontrolleret).';
+            }
+          }
           suggestionsHost.replaceChildren(el('span', {
             className: 'muted small-text',
-            text: isStopped
-              ? 'Pulse-forslag er sat på pause under stop-tilstand.'
-              : pulse.unavailable === true
-                ? (pulse.unavailableReason || 'Pulse-forslag er utilgængelige lige nu.')
-                : 'Alt er roligt lige nu — ingen proaktive forslag i dette vindue.',
+            dataset: { pulseSelectionStatus: selection.status || 'legacy' },
+            text: emptyText,
           }));
         } else {
-          const rendered = visibleSuggestions.map(item => {
+          const rendered = renderableSuggestions.map(item => {
             const whyId = `pulse-why-${item.id.replace(/[^a-z0-9_-]/gi, '-')}`;
             const whyOpen = expandedPulseWhy.has(item.id);
             const localFeedback = pulseFeedbackState.get(item.id) || item.feedback || null;
@@ -1917,7 +2093,9 @@
               className: `pulse-why-box${whyOpen ? '' : ' hidden'}`,
             },
             el('div', {}, el('strong', { text: 'Hvorfor nu: ' }), item.whyNow),
+            item.basisLabel ? el('div', {}, el('strong', { text: 'Grundlag: ' }), item.basisLabel) : null,
             el('div', {}, el('strong', { text: 'Kilde & observation: ' }), `${item.source} · ${item.observedText}`),
+            item.annualPolicyNote ? el('div', {}, el('strong', { text: 'Beslutningsregler: ' }), item.annualPolicyNote) : null,
             item.decisionWindow ? el('div', {}, el('strong', { text: 'Beslutningsvindue: ' }), item.decisionWindow) : null,
             ...item.evidence.map(ev => el('div', {},
               el('strong', { text: ev.missing ? 'Manglende evidens: ' : 'Evidens: ' }),
@@ -1947,7 +2125,7 @@
             return el('article', {
               className: cardClass,
               role: 'listitem',
-              dataset: { pulseSuggestion: item.id, pulseTopic: item.topic, pulseExpired: String(item.expired) },
+              dataset: { pulseSuggestion: item.id, pulseTopic: item.topic, pulseKind: item.rawKind || item.topic, pulseExpired: String(item.expired) },
             },
             el('div', { className: 'card-head' },
               el('div', { className: 'row-actions' },
@@ -1957,11 +2135,14 @@
               ),
               el('span', { className: 'muted small-text mono-data', text: item.expiresText }),
             ),
+            el('div', { className: 'small-text', text: item.whyNow }),
             el('div', { className: 'tool-cap-meta' },
+              item.basisLabel ? el('span', {}, 'Grundlag: ', el('strong', { text: item.basisLabel })) : null,
               el('span', {}, 'Kilde: ', el('strong', { text: item.source })),
               el('span', {}, 'Observeret: ', el('strong', { text: item.observedText })),
               el('span', {}, 'Område: ', el('strong', { text: item.privacyLabel })),
             ),
+            item.annualPolicyNote ? el('div', { className: 'muted small-text', text: item.annualPolicyNote }) : null,
             whyBox,
             el('div', { className: 'row-actions' },
               whyBtn,
@@ -1969,19 +2150,19 @@
                 type: 'button',
                 className: 'primary compact-btn',
                 text: 'Udført',
-                onClick: () => runPulsePreviewAction(item.id, 'complete', item.title),
+                onClick: () => runPulsePreviewAction(item.id, 'complete', item.title, item.rawKind),
               }) : null,
               !item.expired && item.canSnooze ? el('button', {
                 type: 'button',
                 className: 'secondary compact-btn',
                 text: 'Senere (2t)',
-                onClick: () => runPulsePreviewAction(item.id, 'snooze', item.title),
+                onClick: () => runPulsePreviewAction(item.id, 'snooze', item.title, item.rawKind),
               }) : null,
               !item.expired && item.canDismiss ? el('button', {
                 type: 'button',
                 className: 'ghost compact-btn',
                 text: 'Ikke relevant',
-                onClick: () => runPulsePreviewAction(item.id, 'dismiss', item.title),
+                onClick: () => runPulsePreviewAction(item.id, 'dismiss', item.title, item.rawKind),
               }) : null,
               el('button', {
                 type: 'button',
@@ -2007,12 +2188,19 @@
               }),
             ));
           });
+          if (!selection.legacy && selection.status === 'suggestion' && selection.deferredCount > 0) {
+            rendered.push(el('div', {
+              className: 'muted small-text',
+              dataset: { pulseDeferred: 'true' },
+              text: 'Andre forslag vurderes igen senere.',
+            }));
+          }
           suggestionsHost.replaceChildren(...rendered);
         }
       }
 
       if (suppressedToggle && suppressedHost) {
-        if (!hiddenPreview.length) {
+        if (!hiddenPreview.length || isStopped || selection.status === 'quiet_hours' || !selection.valid) {
           suppressedToggle.classList.add('hidden');
           suppressedHost.replaceChildren();
           suppressedHost.classList.add('hidden');
@@ -2023,25 +2211,33 @@
             ? `Skjul håndterede forslag (${hiddenPreview.length})`
             : `Vis håndterede forslag (${hiddenPreview.length})`;
           suppressedHost.classList.toggle('hidden', !pulseSuppressedOpen);
-          suppressedHost.replaceChildren(...hiddenPreview.slice(0, 8).map(item => el('div', { className: 'list-row' },
-            el('div', { className: 'stack-xs' },
-              el('div', { className: 'row-actions' },
-                pill('neutral', item.topicLabel),
-                pill('neutral', item.decisionLabel),
-                el('strong', { text: item.title }),
+          suppressedHost.replaceChildren(...hiddenPreview.slice(0, 8).map(item => {
+            const detailBits = [item.whyNow];
+            if (item.snoozedUntilText) {
+              detailBits.push(`Udsat til ${item.snoozedUntilText}`);
+            } else if (item.isNewYear && (item.decision === 'complete' || item.decision === 'dismiss')) {
+              detailBits.push('Gælder 28.–30. dec.');
+            }
+            return el('div', { className: 'list-row', dataset: { pulseHidden: item.id, pulseDecision: item.decision } },
+              el('div', { className: 'stack-xs' },
+                el('div', { className: 'row-actions' },
+                  pill('neutral', item.topicLabel),
+                  pill('neutral', item.decisionLabel),
+                  el('strong', { text: item.title }),
+                ),
+                el('span', {
+                  className: 'muted small-text',
+                  text: detailBits.filter(Boolean).join(' · '),
+                }),
               ),
-              el('span', {
-                className: 'muted small-text',
-                text: item.snoozedUntilText ? `${item.whyNow} · Udsat til ${item.snoozedUntilText}` : item.whyNow,
+              el('button', {
+                type: 'button',
+                className: 'secondary compact-btn',
+                text: 'Fortryd',
+                onClick: () => runPulsePreviewAction(item.id, 'undo', item.title, item.rawKind),
               }),
-            ),
-            el('button', {
-              type: 'button',
-              className: 'secondary compact-btn',
-              text: 'Fortryd',
-              onClick: () => runPulsePreviewAction(item.id, 'undo', item.title),
-            }),
-          )));
+            );
+          }));
         }
       }
 
@@ -3364,17 +3560,8 @@
       byId('approvals-list')?.replaceChildren();
       byId('pulse-items-list')?.replaceChildren();
       byId('pulse-context-row')?.replaceChildren();
-      byId('pulse-suggestions-list')?.replaceChildren();
-      byId('pulse-suppressed-list')?.replaceChildren();
-      byId('pulse-suppressed-list')?.classList.add('hidden');
-      byId('pulse-suppressed-toggle')?.classList.add('hidden');
+      clearPulsePreviewState();
       if (byId('pulse-mode-note')) byId('pulse-mode-note').textContent = '';
-      pulseRequestId++;
-      pulseSuppressedOpen = false;
-      latestPulsePreview = null;
-      expandedPulseWhy.clear();
-      pulseFeedbackState.clear();
-      setPulseUndo(null);
       clearExecutionTrace();
       byId('daily-briefing-body')?.replaceChildren();
       for (const id of ['telemetry-net', 'telemetry-dk2', 'telemetry-pulse']) {

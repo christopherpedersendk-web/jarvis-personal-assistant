@@ -4428,6 +4428,7 @@
       resetReviewedPreferences();
       resetWatchlist();
       resetProfessionalBriefing({ clearRevision: true });
+      clearKioskState?.();
     }
     byId('logout-settings')?.addEventListener('click', clearPrivateState);
 
@@ -4474,7 +4475,8 @@
     }
 
     async function refresh() {
-      if (!getToken()) return;
+      const sessionToken = getToken();
+      if (!sessionToken) return;
       syncDeepLinkHash();
 
       const [
@@ -4497,6 +4499,7 @@
         api('/api/updates').catch(() => null),
       ]);
 
+      if (sessionToken !== getToken()) return;
       latestControl = controlRes;
       latestOcSkills = Array.isArray(openclawSkills) ? openclawSkills : [];
       renderToolCapabilities();
@@ -5749,9 +5752,9 @@
       }
     }
 
-    const { renderKioskController } = globalThis.JarvisAgentsKiosk?.create
-      ? globalThis.JarvisAgentsKiosk.create({ api, toast, el, pill, byId })
-      : { renderKioskController: () => {} };
+    const { renderKioskController, clearKioskState } = globalThis.JarvisAgentsKiosk?.create
+      ? globalThis.JarvisAgentsKiosk.create({ api, toast, el, pill, byId, getToken })
+      : { renderKioskController: () => {}, clearKioskState: () => {} };
 
     function bufToB64u(buf) {
       const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
@@ -6903,7 +6906,8 @@
       : { renderAgentHub: () => {} };
 
     async function refreshTier2AndArchivePanels(controlRes) {
-      if (!getToken()) return;
+      const sessionToken = getToken();
+      if (!sessionToken) return;
       const [llmData, playbooksData, subagentsData, automationsData, archiveStats, emailData, calData, pushData, configCenter, kioskData, secData, hubData] = await Promise.all([
         api('/api/llm/providers').catch(() => null),
         api('/api/playbooks').catch(() => null),
@@ -6918,6 +6922,7 @@
         api('/api/security/audit?limit=15').catch(() => null),
         api('/api/agent-hub').catch(() => null),
       ]);
+      if (sessionToken !== getToken()) return;
       renderLlmProviders(llmData, controlRes);
       renderPlaybooks(playbooksData?.playbooks);
       renderSubagents(subagentsData?.jobs);
