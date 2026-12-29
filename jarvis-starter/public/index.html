@@ -825,10 +825,43 @@
               <h2 id="heading-watchlist">Privat faglig overvågning</h2>
               <div class="row-actions">
                 <span id="watchlist-privacy-pill" class="pill pill-yellow">Kun privat · ej kiosk</span>
+                <button id="prof-briefing-toggle" type="button" class="secondary compact-btn" aria-expanded="false" aria-controls="prof-briefing-panel">Faglig morgenbriefing</button>
                 <button id="watchlist-toggle-panel" type="button" class="secondary compact-btn" aria-expanded="false" aria-controls="watchlist-panel">Åbn overvågning</button>
               </div>
             </div>
             <div id="watchlist-status-note" class="muted small-text" role="status" aria-live="polite"></div>
+            <div id="prof-briefing-panel" class="prof-briefing-panel stack-md hidden" aria-label="Faglig morgenbriefing (kun privat ejervisning)">
+              <div class="card-head">
+                <div class="stack-xs">
+                  <div class="row-actions">
+                    <h3 id="heading-prof-briefing">Faglig morgenbriefing</h3>
+                    <span id="prof-briefing-datamode" class="pill pill-neutral">Ingen liveovervågning</span>
+                  </div>
+                  <span id="prof-briefing-meta" class="muted small-text mono-data"></span>
+                </div>
+                <div class="row-actions">
+                  <button id="prof-briefing-refresh" type="button" class="secondary compact-btn">Opdater briefing</button>
+                  <button id="prof-briefing-close" type="button" class="ghost compact-btn">Luk briefing</button>
+                </div>
+              </div>
+              <div id="prof-briefing-status" class="muted small-text" role="status" aria-live="polite"></div>
+              <section id="prof-briefing-incidents" class="prof-briefing-section stack-sm" aria-labelledby="heading-prof-incidents">
+                <div class="card-head">
+                  <h4 id="heading-prof-incidents">Kunder og driftsrisici</h4>
+                  <span id="prof-incidents-pill" class="pill pill-neutral">Ikke hentet</span>
+                </div>
+                <div id="prof-incidents-coverage" class="stack-xs"></div>
+                <div id="prof-incidents-list" class="stack-sm" role="list" aria-label="Hændelser for overvågede kunder og leverandører"></div>
+              </section>
+              <section id="prof-briefing-nordic" class="prof-briefing-section stack-sm" aria-labelledby="heading-prof-nordic">
+                <div class="card-head">
+                  <h4 id="heading-prof-nordic">Nordisk revision og assurance</h4>
+                  <span id="prof-nordic-pill" class="pill pill-neutral">Ikke hentet</span>
+                </div>
+                <div id="prof-nordic-coverage" class="stack-xs"></div>
+                <div id="prof-nordic-list" class="stack-sm" role="list" aria-label="Nordiske opdateringer om revision og assurance"></div>
+              </section>
+            </div>
             <div id="watchlist-panel" class="stack-sm hidden">
               <div class="row-actions">
                 <span id="watchlist-count-pill" class="pill pill-neutral mono-data">0</span>

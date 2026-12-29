@@ -782,6 +782,15 @@
       label: 'Privat faglig overvågning (Watchlist)',
       description: 'Administrér kunder, virksomheder, software, cloud-tjenester og faglige emner privat – skjult fra husstand og kiosk.',
     },
+    {
+      id: 'professional-briefing',
+      category: 'privacy',
+      tab: 'overview',
+      targetId: 'watchlist-card',
+      expandToggleId: 'prof-briefing-toggle',
+      label: 'Faglig morgenbriefing · kunder, driftsrisici og nordisk revision',
+      description: 'Privat ejervisning af relevante driftsrisici for overvågede kunder og nordiske opdateringer om revision og assurance.',
+    },
   ]);
 
   function normalizeSearchText(value) {
@@ -1367,6 +1376,383 @@
     containsSecret: value => MEMORY_SECRET_RE.test(String(value || '')) || WATCHLIST_FORBIDDEN_RE.test(String(value || '')),
   });
 
+  // --- A12-W: Private Professional Briefing (contract v1, owner-only pure helpers) ---
+  const BRIEFING_INCIDENT_TYPES = Object.freeze({
+    outage: Object.freeze({ label: 'Nedbrud', level: 'red' }),
+    degradation: Object.freeze({ label: 'Driftsforstyrrelse', level: 'yellow' }),
+    advisory: Object.freeze({ label: 'Sårbarhedsadvarsel', level: 'yellow' }),
+    reported_incident: Object.freeze({ label: 'Rapporteret hændelse', level: 'yellow' }),
+    confirmed_breach: Object.freeze({ label: 'Bekræftet brud hos udbyder', level: 'red' }),
+  });
+
+  const BRIEFING_INCIDENT_STATES = Object.freeze({
+    investigating: Object.freeze({ label: 'Under undersøgelse', level: 'yellow' }),
+    mitigated: Object.freeze({ label: 'Delvist afhjulpet', level: 'yellow' }),
+    resolved: Object.freeze({ label: 'Løst', level: 'green' }),
+    corrected: Object.freeze({ label: 'Korrigeret', level: 'neutral' }),
+    withdrawn: Object.freeze({ label: 'Trukket tilbage', level: 'neutral' }),
+  });
+
+  const BRIEFING_INCIDENT_CHANGES = Object.freeze({
+    new: Object.freeze({ label: 'Ny', level: 'yellow' }),
+    updated: Object.freeze({ label: 'Opdateret', level: 'yellow' }),
+    unchanged: Object.freeze({ label: 'Uændret', level: 'neutral' }),
+    resolved: Object.freeze({ label: 'Løst', level: 'green' }),
+    corrected: Object.freeze({ label: 'Korrigeret', level: 'neutral' }),
+    withdrawn: Object.freeze({ label: 'Trukket tilbage', level: 'neutral' }),
+  });
+
+  const BRIEFING_MATCH_LEVELS = Object.freeze({
+    matched: Object.freeze({ label: 'Registreret afhængighed', level: 'yellow' }),
+    possible: Object.freeze({ label: 'Mulig relevans', level: 'neutral' }),
+  });
+
+  const BRIEFING_NORDIC_JURISDICTIONS = Object.freeze({
+    DK: 'Danmark (DK)',
+    SE: 'Sverige (SE)',
+    NO: 'Norge (NO)',
+    FI: 'Finland (FI)',
+    IS: 'Island (IS)',
+    EU: 'EU',
+    EEA: 'EØS (EEA)',
+    INT: 'Internationalt (INT)',
+  });
+
+  const BRIEFING_NORDIC_STAGES = Object.freeze({
+    consultation: Object.freeze({ label: 'Høring (ikke bindende krav)', level: 'neutral' }),
+    proposal: Object.freeze({ label: 'Forslag (ikke vedtaget)', level: 'neutral' }),
+    guidance: Object.freeze({ label: 'Vejledning', level: 'neutral' }),
+    adopted: Object.freeze({ label: 'Vedtaget krav', level: 'yellow' }),
+    inspection: Object.freeze({ label: 'Tilsyn / kvalitetskontrol', level: 'yellow' }),
+    news: Object.freeze({ label: 'Faglig nyhed', level: 'neutral' }),
+  });
+
+  const BRIEFING_SOURCE_STATES = Object.freeze({
+    fresh: Object.freeze({ label: 'Opdateret', level: 'green' }),
+    delayed: Object.freeze({ label: 'Forsinket', level: 'yellow' }),
+    unavailable: Object.freeze({ label: 'Utilgængelig', level: 'yellow' }),
+    unconfigured: Object.freeze({ label: 'Ikke opsat', level: 'neutral' }),
+  });
+
+  const BRIEFING_ISO_INSTANT_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/;
+  const BRIEFING_DATE_ONLY_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+  const BRIEFING_PRIVATE_HOST_RE = /^(?:localhost|127\.|10\.|192\.168\.|169\.254\.|172\.(?:1[6-9]|2\d|3[01])\.|0\.0\.0\.0|\[?::1\]?$|\[?fc|\[?fd|\[?fe80)|\.local$/i;
+
+  function briefingText(value, maxLen = 400) {
+    if (typeof value !== 'string') return '';
+    return value.replace(/[\x00-\x1f\x7f]+/g, ' ').trim().slice(0, maxLen);
+  }
+
+  function formatBriefingInstant(value) {
+    if (typeof value !== 'string' || !BRIEFING_ISO_INSTANT_RE.test(value.trim())) return null;
+    const ms = Date.parse(value.trim());
+    if (!Number.isFinite(ms)) return null;
+    return new Date(ms).toLocaleString('da-DK', {
+      timeZone: 'Europe/Copenhagen',
+      dateStyle: 'short',
+      timeStyle: 'short',
+      hourCycle: 'h23',
+    });
+  }
+
+  function validateBriefingDateOnly(value) {
+    if (value == null || value === '') return null;
+    if (typeof value !== 'string') return undefined;
+    const trimmed = value.trim();
+    const m = trimmed.match(BRIEFING_DATE_ONLY_RE);
+    if (!m) return undefined;
+    const year = Number(m[1]), month = Number(m[2]), day = Number(m[3]);
+    const check = new Date(Date.UTC(year, month - 1, day));
+    if (check.getUTCFullYear() !== year || check.getUTCMonth() + 1 !== month || check.getUTCDate() !== day) return undefined;
+    return trimmed;
+  }
+
+  function validateBriefingHttpsUrl(value) {
+    if (typeof value !== 'string') return null;
+    const raw = value.trim();
+    if (!raw || raw.length > 2048 || /[\x00-\x1f\x7f\s]/.test(raw)) return null;
+    try {
+      const parsed = new URL(raw);
+      if (parsed.protocol !== 'https:') return null;
+      if (parsed.username || parsed.password) return null;
+      if (!parsed.hostname || BRIEFING_PRIVATE_HOST_RE.test(parsed.hostname)) return null;
+      return parsed.href;
+    } catch {
+      return null;
+    }
+  }
+
+  function isNonNegativeInt(n) {
+    return typeof n === 'number' && Number.isInteger(n) && n >= 0;
+  }
+
+  function sanitizeBriefingSources(rawSources) {
+    if (!Array.isArray(rawSources) || rawSources.length === 0) return null;
+    const list = [];
+    for (const raw of rawSources.slice(0, 8)) {
+      if (!raw || typeof raw !== 'object') return null;
+      const label = briefingText(raw.label, 160);
+      const url = validateBriefingHttpsUrl(raw.url);
+      const publishedText = raw.publishedAt === null ? null : formatBriefingInstant(raw.publishedAt);
+      if (!label) return null;
+      if (raw.publishedAt !== null && raw.publishedAt !== undefined && !publishedText) return null;
+      list.push(Object.freeze({
+        label,
+        url,
+        publishedAt: typeof raw.publishedAt === 'string' ? raw.publishedAt.trim() : null,
+        publishedText: publishedText || 'Ukendt publiceringstidspunkt',
+      }));
+    }
+    return list.length ? Object.freeze(list) : null;
+  }
+
+  function sanitizeBriefingCoverage(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const { fresh, delayed, unavailable, unconfigured, issues } = raw;
+    if (!isNonNegativeInt(fresh) || !isNonNegativeInt(delayed) || !isNonNegativeInt(unavailable) || !isNonNegativeInt(unconfigured)) {
+      return null;
+    }
+    if (!Array.isArray(issues)) return null;
+    const cleanIssues = [];
+    for (const issue of issues.slice(0, 20)) {
+      if (!issue || typeof issue !== 'object') return null;
+      const name = briefingText(issue.name, 140);
+      if (!name) return null;
+      const stateKey = String(issue.state || '').toLowerCase();
+      const stateMeta = Object.hasOwn(BRIEFING_SOURCE_STATES, stateKey)
+        ? BRIEFING_SOURCE_STATES[stateKey]
+        : { label: 'Ukendt kildestatus', level: 'yellow' };
+      const lastAttemptText = issue.lastAttemptAt == null ? null : formatBriefingInstant(issue.lastAttemptAt);
+      const lastSuccessText = issue.lastSuccessAt == null ? null : formatBriefingInstant(issue.lastSuccessAt);
+      if (issue.lastAttemptAt != null && !lastAttemptText) return null;
+      if (issue.lastSuccessAt != null && !lastSuccessText) return null;
+      cleanIssues.push(Object.freeze({
+        name,
+        state: stateKey || 'unknown',
+        stateLabel: stateMeta.label,
+        stateLevel: stateMeta.level,
+        lastAttemptText: lastAttemptText || 'Ikke forsøgt',
+        lastSuccessText: lastSuccessText || 'Ingen tidligere succes',
+      }));
+    }
+    const total = fresh + delayed + unavailable + unconfigured;
+    const gaps = delayed + unavailable + unconfigured + cleanIssues.length;
+    const status = (total === 0 || (fresh === 0 && delayed === 0 && unavailable === 0 && unconfigured > 0))
+      ? 'unconfigured'
+      : (gaps === 0 && fresh > 0 ? 'fresh' : (fresh > 0 ? 'partial' : 'unavailable'));
+    const statusMeta = status === 'fresh'
+      ? { label: 'Kilder opdateret', level: 'green' }
+      : status === 'partial'
+        ? { label: 'Delvis dækning', level: 'yellow' }
+        : status === 'unconfigured'
+          ? { label: 'Ingen kilder opsat', level: 'neutral' }
+          : { label: 'Kilder utilgængelige', level: 'yellow' };
+    return Object.freeze({
+      fresh,
+      delayed,
+      unavailable,
+      unconfigured,
+      total,
+      gaps,
+      canAllClear: status === 'fresh',
+      status,
+      statusLabel: statusMeta.label,
+      statusLevel: statusMeta.level,
+      issues: Object.freeze(cleanIssues),
+    });
+  }
+
+  function sanitizeBriefingIncident(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const id = briefingText(raw.id, 120);
+    const title = briefingText(raw.title, 220);
+    if (!id || !title) return null;
+    const verifiedText = formatBriefingInstant(raw.verifiedAt);
+    if (!verifiedText) return null;
+    const occurredText = raw.occurredAt == null ? null : formatBriefingInstant(raw.occurredAt);
+    if (raw.occurredAt != null && !occurredText) return null;
+    const sources = sanitizeBriefingSources(raw.sources);
+    if (!sources) return null;
+    if (!Array.isArray(raw.matches)) return null;
+    const matches = [];
+    for (const m of raw.matches.slice(0, 50)) {
+      if (!m || typeof m !== 'object') return null;
+      const mid = briefingText(m.id, 120);
+      const name = briefingText(m.name, 140);
+      const reason = briefingText(m.reason, 280);
+      if (!mid || !name) return null;
+      const matchKey = String(m.match || '').toLowerCase();
+      const matchMeta = Object.hasOwn(BRIEFING_MATCH_LEVELS, matchKey)
+        ? BRIEFING_MATCH_LEVELS[matchKey]
+        : { label: 'Relevans ikke afklaret', level: 'neutral' };
+      matches.push(Object.freeze({
+        id: mid,
+        name,
+        match: matchKey || 'unknown',
+        matchLabel: matchMeta.label,
+        matchLevel: matchMeta.level,
+        reason: reason || 'Registreret i privat overvågning.',
+      }));
+    }
+    const typeKey = String(raw.type || '').toLowerCase();
+    const typeMeta = Object.hasOwn(BRIEFING_INCIDENT_TYPES, typeKey)
+      ? BRIEFING_INCIDENT_TYPES[typeKey]
+      : { label: 'Ukendt hændelsestype', level: 'neutral' };
+    const stateKey = String(raw.state || '').toLowerCase();
+    const stateMeta = Object.hasOwn(BRIEFING_INCIDENT_STATES, stateKey)
+      ? BRIEFING_INCIDENT_STATES[stateKey]
+      : { label: 'Ukendt status', level: 'neutral' };
+    const changeKey = String(raw.change || '').toLowerCase();
+    const changeMeta = Object.hasOwn(BRIEFING_INCIDENT_CHANGES, changeKey)
+      ? BRIEFING_INCIDENT_CHANGES[changeKey]
+      : { label: 'Statusændring ukendt', level: 'neutral' };
+    const followUp = raw.followUp == null ? '' : briefingText(raw.followUp, 360);
+    return Object.freeze({
+      id,
+      title,
+      type: typeKey || 'unknown',
+      typeLabel: typeMeta.label,
+      typeLevel: typeMeta.level,
+      state: stateKey || 'unknown',
+      stateLabel: stateMeta.label,
+      stateLevel: stateMeta.level,
+      change: changeKey || 'unknown',
+      changeLabel: changeMeta.label,
+      changeLevel: changeMeta.level,
+      occurredText: occurredText || 'Ukendt tidspunkt',
+      verifiedText,
+      matches: Object.freeze(matches),
+      hasPossibleMatch: matches.some(m => m.match === 'possible'),
+      hasDirectMatch: matches.some(m => m.match === 'matched'),
+      isAdvisory: typeKey === 'advisory',
+      followUp,
+      sources,
+    });
+  }
+
+  function sanitizeBriefingNordic(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const id = briefingText(raw.id, 120);
+    const title = briefingText(raw.title, 220);
+    const relevance = briefingText(raw.relevance, 360);
+    if (!id || !title || !relevance) return null;
+    const deadline = validateBriefingDateOnly(raw.deadline);
+    const effectiveDate = validateBriefingDateOnly(raw.effectiveDate);
+    if (deadline === undefined || effectiveDate === undefined) return null;
+    const sources = sanitizeBriefingSources(raw.sources);
+    if (!sources) return null;
+    const jurKey = String(raw.jurisdiction || '').toUpperCase();
+    const jurisdictionLabel = Object.hasOwn(BRIEFING_NORDIC_JURISDICTIONS, jurKey)
+      ? BRIEFING_NORDIC_JURISDICTIONS[jurKey]
+      : 'Ukendt jurisdiktion';
+    const stageKey = String(raw.stage || '').toLowerCase();
+    const stageMeta = Object.hasOwn(BRIEFING_NORDIC_STAGES, stageKey)
+      ? BRIEFING_NORDIC_STAGES[stageKey]
+      : { label: 'Ukendt fase', level: 'neutral' };
+    return Object.freeze({
+      id,
+      title,
+      relevance,
+      jurisdiction: jurKey || 'UNKNOWN',
+      jurisdictionLabel,
+      stage: stageKey || 'unknown',
+      stageLabel: stageMeta.label,
+      stageLevel: stageMeta.level,
+      deadline,
+      deadlineText: deadline || 'Ingen frist angivet',
+      effectiveDate,
+      effectiveDateText: effectiveDate || 'Ikke fastsat',
+      publishedText: sources[0]?.publishedText || 'Ukendt publiceringstidspunkt',
+      sources,
+    });
+  }
+
+  function parseProfessionalBriefing(raw, { minWatchlistRevision = 0 } = {}) {
+    if (!raw || typeof raw !== 'object') {
+      return { ok: false, reason: 'invalid_payload', message: 'Ugyldigt svar fra faglig morgenbriefing. Ingen frikendelse kan gives.' };
+    }
+    if (raw.version !== 1) {
+      return { ok: false, reason: 'unsupported_version', message: 'Ukendt eller ikke-understøttet briefingversion. Ingen frikendelse kan gives.' };
+    }
+    const generatedText = formatBriefingInstant(raw.generatedAt);
+    if (!generatedText || !isNonNegativeInt(raw.watchlistRevision)) {
+      return { ok: false, reason: 'invalid_metadata', message: 'Briefingen mangler gyldigt tidspunkt eller revisionsnummer. Ingen frikendelse kan gives.' };
+    }
+    if (raw.watchlistRevision < minWatchlistRevision) {
+      return { ok: false, staleRevision: true, reason: 'stale_revision', message: 'Modtog en forældet briefing-revision efter overvågningsændring. Opdaterer igen.' };
+    }
+    if (!raw.incidents || typeof raw.incidents !== 'object' || !Array.isArray(raw.incidents.items)
+        || !raw.nordic || typeof raw.nordic !== 'object' || !Array.isArray(raw.nordic.items)) {
+      return { ok: false, reason: 'missing_sections', message: 'Briefingen mangler påkrævede sektioner. Ingen frikendelse kan gives.' };
+    }
+    const incCoverage = sanitizeBriefingCoverage(raw.incidents.coverage);
+    const nordicCoverage = sanitizeBriefingCoverage(raw.nordic.coverage);
+    if (!incCoverage || !nordicCoverage) {
+      return { ok: false, reason: 'invalid_coverage', message: 'Kildedækningen er ugyldig. Ingen frikendelse kan gives.' };
+    }
+    const incidents = [];
+    for (const row of raw.incidents.items.slice(0, 50)) {
+      const clean = sanitizeBriefingIncident(row);
+      if (!clean) return { ok: false, reason: 'invalid_incident', message: 'En hændelse indeholder ugyldige felter eller tidspunkter. Ingen frikendelse kan gives.' };
+      incidents.push(clean);
+    }
+    const nordic = [];
+    for (const row of raw.nordic.items.slice(0, 50)) {
+      const clean = sanitizeBriefingNordic(row);
+      if (!clean) return { ok: false, reason: 'invalid_nordic', message: 'En nordisk opdatering indeholder ugyldige felter eller datoer. Ingen frikendelse kan gives.' };
+      nordic.push(clean);
+    }
+    const modeLabel = raw.mode === 'private_preview' ? 'Privat forhåndsvisning' : 'Privat visning';
+    const dataModeKey = typeof raw.dataMode === 'string' ? raw.dataMode.trim().toLowerCase() : '';
+    const dataModeMeta = dataModeKey === 'offline_replay'
+      ? { label: 'Testdata · ingen liveovervågning', level: 'yellow' }
+      : dataModeKey === 'unconfigured'
+        ? { label: 'Ikke konfigureret · ingen liveovervågning', level: 'neutral' }
+        : { label: 'Ingen liveovervågning dokumenteret', level: 'yellow' };
+    return Object.freeze({
+      ok: true,
+      version: 1,
+      mode: typeof raw.mode === 'string' ? raw.mode : 'unknown',
+      modeLabel,
+      dataMode: dataModeKey || 'unknown',
+      dataModeLabel: dataModeMeta.label,
+      dataModeLevel: dataModeMeta.level,
+      generatedAt: raw.generatedAt,
+      generatedText,
+      watchlistRevision: raw.watchlistRevision,
+      incidents: Object.freeze({ coverage: incCoverage, items: Object.freeze(incidents) }),
+      nordic: Object.freeze({ coverage: nordicCoverage, items: Object.freeze(nordic) }),
+    });
+  }
+
+  function briefingEmptyMessage(coverage, kind = 'incidents') {
+    if (!coverage || coverage.status === 'unconfigured') {
+      return 'Ingen kilder er konfigureret endnu. Ingen frikendelse kan gives.';
+    }
+    if (!coverage.canAllClear) {
+      return 'Ingen registrerede emner i de tilgængelige kilder, men kildedækningen er ufuldstændig — ingen fuld frikendelse.';
+    }
+    return kind === 'incidents'
+      ? 'Ingen nye verificerede hændelser i kontrollerede kilder.'
+      : 'Ingen nye nordiske opdateringer i kontrollerede kilder.';
+  }
+
+  globalThis.JarvisProfessionalBriefing = Object.freeze({
+    INCIDENT_TYPES: BRIEFING_INCIDENT_TYPES,
+    INCIDENT_STATES: BRIEFING_INCIDENT_STATES,
+    INCIDENT_CHANGES: BRIEFING_INCIDENT_CHANGES,
+    MATCH_LEVELS: BRIEFING_MATCH_LEVELS,
+    NORDIC_JURISDICTIONS: BRIEFING_NORDIC_JURISDICTIONS,
+    NORDIC_STAGES: BRIEFING_NORDIC_STAGES,
+    SOURCE_STATES: BRIEFING_SOURCE_STATES,
+    formatInstant: formatBriefingInstant,
+    validateDateOnly: validateBriefingDateOnly,
+    validateHttpsUrl: validateBriefingHttpsUrl,
+    sanitizeCoverage: sanitizeBriefingCoverage,
+    parsePayload: parseProfessionalBriefing,
+    emptyMessage: briefingEmptyMessage,
+  });
+
   if (typeof document === 'undefined') return;
 
   function mount({ navigate, onStopVoice }) {
@@ -1382,6 +1768,9 @@
 
     function setTab(tab, { silent = false, preserveHash = false } = {}) {
       activeTab = AGENTS_TABS.includes(tab) ? tab : 'overview';
+      if (activeTab !== 'overview' && typeof resetProfessionalBriefing === 'function') {
+        resetProfessionalBriefing();
+      }
       const tabButtons = typeof document.querySelectorAll === 'function'
         ? document.querySelectorAll('[data-agents-tab]')
         : [];
@@ -1847,6 +2236,9 @@
         });
         if (stopped === true && typeof onStopVoice === 'function') onStopVoice();
         renderAssistantControl(data);
+        if (stopped !== undefined && typeof invalidateProfessionalBriefing === 'function') {
+          invalidateProfessionalBriefing(watchlistRevision);
+        }
         if (stopped !== undefined) toast(stopped ? 'Alt er stoppet.' : 'ASTINUS er genoptaget.');
       } catch (error) {
         toast(error.message);
@@ -2985,6 +3377,7 @@
         clearWatchlistPreview();
         closeWatchlistForm();
         renderWatchlist();
+        invalidateProfessionalBriefing(watchlistRevision);
         toast('Privat overvågning opdateret.');
       } catch (error) {
         if (reqEpoch !== watchlistEpoch) return;
@@ -3237,11 +3630,492 @@
       }, `Forhåndsvisning (${editId ? 'redigering' : 'nyt punkt'}): ${name} (${WATCHLIST_KINDS[watchlistFormKind]?.label || watchlistFormKind} · ${WATCHLIST_PRIORITIES[watchlistFormPrio]?.label || 'Normal'})`);
     });
 
+    // --- A12-W Private Professional Morning Briefing (read-only, owner-only, intentional load) ---
+    let briefingOpen = false;
+    let briefingLoading = false;
+    let briefingEpoch = 0;
+    let briefingMinRevision = 0;
+    let briefingData = null;
+    let briefingError = '';
+    let briefingAccessDenied = false;
+    const briefingExpandedWhy = new Set();
+    const briefingExpandedSources = new Set();
+    const briefingExpandedFollowUp = new Set();
+
+    function setBriefingPill(node, text, level = 'neutral') {
+      if (!node) return;
+      node.textContent = text;
+      node.className = `pill pill-${level}`;
+    }
+
+    function clearBriefingDom() {
+      if (byId('prof-briefing-meta')) byId('prof-briefing-meta').textContent = '';
+      if (byId('prof-briefing-status')) byId('prof-briefing-status').textContent = '';
+      setBriefingPill(byId('prof-briefing-datamode'), 'Ingen liveovervågning', 'neutral');
+      setBriefingPill(byId('prof-incidents-pill'), 'Ikke hentet', 'neutral');
+      setBriefingPill(byId('prof-nordic-pill'), 'Ikke hentet', 'neutral');
+      byId('prof-incidents-coverage')?.replaceChildren();
+      byId('prof-incidents-list')?.replaceChildren();
+      byId('prof-nordic-coverage')?.replaceChildren();
+      byId('prof-nordic-list')?.replaceChildren();
+    }
+
+    function resetProfessionalBriefing({ clearRevision = false } = {}) {
+      briefingEpoch += 1;
+      briefingOpen = false;
+      briefingLoading = false;
+      briefingData = null;
+      briefingError = '';
+      briefingAccessDenied = false;
+      if (clearRevision) briefingMinRevision = 0;
+      briefingExpandedWhy.clear();
+      briefingExpandedSources.clear();
+      briefingExpandedFollowUp.clear();
+      byId('prof-briefing-panel')?.classList.add('hidden');
+      const toggle = byId('prof-briefing-toggle');
+      if (toggle) {
+        toggle.setAttribute('aria-expanded', 'false');
+        toggle.textContent = 'Faglig morgenbriefing';
+      }
+      const refreshBtn = byId('prof-briefing-refresh');
+      if (refreshBtn) refreshBtn.disabled = false;
+      clearBriefingDom();
+    }
+
+    function invalidateProfessionalBriefing(nextRevision) {
+      briefingEpoch += 1;
+      const rev = Number(nextRevision);
+      if (Number.isSafeInteger(rev) && rev >= 0) {
+        briefingMinRevision = Math.max(briefingMinRevision, rev);
+      }
+      briefingData = null;
+      briefingError = '';
+      briefingAccessDenied = false;
+      briefingExpandedWhy.clear();
+      briefingExpandedSources.clear();
+      briefingExpandedFollowUp.clear();
+      clearBriefingDom();
+      if (briefingOpen && getToken()) {
+        if (byId('prof-briefing-status')) {
+          byId('prof-briefing-status').textContent = 'Overvågningslisten er opdateret — henter ny faglig briefing …';
+        }
+        refreshProfessionalBriefing().catch(() => {});
+      }
+    }
+
+    function renderBriefingCoverage(host, coverage) {
+      if (!host) return;
+      host.replaceChildren();
+      if (!coverage) return;
+      host.append(el('div', { className: 'prof-coverage-bar mono-data' },
+        el('span', { text: `Opdaterede: ${coverage.fresh}` }),
+        el('span', { text: `Forsinkede: ${coverage.delayed}` }),
+        el('span', { text: `Utilgængelige: ${coverage.unavailable}` }),
+        el('span', { text: `Ikke opsat: ${coverage.unconfigured}` }),
+      ));
+      for (const issue of coverage.issues) {
+        host.append(el('div', { className: 'prof-coverage-issue stack-xs' },
+          el('div', { className: 'row-actions' },
+            el('strong', { text: issue.name }),
+            pill(issue.stateLevel, issue.stateLabel),
+          ),
+          el('span', {
+            className: 'muted mono-data',
+            text: `Sidst forsøgt: ${issue.lastAttemptText} · Sidste succes: ${issue.lastSuccessText}`,
+          }),
+        ));
+      }
+    }
+
+    function renderBriefingSourcesBox(sources, panelId) {
+      const box = el('div', { id: panelId, className: 'prof-disclosure-box', role: 'region', 'aria-label': 'Kilder' });
+      for (const src of sources) {
+        if (src.url) {
+          box.append(el('div', { className: 'stack-xs' },
+            el('a', {
+              href: src.url,
+              target: '_blank',
+              rel: 'noopener noreferrer',
+              text: src.label,
+            }),
+            el('span', { className: 'mono-data', text: `Publiceret: ${src.publishedText}` }),
+          ));
+        } else {
+          box.append(el('div', { className: 'stack-xs' },
+            el('strong', { text: `${src.label} (kildelink blokeret — kræver offentlig HTTPS)` }),
+            el('span', { className: 'mono-data', text: `Publiceret: ${src.publishedText}` }),
+          ));
+        }
+      }
+      return box;
+    }
+
+    function renderBriefingIncidentCard(item, idx) {
+      const cardClasses = ['prof-briefing-card'];
+      if (item.state === 'withdrawn' || item.change === 'withdrawn') cardClasses.push('is-withdrawn');
+      else if (item.state === 'resolved' || item.change === 'resolved') cardClasses.push('is-resolved');
+      else if (item.type === 'confirmed_breach') cardClasses.push('is-breach');
+      else if (item.type === 'outage' || item.type === 'reported_incident') cardClasses.push('is-urgent');
+
+      const card = el('article', { className: cardClasses.join(' '), role: 'listitem' });
+      card.append(el('div', { className: 'row-actions' },
+        pill(item.typeLevel, item.typeLabel),
+        pill(item.stateLevel, item.stateLabel),
+        pill(item.changeLevel, item.changeLabel),
+      ));
+      card.append(el('strong', { text: item.title }));
+      card.append(el('span', {
+        className: 'muted small-text mono-data',
+        text: `Opstået: ${item.occurredText} · Verificeret: ${item.verifiedText}`,
+      }));
+      if (item.isAdvisory) {
+        card.append(el('span', {
+          className: 'muted small-text',
+          text: 'Sikkerhedsadvarsel — ikke et bekræftet databrud.',
+        }));
+      }
+      if (item.matches.length) {
+        const matchRow = el('div', { className: 'row-actions' });
+        for (const m of item.matches) {
+          matchRow.append(pill(m.matchLevel, `${m.name} · ${m.matchLabel}`));
+        }
+        card.append(matchRow);
+      }
+      if (item.hasPossibleMatch || (item.matches.length > 0 && item.type !== 'confirmed_breach')) {
+        card.append(el('span', {
+          className: 'muted small-text',
+          text: 'Kundepåvirkning ikke bekræftet.',
+        }));
+      }
+
+      const whyOpen = briefingExpandedWhy.has(item.id);
+      const srcOpen = briefingExpandedSources.has(item.id);
+      const fuOpen = briefingExpandedFollowUp.has(item.id);
+      const whyPanelId = `prof-inc-why-${idx}`;
+      const srcPanelId = `prof-inc-src-${idx}`;
+      const fuPanelId = `prof-inc-fu-${idx}`;
+
+      const actions = el('div', { className: 'row-actions' },
+        el('button', {
+          type: 'button',
+          className: 'secondary compact-btn',
+          'aria-expanded': String(whyOpen),
+          'aria-controls': whyPanelId,
+          text: 'Hvorfor relevant?',
+          onClick: () => {
+            if (briefingExpandedWhy.has(item.id)) briefingExpandedWhy.delete(item.id);
+            else briefingExpandedWhy.add(item.id);
+            renderProfessionalBriefing();
+          },
+        }),
+        el('button', {
+          type: 'button',
+          className: 'secondary compact-btn',
+          'aria-expanded': String(srcOpen),
+          'aria-controls': srcPanelId,
+          text: `Vis kilder (${item.sources.length})`,
+          onClick: () => {
+            if (briefingExpandedSources.has(item.id)) briefingExpandedSources.delete(item.id);
+            else briefingExpandedSources.add(item.id);
+            renderProfessionalBriefing();
+          },
+        }),
+      );
+      if (item.followUp) {
+        actions.append(el('button', {
+          type: 'button',
+          className: 'ghost compact-btn',
+          'aria-expanded': String(fuOpen),
+          'aria-controls': fuPanelId,
+          text: 'Forslag til opfølgning',
+          onClick: () => {
+            if (briefingExpandedFollowUp.has(item.id)) briefingExpandedFollowUp.delete(item.id);
+            else briefingExpandedFollowUp.add(item.id);
+            renderProfessionalBriefing();
+          },
+        }));
+      }
+      card.append(actions);
+
+      if (whyOpen) {
+        const whyBox = el('div', { id: whyPanelId, className: 'prof-disclosure-box', role: 'region', 'aria-label': 'Begrundelse for relevans' });
+        if (!item.matches.length) {
+          whyBox.append(el('span', { text: 'Ingen direkte tilknytning angivet.' }));
+        } else {
+          for (const m of item.matches) {
+            whyBox.append(el('div', { className: 'stack-xs' },
+              el('strong', { text: `${m.name} (${m.matchLabel})` }),
+              el('span', { text: m.reason }),
+            ));
+          }
+          if (item.hasPossibleMatch || item.type !== 'confirmed_breach') {
+            whyBox.append(el('span', { text: 'Kundepåvirkning ikke bekræftet.' }));
+          }
+        }
+        card.append(whyBox);
+      }
+      if (srcOpen) {
+        card.append(renderBriefingSourcesBox(item.sources, srcPanelId));
+      }
+      if (fuOpen && item.followUp) {
+        card.append(el('div', { id: fuPanelId, className: 'prof-disclosure-box', role: 'region', 'aria-label': 'Forslag til opfølgning' },
+          el('strong', { text: item.followUp }),
+          el('span', { text: 'Kun forslag — ingen automatisk besked, e-mail eller opgave oprettes.' }),
+        ));
+      }
+      return card;
+    }
+
+    function renderBriefingNordicCard(item, idx) {
+      const card = el('article', { className: 'prof-briefing-card', role: 'listitem' });
+      card.append(el('div', { className: 'row-actions' },
+        pill('neutral', item.jurisdictionLabel),
+        pill(item.stageLevel, item.stageLabel),
+      ));
+      card.append(el('strong', { text: item.title }));
+      card.append(el('span', {
+        className: 'muted small-text mono-data',
+        text: `Publiceret: ${item.publishedText} · Høringsfrist: ${item.deadlineText} · Ikrafttrædelse: ${item.effectiveDateText}`,
+      }));
+      card.append(el('span', { className: 'small-text', text: item.relevance }));
+
+      const srcKey = `nordic:${item.id}`;
+      const srcOpen = briefingExpandedSources.has(srcKey);
+      const srcPanelId = `prof-nor-src-${idx}`;
+      card.append(el('div', { className: 'row-actions' },
+        el('button', {
+          type: 'button',
+          className: 'secondary compact-btn',
+          'aria-expanded': String(srcOpen),
+          'aria-controls': srcPanelId,
+          text: `Vis kilder (${item.sources.length})`,
+          onClick: () => {
+            if (briefingExpandedSources.has(srcKey)) briefingExpandedSources.delete(srcKey);
+            else briefingExpandedSources.add(srcKey);
+            renderProfessionalBriefing();
+          },
+        }),
+      ));
+      if (srcOpen) {
+        card.append(renderBriefingSourcesBox(item.sources, srcPanelId));
+      }
+      return card;
+    }
+
+    function renderProfessionalBriefing() {
+      const panel = byId('prof-briefing-panel');
+      const toggle = byId('prof-briefing-toggle');
+      const dataModePill = byId('prof-briefing-datamode');
+      const meta = byId('prof-briefing-meta');
+      const status = byId('prof-briefing-status');
+      const refreshBtn = byId('prof-briefing-refresh');
+      const incPill = byId('prof-incidents-pill');
+      const incCov = byId('prof-incidents-coverage');
+      const incList = byId('prof-incidents-list');
+      const norPill = byId('prof-nordic-pill');
+      const norCov = byId('prof-nordic-coverage');
+      const norList = byId('prof-nordic-list');
+
+      if (panel) panel.classList.toggle('hidden', !briefingOpen);
+      if (toggle) {
+        toggle.setAttribute('aria-expanded', String(briefingOpen));
+        toggle.textContent = briefingOpen ? 'Skjul morgenbriefing' : 'Faglig morgenbriefing';
+      }
+      if (refreshBtn) refreshBtn.disabled = briefingLoading;
+      if (!briefingOpen) {
+        clearBriefingDom();
+        return;
+      }
+
+      if (briefingLoading) {
+        setBriefingPill(dataModePill, 'Henter datatilstand …', 'neutral');
+        if (meta) meta.textContent = 'Privat forhåndsvisning · Kun skrivebeskyttet visning';
+        if (status) status.textContent = 'Henter privat faglig morgenbriefing …';
+        setBriefingPill(incPill, 'Henter …', 'neutral');
+        setBriefingPill(norPill, 'Henter …', 'neutral');
+        incCov?.replaceChildren();
+        incList?.replaceChildren();
+        norCov?.replaceChildren();
+        norList?.replaceChildren();
+        return;
+      }
+
+      if (briefingError || !briefingData) {
+        setBriefingPill(dataModePill, briefingAccessDenied ? 'Adgang nægtet' : 'Ingen liveovervågning', 'yellow');
+        if (meta) meta.textContent = briefingAccessDenied ? 'Adgang nægtet · Privat visning ryddet' : 'Ikke tilgængelig · Ingen frikendelse';
+        if (status) status.textContent = briefingError || 'Ingen gyldig faglig morgenbriefing indlæst. Ingen frikendelse kan gives.';
+        const pillText = briefingAccessDenied ? 'Adgang nægtet' : 'Utilgængelig';
+        setBriefingPill(incPill, pillText, 'yellow');
+        setBriefingPill(norPill, pillText, 'yellow');
+        incCov?.replaceChildren();
+        incList?.replaceChildren(el('span', { className: 'muted small-text', text: briefingError || 'Kunne ikke indlæse hændelser.' }));
+        norCov?.replaceChildren();
+        norList?.replaceChildren(el('span', { className: 'muted small-text', text: briefingError || 'Kunne ikke indlæse nordisk revision.' }));
+        return;
+      }
+
+      const data = briefingData;
+      setBriefingPill(dataModePill, data.dataModeLabel, data.dataModeLevel);
+      if (meta) {
+        meta.textContent = `${data.modeLabel} · Genereret ${data.generatedText} · Overvågning rev. ${data.watchlistRevision}`;
+      }
+      if (status) {
+        status.textContent = data.dataMode === 'offline_replay'
+          ? 'Testdata · ingen liveovervågning. Skrivebeskyttet privat briefing (gemmes ikke i browserlager og deles ikke med kiosk eller husstand).'
+          : 'Skrivebeskyttet privat briefing (gemmes ikke i browserlager og deles ikke med kiosk eller husstand).';
+      }
+
+      // Section 1: Incidents & client relevance (independent coverage)
+      const incCoverage = data.incidents.coverage;
+      const incItems = data.incidents.items;
+      setBriefingPill(
+        incPill,
+        incItems.length ? `${incItems.length} hændelse${incItems.length === 1 ? '' : 'r'} · ${incCoverage.statusLabel}` : incCoverage.statusLabel,
+        incItems.length && incCoverage.status === 'fresh' ? 'yellow' : incCoverage.statusLevel,
+      );
+      renderBriefingCoverage(incCov, incCoverage);
+      if (incList) {
+        if (!incItems.length) {
+          incList.replaceChildren(el('span', {
+            className: 'muted small-text',
+            text: globalThis.JarvisProfessionalBriefing.emptyMessage(incCoverage, 'incidents'),
+          }));
+        } else {
+          incList.replaceChildren(...incItems.map((item, idx) => renderBriefingIncidentCard(item, idx)));
+        }
+      }
+
+      // Section 2: Nordic audit & assurance (independent coverage, zero client names)
+      const norCoverage = data.nordic.coverage;
+      const norItems = data.nordic.items;
+      setBriefingPill(
+        norPill,
+        norItems.length ? `${norItems.length} opdatering${norItems.length === 1 ? '' : 'er'} · ${norCoverage.statusLabel}` : norCoverage.statusLabel,
+        norCoverage.statusLevel,
+      );
+      renderBriefingCoverage(norCov, norCoverage);
+      if (norList) {
+        if (!norItems.length) {
+          norList.replaceChildren(el('span', {
+            className: 'muted small-text',
+            text: globalThis.JarvisProfessionalBriefing.emptyMessage(norCoverage, 'nordic'),
+          }));
+        } else {
+          norList.replaceChildren(...norItems.map((item, idx) => renderBriefingNordicCard(item, idx)));
+        }
+      }
+    }
+
+    async function refreshProfessionalBriefing() {
+      if (!getToken()) {
+        resetProfessionalBriefing({ clearRevision: true });
+        return null;
+      }
+      const reqEpoch = ++briefingEpoch;
+      const owner = getToken();
+      briefingLoading = true;
+      briefingData = null;
+      briefingError = '';
+      briefingAccessDenied = false;
+      briefingExpandedWhy.clear();
+      briefingExpandedSources.clear();
+      briefingExpandedFollowUp.clear();
+      renderProfessionalBriefing();
+      try {
+        const raw = await api('/api/assistant/professional-briefing');
+        if (reqEpoch !== briefingEpoch || owner !== getToken() || !briefingOpen) return null;
+        const parsed = globalThis.JarvisProfessionalBriefing.parsePayload(raw, {
+          minWatchlistRevision: briefingMinRevision,
+        });
+        briefingLoading = false;
+        if (!parsed.ok) {
+          briefingData = null;
+          briefingError = parsed.message;
+          renderProfessionalBriefing();
+          return null;
+        }
+        briefingData = parsed;
+        briefingError = '';
+        briefingMinRevision = Math.max(briefingMinRevision, parsed.watchlistRevision);
+        renderProfessionalBriefing();
+        return parsed;
+      } catch (error) {
+        if (reqEpoch !== briefingEpoch || owner !== getToken() || !briefingOpen) return null;
+        briefingLoading = false;
+        briefingData = null;
+        briefingExpandedWhy.clear();
+        briefingExpandedSources.clear();
+        briefingExpandedFollowUp.clear();
+        const code = Number(error?.status);
+        if (code === 401 || code === 403) {
+          briefingAccessDenied = true;
+          briefingError = 'Adgang nægtet til privat faglig morgenbriefing. Privat visning er ryddet.';
+        } else if (code === 404) {
+          briefingError = 'Faglig morgenbriefing er ikke aktiveret på backend endnu (404). Ingen frikendelse kan gives.';
+        } else if (code === 503) {
+          briefingError = 'Faglig morgenbriefing er midlertidigt utilgængelig (503). Ingen frikendelse kan gives.';
+        } else {
+          briefingError = 'Kunne ikke hente faglig morgenbriefing. Ingen frikendelse kan gives.';
+        }
+        renderProfessionalBriefing();
+        return null;
+      }
+    }
+
+    byId('prof-briefing-toggle')?.addEventListener('click', () => {
+      if (briefingOpen) {
+        resetProfessionalBriefing();
+        return;
+      }
+      if (!getToken()) {
+        toast('Log ind som ejer for at åbne faglig morgenbriefing.');
+        return;
+      }
+      briefingOpen = true;
+      refreshProfessionalBriefing().catch(() => {});
+    });
+
+    byId('prof-briefing-refresh')?.addEventListener('click', () => {
+      if (!briefingOpen || !getToken()) return;
+      refreshProfessionalBriefing().catch(() => {});
+    });
+
+    byId('prof-briefing-close')?.addEventListener('click', () => {
+      resetProfessionalBriefing();
+      byId('prof-briefing-toggle')?.focus?.();
+    });
+
+    if (typeof document.addEventListener === 'function') {
+      document.addEventListener('click', event => {
+        const navBtn = event.target?.closest?.('[data-view]');
+        if (navBtn && navBtn.dataset?.view && navBtn.dataset.view !== 'agents' && (briefingOpen || briefingData)) {
+          resetProfessionalBriefing();
+        }
+      });
+    }
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      const clearBriefingOnLeave = () => {
+        if (!briefingOpen && !briefingData) return;
+        const agentsView = byId('view-agents');
+        if (agentsView && agentsView.classList?.contains('hidden')) {
+          resetProfessionalBriefing();
+        }
+      };
+      window.addEventListener('hashchange', clearBriefingOnLeave);
+      window.addEventListener('popstate', clearBriefingOnLeave);
+      const agentsViewEl = byId('view-agents');
+      if (agentsViewEl && typeof MutationObserver === 'function') {
+        const viewObserver = new MutationObserver(clearBriefingOnLeave);
+        viewObserver.observe(agentsViewEl, { attributes: true, attributeFilter: ['class'] });
+      }
+    }
+
     function clearPrivateState() {
       resetToolCapabilities();
       resetPersonalMemory();
       resetReviewedPreferences();
       resetWatchlist();
+      resetProfessionalBriefing({ clearRevision: true });
     }
     byId('logout-settings')?.addEventListener('click', clearPrivateState);
 
@@ -6343,6 +7217,8 @@
       resetToolCapabilities,
       refreshPersonalMemory,
       refreshWatchlist,
+      refreshProfessionalBriefing,
+      resetProfessionalBriefing,
       clearPrivateState,
     });
   }
