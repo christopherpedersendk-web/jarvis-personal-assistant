@@ -44,3 +44,10 @@ passed). Pin tar 8.2.3 in both runtime overrides and regenerate the existing loc
 files. Local lockfile audits return zero vulnerabilities; hosted install and
 contract/security gates still need to pass on the final head. No audit bypass,
 OpenClaw provider replacement or deployment.
+
+## Browser privacy correction
+Hosted Chromium regression exposed late Kiosk metadata after logout. Invalidate
+the client session before awaiting server logout, discard late agent refresh
+and media-action responses, clear owner preview and accessibility text, and
+allow explicit owner home commands in no-cloud-key web mode. Added a delayed
+snapshot regression; this is a security correction, not a visual redesign.

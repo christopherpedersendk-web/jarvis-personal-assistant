@@ -462,7 +462,10 @@ test('agents-kiosk.js Sonos zones DOM flow: renders Now Playing, Play/Pause POST
     },
   });
 
+  let sessionToken = 'owner-1';
+  let pendingRead = null;
   const controller = sandbox.JarvisAgentsKiosk.create({
+    getToken:()=>sessionToken,
     api: async (url, opts = {}) => {
       apiCalls.push({ url, method: opts.method || 'GET', body: opts.body ? JSON.parse(opts.body) : null });
       if (url === '/api/kiosk/action' && opts.method === 'POST') {
@@ -471,7 +474,7 @@ test('agents-kiosk.js Sonos zones DOM flow: renders Now Playing, Play/Pause POST
         if (body.service === 'media_play') kokkenPlaying = true;
         return { ok: true, message: body.service === 'media_pause' ? 'Pause sendt til media_player.kokken.' : 'Afspilning sendt til media_player.kokken.' };
       }
-      if (url.startsWith('/api/kiosk/snapshot')) return buildSnapshot();
+      if (url.startsWith('/api/kiosk/snapshot')) return pendingRead || buildSnapshot();
       return {};
     },
     toast: msg => toasts.push(msg),
@@ -532,8 +535,15 @@ test('agents-kiosk.js Sonos zones DOM flow: renders Now Playing, Play/Pause POST
   pinBtn.dispatchEvent(new sandbox.Event('click'));
   assert.equal(zonesList.findButtons(b => b.dataset.sonosPin === 'media_player.sovevaerelse')[0].textContent, 'På skærm');
 
-  // Logout wipes Sonos zones cleanly
+  // Logout invalidates an in-flight owner snapshot and wipes both panels.
+  let finishRead;
+  pendingRead = new Promise(resolve=>{finishRead=resolve;});
+  const late=controller.refreshKioskSnapshot();
+  sessionToken='';
   controller.clearKioskState();
+  finishRead(buildSnapshot());
+  await late;
+  assert.equal(previewFrame.childElementCount,0);
   assert.equal(zonesList.childElementCount, 0);
   assert.equal(pillEl.textContent, 'Ikke forbundet');
 });

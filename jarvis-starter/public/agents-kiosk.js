@@ -282,7 +282,7 @@
 
   if (typeof document === 'undefined') return;
 
-  function create({ api, toast, el, pill, byId }) {
+  function create({ api, toast, el, pill, byId, getToken = () => 'fixture' }) {
     const kioskState = {
       layout: null,
       meta: null,
@@ -522,6 +522,8 @@
     }
 
     async function refreshKioskSnapshot({ silent = false } = {}) {
+      const sessionToken = getToken();
+      if (!sessionToken) return;
       const reqId = ++kioskState.sonosRefreshId;
       const btn = byId('kiosk-sonos-refresh-btn');
       if (btn) btn.disabled = true;
@@ -530,14 +532,15 @@
           ? `?deviceId=${encodeURIComponent(kioskState.selectedDeviceId)}`
           : '';
         const snap = await api(`/api/kiosk/snapshot${qs}`);
-        if (reqId !== kioskState.sonosRefreshId) return;
+        if (reqId !== kioskState.sonosRefreshId || sessionToken !== getToken()) return;
         if (snap && typeof snap === 'object') {
           kioskState.preview = snap;
           renderKioskSonosZones();
           renderKioskPreview();
         }
       } catch (error) {
-        if (reqId !== kioskState.sonosRefreshId) return;
+        if (reqId !== kioskState.sonosRefreshId || sessionToken !== getToken()) return;
+        if (error.status === 401 || error.status === 403) clearKioskState();
         if (!silent) toast(error.message || 'Kunne ikke opdatere Sonos-zoner.');
       } finally {
         if (btn && reqId === kioskState.sonosRefreshId) btn.disabled = false;
@@ -545,7 +548,8 @@
     }
 
     async function triggerKioskMediaAction(entityId, service, zoneName = '') {
-      if (!entityId || (service !== 'media_play' && service !== 'media_pause')) return;
+      const sessionToken = getToken();
+      if (!sessionToken || !entityId || (service !== 'media_play' && service !== 'media_pause')) return;
       if (kioskState.pendingMediaIds.has(entityId)) return;
       kioskState.pendingMediaIds.add(entityId);
       renderKioskSonosZones();
@@ -560,14 +564,17 @@
             entityId,
           }),
         });
+        if (sessionToken !== getToken()) return;
         toast(res?.message || (service === 'media_pause' ? `Pause sendt til ${zoneName || entityId}.` : `Afspilning sendt til ${zoneName || entityId}.`));
         await refreshKioskSnapshot({ silent: true });
       } catch (error) {
-        toast(error.message || 'Kunne ikke styre Sonos-zonen via Home Assistant.');
+        if (sessionToken === getToken()) toast(error.message || 'Kunne ikke styre Sonos-zonen via Home Assistant.');
       } finally {
-        kioskState.pendingMediaIds.delete(entityId);
-        renderKioskSonosZones();
-        renderKioskPreview();
+        if (sessionToken === getToken()) {
+          kioskState.pendingMediaIds.delete(entityId);
+          renderKioskSonosZones();
+          renderKioskPreview();
+        }
       }
     }
 
@@ -1166,7 +1173,7 @@
     }
 
     function renderKioskController(kioskMeta, preview) {
-      if (!kioskMeta) return;
+      if (!kioskMeta || !getToken()) return;
       kioskState.meta = kioskMeta;
       kioskState.devices = kioskMeta.devices || [];
       if (preview) kioskState.preview = preview;
@@ -1279,7 +1286,12 @@
     function clearKioskState() {
       kioskState.sonosRefreshId++;
       kioskState.pendingMediaIds.clear();
+      const refreshBtn = byId('kiosk-sonos-refresh-btn');
+      if (refreshBtn) refreshBtn.disabled = false;
       kioskState.preview = null;
+      byId('kiosk-preview-frame')?.replaceChildren();
+      const a11y = byId('kiosk-preview-a11y-status');
+      if (a11y) a11y.textContent = '';
       byId('kiosk-sonos-zones-list')?.replaceChildren();
       const statusEl = byId('kiosk-sonos-status');
       if (statusEl) statusEl.textContent = '';
