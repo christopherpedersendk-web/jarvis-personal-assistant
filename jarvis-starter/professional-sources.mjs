@@ -45,7 +45,7 @@ function swedish(raw) {
     if(!['https://fi.se','https://www.fi.se'].includes(link.origin)||link.username||link.password||
         !link.pathname.startsWith('/sv/')||link.search||link.hash||link.href.length>500) invalid();
     const publishedAt=instant(field(item,'pubDate'));
-    if(!/revision|revisor|tillsyn|it-risk|cyber|intern kontroll|hållbarhetsrapport|\bDORA\b|outsourcing/iu.test(heading)) return [];
+    if(!/revision|revisor|tillsyn|it-risk|cyber|intern kontroll|hållbarhetsrapport|\b(?:DORA|NIS2|GDPR|ISAE|SOC)\b|dataskydd|personuppgift|AI[- ](?:förordning|styrning|risk)|outsourcing/iu.test(heading)) return [];
     const stage=/remiss/iu.test(heading)?'consultation':/förslag/iu.test(heading)?'proposal':'news';
     return [{id:'se-fi-'+createHash('sha256').update(link.href).digest('hex').slice(0,24),updatedAt:publishedAt,
       jurisdiction:'SE',stage,title:heading,deadline:null,effectiveDate:null,

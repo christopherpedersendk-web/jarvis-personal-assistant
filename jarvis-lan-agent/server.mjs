@@ -253,6 +253,7 @@ export function createLanAgentServer({
       hasPiholeToken: Boolean(liveCfg.piholeApiToken),
       piholeConfigured: Boolean(liveCfg.piholeApiUrl),
       allowHomeWrites: liveCfg.allowHomeWrites,
+      explicitHomeWriteAllowlist: true,
       allowPiholeWrites: liveCfg.allowPiholeWrites,
       allowedEntityIds: [...liveCfg.allowedEntityIds],
     };
@@ -690,7 +691,9 @@ export function createLanAgentServer({
           return sendJson(res, 403, { error: 'Home Assistant-tjenesten er ikke tilladt.' });
         }
         const allowlist = new Set(liveCfg.allowedEntityIds);
-        if (!entityId || (allowlist.size > 0 && !allowlist.has(entityId))) {
+        if (!/^[a-z_]+\.[a-z0-9_]{1,120}$/u.test(entityId) ||
+            (domain !== 'tts' && !entityId.startsWith(domain + '.')) ||
+            ((input.requireExplicitAllowlist === true || allowlist.size > 0) && !allowlist.has(entityId))) {
           return sendJson(res, 403, { error: 'Enheden ligger uden for den godkendte allowlist.' });
         }
         const payload = { entity_id: entityId };

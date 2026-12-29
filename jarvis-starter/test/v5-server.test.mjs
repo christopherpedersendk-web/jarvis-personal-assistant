@@ -139,7 +139,35 @@ globalThis.fetch = async (input, options) => {
 };
 `;
 
-async function fixture(t, { replay = null, toolAccess = false, browserResearch = false, strictMail = false, localOnly = false, withoutCloudKey = false, legacy = null, voice = false, kioskLanPort = null, githubHubPort = null, ollamaPort = null } = {}) {
+const mediaBoundary = `
+process.env.JARVIS_LAN_AGENT_URL = 'http://127.0.0.1:8790';
+process.env.JARVIS_LAN_READ_TOKEN = 'R'.repeat(40);
+globalThis.fetch = async (input, options) => {
+  if (String(input) !== 'http://127.0.0.1:8790/home/state' || options.method !== 'GET' ||
+      options.headers.Authorization !== 'Bearer ' + 'R'.repeat(40)) throw Error('unexpected request');
+  return Response.json({configured:true, observedAt:new Date().toISOString(),
+    entities:[{entityId:'media_player.stue',state:'playing'}, {entityId:'light.bad',state:'off'}]});
+};`;
+
+const homeWriteBoundary = mediaBoundary + `
+process.env.JARVIS_LAN_WRITE_TOKEN = 'W'.repeat(40);
+const statusFetch = globalThis.fetch;
+let sent = 0;
+globalThis.fetch = async (input, options) => {
+  if (String(input) === 'http://127.0.0.1:8790/config' && options.method === 'GET' &&
+      options.headers.Authorization === 'Bearer ' + 'R'.repeat(40))
+    return Response.json({config:{homeAssistantConfigured:true,allowHomeWrites:true,explicitHomeWriteAllowlist:true,allowedEntityIds:['media_player.stue']}});
+  if (String(input) === 'http://127.0.0.1:8790/home/action' && options.method === 'POST' &&
+      options.headers.Authorization === 'Bearer ' + 'W'.repeat(40)) {
+    const body=JSON.parse(options.body);
+    if (++sent!==1 || body.entityId!=='media_player.stue' || body.service!=='media_pause' || !body.requireExplicitAllowlist) throw Error('unexpected write');
+    return Response.json({ok:true,...body});
+  }
+  return statusFetch(input,options);
+};
+`;
+
+async function fixture(t, { mediaStatus = false, homeWrite = false, replay = null, toolAccess = false, browserResearch = false, strictMail = false, localOnly = false, withoutCloudKey = false, legacy = null, voice = false, kioskLanPort = null, githubHubPort = null, ollamaPort = null } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'jarvis-v5-http-'));
   if (legacy) await writeFile(join(dir, 'state.json'), JSON.stringify(legacy));
   if (replay) for (const id of ['github','se-fi']) {
@@ -156,7 +184,7 @@ async function fixture(t, { replay = null, toolAccess = false, browserResearch =
   }
   async function start() {
     const port = await freePort(); base = `http://127.0.0.1:${port}`;
-    child = spawn(process.execPath, [...((strictMail || voice || localOnly) ? ['--import', 'data:text/javascript,' + encodeURIComponent(localOnly ? localBoundary : strictMail ? strictMailBoundary + (toolAccess ? accessBoundary : '') : realtimeNetworkFixture)] : []),'server.mjs'], { cwd: appRoot,
+    child = spawn(process.execPath, [...((strictMail || voice || localOnly) ? ['--import', 'data:text/javascript,' + encodeURIComponent(localOnly ? localBoundary : strictMail ? strictMailBoundary + (homeWrite ? homeWriteBoundary : mediaStatus ? mediaBoundary : toolAccess ? accessBoundary : '') : realtimeNetworkFixture)] : []),'server.mjs'], { cwd: appRoot,
       env: syntheticServerEnv({ browserResearch, professionalReplay: Boolean(replay), strictMail, dataDir: dir, accessToken: token, port, kioskLanPort, githubHubPort, ollamaPort, localOnly,
         ...((strictMail || voice || localOnly) && !withoutCloudKey ? { modelKey: 'sk-synthetic-voice-http-key-32-characters' } : {}) }),
       stdio: ['ignore', 'pipe', 'pipe'] });
@@ -2474,4 +2502,41 @@ test('10.4 owner delivery follow-up uses a fresh read without cloud and asks aft
   await ask('Vis fem tilbud fra Nemlig og REMA 1000');
   assert.match(await ask('Hvornår kan de levere i morgen?'),/Hvilken butik/);
   assert.match(await ask('REMA 1000'),/REMA 1000 · Afhentning · \d{4}-\d{2}-\d{2}/);
+});
+
+test('Sonos status uses only the LAN read token without a model', {timeout:30000}, async t => {
+  const f = await fixture(t, {strictMail:true, mediaStatus:true, withoutCloudKey:true});
+  const pending = async () => (await f.api('GET', '/api/approvals/history')).data.pending.map(row => row.id);
+  const before = await pending();
+  for (const message of ['!sonos status', 'Hvilke Sonos-højttalere har du adgang til gennem Home Assistant, og hvad er deres aktuelle status? Foretag ingen ændringer.']) {
+    const {data} = await f.api('POST', '/api/message', {message});
+    assert.match(data.answer, /media_player.stue · afspiller/);
+    assert.doesNotMatch(data.answer, /light.bad|godkend|forslag/iu);
+    assert.deepEqual(await pending(), before);
+  }
+});
+
+test('10.5 owner light and combined home status use only LAN reads', {timeout:30000}, async t=>{
+  const f=await fixture(t,{strictMail:true,mediaStatus:true,withoutCloudKey:true});
+  const ask=async message=>(await f.api('POST','/api/message',{message})).data.answer;
+  const light=await ask('!lys status');
+  assert.match(light,/light.bad · slukket/);
+  assert.doesNotMatch(light,/media_player/);
+  const all=await ask('!hjem status');
+  assert.match(all,/light.bad · slukket/);
+  assert.match(all,/media_player.stue · afspiller/);
+});
+
+test('10.5 explicit home action is proposed and approved exactly once through the owner HTTP path', {timeout:30000}, async t=>{
+  const f=await fixture(t,{strictMail:true,homeWrite:true,withoutCloudKey:true});
+  const result=await f.api('POST','/api/message',{message:'!hjem pause media_player.stue'});
+  assert.match(result.data.answer,/Intet er udført/);
+  const id=result.data.answer.match(/[a-f0-9-]{36}/)[0];
+  const endpoint='/api/approvals/'+id+'/decision';
+  await f.api('POST',endpoint,{decision:'approve'},401,false);
+  const first=await f.api('POST',endpoint,{decision:'approve'});
+  assert.equal(first.data.action.status,'executed');
+  await f.api('POST',endpoint,{decision:'approve'},409);
+  const receipt=(await f.api('GET','/api/actions/history/approval:'+id)).data;
+  assert.match(JSON.stringify(receipt),/accepted/);
 });

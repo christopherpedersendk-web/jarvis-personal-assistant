@@ -17,7 +17,7 @@ export function evaluateChatPrivacy(message, { explicitPrivate = false, ollamaCl
   const hasHardPii = scan.flags.some(f => f === 'pii:cpr' || f === 'pii:bank' || f === 'pii:card' || f === 'pii:otp');
   const ollamaConfigured = Boolean(ollamaClient?.status?.().configured);
   const forcedLocal = Boolean(explicitPrivate || hasPrefix);
-  const shouldRouteLocal = forcedLocal || (hasHardPii && ollamaConfigured);
+  const shouldRouteLocal = forcedLocal || hasHardPii;
 
   return {
     forcedLocal,

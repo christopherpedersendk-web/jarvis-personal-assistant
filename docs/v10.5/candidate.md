@@ -1,0 +1,30 @@
+# ASTINUS v10.5.0 · release candidate
+
+## Integration
+- #186: private Pulse prioritisation.
+- #187: Danish preview UX, previously tested by Antigravity.
+- #188: owner Sonos status and permission boundary.
+- #172: milestone documentation only, reconciled with current roadmap.
+- #166 and #167: already present in main; no duplicate application.
+
+## Owner web commands
+- `!hjem status`, `!lys status`, `!sonos status`: read only.
+- `!hjem pause media_player.stue`, `!hjem afspil media_player.stue`,
+  `!hjem lydstyrke media_player.stue 35`, `!hjem tænd light.stue`,
+  `!hjem sluk light.stue`, `!hjem scene scene.aften`: examples, use actual approved IDs.
+- The command creates a ten-minute proposal; the owner's web review is required.
+  Generic proposals are still review-only. Typed proposals claim a durable receipt
+  before one dispatch and report accepted/unknown, not physical completion.
+- Do not use shared Discord, private-local mode or kiosk for write approvals.
+- The LAN agent must advertise explicit allowlist enforcement and have a separate
+  write token, write enablement and the exact entity approved. Old LAN-agent
+  installations cannot execute these typed proposals. Do not relax the allowlist.
+
+## Acceptance and rollout
+No production change from this candidate. Confirm actual staging commit and pack
+version, backup data, verify owner-only reads and a single low-risk action,
+check revocation and receipts, then physical Sonos/Hue. Do not enable any new
+Pulse delivery, professional live feed or kiosk action. Antigravity owns UI command
+affordance (including no-cloud-key send eligibility) and browser verification.
+Service-worker shell version changed to 10.5.0 for cache refresh.
+No firmware or schema bump.

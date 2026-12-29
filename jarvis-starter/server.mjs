@@ -102,6 +102,9 @@ import { VoiceSessions } from './voice-sessions.mjs';
 import { createOpenClawConnection } from './openclaw-connection.mjs';
 import { createWebResearch } from './web-research.mjs';
 import { createResearchWorkflow, prepareReportResearch } from './research-workflow.mjs';
+import { asksHomeStatus, readHomeStatus, wantsDeviceControl } from './home-media-status.mjs';
+import { createTurnReadBudget } from './turn-read-budget.mjs';
+import { createHomeApproval, parseHomeCommand } from './home-approval.mjs';
 import { assistantTools, homeTools, liveTools, voiceExtraTools, validateAssistantTool } from './assistant-tools.mjs';
 import { secretaryTools, secretaryWrites, createSecretaryToolHandler } from './secretary-tools.mjs';
 import { ProviderControl } from './provider-control.mjs';
@@ -662,6 +665,11 @@ const reminders = new ProactiveReminders({ state, organizer, save, transact: mut
 },
   enabled: () => state.settings.remindersEnabled !== false });
 const lanAgentClient = createLanAgentClient({ control: providerControl });
+const homeApproval = createHomeApproval({state,transact:mutateV5,save,client:lanAgentClient,
+  control:providerControl,allowed:()=>!webChatLocalOnly()});
+const genericDecision = secretary.decideAction.bind(secretary);
+secretary.decideAction = (id,decision,channel='web') => state.approvals.some(row=>row.id===id && row.homeAction)
+  ? homeApproval.decide(id,decision,channel) : genericDecision(id,decision,channel);
 const moviaSettings = createMoviaSettings({
   vault: configVault, dir: join(dirname(dataPath), 'movia-web'),
   provider: createRejseplanenClient({ control: providerControl }), stopped: () => providerControl.isStopped(),
@@ -1170,13 +1178,13 @@ async function handleLiveTool(name, args, { scope, isolated = false } = {}) {
       const approval = await secretary.proposeAction({
         kind: 'other',
         title: `Smart Home: ${proposedAction.domain}.${proposedAction.service}`,
-        description: `Foreslået enhedshandling via Home Assistant (${proposedAction.entityId}): ${proposedAction.domain}.${proposedAction.service}. Kræver ejergodkendelse før udførelse.`,
+        description: `Foreslået enhedshandling via Home Assistant (${proposedAction.entityId}): ${proposedAction.domain}.${proposedAction.service}. Kun manuel gennemgang; godkendelse udfører ikke handlingen. Brug Hjem til selve styringen.`,
       });
       return {
         status: 'pending_approval',
         approval,
         proposedAction,
-        message: 'Enhedshandling er oprettet som forslag til ejergodkendelse og er IKKE udført endnu.',
+        message: 'Enhedshandling er registreret til manuel gennemgang. Godkendelse udfører ikke handlingen. Brug Hjem til selve styringen.',
       };
     }
     case 'watch_product_price':
@@ -2648,6 +2656,7 @@ async function textReply(message, channel = 'text', progress = {}, scope = chann
   let anyMutatingCall = false;
   let anyFailedLookup = false;
   let executedCallsCount = 0;
+  const readBudget = typeof createTurnReadBudget === 'function' ? createTurnReadBudget() : null;
   for (let round = 0; round <= 3; round++) {
     const isFinalTextOnlyRound = round === 3;
     const readOnlyFollowUp = round > 0 && !isFinalTextOnlyRound && !anyMutatingCall && !anyFailedLookup && executedCallsCount > 0 && executedCallsCount <= 3;
@@ -2667,11 +2676,12 @@ async function textReply(message, channel = 'text', progress = {}, scope = chann
       return answer;
     }
     const toolSelection = typeof selectChatTools === 'function'
-      ? selectChatTools({ message, history, allTools: assistantTools, round, widenToAll: anyFailedLookup || anyMutatingCall || routing.explicitEscalation })
+      ? selectChatTools({ message, history, allTools: assistantTools, round, widenToAll: anyMutatingCall || routing.explicitEscalation })
       : { intent: isFinalTextOnlyRound ? 'final_no_tools' : 'full_default', tools: isFinalTextOnlyRound ? [] : assistantTools.map(tool => ({ ...tool, strict: false })) };
     const toolsForRound = toolSelection.tools.filter(tool =>
       (!requireOpenClaw || (round === 0 && tool.name === 'search_web')) &&
-      (!isolated || allowedWithLocalMail(tool.name)) && (!offersOnly || tool.name === 'list_grocery_offers'));
+      (!isolated || allowedWithLocalMail(tool.name)) && (!offersOnly || tool.name === 'list_grocery_offers') &&
+      (tool.name !== 'control_home_device' || wantsDeviceControl(message)));
     const offerLookup = offersOnly && round === 0 && toolsForRound.length > 0;
     emit({
       type: 'status',
@@ -2727,11 +2737,15 @@ async function textReply(message, channel = 'text', progress = {}, scope = chann
       });
       let output;
       try {
+        if (call.name === 'control_home_device' && !wantsDeviceControl(message)) {
+          throw Object.assign(new Error('Enhedsstyring kræver en direkte anmodning. Brug !sonos status til et opslag.'), { noActionTaken: true });
+        }
         if (!offeredToolNames.has(call.name)) {
           throw Object.assign(new Error('Værktøjet blev ikke tilbudt i dette trin.'), { noActionTaken: true });
         }
         const args = JSON.parse(call.arguments || '{}');
         let handler = resolveToolHandler(call.name, args, { scope, isolated });
+        readBudget?.admit(call.name,args);
         if (isolated && call.name === 'search_web') handler = (_, input) => isolatedResearchSearch(input.query);
         if (requireOpenClaw) {
           const execute = handler;
@@ -2790,6 +2804,21 @@ function processTextMessage(message, channel = 'text', conversationScope = chann
   }
   const isolated = isolatedWeb && channel === 'text' && conversationScope === 'owner';
   privateLocal = privateLocal || (isolated ? webChatLocalOnly() : localProvidersOnly());
+  const homeStatus = typeof asksHomeStatus === 'function' && asksHomeStatus(message);
+  if (homeStatus) {
+    if (channel !== 'text' || conversationScope !== 'owner' || privateLocal || providerControl.isStopped())
+      return Promise.resolve('Status fra Home Assistant kræver ejerens webchat i normal drift.');
+    return readHomeStatus(lanAgentClient, providerControl, homeStatus);
+  }
+  const homeCommand = typeof parseHomeCommand === 'function' && parseHomeCommand(message);
+  if (homeCommand) {
+    if (channel !== 'text' || conversationScope !== 'owner' || privateLocal || providerControl.isStopped())
+      return Promise.resolve('Smart Home-handlinger kræver ejerens webchat i normal drift.');
+    if (homeCommand.help) return Promise.resolve(homeCommand.help);
+    return homeApproval.propose(homeCommand.action).then(item=>'Forslag oprettet: '+item.title+
+      ' · '+item.id+'. Gennemgå og godkend under Beslutninger. Intet er udført.')
+      .catch(()=> 'Forslag kunne ikke oprettes. Kontrollér enhed, skriveadgang, tilladelsesliste og åbne handlinger under Hjem.');
+  }
   if (channel === 'text' && conversationScope === 'owner' && typeof asksToolStatus === 'function' && asksToolStatus(message)) {
     const context=ownerAccessContext(privateLocal);
     return Promise.resolve(formatToolStatus(withOfferStatus(ownerToolAccess(assistantTools,context),groceryMcp),context.gateway,groceryMcp.status(),openClawSkillPolicy.list()));

@@ -142,3 +142,12 @@ test('C30-W corrections, withdrawal and changed links reproject from the latest 
   assert.equal(item.change,'withdrawn');
   assert.deepEqual(item.matches.map(m=>m.id),['c']);
 });
+
+test('C30-W Nordic relevance includes privacy, NIS2 and assurance without inventing scope',()=>{
+  for (const title of ['NIS2 och tillsyn','GDPR och dataskydd','AI-förordningen','ISAE 3402']) {
+    const data=refreshEvidence(null,publicSources[1],rss(title),time(),base);
+    assert.equal(data.rows.length,1);
+    assert.equal(project({'se-fi':data}).nordic.items[0].title,title);
+  }
+  assert.equal(refreshEvidence(null,publicSources[1],rss('Allmän marknadsnyhet'),time(),base).rows.length,0);
+});
