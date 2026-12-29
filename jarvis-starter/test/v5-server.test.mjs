@@ -2441,3 +2441,19 @@ test('C30-W owner briefing stays local, excludes kiosk, survives restart and rec
   assert.deepEqual((await f.api('GET',path)).data.incidents.items,[]);
   assert.doesNotMatch(f.serverLogs(),/SyntheticCanaryX/);
 });
+
+test('10.4 owner asks about actual tools and all-store offers without cloud inference', {timeout:30000}, async t=>{
+  const f=await fixture(t,{strictMail:true,toolAccess:true,withoutCloudKey:true});
+  const ask=async message=>(await f.api('POST','/api/message',{message})).data.answer;
+  const status=await ask('Hvilke værktøjer har du adgang til, hvilke virker,\nog hvilke kræver yderligere opsætning?');
+  assert.match(status,/HandleMCP · konfigureret · ikke testet/);
+  assert.match(status,/OpenClaw-produktbrowser/);
+  assert.doesNotMatch(status,/read_email|undefined/);
+  const query='Brug handleMCP til at undersøge aktuelle tilbud på\nkylling hos de butikker, du har adgang til.';
+  assert.equal((await ask(query)).match(/ingen match/g)?.length,3);
+  assert.equal((await ask(query.replace('kylling','pærer'))).match(/Testpærer/g)?.length,3);
+  assert.match(await ask('!værktøjer'),/seneste opslag lykkedes/);
+  const failed=await ask(query.replace('kylling','offline'));
+  assert.equal(failed.match(/opslag mislykkedes/g)?.length,3);
+  assert.doesNotMatch(failed,/PRIVATE_MARKER|ingen match/);
+});

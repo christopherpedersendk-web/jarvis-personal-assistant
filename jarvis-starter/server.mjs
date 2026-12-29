@@ -95,7 +95,7 @@ import { createDiscordAudio } from './discord-audio.mjs';
 import { DiscordMedia } from './discord-media.mjs';
 import { downloadDiscordVoiceMemo } from './discord-media-boundary.mjs';
 import { createIsolatedMedia } from './isolated-media.mjs';
-import { ownerToolAccess, toolAccess, pairedGroceryStore, groceryPair, namedPublicSearch } from './owner-tool-access.mjs';
+import { asksToolStatus, formatToolStatus, allStoreOfferQuery, allStoreOffers, ownerToolAccess, toolAccess, pairedGroceryStore, groceryPair, namedPublicSearch } from './owner-tool-access.mjs';
 import { deferredHomeRoute, allowedWithLocalMail } from './tool-policy.mjs';
 import { createIsolatedBrowser } from './isolated-browser.mjs';
 import { VoiceSessions } from './voice-sessions.mjs';
@@ -2608,7 +2608,8 @@ async function textReply(message, channel = 'text', progress = {}, scope = chann
   const store = implicitStore ? ownerChoice(state,'groceryStore')
     : ownerWeb && typeof pairedGroceryStore === 'function' && pairedGroceryStore(message);
   if (implicitStore && !store) return 'Hvilken butik skal jeg tjekke – Nemlig, BilkaToGo eller REMA 1000?';
-  if (store) {
+  const offerQuery = ownerWeb && typeof allStoreOfferQuery === 'function' && allStoreOfferQuery(message);
+  if (store || offerQuery) {
     const turn = providerControl.current();
     const current = () => {
       providerControl.assertAllowed(turn);
@@ -2619,7 +2620,8 @@ async function textReply(message, channel = 'text', progress = {}, scope = chann
     if (toolAccess('list_grocery_offers',ownerAccessContext()).state === 'disabled')
       return 'HandleMCP er slået fra. Ingen tilbud eller tider er hentet.';
     progress.research = true;
-    return groceryPair(store, async (name,args) => {
+    const lookup = offerQuery ? allStoreOffers : groceryPair;
+    return lookup(offerQuery || store, async (name,args) => {
       const access = toolAccess(name,ownerAccessContext());
       if (!access.allowed || access.state === 'disabled') throw new Error('Adgang ændret.');
       emit({type:'tool',round:0,name,label:TOOL_PROGRESS_LABELS[name]});
@@ -2782,6 +2784,10 @@ function processTextMessage(message, channel = 'text', conversationScope = chann
   }
   const isolated = isolatedWeb && channel === 'text' && conversationScope === 'owner';
   privateLocal = privateLocal || (isolated ? webChatLocalOnly() : localProvidersOnly());
+  if (channel === 'text' && conversationScope === 'owner' && typeof asksToolStatus === 'function' && asksToolStatus(message)) {
+    const context=ownerAccessContext(privateLocal);
+    return Promise.resolve(formatToolStatus(ownerToolAccess(assistantTools,context),context.gateway,groceryMcp.status(),openClawSkillPolicy.list()));
+  }
   if (conversationScope === 'owner' && !privateLocal && /^!web status$/iu.test(message.trim())) {
     const skills = openClawSkillPolicy.list();
     const connection = openJarvis.snapshot();
@@ -2857,7 +2863,7 @@ function processTextMessage(message, channel = 'text', conversationScope = chann
     const anyChatModelConfigured = validApiKey
       || (typeof llmRouter !== 'undefined' && llmRouter && (llmRouter.isModelConfigured(fastModel) || llmRouter.isModelConfigured(primaryModel)));
     const directGroceryRead = !anyChatModelConfigured && !privacyEval.autoDetectedSensitive && channel==='text' && conversationScope==='owner' &&
-      typeof asksForStorePair==='function' && (asksForStorePair(message) || pairedGroceryStore(message));
+      typeof asksForStorePair==='function' && (asksForStorePair(message) || pairedGroceryStore(message) || (typeof allStoreOfferQuery === 'function' && allStoreOfferQuery(message)));
     if (!anyChatModelConfigured && !directGroceryRead) throw Object.assign(new Error('Ingen LLM-udbyder er konfigureret på serveren.'), { code: 'CHAT_NOT_CONFIGURED' });
     // Defense in depth: if sensitive PII was detected while Ollama is offline, scrub PII before cloud routing.
     const safeCloudMessage = privacyEval.autoDetectedSensitive ? privacyEval.redactedPrompt : message;

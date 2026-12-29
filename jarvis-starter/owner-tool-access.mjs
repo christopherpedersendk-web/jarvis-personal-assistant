@@ -90,3 +90,66 @@ export async function groceryPair(store, read, assertCurrent, budgetMs=15000) {
   }
   return sections.join('\n\n');
 }
+
+export function asksToolStatus(message) {
+  return /^(?:!værktøjer|værktøjsstatus|hvilke værktøjer har du adgang til(?:,? hvilke virker,? og hvilke kræver yderligere opsætning)?)[?.!]?$/iu.test(message.trim().replace(/\s+/gu,' '));
+}
+
+export function formatToolStatus(inventory, connection, grocery, skills) {
+  if (inventory.stopped) return 'Værktøjer er sat på pause.';
+  if (inventory.mode === 'private_local') return 'Privat lokal tilstand · eksterne værktøjer er blokeret.';
+  const available = inventory.tools.filter(t=>t.allowed && t.state!=='disabled');
+  const label = (name, description) => {
+    const row=inventory.tools.find(t=>t.name===name);
+    return !row?.allowed ? 'blokeret i denne tilstand' : row.state==='disabled' ? 'slået fra eller mangler opsætning' : description;
+  };
+  const last = ({
+    not_configured:'mangler opsætning', not_verified:'konfigureret · ikke testet',
+    connected:'seneste opslag lykkedes · andre butikker er ikke bekræftet',
+    stale:'forældet kontrol', unavailable:'seneste opslag fejlede · forbindelse ikke bekræftet',
+    expired_login:'adgang afvist · kontrollér login og tilladelser',
+  })[grocery.connectionState] || 'ikke verificeret';
+  return [
+    'Værktøjsstatus · aktivering alene bekræfter ikke forbindelse.',
+    'HandleMCP · '+label('list_grocery_offers',last),
+    'Søgning · '+label('search_web',connection.search),
+    'Seneste OpenClaw-opslag · '+label('search_web',connection.test),
+    'OpenClaw-produktbrowser · '+label('run_openclaw_skill',connection.product),
+    'OpenClaw-funktioner · '+label('run_openclaw_skill',skills.filter(s=>s.enabled).length+'/'+skills.length+' slået til · ikke individuelt testet'),
+    'Webarbejde i chat · '+label('propose_browser_read','aktiveret · kræver gennemgang'),
+    'Tilladt i denne chat (kan kræve godkendelse) · '+(available.map(t=>t.name).join(', ') || 'ingen'),
+  ].join('\n');
+}
+
+// Only a short product phrase and an explicit all-store request. No inferred store expansion.
+export function allStoreOfferQuery(message) {
+  const match=/^brug handlemcp til at (?:undersøge|finde|tjekke|hente) (?:aktuelle )?tilbud på ([\p{L}\d-]+(?: [\p{L}\d-]+){0,3}) hos (?:alle butikker|de butikker,? du har adgang til)[.!?]?$/iu.exec(message.trim().replace(/\s+/gu,' '));
+  if (!match || match[1].length>80 || /(?:^| )(?:ikke|uden|undtagen|kun|eller|og|bestil|køb|gem|kurv|nemlig|bilkatogo|rema)(?: |$)/iu.test(match[1])) return null;
+  return match[1];
+}
+
+export async function allStoreOffers(query,read,current,budgetMs=25000) {
+  const deadline=performance.now()+budgetMs;
+  const lines=['HandleMCP · op til 25 tilbud undersøgt pr. butik. Viser højst fem fund pr. butik.'];
+  for (const [store,label] of Object.entries({nemlig:'Nemlig.com',bilkatogo:'BilkaToGo',rema1000:'REMA 1000'})) {
+    current();
+    let timer;
+    const remaining=deadline-performance.now();
+    if (remaining<=0) { lines.push(label+' · ikke undersøgt inden tidsfristen.'); continue; }
+    try {
+      const result=await Promise.race([read('list_grocery_offers',{store,query,limit:25}),
+        new Promise((_,reject)=>{ timer=setTimeout(()=>reject(new Error('HandleMCP svarede ikke inden tidsgrænsen.')),Math.ceil(remaining)); })]);
+      if (result.store!==store || !Array.isArray(result.offers)) throw Error();
+      const items=result.offers.slice(0,5).map(item=>clean(item.name)+' · '+price(item.priceDkk));
+      lines.push(label+' · '+(items.join(', ') || 'ingen match i de hentede tilbud.'));
+    } catch (e) {
+      const reason=[401,403].includes(e?.status || e?.statusCode) ? 'adgang afvist. Kontrollér login og tilladelser.'
+        : e?.message==='HandleMCP svarede ikke inden tidsgrænsen.' ? 'tidsgrænsen blev overskredet.'
+        : e?.message==='HandleMCP kunne ikke startes.' ? 'HandleMCP kunne ikke startes. Kontrollér serveropsætningen.'
+        : 'opslag mislykkedes. Tilbud er ikke bekræftet.';
+      lines.push(label+' · '+reason);
+    } finally { clearTimeout(timer); }
+    current();
+  }
+  return lines.join('\n');
+}
