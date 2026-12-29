@@ -83,3 +83,9 @@ v10.3.1 is released. The installed owner reported successful chat offers from Ne
 [PR #183](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/pull/183) adds owner-only status, per-store offer evidence, selected Danish read-only routes, and cache lock diagnostics. [A13 handoff](../v10.4/antigravity.md) covers the UI and browser tests. Next gate is combined review of partial failures and stale or missing data. Remaining work includes validated package quantities and comparable unit prices, follow-up questions and proactive suggestions.
 
 For future installations only, ASTINUS_HANDLE_MCP_CACHE=yes opts the existing bootstrap into granting write access to /opt/astinus/.cache/uv when that cache exists at its canonical path. The default stays off. Existing 31-handlemcp-cache.conf files are preserved. This neither installs nor enables HandleMCP. Do not rerun the full bootstrap on a working service for this change.
+
+### C31 follow-up and price evidence · 29 December 2026
+
+Owner web chat can read one named store and ask for fresh delivery or pickup times in Danish without a cloud model. The immediate prior explicit user turn is eligible for five minutes. Multiple stores, private turns and missing context require clarification. Today and tomorrow use Copenhagen time. REMA times are labelled as pickup. Direct offer replies distinguish supplied kg prices from calculations using a single explicit package weight. No parsing of product names or multipacks. Store data conventions and live delivery still need verification.
+
+Acceptance replay in test/v10-4-owner-tools.test.mjs and test/v5-server.test.mjs covers store selection, time boundaries, local price calculations, and two-store clarification without a cloud key. Next is A13 integration against the unchanged capability contract. No automatic external fallback or booking.

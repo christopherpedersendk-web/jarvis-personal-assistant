@@ -2465,3 +2465,13 @@ test('10.4 owner asks about actual tools and all-store offers without cloud infe
   assert.equal(failed.match(/opslag mislykkedes/g)?.length,3);
   assert.doesNotMatch(failed,/PRIVATE_MARKER|ingen match/);
 });
+
+test('10.4 owner delivery follow-up uses a fresh read without cloud and asks after two stores', {timeout:30000}, async t=>{
+  const f=await fixture(t,{strictMail:true,toolAccess:true,withoutCloudKey:true});
+  const ask=async message=>(await f.api('POST','/api/message',{message})).data.answer;
+  assert.match(await ask('Vis tilbud fra Nemlig'),/Testpærer/);
+  assert.match(await ask('Hvornår kan de levere?'),/Nemlig.com · Levering/);
+  await ask('Vis fem tilbud fra Nemlig og REMA 1000');
+  assert.match(await ask('Hvornår kan de levere i morgen?'),/Hvilken butik/);
+  assert.match(await ask('REMA 1000'),/REMA 1000 · Afhentning · \d{4}-\d{2}-\d{2}/);
+});

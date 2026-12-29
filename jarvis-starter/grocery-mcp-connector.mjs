@@ -1,3 +1,4 @@
+import { localMinute } from './grocery-time.mjs';
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { isAbsolute } from 'node:path';
@@ -500,7 +501,7 @@ export class GroceryMcpService {
       const result = await this.callTool('list_delivery_slots', { stores: [storeId], days: cleanDate ? 14 : 7 });
       const { slots } = storeResult(result, storeId);
       if (!Array.isArray(slots)) throw new Error('Ugyldige leveringstider.');
-      return slots.filter(slot => !cleanDate || slot.start?.slice(0, 10) === cleanDate);
+      return slots.filter(slot => !cleanDate || localMinute(slot.start ?? slot.from)?.slice(0, 10) === cleanDate);
     });
     const slots = raw
       .slice(0, 20)
@@ -508,8 +509,8 @@ export class GroceryMcpService {
         store: storeId,
         start: String(slot.start ?? slot.from ?? ''),
         end: String(slot.end ?? slot.to ?? ''),
-        priceDkk: Number.isFinite(Number(slot.price ?? slot.fee)) ? Math.round(Number(slot.price ?? slot.fee) * 100) / 100 : null,
-        available: slot.available !== false,
+        priceDkk: productPrice(slot.price ?? slot.fee),
+        available: slot.available === true || slot.available === undefined,
       }))
       .sort((a, b) => (a.priceDkk ?? Infinity) - (b.priceDkk ?? Infinity));
     return { store: storeId, deliveryMode: GROCERY_STORE_META[storeId].deliveryMode, slots };

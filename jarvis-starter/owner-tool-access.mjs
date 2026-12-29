@@ -1,3 +1,4 @@
+import {localMinute,deliveryDay} from './grocery-time.mjs';
 import { allowedWithLocalMail, assertToolPolicy } from './tool-policy.mjs';
 
 const grocery = new Set(['list_grocery_offers','get_delivery_slots','query_handle_mcp',
@@ -80,7 +81,7 @@ export async function groceryPair(store, read, assertCurrent, budgetMs=15000) {
       const lines = items.slice(0,5).map(item => {
         const label = offers ? clean(item.name) : when(item.start);
         if (!label) throw Error();
-        return label + ' · ' + price(item.priceDkk);
+        return offers ? offerLine(item) : label + ' · ' + price(item.priceDkk);
       });
       sections.push(title + '\n' + (lines.join('\n') || 'Ingen fundet.'));
     } catch {
@@ -163,7 +164,7 @@ export async function allStoreOffers(query,read,current,budgetMs=25000,pairOnly=
       const result=await Promise.race([read('list_grocery_offers',{store,query,limit}),
         new Promise((_,reject)=>{ timer=setTimeout(()=>reject(new Error('HandleMCP svarede ikke inden tidsgrænsen.')),Math.ceil(remaining)); })]);
       if (result.store!==store || !Array.isArray(result.offers)) throw Error();
-      const items=result.offers.slice(0,5).map(item=>clean(item.name)+' · '+price(item.priceDkk));
+      const items=result.offers.slice(0,5).map(offerLine);
       lines.push(label+' · '+(items.join(', ') || 'ingen match i de hentede tilbud.'));
     } catch (e) {
       const reason=e?.code==='UV_CACHE_READ_ONLY' ? 'UV-cachen er skrivebeskyttet. Kontrollér tjenestens skriveadgang.'
@@ -176,4 +177,95 @@ export async function allStoreOffers(query,read,current,budgetMs=25000,pairOnly=
     current();
   }
   return lines.join('\n');
+}
+
+// Only infer a kilo price from a single unambiguous pack weight in the unit
+// field. Names, pack counts and unrelated provider unit prices are not weights.
+export function offerLine(item) {
+  const base=clean(item.name)+' · '+price(item.priceDkk);
+  if (!Number.isFinite(item.priceDkk) || item.priceDkk<=0) return base;
+  const unit=String(item.unit??'').trim().toLowerCase();
+  if (unit==='kg' && Number.isFinite(item.unitPriceDkk) && item.unitPriceDkk>0)
+    return base+' · '+price(item.unitPriceDkk)+'/kg (oplyst)';
+  const weight=/^(\d{1,5}(?:[.,]\d{1,3})?)\s*(kg|g)$/.exec(unit);
+  if (!weight) return base;
+  const [whole,decimal='']=weight[1].replace(',','.').split('.');
+  const thousandths=Number(whole)*1000+Number(decimal.padEnd(3,'0'));
+  const grams=weight[2]==='kg'?thousandths:thousandths/1000;
+  if (grams<1 || !Number.isInteger(grams)) return base;
+  const perKg=Math.round(Math.round(item.priceDkk*100)*1000/grams)/100;
+  if (perKg<=0 || !Number.isFinite(perKg)) return base;
+  return base+' · '+unit+' · '+price(perKg)+'/kg (beregnet)';
+}
+
+const normalizeQuery = text=>text.toLowerCase().trim().replace(/\s+/gu,' ').replace(/[?.!]$/u,'');
+const storeKey = name=>name.replace('.com','').replace(' ','');
+const clarification='Hvilken butik mener du – Nemlig, BilkaToGo eller REMA 1000?';
+const deliveryFollow=/^(?:hvornår kan de levere|hvilke leveringstider har de|hvornår kan jeg hente)( i dag| i morgen)?$/u;
+
+const singleOfferQuery=/^(?:vis|find|hent|tjek) (?:dagens |ugens |aktuelle )?tilbud (?:fra|hos) (nemlig(?:\.com)?|bilkatogo|rema ?1000)$/u;
+export function groceryRequest(message,history=[],now=Date.now()) {
+  const text=normalizeQuery(message);
+  const offers=singleOfferQuery.exec(text);
+  if (offers) return {kind:'offers',store:storeKey(offers[1])};
+  const delivery=/^(?:hvornår kan (nemlig(?:\.com)?|bilkatogo|rema ?1000) levere|(?:vis (?:leverings|afhentnings)tider|hvilke (?:leverings|afhentnings)tider er (?:der|tilgængelige)) (?:hos|fra) (nemlig(?:\.com)?|bilkatogo|rema ?1000))( i dag| i morgen)?$/u.exec(text);
+  const follow=deliveryFollow.exec(text);
+  const choice=/^(nemlig(?:\.com)?|bilkatogo|rema ?1000)$/u.exec(text);
+  if (!delivery && !follow && !choice) return null;
+  let store=delivery && storeKey(delivery[1]||delivery[2]);
+  let relative=(delivery?.[3] || follow?.[1] || '').trim();
+  if (!store) {
+    const [user,answer]=history.slice(-2);
+    const age=now-Date.parse(answer?.at);
+    const recent=user?.role==='user' && answer?.role==='assistant' &&
+      [user,answer].every(r=>r.channel==='text' && r.conversationScope==='owner' && !r.privateLocal) &&
+      user.at===answer.at && age>=0 && age<300000;
+    if (choice) {
+      if (!recent || answer.text!==clarification) return null;
+      const previous=deliveryFollow.exec(normalizeQuery(user.text));
+      if (!previous) return null;
+      store=storeKey(choice[1]);
+      relative=(previous[1]||'').trim();
+    } else {
+      // Only the owner's exact prior request selects a provider. No product
+      // descriptions, assistant prose, older turns or default store guesses.
+      if (recent && answer.untrustedResearch===true) {
+        const previous=normalizeQuery(user.text);
+        const named=singleOfferQuery.exec(previous);
+        store=named ? storeKey(named[1]) : pairedGroceryStore(previous);
+      }
+      if (!store) return {kind:'clarify',answer:clarification};
+    }
+  }
+  return {kind:'slots',store,date:deliveryDay(relative,now)};
+}
+
+export async function groceryRead(request,read,current,now=Date.now,budgetMs=15000) {
+  const {store,date,kind}=request;
+  const offers=kind==='offers';
+  const label=storeLabels[store]+' · '+(offers?'Tilbud':store==='rema1000'?'Afhentning':'Levering')+(date?' · '+date:'');
+  current();
+  const deadline=performance.now()+budgetMs;
+  let timer;
+  try {
+    const result=await Promise.race([
+      offers?read('list_grocery_offers',{store,limit:5}):read('get_delivery_slots',date?{store,date}:{store}),
+      new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error()),budgetMs);}),
+    ]);
+    if (performance.now()>=deadline || result.store!==store || (offers && !Array.isArray(result.offers))) throw Error();
+    let rows;
+    if (offers) rows=result.offers.slice(0,5).map(offerLine);
+    else {
+      const currentTime=now();
+      rows=result.slots.filter(s=>s.available===true && (!s.store||s.store===store))
+        .map(s=>({...s,minute:localMinute(s.start)}))
+        .filter(s=>s.minute && (!date||s.minute.startsWith(date)) &&
+          (/(?:Z|[+-]\d\d:?\d\d)$/iu.test(s.start)?Date.parse(s.start)>currentTime:s.minute>localMinute(currentTime)))
+        .sort((a,b)=>a.minute.localeCompare(b.minute)).slice(0,5)
+        .map(s=>s.minute+' · '+price(s.priceDkk));
+    }
+    return 'HandleMCP · '+label+'\n'+(rows.join('\n') || (offers?'Ingen tilbud i svaret.':'Ingen kommende tider bekræftet i svaret.'));
+  } catch (e) {
+    return label+' · '+(e?.code==='UV_CACHE_READ_ONLY'?'UV-cachen er skrivebeskyttet.':'Opslaget mislykkedes.');
+  } finally {clearTimeout(timer); current();}
 }
