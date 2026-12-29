@@ -1,6 +1,7 @@
 {
   "version": 1,
   "mode": "private_preview",
+  "dataMode": "offline_replay",
   "generatedAt": "2026-12-29T06:00:00Z",
   "watchlistRevision": 4,
   "incidents": {
