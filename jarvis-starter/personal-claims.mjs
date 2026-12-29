@@ -70,6 +70,21 @@ export function claimConflicts(state, now = new Date()) {
 }
 
 export const preferenceGroups = Object.freeze({
+  groceryStore: { subject:'astinus_butik', source:'agent-hub:store', label:'Foretrukken dagligvarebutik',
+    reason:'Bruges i ejerchatten ved spørgsmål om tilbud og tider uden angivet butik.',
+    choices:{ nemlig:'Brug Nemlig ved opslag uden butik.', bilkatogo:'Brug BilkaToGo ved opslag uden butik.', rema1000:'Brug REMA 1000 ved opslag uden butik.' } },
+  school: { subject:'astinus_skole', source:'agent-hub:school', label:'Skole og vejr',
+    reason:'Privat forslag før afgang på hverdage ved regn eller sne omkring aflevering eller afhentning.',
+    choices:{ weekdays:'Skole på hverdage med afgang kl. 08 og afhentning kl. 15.' } },
+  laundry: { subject:'astinus_toejvask', source:'agent-hub:laundry', label:'Tøjvask',
+    reason:'Vis en privat påmindelse på den valgte ugedag.',
+    choices:{ saturday:'Husk tøjvask om lørdagen.', sunday:'Husk tøjvask om søndagen.' } },
+  gamePrep: { subject:'astinus_spilaften', source:'agent-hub:game', label:'D&D',
+    reason:'Foreslå forberedelse dagen før et D&D-punkt i din kalenderliste.',
+    choices:{ dayBefore:'Mind mig om at læse regler før D&D.' } },
+  newYear: { subject:'astinus_nytaar', source:'agent-hub:new-year', label:'Nytår',
+    reason:'Privat forslag 28.–30. december. Der foretages ingen køb.',
+    choices:{ champagne:'Mind mig om champagne til nytår.' } },
   reply: { subject: 'astinus_svarlaengde', source: 'agent-hub:reply-style', label: 'Svarlængde i din chat',
     reason: 'Dit valg i Agent Hub tilpasser længden af svar i din egen chat.',
     choices: { concise: 'Jeg foretrækker korte svar med konklusionen først.',
@@ -122,16 +137,20 @@ export class PersonalClaims {
     const { action, choice, id, expectedRevision, group = 'reply' } = input || {};
     if (typeof group !== 'string' || !Object.hasOwn(preferenceGroups, group)) invalid();
     const { subject, choices: values, source } = preferenceGroups[group];
-    const keys = { propose: ['action', 'choice'], edit: ['action', 'choice', 'id', 'expectedRevision'],
+    const keys = { propose: ['action', 'choice', 'expiresAt'], edit: ['action', 'choice', 'id', 'expectedRevision'],
       delete: ['action', 'id', 'expectedRevision'] };
     if (typeof action !== 'string' || !Object.hasOwn(keys, action) ||
         Object.keys(input).some(k => k !== 'group' && !keys[action].includes(k))) invalid();
     if (action !== 'delete' && (typeof choice !== 'string' || !Object.hasOwn(values, choice))) invalid();
     const records = this.state.personalClaims;
     if (action === 'propose') {
-      if (records.some(c => c.subject === subject && ['proposed', 'confirmed'].includes(c.status)))
+      let expiresAt;
+      try { expiresAt = optionalTime(input.expiresAt); } catch { invalid(); }
+      if (expiresAt && Date.parse(expiresAt) <= this.now().getTime()) invalid();
+      if (records.some(c => c.subject === subject && ['proposed', 'confirmed'].includes(c.status) &&
+          (!c.expiresAt || Date.parse(c.expiresAt) > this.now().getTime())))
         conflict('Gennemgå eller slet først den eksisterende præference.');
-      return this.#insert({ subject, category: 'preference', value: values[choice],
+      return this.#insert({ subject, category: 'preference', value: values[choice], expiresAt,
         source: { kind: 'user', channel: 'manual', id: source } });
     }
     const index = records.findIndex(c => c.id === id && c.subject === subject);

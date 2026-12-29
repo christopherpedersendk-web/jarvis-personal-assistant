@@ -132,7 +132,10 @@ import { PersonalKnowledge } from './personal-knowledge.mjs';
 import { LocalSemanticProvider } from './local-semantic-provider.mjs';
 import { IncrementalSemanticIndex } from './semantic-index.mjs';
 import { redactSecrets, rejectSecrets, requireCloudProvider, localProvidersOnly, webChatLocalOnly } from './privacy.mjs';
-import { PersonalClaims } from './personal-claims.mjs';
+import { pricePreview } from './price-preview.mjs';
+import { portfolio, previewChange } from './owner-watchlist.mjs';
+import { preferences as ownerPreferences, previewPulse, decidePreview } from './private-pulse.mjs';
+import { PersonalClaims, ownerChoice } from './personal-claims.mjs';
 import { FollowUpCases } from './follow-up-cases.mjs';
 import { PersonalTasks } from './personal-tasks.mjs';
 import { planPersonalTasks } from './capacity-planner.mjs';
@@ -670,6 +673,20 @@ const priceWatchService = new PriceWatchService({
 const giftShopper = new GiftShopperService({ organizer, priceWatchService, secretary });
 const receiptVault = new ReceiptVaultService({ state, save, transact: mutateV5, dataDirectory: dirname(dataPath) });
 const pulseEngine = new PulseEngine({ state, save, transact: mutateV5 });
+const previewReader = pricePreview({
+  url:process.env.ASTINUS_PRICE_PREVIEW_URL, state, control:providerControl,
+  allowed:()=>commerce.enabled && !webChatLocalOnly(),
+  read:(url,options)=>createProshopSession({file:join(dirname(dataPath),'proshop-sessions','pulse-preview.json')}).product(url,options),
+});
+// Separate from deliverable Pulse items. Refresh on read to catch edits and revocations.
+let lastShadowCheck = null;
+function shadowCheck() {
+  const stopped = providerControl.isStopped();
+  const view = previewPulse(state, {stopped,price:previewReader?.peek(), forecast:stopped ? null : energyWeatherClient.peekForecast(),
+    upcoming:!stopped && ownerChoice(state,'gamePrep') ? organizer.upcoming(1) : []});
+  lastShadowCheck = {checkedAt:view.checkedAt,nextCheckAt:view.nextCheckAt};
+  return view;
+}
 const conversationArchive = new ConversationArchive({
   dbPath: join(dirname(dataPath), 'conversation-archive.sqlite'),
 });
@@ -2569,6 +2586,8 @@ function ownerAccessContext(privateLocal = false) {
   };
 }
 
+function asksForStorePair(message) { return /^(?:vis|find|hent|tjek) (?:tilbud og (?:leverings|afhentnings)tider|(?:leverings|afhentnings)tider og tilbud)[?.!]?$/iu.test(message.trim()); }
+
 async function textReply(message, channel = 'text', progress = {}, scope = channel === 'text' ? 'owner' : channel, onProgress = null, isolated = false) {
   const emit = event => {
     if (typeof onProgress === 'function') {
@@ -2576,12 +2595,16 @@ async function textReply(message, channel = 'text', progress = {}, scope = chann
     }
   };
   const ownerWeb = scope === 'owner' && channel === 'text';
-  const store = ownerWeb && typeof pairedGroceryStore === 'function' && pairedGroceryStore(message);
+  const implicitStore = ownerWeb && typeof asksForStorePair === 'function' && asksForStorePair(message);
+  const store = implicitStore ? ownerChoice(state,'groceryStore')
+    : ownerWeb && typeof pairedGroceryStore === 'function' && pairedGroceryStore(message);
+  if (implicitStore && !store) return 'Hvilken butik skal jeg tjekke – Nemlig, BilkaToGo eller REMA 1000?';
   if (store) {
     const turn = providerControl.current();
     const current = () => {
       providerControl.assertAllowed(turn);
       if (isolated ? webChatLocalOnly() : localProvidersOnly()) throw new Error('Privatlivstilstand ændret.');
+      if (implicitStore && ownerChoice(state,'groceryStore') !== store) throw new Error('Butiksvalget er ændret.');
     };
     current();
     if (toolAccess('list_grocery_offers',ownerAccessContext()).state === 'disabled')
@@ -2824,7 +2847,9 @@ function processTextMessage(message, channel = 'text', conversationScope = chann
     const primaryModel = (process.env.OPENAI_TEXT_MODEL || 'gpt-6.1-sol').trim();
     const anyChatModelConfigured = validApiKey
       || (typeof llmRouter !== 'undefined' && llmRouter && (llmRouter.isModelConfigured(fastModel) || llmRouter.isModelConfigured(primaryModel)));
-    if (!anyChatModelConfigured) throw Object.assign(new Error('Ingen LLM-udbyder er konfigureret på serveren.'), { code: 'CHAT_NOT_CONFIGURED' });
+    const directGroceryRead = !anyChatModelConfigured && !privacyEval.autoDetectedSensitive && channel==='text' && conversationScope==='owner' &&
+      typeof asksForStorePair==='function' && (asksForStorePair(message) || pairedGroceryStore(message));
+    if (!anyChatModelConfigured && !directGroceryRead) throw Object.assign(new Error('Ingen LLM-udbyder er konfigureret på serveren.'), { code: 'CHAT_NOT_CONFIGURED' });
     // Defense in depth: if sensitive PII was detected while Ollama is offline, scrub PII before cloud routing.
     const safeCloudMessage = privacyEval.autoDetectedSensitive ? privacyEval.redactedPrompt : message;
     return chatWorkQueue.enqueue(`Assistent · ${channel}`, () => providerControl.run(async () => {
@@ -3710,6 +3735,27 @@ async function route(req, res) {
       }
       chatLimit.record();
     }
+    if (['/api/assistant/preferences','/api/assistant/watchlist','/api/assistant/pulse-preview'].includes(path)) {
+      res.setHeader('Cache-Control','private, no-store');
+      const watch = path.endsWith('/watchlist'), prefs = path.endsWith('/preferences');
+      if (req.method === 'GET') return json(res,200,prefs ? ownerPreferences(state) : watch ? portfolio(state) : shadowCheck());
+      if (req.method !== 'POST' || prefs) return json(res,405,{error:'Ugyldig metode.'});
+      let input;
+      try { input = await bodyJson(req,12000); } catch { return json(res,400,{error:'Ugyldig anmodning.'}); }
+      try {
+        if (watch && input?.confirm !== true) return json(res,200,previewChange(state,input));
+        const result = await mutateV5([watch ? 'ownerWatchlist' : 'previewDecisions'],async()=>{
+          if (watch) state.ownerWatchlist = previewChange(state,input);
+          else state.previewDecisions = decidePreview(state,shadowCheck(),input);
+          await save();
+          return watch ? portfolio(state) : shadowCheck();
+        });
+        return json(res,200,result);
+      } catch (error) {
+        const status = [400,409].includes(error.status) ? error.status : 503;
+        return json(res,status,{error:status===409 ? 'Gennemgå ændringer, dubletter og forbindelser igen.' : 'Kunne ikke gemme valget.'});
+      }
+    }
     if (req.method === 'GET' && path === '/api/assistant/capabilities') {
       const privateLocal = new URL(req.url,'http://localhost').searchParams.get('privateLocal') === '1';
       return json(res,200,ownerToolAccess(assistantTools,ownerAccessContext(privateLocal)));
@@ -4023,7 +4069,10 @@ reminders.tick().catch(error => logError('Påmindelsesfejl:', error));
 const proactiveTimer = setInterval(() => proactive.tick().catch(error => logError('Proaktivt overblik:', error)), 60_000);
 proactiveTimer.unref?.();
 proactive.tick().catch(error => logError('Proaktivt overblik:', error));
-const priceWatchTimer = setInterval(() => priceWatchService.tick().catch(error => logError('Prisovervågning:', error)), 30 * 60_000);
+const priceWatchTimer = setInterval(() => {
+  priceWatchService.tick().catch(error => logError('Prisovervågning:', error));
+  previewReader?.tick().catch(()=>{ /* A failed preview stays private and silent. */ });
+}, 30 * 60_000);
 priceWatchTimer.unref?.();
 const homeHealthTimer = setInterval(() => homeHealthMonitor.tick().catch(error => logError('Hjem & Netværk overvågning:', error)), 5 * 60_000);
 homeHealthTimer.unref?.();
@@ -4091,6 +4140,10 @@ const passwordSentinelTimer = setInterval(() => {
 passwordSentinelTimer.unref?.();
 
 async function runPulseCheckIn() {
+  if (!providerControl.isStopped() && (!lastShadowCheck?.nextCheckAt ||
+      Date.now() >= Date.parse(lastShadowCheck.nextCheckAt) || Date.now() < Date.parse(lastShadowCheck.checkedAt))) {
+    try { shadowCheck(); } catch { lastShadowCheck = null; }
+  }
   const snap = pulseEngine.snapshot();
   if (!snap.enabled || providerControl.isStopped()) return;
   const due = await pulseEngine.dueCheckIn();

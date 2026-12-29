@@ -2354,3 +2354,40 @@ test('C29 C31 owner capability endpoint and provider-pinned web reads', {timeout
   assert.ok(answer.includes('https://example.org/news'));
   assert.equal((await f.api('GET',path)).data.tools.find(t=>t.name==='search_web').state,'verified');
 });
+
+test('10.2 owner review, memory-based reads, watchlist isolation and restart', {timeout:30000}, async t=>{
+  const f=await fixture(t,{strictMail:true,toolAccess:true,withoutCloudKey:true});
+  const watch='/api/assistant/watchlist', prefs='/api/assistant/preferences', preview='/api/assistant/pulse-preview';
+  for (const path of [watch,prefs,preview]) {
+    await f.api('GET',path,undefined,401,false);
+    await f.api('POST',path,{},401,false);
+  }
+  const ask=async message=>(await f.api('POST','/api/message',{message})).data.answer;
+  const query='Vis tilbud og leveringstider';
+  assert.match(await ask(query),/Hvilken butik/);
+  const review='/api/agent-hub/learning/reply-style';
+  await f.api('POST',review,{group:'groceryStore',action:'propose',choice:'nemlig'});
+  const [draft]=(await f.api('GET',prefs)).data.records;
+  assert.equal(draft.active,false);
+  assert.match(await ask(query),/Hvilken butik/);
+  await f.api('POST','/api/personal-claims/'+draft.id+'/confirm',{expectedRevision:draft.revision});
+  assert.match(await ask(query),/Testpærer/);
+  const item={kind:'client',name:'PrivateMarker102',priority:'high',active:true,aliases:[],clientIds:[]};
+  const add={expectedRevision:0,action:'save',item};
+  assert.equal((await f.api('POST',watch,add)).data.preview,true);
+  assert.equal((await f.api('GET',watch)).data.items.length,0);
+  const saved=(await f.api('POST',watch,{...add,confirm:true})).data;
+  await f.api('POST',watch,{...add,confirm:true},409);
+  await f.stop(); await f.start();
+  assert.deepEqual((await f.api('GET',watch)).data,saved);
+  for (const path of [preview,prefs,'/api/assistant/capabilities','/api/settings','/api/personal-claims'])
+    assert.doesNotMatch((await f.api('GET',path)).raw,/PrivateMarker102/);
+  assert.equal((await f.api('GET',preview)).data.shadow,true);
+  await f.api('POST',preview,{id:'unknown',action:'complete'},409);
+  const [active]=(await f.api('GET',prefs)).data.records;
+  assert.equal(active.active,true);
+  await f.api('POST',review,{group:active.group,action:'delete',id:active.id,expectedRevision:active.revision});
+  assert.match(await ask(query),/Hvilken butik/);
+  await f.api('POST',watch,{expectedRevision:1,action:'delete',id:saved.items[0].id,confirm:true});
+  assert.equal((await f.api('GET',watch)).data.items.length,0);
+});

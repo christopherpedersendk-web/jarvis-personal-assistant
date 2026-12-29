@@ -57,14 +57,24 @@ const when = value => {
   return new Date(value).toLocaleString('da-DK',{timeZone:'Europe/Copenhagen',dateStyle:'short',timeStyle:'short'});
 };
 
-export async function groceryPair(store, read, assertCurrent) {
+export async function groceryPair(store, read, assertCurrent, budgetMs=15000) {
+  // One response deadline for both read-only calls. Ignore late replies.
+  const deadline=performance.now()+budgetMs;
+  let expired=false;
   const sections = ['HandleMCP · ' + ({nemlig:'Nemlig',bilkatogo:'BilkaToGo',rema1000:'REMA 1000 · afhentning'})[store]];
   for (const name of ['list_grocery_offers','get_delivery_slots']) {
     assertCurrent();
     const offers = name === 'list_grocery_offers';
     const title = offers ? 'Tilbud' : store === 'rema1000' ? 'Afhentning' : 'Levering';
+    let timer;
     try {
-      const result = await read(name, {store});
+      const remaining=deadline-performance.now();
+      if (expired || remaining<=0) throw Error();
+      const timeout=new Promise((_,reject)=>{
+        timer=setTimeout(()=>{ expired=true; reject(Error()); },Math.ceil(remaining));
+      });
+      const result = await Promise.race([read(name,{store}),timeout]);
+      if (performance.now()>=deadline) throw Error();
       if (result.store !== store) throw Error();
       const items = offers ? result.offers : result.slots.filter(slot => slot.available === true);
       const lines = items.slice(0,5).map(item => {
@@ -75,7 +85,7 @@ export async function groceryPair(store, read, assertCurrent) {
       sections.push(title + '\n' + (lines.join('\n') || 'Ingen fundet.'));
     } catch {
       sections.push(title + ' kunne ikke hentes.');
-    }
+    } finally { clearTimeout(timer); }
     assertCurrent();
   }
   return sections.join('\n\n');
