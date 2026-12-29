@@ -1183,13 +1183,19 @@
 
   function normalizeMemoryCategory(raw, subject = '') {
     const key = String(raw || '').trim().toLowerCase();
-    if (Object.hasOwn(MEMORY_CATEGORIES, key)) return key;
-    if (key.includes('pref') || key.includes('style') || key.includes('store') || key.includes('provider')) return 'preference';
-    if (key.includes('house') || key.includes('family') || key.includes('child') || key.includes('member') || key.includes('husstand')) return 'household';
-    if (key.includes('routin') || key.includes('habit') || key.includes('recur') || key.includes('tradition')) return 'routine';
+    if (key === 'planned' || key.includes('routin') || key.includes('habit') || key.includes('recur') || key.includes('tradition')) return 'routine';
+    if (key === 'preference' || key.includes('pref') || key.includes('style') || key.includes('store') || key.includes('provider')) return 'preference';
+    if (key === 'household' || key.includes('house') || key.includes('family') || key.includes('child') || key.includes('member') || key.includes('husstand')) return 'household';
     const sub = String(subject || '').toLowerCase();
     if (sub.includes('rutine') || sub.includes('vask') || sub.includes('d&d') || sub.includes('nytår')) return 'routine';
     if (sub.includes('barn') || sub.includes('husstand') || sub.includes('familie')) return 'household';
+    return 'fact';
+  }
+
+  function toBackendMemoryCategory(uiCategory) {
+    const key = String(uiCategory || '').trim().toLowerCase();
+    if (key === 'preference') return 'preference';
+    if (key === 'routine') return 'planned';
     return 'fact';
   }
 
@@ -2320,13 +2326,16 @@
       const toggle = byId('memory-add-toggle');
       if (toggle) toggle.setAttribute('aria-expanded', 'true');
       if (item) {
+        const patchExisting = !item.confirmed;
         memoryFormCategory = item.category || 'preference';
-        if (byId('memory-edit-id')) byId('memory-edit-id').value = item.id;
-        if (byId('memory-edit-rev')) byId('memory-edit-rev').value = String(item.revision || 1);
+        if (byId('memory-edit-id')) byId('memory-edit-id').value = patchExisting ? item.id : '';
+        if (byId('memory-edit-rev')) byId('memory-edit-rev').value = patchExisting ? String(item.revision || 1) : '';
         if (byId('memory-add-subject')) byId('memory-add-subject').value = item.subject;
         if (byId('memory-add-value')) byId('memory-add-value').value = item.value;
         if (byId('memory-add-expiry')) byId('memory-add-expiry').value = item.expiresDateInput || '';
-        if (byId('memory-add-submit')) byId('memory-add-submit').textContent = 'Gem ændringer';
+        if (byId('memory-add-submit')) {
+          byId('memory-add-submit').textContent = patchExisting ? 'Gem ændringer' : 'Gem rettelse som forslag';
+        }
       } else {
         memoryFormCategory = 'preference';
         if (byId('memory-edit-id')) byId('memory-edit-id').value = '';
@@ -2549,15 +2558,15 @@
         return;
       }
       const expiresAt = /^\d{4}-\d{2}-\d{2}$/.test(expiryRaw) ? `${expiryRaw}T23:59:59Z` : null;
+      const apiCategory = toBackendMemoryCategory(memoryFormCategory);
       try {
         if (editId) {
           await api(`/api/personal-claims/${encodeURIComponent(editId)}`, {
             method: 'PATCH',
             body: JSON.stringify({
               expectedRevision: editRev,
-              subject,
               value,
-              category: memoryFormCategory,
+              category: apiCategory,
               ...(expiresAt ? { expiresAt } : { expiresAt: null }),
             }),
           });
@@ -2568,7 +2577,7 @@
             body: JSON.stringify({
               subject,
               value,
-              category: memoryFormCategory,
+              category: apiCategory,
               ...(expiresAt ? { expiresAt } : {}),
             }),
           });
