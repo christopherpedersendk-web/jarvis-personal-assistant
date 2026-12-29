@@ -1802,7 +1802,8 @@
       }
     }
 
-    let pulseRequestId = 0;
+    let pulsePreviewRequestId = 0;
+    let pulseStateRequestId = 0;
     let pulseUndoState = null;
     let pulseSuppressedOpen = false;
     let latestPulsePreview = null;
@@ -1835,7 +1836,8 @@
     }
 
     function clearPulsePreviewState() {
-      pulseRequestId++;
+      pulsePreviewRequestId++;
+      pulseStateRequestId++;
       pulseSuppressedOpen = false;
       latestPulsePreview = null;
       expandedPulseWhy.clear();
@@ -1906,35 +1908,41 @@
     async function refreshPulse({ preview = false } = {}) {
       const panel = byId('pulse-panel');
       if (!panel || !getToken()) return;
-      const reqId = ++pulseRequestId;
       const epoch = sessionEpoch;
       const pEpoch = privacyEpoch;
       const isPrivate = Boolean(privateLocalMode || lastServerLocalOnly);
       void refreshTelemetry();
-      try {
-        if (preview) {
+      if (preview) {
+        const reqId = ++pulsePreviewRequestId;
+        try {
           const qs = isPrivate ? '?privateLocal=1' : '';
           const previewRes = await api(`/api/assistant/pulse-preview${qs}`);
-          if (reqId !== pulseRequestId || epoch !== sessionEpoch || pEpoch !== privacyEpoch || !getToken()) return;
+          if (reqId !== pulsePreviewRequestId || epoch !== sessionEpoch || pEpoch !== privacyEpoch || !getToken()) return;
           latestPulsePreview = previewRes;
           if (previewRes?.selection?.status === 'handled') pulseSuppressedOpen = true;
           renderPulse(mergePreviewIntoPulse(latestPulseState, previewRes));
-          return;
+        } catch (error) {
+          if (reqId !== pulsePreviewRequestId || epoch !== sessionEpoch || pEpoch !== privacyEpoch) return;
+          renderPulseUnavailable(error);
         }
+        return;
+      }
+      const reqId = ++pulseStateRequestId;
+      try {
         const qs = isPrivate ? '?privateLocal=1' : '';
         const res = await api(`/api/pulse${qs}`);
-        if (reqId !== pulseRequestId || epoch !== sessionEpoch || pEpoch !== privacyEpoch || !getToken()) return;
+        if (reqId !== pulseStateRequestId || epoch !== sessionEpoch || pEpoch !== privacyEpoch || !getToken()) return;
         const pulseData = res?.pulse || (res && typeof res === 'object' ? res : null);
         renderPulse(latestPulsePreview ? mergePreviewIntoPulse(pulseData, latestPulsePreview) : pulseData);
       } catch (error) {
-        if (reqId !== pulseRequestId || epoch !== sessionEpoch || pEpoch !== privacyEpoch) return;
+        if (reqId !== pulseStateRequestId || epoch !== sessionEpoch || pEpoch !== privacyEpoch) return;
         renderPulseUnavailable(error);
       }
     }
 
     async function runPulsePreviewAction(id, actionName, title = '', rawKind = '') {
       if (!getToken()) return;
-      const reqId = ++pulseRequestId;
+      const reqId = ++pulsePreviewRequestId;
       const epoch = sessionEpoch;
       const pEpoch = privacyEpoch;
       const isNewYear = String(rawKind || '').toLowerCase() === 'newyear' || String(rawKind || '').toLowerCase() === 'new_year';
@@ -1952,7 +1960,7 @@
           method: 'POST',
           body: JSON.stringify({ id, action: actionName }),
         });
-        if (reqId !== pulseRequestId || epoch !== sessionEpoch || pEpoch !== privacyEpoch || !getToken()) return;
+        if (reqId !== pulsePreviewRequestId || epoch !== sessionEpoch || pEpoch !== privacyEpoch || !getToken()) return;
         latestPulsePreview = res;
         if (res?.selection?.status === 'handled') pulseSuppressedOpen = true;
         if (actionName === 'undo') {
@@ -1963,7 +1971,7 @@
         }
         renderPulse(mergePreviewIntoPulse(latestPulseState, res));
       } catch (error) {
-        if (reqId !== pulseRequestId || epoch !== sessionEpoch || pEpoch !== privacyEpoch) return;
+        if (reqId !== pulsePreviewRequestId || epoch !== sessionEpoch || pEpoch !== privacyEpoch) return;
         if (Number(error?.status) === 401 || Number(error?.status) === 403) {
           renderPulseUnavailable(error);
           return;
@@ -3552,17 +3560,8 @@
       byId('approvals-list')?.replaceChildren();
       byId('pulse-items-list')?.replaceChildren();
       byId('pulse-context-row')?.replaceChildren();
-      byId('pulse-suggestions-list')?.replaceChildren();
-      byId('pulse-suppressed-list')?.replaceChildren();
-      byId('pulse-suppressed-list')?.classList.add('hidden');
-      byId('pulse-suppressed-toggle')?.classList.add('hidden');
+      clearPulsePreviewState();
       if (byId('pulse-mode-note')) byId('pulse-mode-note').textContent = '';
-      pulseRequestId++;
-      pulseSuppressedOpen = false;
-      latestPulsePreview = null;
-      expandedPulseWhy.clear();
-      pulseFeedbackState.clear();
-      setPulseUndo(null);
       clearExecutionTrace();
       byId('daily-briefing-body')?.replaceChildren();
       for (const id of ['telemetry-net', 'telemetry-dk2', 'telemetry-pulse']) {

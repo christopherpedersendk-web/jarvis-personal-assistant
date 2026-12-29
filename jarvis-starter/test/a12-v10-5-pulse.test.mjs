@@ -594,6 +594,20 @@ test('A12 v10.5 DOM flows: all 5 selection statuses, deferred copy, newYear annu
   assert.doesNotMatch(suggestionsList.allText(), /Husk regntøj/);
   assert.match(modeNote.textContent, /Ingen forslag er opdigtet lokalt/);
 
+  // 11b) Overlapping background /api/pulse refresh must NOT cancel an in-flight user Tjek nu preview request
+  let releasePreview = null;
+  previewHandler = () => new Promise(resolve => {
+    releasePreview = () => resolve({
+      shadow: true, stopped: false, checkedAt: '2026-12-29T08:18:00Z', nextCheckAt: '2026-12-29T08:48:00Z',
+      selection: { status: 'suggestion', deferredCount: 0 }, items: [rainItem], hidden: [],
+    });
+  });
+  checkBtn.dispatchEvent(new sandbox.Event('click'));
+  await cmd.refreshPulse();
+  releasePreview();
+  await flush();
+  assert.match(suggestionsList.allText(), /Husk regntøj før skoletid/, 'background /api/pulse must not cancel in-flight preview request');
+
   // 12) Logout clears all Pulse state
   previewHandler = async () => ({
     shadow: true, stopped: false, checkedAt: '2026-12-29T08:20:00Z', nextCheckAt: '2026-12-29T08:50:00Z',
