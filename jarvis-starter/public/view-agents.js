@@ -1703,11 +1703,20 @@
       nordic.push(clean);
     }
     const modeLabel = raw.mode === 'private_preview' ? 'Privat forhåndsvisning' : 'Privat visning';
+    const dataModeKey = typeof raw.dataMode === 'string' ? raw.dataMode.trim().toLowerCase() : '';
+    const dataModeMeta = dataModeKey === 'offline_replay'
+      ? { label: 'Testdata · ingen liveovervågning', level: 'yellow' }
+      : dataModeKey === 'unconfigured'
+        ? { label: 'Ikke konfigureret · ingen liveovervågning', level: 'neutral' }
+        : { label: 'Ingen liveovervågning dokumenteret', level: 'yellow' };
     return Object.freeze({
       ok: true,
       version: 1,
       mode: typeof raw.mode === 'string' ? raw.mode : 'unknown',
       modeLabel,
+      dataMode: dataModeKey || 'unknown',
+      dataModeLabel: dataModeMeta.label,
+      dataModeLevel: dataModeMeta.level,
       generatedAt: raw.generatedAt,
       generatedText,
       watchlistRevision: raw.watchlistRevision,
@@ -2227,6 +2236,9 @@
         });
         if (stopped === true && typeof onStopVoice === 'function') onStopVoice();
         renderAssistantControl(data);
+        if (stopped !== undefined && typeof invalidateProfessionalBriefing === 'function') {
+          invalidateProfessionalBriefing(watchlistRevision);
+        }
         if (stopped !== undefined) toast(stopped ? 'Alt er stoppet.' : 'ASTINUS er genoptaget.');
       } catch (error) {
         toast(error.message);
@@ -3639,6 +3651,7 @@
     function clearBriefingDom() {
       if (byId('prof-briefing-meta')) byId('prof-briefing-meta').textContent = '';
       if (byId('prof-briefing-status')) byId('prof-briefing-status').textContent = '';
+      setBriefingPill(byId('prof-briefing-datamode'), 'Ingen liveovervågning', 'neutral');
       setBriefingPill(byId('prof-incidents-pill'), 'Ikke hentet', 'neutral');
       setBriefingPill(byId('prof-nordic-pill'), 'Ikke hentet', 'neutral');
       byId('prof-incidents-coverage')?.replaceChildren();
@@ -3892,6 +3905,7 @@
     function renderProfessionalBriefing() {
       const panel = byId('prof-briefing-panel');
       const toggle = byId('prof-briefing-toggle');
+      const dataModePill = byId('prof-briefing-datamode');
       const meta = byId('prof-briefing-meta');
       const status = byId('prof-briefing-status');
       const refreshBtn = byId('prof-briefing-refresh');
@@ -3914,6 +3928,7 @@
       }
 
       if (briefingLoading) {
+        setBriefingPill(dataModePill, 'Henter datatilstand …', 'neutral');
         if (meta) meta.textContent = 'Privat forhåndsvisning · Kun skrivebeskyttet visning';
         if (status) status.textContent = 'Henter privat faglig morgenbriefing …';
         setBriefingPill(incPill, 'Henter …', 'neutral');
@@ -3926,6 +3941,7 @@
       }
 
       if (briefingError || !briefingData) {
+        setBriefingPill(dataModePill, briefingAccessDenied ? 'Adgang nægtet' : 'Ingen liveovervågning', 'yellow');
         if (meta) meta.textContent = briefingAccessDenied ? 'Adgang nægtet · Privat visning ryddet' : 'Ikke tilgængelig · Ingen frikendelse';
         if (status) status.textContent = briefingError || 'Ingen gyldig faglig morgenbriefing indlæst. Ingen frikendelse kan gives.';
         const pillText = briefingAccessDenied ? 'Adgang nægtet' : 'Utilgængelig';
@@ -3939,11 +3955,14 @@
       }
 
       const data = briefingData;
+      setBriefingPill(dataModePill, data.dataModeLabel, data.dataModeLevel);
       if (meta) {
         meta.textContent = `${data.modeLabel} · Genereret ${data.generatedText} · Overvågning rev. ${data.watchlistRevision}`;
       }
       if (status) {
-        status.textContent = 'Skrivebeskyttet privat briefing (gemmes ikke i browserlager og deles ikke med kiosk eller husstand).';
+        status.textContent = data.dataMode === 'offline_replay'
+          ? 'Testdata · ingen liveovervågning. Skrivebeskyttet privat briefing (gemmes ikke i browserlager og deles ikke med kiosk eller husstand).'
+          : 'Skrivebeskyttet privat briefing (gemmes ikke i browserlager og deles ikke med kiosk eller husstand).';
       }
 
       // Section 1: Incidents & client relevance (independent coverage)

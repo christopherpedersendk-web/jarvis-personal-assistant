@@ -8,10 +8,11 @@ import { fileURLToPath } from 'node:url';
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const publicDir = join(root, 'public');
 
-// Exact canonical fixture from docs/v10.3/example.json (frozen clock 2026-12-29T06:00:00Z).
+// Exact canonical fixture from docs/v10.3/example.json at 22d014b8 (frozen clock 2026-12-29T06:00:00Z).
 const EXAMPLE_BRIEFING = Object.freeze({
   version: 1,
   mode: 'private_preview',
+  dataMode: 'offline_replay',
   generatedAt: '2026-12-29T06:00:00Z',
   watchlistRevision: 4,
   incidents: {
@@ -255,7 +256,7 @@ async function mountAgentsForBriefing(apiHandler, { initialToken = 'owner-token-
     'watchlist-form-toggle', 'watchlist-edit-id', 'watchlist-name', 'watchlist-aliases',
     'watchlist-active', 'watchlist-submit', 'watchlist-clients-wrap', 'watchlist-clients-group',
     'watchlist-search', 'watchlist-search-clear', 'logout-settings',
-    'prof-briefing-toggle', 'prof-briefing-panel', 'heading-prof-briefing',
+    'prof-briefing-toggle', 'prof-briefing-panel', 'heading-prof-briefing', 'prof-briefing-datamode',
     'prof-briefing-meta', 'prof-briefing-refresh', 'prof-briefing-close', 'prof-briefing-status',
     'prof-briefing-incidents', 'prof-incidents-pill', 'prof-incidents-coverage', 'prof-incidents-list',
     'prof-briefing-nordic', 'prof-nordic-pill', 'prof-nordic-coverage', 'prof-nordic-list',
@@ -319,7 +320,13 @@ test('A12-W pure contract parser: validates v1 payload, Europe/Copenhagen instan
   const parsed = B.parsePayload(EXAMPLE_BRIEFING);
   assert.equal(parsed.ok, true);
   assert.equal(parsed.version, 1);
+  assert.equal(parsed.dataMode, 'offline_replay');
+  assert.equal(parsed.dataModeLabel, 'Testdata · ingen liveovervågning');
   assert.equal(parsed.watchlistRevision, 4);
+  // Missing or unknown dataMode never implies live monitoring
+  assert.equal(B.parsePayload(cloneFixture({ dataMode: 'unconfigured' })).dataModeLabel, 'Ikke konfigureret · ingen liveovervågning');
+  assert.equal(B.parsePayload(cloneFixture({ dataMode: undefined })).dataModeLabel, 'Ingen liveovervågning dokumenteret');
+  assert.equal(B.parsePayload(cloneFixture({ dataMode: 'future_mode' })).dataModeLabel, 'Ingen liveovervågning dokumenteret');
   // Europe/Copenhagen winter (+01:00): 06:00Z -> 07:00
   assert.match(parsed.generatedText, /07[.:]00/);
   assert.equal(parsed.incidents.coverage.status, 'partial');

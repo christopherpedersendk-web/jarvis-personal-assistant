@@ -772,6 +772,7 @@ try {
               body: JSON.stringify({
                 version: 1,
                 mode: 'private_preview',
+                dataMode: 'offline_replay',
                 generatedAt: '2026-12-29T06:00:00Z',
                 watchlistRevision: 5,
                 incidents: {
@@ -813,6 +814,7 @@ try {
             body: JSON.stringify({
               version: 1,
               mode: 'private_preview',
+              dataMode: 'offline_replay',
               generatedAt: '2026-12-29T06:00:00Z',
               watchlistRevision: 4,
               incidents: {
@@ -888,6 +890,7 @@ try {
           await page.locator('#prof-briefing-panel').waitFor({ state: 'visible', timeout: 5000 });
           assert.equal(await page.locator('#prof-briefing-toggle').getAttribute('aria-expanded'), 'true');
           assert.deepEqual(pbRequestedUrls, ['/api/assistant/professional-briefing'], `${name}-${width}: briefing URL must have zero query params`);
+          await page.locator('#prof-briefing-datamode').filter({ hasText: 'Testdata · ingen liveovervågning' }).waitFor({ timeout: 5000 });
           await page.locator('#prof-incidents-coverage').filter({ hasText: 'Eksempelstatus' }).waitFor({ timeout: 5000 });
           await page.locator('#prof-incidents-coverage').filter({ hasText: 'Sidste succes:' }).waitFor({ timeout: 5000 });
           await page.locator('#prof-incidents-list').filter({ hasText: 'Fiktiv Nord A/S' }).waitFor({ timeout: 5000 });
