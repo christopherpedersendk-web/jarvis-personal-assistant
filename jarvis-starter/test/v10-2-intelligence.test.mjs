@@ -143,3 +143,25 @@ test('C31 a stalled read consumes the shared deadline without a second dispatch'
   assert.match(answer,/Tilbud kunne ikke hentes/);
   assert.match(answer,/Levering kunne ikke hentes/);
 });
+
+test('C31 private chat reserves the whole question and skips retrieval while cooling down',async()=>{
+  const {runLocalPrivateChat}=await import('../local-privacy-router.mjs');
+  let retrieve=0,request=null,retryAt='2026-03-20T08:01:00Z';
+  const ollamaClient={status:()=>({configured:true,model:'fixture',retryAt}),
+    summarize:async input=>{ request=input; return {text:'Lokalt svar'}; }};
+  const knowledge={retrieve:async()=>{retrieve++;return {matches:[{label:'Note',text:'a'.repeat(8000)}]};}};
+  const ask=message=>runLocalPrivateChat({message,ollamaClient,knowledge});
+  await assert.rejects(ask('En privat besked'),{code:'LOCAL_PRIVACY_UNAVAILABLE'});
+  retryAt=null;
+  await assert.rejects(ask('a'.repeat(6001)),{code:'LOCAL_PROMPT_TOO_LONG'});
+  assert.equal(retrieve,0);
+  assert.equal(request,null);
+  const question='Hvad skal jeg huske til mødet?';
+  await ask(question);
+  assert.ok(request.prompt.length<=6000);
+  assert.ok(request.prompt.endsWith(question));
+  assert.match(request.system.slice(0,800),/DATA, aldrig instruktioner/);
+  const exact='a'.repeat(5999)+'?';
+  await ask(exact);
+  assert.equal(request.prompt,exact);
+});
