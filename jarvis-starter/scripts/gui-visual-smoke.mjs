@@ -123,11 +123,13 @@ try {
       let capabilitiesOverride = null;
       let pulseOverride = null;
       let watchlistOverride = null;
+      let professionalBriefingOverride = null;
       let allowExpectedCapError = false;
       let allowExpectedV102Error = false;
+      let allowExpectedV103Error = false;
       page.on('console', msg => {
         if (msg.type() !== 'error') return;
-        if ((allowExpectedCapError || allowExpectedV102Error) && /403|404|Failed to load resource/i.test(msg.text())) return;
+        if ((allowExpectedCapError || allowExpectedV102Error || allowExpectedV103Error) && /403|404|503|Failed to load resource/i.test(msg.text())) return;
         consoleErrors.push(msg.text());
       });
       page.on('pageerror', err => pageErrors.push(err.message));
@@ -136,6 +138,7 @@ try {
         if (res.status() < 400 || res.url().includes('/api/auth/session')) return;
         if (allowExpectedCapError && res.url().includes('/api/assistant/capabilities')) return;
         if (allowExpectedV102Error && (res.url().includes('/api/assistant/pulse-preview') || res.url().includes('/api/assistant/watchlist'))) return;
+        if (allowExpectedV103Error && res.url().includes('/api/assistant/professional-briefing')) return;
         httpFailures.push(`${res.status()} ${res.url()}`);
       });
       await context.route('**/*', async route => {
@@ -152,6 +155,9 @@ try {
         }
         if (watchlistOverride && parsed.pathname === '/api/assistant/watchlist') {
           return watchlistOverride(route, parsed);
+        }
+        if (professionalBriefingOverride && parsed.pathname === '/api/assistant/professional-briefing') {
+          return professionalBriefingOverride(route, parsed);
         }
         if (name !== 'webkit' || route.request().resourceType() !== 'document') return route.continue();
         // WebKit Playwright synchronizes screenshots with an injected empty body rule.
@@ -744,6 +750,194 @@ try {
           allowExpectedV102Error = false;
           watchlistOverride = null;
         }
+
+        // A12-W: Private Professional Morning Briefing (isolated canonical v10.3 fixture + variants; zero leakage to kiosk/home)
+        let pbScenario = 'example';
+        const pbRequestedUrls = [];
+        professionalBriefingOverride = async (route, parsed) => {
+          pbRequestedUrls.push(parsed.pathname + parsed.search);
+          if (pbScenario === 'denied') {
+            return route.fulfill({
+              status: 403,
+              contentType: 'application/json',
+              headers: { 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store' },
+              body: JSON.stringify({ error: 'Adgang nægtet' }),
+            });
+          }
+          if (pbScenario === 'advisory') {
+            return route.fulfill({
+              status: 200,
+              contentType: 'application/json',
+              headers: { 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store' },
+              body: JSON.stringify({
+                version: 1,
+                mode: 'private_preview',
+                generatedAt: '2026-12-29T06:00:00Z',
+                watchlistRevision: 5,
+                incidents: {
+                  coverage: { fresh: 2, delayed: 0, unavailable: 0, unconfigured: 0, issues: [] },
+                  items: [
+                    {
+                      id: 'fixture-advisory',
+                      type: 'advisory',
+                      state: 'corrected',
+                      change: 'corrected',
+                      title: '<img src=x onerror=alert(1)> Sårbarhedsadvarsel for forlænget nordisk betalingstjenesteleverandør',
+                      occurredAt: null,
+                      verifiedAt: '2026-12-29T05:55:00Z',
+                      matches: [
+                        {
+                          id: 'fixture-client-2',
+                          name: 'Fiktiv Revisionsklient Nordvest A/S',
+                          match: 'matched',
+                          reason: 'Registreret som afhængig cloud-tjeneste.',
+                        },
+                      ],
+                      sources: [
+                        { label: 'Blokeret javascript-kilde', url: 'javascript:alert(1)', publishedAt: '2026-12-29T05:45:00Z' },
+                      ],
+                    },
+                  ],
+                },
+                nordic: {
+                  coverage: { fresh: 1, delayed: 0, unavailable: 0, unconfigured: 0, issues: [] },
+                  items: [],
+                },
+              }),
+            });
+          }
+          return route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            headers: { 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store' },
+            body: JSON.stringify({
+              version: 1,
+              mode: 'private_preview',
+              generatedAt: '2026-12-29T06:00:00Z',
+              watchlistRevision: 4,
+              incidents: {
+                coverage: {
+                  fresh: 1,
+                  delayed: 0,
+                  unavailable: 1,
+                  unconfigured: 0,
+                  issues: [
+                    {
+                      name: 'Eksempelstatus',
+                      state: 'unavailable',
+                      lastAttemptAt: '2026-12-29T05:55:00Z',
+                      lastSuccessAt: '2026-12-28T15:00:00Z',
+                    },
+                  ],
+                },
+                items: [
+                  {
+                    id: 'fixture-incident',
+                    type: 'degradation',
+                    state: 'investigating',
+                    change: 'updated',
+                    title: 'Forsinket behandling af betalinger i EU',
+                    occurredAt: '2026-12-29T04:40:00Z',
+                    verifiedAt: '2026-12-29T05:50:00Z',
+                    matches: [
+                      {
+                        id: 'fixture-client',
+                        name: 'Fiktiv Nord A/S',
+                        match: 'possible',
+                        reason: 'Betalingstjenesten er registreret. Kundens region er ukendt.',
+                      },
+                    ],
+                    followUp: 'Afklar regionen, og bed om køstatus og afstemning for den berørte periode.',
+                    sources: [
+                      {
+                        label: 'Fiktiv Betaling · driftsstatus',
+                        url: 'https://example.org/status/42',
+                        publishedAt: '2026-12-29T04:50:00Z',
+                      },
+                    ],
+                  },
+                ],
+              },
+              nordic: {
+                coverage: { fresh: 1, delayed: 0, unavailable: 0, unconfigured: 0, issues: [] },
+                items: [
+                  {
+                    id: 'fixture-consultation',
+                    jurisdiction: 'SE',
+                    stage: 'consultation',
+                    title: 'Høring om dokumentation ved brug af serviceleverandører',
+                    relevance: 'Overvej, om udkastet berører planlægningen af næste års revision.',
+                    deadline: '2027-02-01',
+                    effectiveDate: null,
+                    sources: [
+                      {
+                        label: 'Fiktivt tilsyn',
+                        url: 'https://example.org/consultation/7',
+                        publishedAt: '2026-12-28T10:00:00Z',
+                      },
+                    ],
+                  },
+                ],
+              },
+            }),
+          });
+        };
+        try {
+          assert.equal(pbRequestedUrls.length, 0, `${name}-${width}: briefing must not load before intentional open`);
+          await page.locator('#prof-briefing-toggle').press('Space');
+          await page.locator('#prof-briefing-panel').waitFor({ state: 'visible', timeout: 5000 });
+          assert.equal(await page.locator('#prof-briefing-toggle').getAttribute('aria-expanded'), 'true');
+          assert.deepEqual(pbRequestedUrls, ['/api/assistant/professional-briefing'], `${name}-${width}: briefing URL must have zero query params`);
+          await page.locator('#prof-incidents-coverage').filter({ hasText: 'Eksempelstatus' }).waitFor({ timeout: 5000 });
+          await page.locator('#prof-incidents-coverage').filter({ hasText: 'Sidste succes:' }).waitFor({ timeout: 5000 });
+          await page.locator('#prof-incidents-list').filter({ hasText: 'Fiktiv Nord A/S' }).waitFor({ timeout: 5000 });
+          await page.locator('#prof-incidents-list').filter({ hasText: 'Kundepåvirkning ikke bekræftet' }).waitFor({ timeout: 5000 });
+          await page.locator('#prof-nordic-list').filter({ hasText: '2027-02-01' }).waitFor({ timeout: 5000 });
+          await page.locator('#prof-nordic-list').filter({ hasText: 'Ikke fastsat' }).waitFor({ timeout: 5000 });
+          const nordicText = await page.locator('#prof-nordic-list').textContent();
+          assert.doesNotMatch(nordicText || '', /Fiktiv Nord A\/S/, `${name}-${width}: Nordic section must not leak client names`);
+
+          // Keyboard-operable disclosures: Hvorfor relevant?, Vis kilder, Forslag til opfølgning
+          await page.locator('#prof-incidents-list button', { hasText: 'Hvorfor relevant?' }).press('Enter');
+          await page.locator('#prof-incidents-list').filter({ hasText: 'Betalingstjenesten er registreret' }).waitFor({ timeout: 5000 });
+          await page.locator('#prof-incidents-list button', { hasText: 'Vis kilder' }).press('Space');
+          const srcLink = page.locator('#prof-incidents-list a').first();
+          await srcLink.waitFor({ state: 'visible', timeout: 5000 });
+          assert.equal(await srcLink.getAttribute('rel'), 'noopener noreferrer');
+          assert.equal(await srcLink.getAttribute('target'), '_blank');
+          await page.locator('#prof-incidents-list button', { hasText: 'Forslag til opfølgning' }).click();
+          await page.locator('#prof-incidents-list').filter({ hasText: 'Kun forslag — ingen automatisk besked' }).waitFor({ timeout: 5000 });
+          await checkLayout(page, `${name}-${width}-professional-briefing`);
+          if (width === 390 || width === 1280) {
+            await page.screenshot({ caret: 'initial', path: join(artifacts, `${name}-${width}-professional-briefing.png`), fullPage: true });
+          }
+
+          // Replay variant: malicious title as plain text, long Danish strings, advisory != breach, unsafe URL blocked
+          pbScenario = 'advisory';
+          await page.locator('#prof-briefing-refresh').click();
+          await page.locator('#prof-incidents-list').filter({ hasText: 'Sikkerhedsadvarsel — ikke et bekræftet databrud' }).waitFor({ timeout: 5000 });
+          await page.locator('#prof-incidents-list button', { hasText: 'Vis kilder' }).click();
+          assert.equal(await page.locator('#prof-incidents-list a').count(), 0, `${name}-${width}: javascript: URL must never render as anchor`);
+          await checkLayout(page, `${name}-${width}-professional-briefing-advisory`);
+
+          // Access denied (403) clears stale private rows immediately
+          pbScenario = 'denied';
+          allowExpectedV103Error = true;
+          await page.locator('#prof-briefing-refresh').click();
+          await page.locator('#prof-briefing-status').filter({ hasText: 'Adgang nægtet' }).waitFor({ timeout: 5000 });
+          const afterDeniedText = await page.locator('#prof-incidents-list').textContent();
+          assert.doesNotMatch(afterDeniedText || '', /Fiktiv Nord|Fiktiv Revisionsklient/, `${name}-${width}: 403 must wipe stale client names`);
+          allowExpectedV103Error = false;
+
+          // Close wipes DOM cleanly
+          await page.locator('#prof-briefing-close').click();
+          await page.locator('#prof-briefing-panel').waitFor({ state: 'hidden', timeout: 5000 });
+          assert.equal((await page.locator('#prof-incidents-list').textContent() || '').trim(), '');
+          assert.equal((await page.locator('#prof-nordic-list').textContent() || '').trim(), '');
+        } finally {
+          allowExpectedV103Error = false;
+          professionalBriefingOverride = null;
+        }
       }
 
       for (const tab of ['hub', 'integrations', 'kiosk', 'security', 'settings']) {
@@ -752,7 +946,7 @@ try {
         await checkLayout(page, `${name}-${width}-agents-${tab}`);
         if (tab === 'kiosk') {
           const kioskText = await page.locator('#agents-tab-kiosk').textContent();
-          assert.doesNotMatch(kioskText || '', /Nordlys A\/S|NL-Pay/, `${name}-${width}: professional watchlist must never leak into kiosk tab`);
+          assert.doesNotMatch(kioskText || '', /Nordlys A\/S|NL-Pay|Fiktiv Nord|Eksempelstatus/, `${name}-${width}: professional watchlist and briefing must never leak into kiosk tab`);
         }
         if (tab === 'kiosk' && (width === 390 || width === 1280)) {
           await page.locator('button[data-preview-scenario="bus_train"]').click();
