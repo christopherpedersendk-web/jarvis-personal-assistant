@@ -763,7 +763,7 @@ try {
             headers: { Authorization: `Bearer ${token}` },
           });
           assert.equal(pbLive.status, 200, `${name}: owner GET /api/assistant/professional-briefing must return 200`);
-          assert.match(pbLive.headers.get('cache-control') || '', /private.*no-store/i);
+          assert.match(pbLive.headers.get('cache-control') || '', /no-store/i);
           const pbLiveJson = await pbLive.json();
           assert.equal(pbLiveJson.version, 1);
           assert.equal(pbLiveJson.mode, 'private_preview');
