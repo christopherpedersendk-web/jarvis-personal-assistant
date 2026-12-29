@@ -2449,6 +2449,14 @@ test('10.4 owner asks about actual tools and all-store offers without cloud infe
   assert.match(status,/HandleMCP · konfigureret · ikke testet/);
   assert.match(status,/OpenClaw-produktbrowser/);
   assert.doesNotMatch(status,/read_email|undefined/);
+  const capabilities='/api/assistant/capabilities';
+  const pair=await ask('Brug HandleMCP til at hente fem aktuelle tilbud med priser fra henholdsvis Nemlig og REMA 1000.');
+  assert.equal(pair.match(/Testpærer/g)?.length,2);
+  assert.doesNotMatch(pair,/Bilka/);
+  const stores=(await f.api('GET',capabilities)).data.groceryOffers;
+  assert.deepEqual(stores.map(r=>r.state),['connected','not_verified','connected']);
+  assert.equal((await f.api('GET',capabilities+'?privateLocal=1')).data.groceryOffers,undefined);
+  assert.match(await ask('!værktøjer'),/BilkaToGo · tilbud · ikke testet/);
   const query='Brug handleMCP til at undersøge aktuelle tilbud på\nkylling hos de butikker, du har adgang til.';
   assert.equal((await ask(query)).match(/ingen match/g)?.length,3);
   assert.equal((await ask(query.replace('kylling','pærer'))).match(/Testpærer/g)?.length,3);

@@ -75,3 +75,11 @@ Use five lines for each PR handoff.
 ## 2026-12-29 · C30-W private professional briefing
 
 10.3 draft on the 10.2 integration baseline. Nine focused checks passed locally using synthetic data, including encrypted migration and restore, owner isolation, service matching, source outages and independent Nordic coverage. [Replay instructions and recovery limits](../v10.3/backend-replay.md). Next is A12-W private browser review, then combined regression. Live feeds, broader coverage, retention review and delivery remain pending.
+
+## 2026-12-29 · v10.4 C29/C31 and A13
+
+v10.3.1 is released. The installed owner reported successful chat offers from Nemlig and REMA after allowing the UV cache in systemd. BilkaToGo login investigation is deferred. This observation does not verify delivery or price units.
+
+[PR #183](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/pull/183) adds owner-only status, per-store offer evidence, selected Danish read-only routes, and cache lock diagnostics. [A13 handoff](../v10.4/antigravity.md) covers the UI and browser tests. Next gate is combined review of partial failures and stale or missing data. Remaining work includes validated package quantities and comparable unit prices, follow-up questions and proactive suggestions.
+
+For future installations only, ASTINUS_HANDLE_MCP_CACHE=yes opts the existing bootstrap into granting write access to /opt/astinus/.cache/uv when that cache exists at its canonical path. The default stays off. Existing 31-handlemcp-cache.conf files are preserved. This neither installs nor enables HandleMCP. Do not rerun the full bootstrap on a working service for this change.

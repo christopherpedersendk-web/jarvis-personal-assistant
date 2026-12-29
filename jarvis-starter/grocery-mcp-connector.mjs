@@ -69,20 +69,27 @@ function money(value) {
   return value == null || value === '' || !Number.isFinite(Number(value)) ? null : Number(value);
 }
 
+// Empty strings, booleans and negative amounts must not turn into free offers.
+function productPrice(value) {
+  if (typeof value !== 'number' && !(typeof value === 'string' && /^\d+(?:\.\d+)?$/.test(value.trim()))) return null;
+  const amount=Number(value);
+  return amount>=0 && Number.isSafeInteger(Math.round(amount*100)) ? Math.round(amount*100)/100 : null;
+}
+
 function normalizeProduct(item, store) {
   if (!item || typeof item !== 'object') return null;
   const id = String(item.product_id ?? item.id ?? item.Id ?? item.ProductNumber ?? '').trim();
   const name = String(item.name ?? item.Name ?? item.title ?? '').trim();
   if (!id || !name) return null;
-  const price = Number(item.price ?? item.Price ?? item.ItemPrice);
-  const unitPrice = Number(item.unit_price ?? item.UnitPrice);
+  const price = productPrice(item.price ?? item.Price ?? item.ItemPrice);
+  const unitPrice = productPrice(item.unit_price ?? item.UnitPrice);
   return {
     store,
     productId: id.slice(0, 40),
     name: name.slice(0, 140),
     brand: String(item.brand ?? item.Brand ?? '').trim().slice(0, 80) || null,
-    priceDkk: Number.isFinite(price) ? Math.round(price * 100) / 100 : null,
-    unitPriceDkk: Number.isFinite(unitPrice) ? Math.round(unitPrice * 100) / 100 : null,
+    priceDkk: price,
+    unitPriceDkk: unitPrice,
     unit: String(item.unit ?? item.Unit ?? '').trim().slice(0, 30) || null,
     offer: Boolean(item.on_offer ?? item.is_offer ?? item.offer ?? item.discount_label),
     freeGift: Boolean(item.is_free_gift ?? item.free_gift ?? (price === 0)),
@@ -224,13 +231,31 @@ export function createHandleMcpSessionPool({
     let bytes = 0;
     lines = createInterface({ input: child.stdout });
     child.stdin.on('error', () => {});
-    child.stderr.on('data', () => {}); // Never log third-party stderr.
+    const processHandle = child;
+    let diagnostic = '', readOnlyCache = false;
+    child.stderr.on('data', chunk => {
+      // Only a fixed classification can leave the process. Never log stderr.
+      if (processHandle !== child || initialized || readOnlyCache) return;
+      diagnostic = (diagnostic + chunk.toString('utf8').slice(0,4096)).slice(-4096);
+      if (/Could not acquire lock/i.test(diagnostic) && /Read-only file system/i.test(diagnostic)
+          && /\/\.cache\/uv\//.test(diagnostic)) {
+        readOnlyCache = true;
+        diagnostic = '';
+      }
+    });
     child.stdout.on('data', chunk => {
       bytes += chunk.length;
       if (bytes > MAX_BYTES * 5) teardown(new Error('HandleMCP-svar overskred størrelsesgrænsen.'));
     });
-    child.on('error', () => teardown(new Error('HandleMCP kunne ikke startes.')));
-    child.on('exit', () => teardown(new Error('HandleMCP afsluttede uventet.')));
+    child.on('error', () => {
+      if (child === processHandle) teardown(new Error('HandleMCP kunne ikke startes.'));
+    });
+    // Wait for stderr to drain, and never let a previous child cancel its successor.
+    child.on('close', () => {
+      if (child !== processHandle) return;
+      teardown(readOnlyCache ? Object.assign(new Error('UV-cachen er skrivebeskyttet.'), {code:'UV_CACHE_READ_ONLY'})
+        : new Error('HandleMCP afsluttede uventet.'));
+    });
     lines.on('line', line => {
       if (!line.trim() || !pending) return;
       let msg;
@@ -308,6 +333,7 @@ export class GroceryMcpService {
     this.applying = false;
     this.seenProducts = new Map(); // LRU Map keyed by `${store}:${productId}`
     this.health = new IntegrationHealth({ now });
+    this.offerChecks = new Map();
   }
 
   close() {
@@ -408,14 +434,43 @@ export class GroceryMcpService {
     return products;
   }
 
+  // In-memory observations of list_grocery_offers only. Never include queries or provider messages.
+  offerStatus() {
+    const configured=this.enabled(), now=this.now().getTime();
+    return GROCERY_STORES.map(store=>{
+      const check=this.offerChecks.get(store);
+      const age=now-Date.parse(check?.checkedAt);
+      const state=!configured?'not_configured':!check?.checkedAt?'not_verified':
+        age<0 || age>=300000?'stale':check.state;
+      return {store,state,checkedAt:configured?check?.checkedAt??null:null};
+    });
+  }
+
   async offers({store = 'nemlig', query = '', category, limit = 15} = {}) {
     const id = assertGroceryStore(store);
     const args = {stores: [id], limit: Math.min(category ? 60 : 25, Math.max(1, Number(limit) || 15))};
     if (category) args.category = category;
     const term = query.trim().toLocaleLowerCase('da');
-    const offers = await this.health.check(this.#healthBasis(), async () =>
-      this.rememberProducts(storeResult(await this.callTool('list_offers', args), id), id));
-    return {store: id, offers: offers.filter(product => product.name.toLocaleLowerCase('da').includes(term)).slice(0,args.limit)};
+    const ticket = {...this.offerChecks.get(id)};
+    this.offerChecks.set(id,ticket);
+    const record = state => {
+      if (this.offerChecks.get(id) === ticket) Object.assign(ticket,{state,checkedAt:this.now().toISOString()});
+    };
+    try {
+      const offers = await this.health.check(this.#healthBasis(), async () => {
+        const rows=storeResult(await this.callTool('list_offers', args), id);
+        const products=this.rememberProducts(rows, id);
+        if (rows.length && !products.length) throw Error('Tilbudslisten kunne ikke læses.');
+        return products;
+      });
+      record('connected');
+      return {store: id, offers: offers.filter(product => product.name.toLocaleLowerCase('da').includes(term)).slice(0,args.limit)};
+    } catch (error) {
+      record(error?.code==='UV_CACHE_READ_ONLY'?'cache_read_only':
+        [401,403].includes(error?.status || error?.statusCode)?'access_denied':
+        error?.message==='HandleMCP svarede ikke inden tidsgrænsen.'?'timeout':'unavailable');
+      throw error;
+    }
   }
 
   async search({store = 'nemlig', query, limit = 10} = {}) {

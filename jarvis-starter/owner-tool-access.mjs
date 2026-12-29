@@ -95,6 +95,19 @@ export function asksToolStatus(message) {
   return /^(?:!værktøjer|værktøjsstatus|hvilke værktøjer har du adgang til(?:,? hvilke virker,? og hvilke kræver yderligere opsætning)?)[?.!]?$/iu.test(message.trim().replace(/\s+/gu,' '));
 }
 
+export function withOfferStatus(inventory, service) {
+  const offers=inventory.tools.find(t=>t.name==='list_grocery_offers');
+  if (inventory.stopped || inventory.mode==='private_local' || !offers?.allowed) return inventory;
+  return {...inventory, groceryOffers:service.offerStatus()};
+}
+
+const storeLabels = {nemlig:'Nemlig.com',bilkatogo:'BilkaToGo',rema1000:'REMA 1000'};
+const observationLabels = {
+  not_configured:'mangler opsætning', not_verified:'ikke testet', connected:'opslag lykkedes',
+  stale:'forældet kontrol', unavailable:'opslag mislykkedes', timeout:'tidsgrænsen blev overskredet',
+  access_denied:'adgang afvist', cache_read_only:'UV-cachen er skrivebeskyttet',
+};
+
 export function formatToolStatus(inventory, connection, grocery, skills) {
   if (inventory.stopped) return 'Værktøjer er sat på pause.';
   if (inventory.mode === 'private_local') return 'Privat lokal tilstand · eksterne værktøjer er blokeret.';
@@ -112,6 +125,8 @@ export function formatToolStatus(inventory, connection, grocery, skills) {
   return [
     'Værktøjsstatus · aktivering alene bekræfter ikke forbindelse.',
     'HandleMCP · '+label('list_grocery_offers',last),
+    ...(inventory.groceryOffers || []).map(({store,state,checkedAt})=>
+      storeLabels[store]+' · tilbud · '+(observationLabels[state] || 'ukendt')+(checkedAt?' · '+when(checkedAt):'')),
     'Søgning · '+label('search_web',connection.search),
     'Seneste OpenClaw-opslag · '+label('search_web',connection.test),
     'OpenClaw-produktbrowser · '+label('run_openclaw_skill',connection.product),
@@ -128,22 +143,31 @@ export function allStoreOfferQuery(message) {
   return match[1];
 }
 
-export async function allStoreOffers(query,read,current,budgetMs=25000) {
+// An explicit two-store request must never expand to a third provider.
+export function pairOfferRequest(message) {
+  const match=/^(?:brug handlemcp til at (?:hente|finde)|vis|hent|find) (?:fem|5) (?:aktuelle )?tilbud(?: med priser)? (?:fra|hos) (?:henholdsvis )?nemlig(?:\.com)? og rema ?1000(?: med priser)?[.!?]?$/iu.exec(message.trim().replace(/\s+/gu,' '));
+  return Boolean(match);
+}
+
+export async function allStoreOffers(query,read,current,budgetMs=25000,pairOnly=false) {
   const deadline=performance.now()+budgetMs;
-  const lines=['HandleMCP · op til 25 tilbud undersøgt pr. butik. Viser højst fem fund pr. butik.'];
-  for (const [store,label] of Object.entries({nemlig:'Nemlig.com',bilkatogo:'BilkaToGo',rema1000:'REMA 1000'})) {
+  const limit=pairOnly?5:25;
+  const lines=['HandleMCP · op til '+limit+' tilbud pr. butik. Viser højst fem fund pr. butik.'];
+  for (const [store,label] of Object.entries(storeLabels)) {
+    if (pairOnly && store==='bilkatogo') continue;
     current();
     let timer;
     const remaining=deadline-performance.now();
     if (remaining<=0) { lines.push(label+' · ikke undersøgt inden tidsfristen.'); continue; }
     try {
-      const result=await Promise.race([read('list_grocery_offers',{store,query,limit:25}),
+      const result=await Promise.race([read('list_grocery_offers',{store,query,limit}),
         new Promise((_,reject)=>{ timer=setTimeout(()=>reject(new Error('HandleMCP svarede ikke inden tidsgrænsen.')),Math.ceil(remaining)); })]);
       if (result.store!==store || !Array.isArray(result.offers)) throw Error();
       const items=result.offers.slice(0,5).map(item=>clean(item.name)+' · '+price(item.priceDkk));
       lines.push(label+' · '+(items.join(', ') || 'ingen match i de hentede tilbud.'));
     } catch (e) {
-      const reason=[401,403].includes(e?.status || e?.statusCode) ? 'adgang afvist. Kontrollér login og tilladelser.'
+      const reason=e?.code==='UV_CACHE_READ_ONLY' ? 'UV-cachen er skrivebeskyttet. Kontrollér tjenestens skriveadgang.'
+        : [401,403].includes(e?.status || e?.statusCode) ? 'adgang afvist. Kontrollér login og tilladelser.'
         : e?.message==='HandleMCP svarede ikke inden tidsgrænsen.' ? 'tidsgrænsen blev overskredet.'
         : e?.message==='HandleMCP kunne ikke startes.' ? 'HandleMCP kunne ikke startes. Kontrollér serveropsætningen.'
         : 'opslag mislykkedes. Tilbud er ikke bekræftet.';

@@ -45,6 +45,20 @@ cp "${INSTALL_DIR}/jarvis-starter/deploy/systemd/astinus.service" /etc/systemd/s
 cp "${INSTALL_DIR}/jarvis-starter/deploy/systemd/astinus-lan-agent.service" /etc/systemd/system/astinus-lan-agent.service
 cp "${INSTALL_DIR}/jarvis-starter/deploy/systemd/astinus-doctor.service" /etc/systemd/system/astinus-doctor.service
 cp "${INSTALL_DIR}/jarvis-starter/deploy/systemd/astinus-doctor.timer" /etc/systemd/system/astinus-doctor.timer
+# Opt in only on hosts using HandleMCP with the standard uv cache.
+# Leave existing operator drop-ins untouched. Never make the whole home writable.
+if [[ "${ASTINUS_HANDLE_MCP_CACHE:-no}" == yes ]]; then
+  cache=/opt/astinus/.cache/uv
+  dropin=/etc/systemd/system/astinus.service.d/31-handlemcp-cache.conf
+  if [[ ! -d "$cache" || "$(realpath -e "$cache")" != "$cache" ]]; then
+    echo "UV-cache mangler eller er et symbolsk link. Kontrollér HandleMCP-installationen." >&2
+    exit 1
+  fi
+  if [[ ! -e "$dropin" && ! -L "$dropin" ]]; then
+    mkdir -p /etc/systemd/system/astinus.service.d
+    ( set -C; printf '[Service]\nReadWritePaths=%s\n' "$cache" > "$dropin" )
+  fi
+fi
 systemctl daemon-reload
 systemctl enable --now astinus-lan-agent.service
 systemctl enable --now astinus.service
