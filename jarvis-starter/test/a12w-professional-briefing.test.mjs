@@ -247,7 +247,10 @@ async function mountAgentsForBriefing(apiHandler, { initialToken = 'owner-token-
   const agentsJs = await readFile(join(publicDir, 'view-agents.js'), 'utf8');
   const { document, windowObj, register, FakeMutationObserver } = createMiniDom();
   const el = makeEl(document);
-  const pill = (text, level = 'neutral') => el('span', { className: `pill pill-${level}`, text });
+  const pill = (level, label) => {
+    const normalized = ['green', 'yellow', 'red', 'neutral'].includes(level) ? level : 'neutral';
+    return el('span', { className: `pill pill-${normalized}`, text: label || normalized });
+  };
 
   const ids = [
     'view-agents',

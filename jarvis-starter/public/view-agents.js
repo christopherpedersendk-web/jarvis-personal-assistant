@@ -3717,7 +3717,7 @@
         host.append(el('div', { className: 'prof-coverage-issue stack-xs' },
           el('div', { className: 'row-actions' },
             el('strong', { text: issue.name }),
-            pill(issue.stateLabel, issue.stateLevel),
+            pill(issue.stateLevel, issue.stateLabel),
           ),
           el('span', {
             className: 'muted mono-data',
@@ -3759,9 +3759,9 @@
 
       const card = el('article', { className: cardClasses.join(' '), role: 'listitem' });
       card.append(el('div', { className: 'row-actions' },
-        pill(item.typeLabel, item.typeLevel),
-        pill(item.stateLabel, item.stateLevel),
-        pill(item.changeLabel, item.changeLevel),
+        pill(item.typeLevel, item.typeLabel),
+        pill(item.stateLevel, item.stateLabel),
+        pill(item.changeLevel, item.changeLabel),
       ));
       card.append(el('strong', { text: item.title }));
       card.append(el('span', {
@@ -3777,7 +3777,7 @@
       if (item.matches.length) {
         const matchRow = el('div', { className: 'row-actions' });
         for (const m of item.matches) {
-          matchRow.append(pill(`${m.name} · ${m.matchLabel}`, m.matchLevel));
+          matchRow.append(pill(m.matchLevel, `${m.name} · ${m.matchLabel}`));
         }
         card.append(matchRow);
       }
@@ -3869,8 +3869,8 @@
     function renderBriefingNordicCard(item, idx) {
       const card = el('article', { className: 'prof-briefing-card', role: 'listitem' });
       card.append(el('div', { className: 'row-actions' },
-        pill(item.jurisdictionLabel, 'neutral'),
-        pill(item.stageLabel, item.stageLevel),
+        pill('neutral', item.jurisdictionLabel),
+        pill(item.stageLevel, item.stageLabel),
       ));
       card.append(el('strong', { text: item.title }));
       card.append(el('span', {
