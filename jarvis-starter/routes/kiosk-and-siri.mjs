@@ -5,7 +5,7 @@
 
 import http from 'node:http';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
-import { executeKioskAction } from '../kiosk-controller.mjs';
+import { executeKioskAction, extractKioskMediaZones } from '../kiosk-controller.mjs';
 
 export function createKioskAndSiriHandler({
   json,
@@ -75,7 +75,7 @@ export function createKioskAndSiriHandler({
       return true;
     }
     try {
-      const snapshot = await buildLiveKioskSnapshot({ device: auth.device });
+      const snapshot = await buildLiveKioskSnapshot({ device: auth.device, includeMedia: auth.mode === 'owner' });
       json(res, 200, snapshot);
     } catch (error) {
       logError('Kiosk snapshot:', error);
@@ -116,7 +116,24 @@ export function createKioskAndSiriHandler({
             handleHomeTool,
             'kiosk',
           ),
-          homeAssistantAction: args => lanAgentClient.homeAction(args),
+          homeAssistantAction: async args => {
+            const entityId=args.entityId || args.entity_id;
+            const action={domain:args.domain,service:args.service,entityId};
+            if (args.domain==='media_player') {
+              const scope=providerControl.current();
+              providerControl.assertAllowed(scope);
+              const {config}=await lanAgentClient.getConfig();
+              if (!config?.explicitHomeWriteAllowlist || !config.allowHomeWrites || !config.allowedEntityIds?.includes(entityId))
+                throw Object.assign(new Error('Sonos-zonen er ikke eksplicit godkendt til styring.'),{status:403});
+              const media=extractKioskMediaZones(await lanAgentClient.homeState());
+              const zone=media.zones.find(row=>row.entityId===entityId);
+              if (media.stale || !zone || zone.desiredService!==args.service || !['media_play','media_pause'].includes(args.service))
+                throw Object.assign(new Error('Sonos-status har ændret sig. Opdatér visningen.'),{status:409});
+              providerControl.assertAllowed(scope);
+              action.requireExplicitAllowlist=true;
+            }
+            return lanAgentClient.homeAction(action);
+          },
           completeTask: taskId => mutateV5(['personalTasks'], () => personalTasks.complete(taskId)),
           quickCapture: text => quickCapture.capture(text, { sourceChannel: 'kiosk' }),
           runPlaybook: async playbookId => {

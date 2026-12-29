@@ -4428,6 +4428,7 @@
       resetReviewedPreferences();
       resetWatchlist();
       resetProfessionalBriefing({ clearRevision: true });
+      clearKioskState?.();
     }
     byId('logout-settings')?.addEventListener('click', clearPrivateState);
 
@@ -5749,9 +5750,9 @@
       }
     }
 
-    const { renderKioskController } = globalThis.JarvisAgentsKiosk?.create
+    const { renderKioskController, clearKioskState } = globalThis.JarvisAgentsKiosk?.create
       ? globalThis.JarvisAgentsKiosk.create({ api, toast, el, pill, byId })
-      : { renderKioskController: () => {} };
+      : { renderKioskController: () => {}, clearKioskState: () => {} };
 
     function bufToB64u(buf) {
       const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);

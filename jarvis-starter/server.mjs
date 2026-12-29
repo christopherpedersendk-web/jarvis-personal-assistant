@@ -2681,7 +2681,7 @@ async function textReply(message, channel = 'text', progress = {}, scope = chann
     const toolsForRound = toolSelection.tools.filter(tool =>
       (!requireOpenClaw || (round === 0 && tool.name === 'search_web')) &&
       (!isolated || allowedWithLocalMail(tool.name)) && (!offersOnly || tool.name === 'list_grocery_offers') &&
-      (tool.name !== 'control_home_device' || wantsDeviceControl(message)));
+      (tool.name !== 'control_home_device' || (typeof wantsDeviceControl === 'function' && wantsDeviceControl(message))));
     const offerLookup = offersOnly && round === 0 && toolsForRound.length > 0;
     emit({
       type: 'status',
@@ -2737,7 +2737,7 @@ async function textReply(message, channel = 'text', progress = {}, scope = chann
       });
       let output;
       try {
-        if (call.name === 'control_home_device' && !wantsDeviceControl(message)) {
+        if (call.name === 'control_home_device' && !(typeof wantsDeviceControl === 'function' && wantsDeviceControl(message))) {
           throw Object.assign(new Error('Enhedsstyring kræver en direkte anmodning. Brug !sonos status til et opslag.'), { noActionTaken: true });
         }
         if (!offeredToolNames.has(call.name)) {
@@ -3537,12 +3537,13 @@ function currentOwnerDay(now = new Date(), overview = projectToday(now)) {
   return ownerDay({ scope: 'owner', state, now, overview, weather: dayWeather, transit: dayTransit, secrets: knownSecrets() });
 }
 
-async function buildLiveKioskSnapshot({ device = null, layout = null } = {}) {
+async function buildLiveKioskSnapshot({ device = null, layout = null, includeMedia = false } = {}) {
   const todayIso = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Copenhagen' }).format(new Date());
   return await buildKioskSnapshot({
     layout: layout || configVault.kioskLayout(),
     device,
     stopped: providerControl.isStopped(),
+    includeMedia,
     getEnergyWeather: () => energyWeatherClient.getSnapshot(),
     getCalendarEvents: () => {
       const cached = googleCalendar.cached();
@@ -3585,6 +3586,10 @@ async function buildLiveKioskSnapshot({ device = null, layout = null } = {}) {
     getElspotWindow: async () => {
       const st = await householdAutomation.status();
       return st.cheapest2h || null;
+    },
+    getHomeState: async () => {
+      if (!lanAgentClient.status().configured) return { configured: false, entities: [] };
+      return await lanAgentClient.homeState();
     },
   });
 }

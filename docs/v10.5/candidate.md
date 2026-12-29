@@ -28,3 +28,11 @@ Pulse delivery, professional live feed or kiosk action. Antigravity owns UI comm
 affordance (including no-cloud-key send eligibility) and browser verification.
 Service-worker shell version changed to 10.5.0 for cache refresh.
 No firmware or schema bump.
+
+## Kiosk integration (#189)
+Owner kiosk browser shows Sonos zone metadata and explicit controls. Shared
+device snapshots omit track, artist, source, album and the full zone inventory;
+a configured tile can show zone status. Media writes require the existing
+Smart Home scope, explicit LAN allowlist capability and matching fresh desired
+service; no guessed queue playback. A new approved firmware is not required
+for the server contract; physical rendering and touch remain unverified.

@@ -115,3 +115,8 @@ Carry #172's Pulse, kiosk and client-watchlist plans as forward-looking document
 - Smart Home: owner web read-only status for lights and media. Explicit typed commands require exact entity ID, a write-enabled LAN agent advertising explicit allowlist support, a fresh observation, and web approval. Durable claim before a single dispatch; provider acceptance is not physical confirmation. Interrupted writes are unknown; no replay. Existing generic approvals remain review-only.
 - C30-W: expand the existing Swedish briefing filter for privacy, NIS2, AI regulation and ISAE/SOC terms. Live feeds remain disabled and broader Nordic coverage is unverified.
 - Next: verify staging and physical Sonos/Hue, owner browser command affordance, expanded routing replay (60 cases), live seven-day private evaluation, reviewed public source adapters, local host recovery, safe kiosk opt-in. Keep all existing stop/privacy boundaries.
+
+- #189 arrived during integration: include its Sonos zones, owner Kiosk preview
+  and compatible snapshot widgets. Shared device snapshots strip playback
+  metadata; media action dispatch checks explicit allowlist and current state.
+  No firmware changes. Verify physical devices only after staging.
