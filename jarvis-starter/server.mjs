@@ -2671,7 +2671,6 @@ async function textReply(message, channel = 'text', progress = {}, scope = chann
       ? selectChatTools({ message, history, allTools: assistantTools, round, widenToAll: anyFailedLookup || anyMutatingCall || routing.explicitEscalation })
       : { intent: isFinalTextOnlyRound ? 'final_no_tools' : 'full_default', tools: isFinalTextOnlyRound ? [] : assistantTools.map(tool => ({ ...tool, strict: false })) };
     const toolsForRound = toolSelection.tools.filter(tool =>
-      (tool.name !== 'control_home_device' || (typeof wantsDeviceControl === 'function' && wantsDeviceControl(message))) &&
       (!requireOpenClaw || (round === 0 && tool.name === 'search_web')) &&
       (!isolated || allowedWithLocalMail(tool.name)) && (!offersOnly || tool.name === 'list_grocery_offers'));
     const offerLookup = offersOnly && round === 0 && toolsForRound.length > 0;
@@ -2729,6 +2728,9 @@ async function textReply(message, channel = 'text', progress = {}, scope = chann
       });
       let output;
       try {
+        if (call.name === 'control_home_device' && !wantsDeviceControl(message)) {
+          throw Object.assign(new Error('Enhedsstyring kræver en direkte anmodning. Brug !sonos status til et opslag.'), { noActionTaken: true });
+        }
         if (!offeredToolNames.has(call.name)) {
           throw Object.assign(new Error('Værktøjet blev ikke tilbudt i dette trin.'), { noActionTaken: true });
         }
