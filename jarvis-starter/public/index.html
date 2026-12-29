@@ -167,6 +167,7 @@
                 <div id="web-result" class="small-text" role="status"></div>
                 <button id="web-read" type="button" class="primary" hidden>Læs siden én gang</button>
             </div>
+            <div id="chat-execution-trace" class="execution-trace hidden" role="status" aria-live="polite" aria-label="Værktøjsudførelse og udbyderstatus"></div>
             <p id="history-status" class="muted small-text" role="status" aria-live="polite"></p>
           </section>
 
@@ -191,9 +192,17 @@
             <h2 id="heading-pulse">Astinus Pulse</h2>
             <div class="row-actions">
               <span id="pulse-status-pill" class="pill pill-neutral mono-data">Pause</span>
+              <button id="pulse-check-now-btn" type="button" class="ghost compact-btn">Tjek nu</button>
               <button id="pulse-toggle-btn" type="button" class="secondary compact-btn">Aktivér</button>
             </div>
           </div>
+          <div id="pulse-mode-note" class="muted small-text" role="status" aria-live="polite"></div>
+          <div id="pulse-undo-bar" class="pulse-undo-bar hidden" role="status" aria-live="polite"></div>
+          <div id="pulse-suggestions-list" class="stack-sm" role="list" aria-label="Proaktive forslag"></div>
+          <div class="row-actions">
+            <button id="pulse-suppressed-toggle" type="button" class="ghost compact-btn hidden" aria-expanded="false" aria-controls="pulse-suppressed-list">Vis undertrykte forslag</button>
+          </div>
+          <div id="pulse-suppressed-list" class="stack-sm hidden" aria-label="Undertrykte Pulse-forslag"></div>
           <div id="pulse-context-row" class="row-actions"></div>
           <div id="pulse-items-list" class="stack-sm"></div>
         </section>
@@ -725,6 +734,7 @@
               </div>
             </div>
             <div id="tools-cap-mode-note" class="muted small-text" role="status" aria-live="polite"></div>
+            <div id="tools-cap-health-summary" class="v102-health-summary hidden" role="status" aria-live="polite"></div>
             <div id="tools-cap-lanes" class="tools-lanes-grid" aria-label="Kerneværktøjer"></div>
             <div class="row-actions">
               <span id="tools-cap-counts" class="muted small-text"></span>
@@ -746,6 +756,143 @@
                 <button type="button" class="secondary compact-btn" data-tool-filter="disabled" aria-pressed="false">Deaktiveret</button>
               </div>
               <div id="tools-cap-list" class="stack-sm" role="list" aria-label="Værktøjsdetaljer"></div>
+            </div>
+          </section>
+
+          <section id="personal-memory-card" class="card stack-md" aria-labelledby="heading-personal-memory">
+            <div class="card-head">
+              <h2 id="heading-personal-memory">Personlig hukommelse</h2>
+              <div class="row-actions">
+                <span id="memory-count-pill" class="pill pill-neutral mono-data">0</span>
+                <button id="memory-prefs-toggle" type="button" class="secondary compact-btn" aria-expanded="false" aria-controls="memory-prefs-panel">Præferencevalg</button>
+                <button id="memory-refresh-btn" type="button" class="ghost compact-btn">Opdater</button>
+                <button id="memory-add-toggle" type="button" class="secondary compact-btn" aria-expanded="false" aria-controls="memory-add-form">+ Ny hukommelse</button>
+              </div>
+            </div>
+            <div id="memory-status-note" class="muted small-text" role="status" aria-live="polite"></div>
+            <div id="memory-prefs-panel" class="v102-inline-form hidden" aria-label="Gennemgåede præferencegrupper">
+              <div class="card-head">
+                <strong class="small-text">Gennemgåede præferencer (butik, skole, tøjvask, D&amp;D, nytår, svarlængde)</strong>
+                <button id="memory-prefs-refresh" type="button" class="ghost compact-btn">Opdater valg</button>
+              </div>
+              <div id="memory-prefs-status" class="muted small-text" role="status" aria-live="polite"></div>
+              <div id="memory-prefs-list" class="stack-sm"></div>
+            </div>
+            <form id="memory-add-form" class="v102-inline-form hidden" aria-label="Tilføj eller redigér personlig hukommelse">
+              <input id="memory-edit-id" type="hidden" value="">
+              <input id="memory-edit-rev" type="hidden" value="">
+              <div id="memory-add-categories" class="v102-pill-group" role="group" aria-label="Vælg hukommelseskategori">
+                <button type="button" class="secondary compact-btn" data-memory-cat="preference" aria-pressed="true">Præference</button>
+                <button type="button" class="secondary compact-btn" data-memory-cat="household" aria-pressed="false">Husstandsmedlem</button>
+                <button type="button" class="secondary compact-btn" data-memory-cat="routine" aria-pressed="false">Fast rutine</button>
+                <button type="button" class="secondary compact-btn" data-memory-cat="fact" aria-pressed="false">Fakta / aftale</button>
+              </div>
+              <div class="fields-grid">
+                <label>Emne / navn
+                  <input id="memory-add-subject" type="text" maxlength="120" autocomplete="off" placeholder="Fx Vasketøjsrutine, Barnets tøj eller Foretrukken butik" required>
+                </label>
+                <label>Indhold / værdi
+                  <input id="memory-add-value" type="text" maxlength="400" autocomplete="off" placeholder="Fx Vask torsdag aften, Nemlig foretrækkes" required>
+                </label>
+                <label>Udløber (valgfri)
+                  <input id="memory-add-expiry" type="date">
+                </label>
+              </div>
+              <div class="row-actions">
+                <button id="memory-add-submit" type="submit" class="primary compact-btn">Gem som forslag</button>
+                <button id="memory-add-cancel" type="button" class="ghost compact-btn">Annuller</button>
+              </div>
+            </form>
+            <div class="inline-form">
+              <label class="sr-only" for="memory-search">Søg i personlig hukommelse</label>
+              <input id="memory-search" type="search" maxlength="80" autocomplete="off" placeholder="Søg i præferencer, husstand, rutiner …">
+              <button id="memory-search-clear" type="button" class="ghost compact-btn hidden">Ryd</button>
+            </div>
+            <div id="memory-filters" class="v102-pill-group" role="group" aria-label="Filtrér personlig hukommelse">
+              <button type="button" class="secondary compact-btn" data-memory-filter="all" aria-pressed="true">Alle</button>
+              <button type="button" class="secondary compact-btn" data-memory-filter="suggested" aria-pressed="false">Foreslåede</button>
+              <button type="button" class="secondary compact-btn" data-memory-filter="preference" aria-pressed="false">Præferencer</button>
+              <button type="button" class="secondary compact-btn" data-memory-filter="household" aria-pressed="false">Husstand</button>
+              <button type="button" class="secondary compact-btn" data-memory-filter="routine" aria-pressed="false">Faste rutiner</button>
+              <button type="button" class="secondary compact-btn" data-memory-filter="fact" aria-pressed="false">Fakta</button>
+            </div>
+            <div id="memory-suggested-list" class="stack-sm" role="list" aria-label="Foreslåede hukommelser"></div>
+            <div id="memory-approved-list" class="stack-sm" role="list" aria-label="Godkendte hukommelser"></div>
+          </section>
+
+          <section id="watchlist-card" class="card stack-md" aria-labelledby="heading-watchlist">
+            <div class="card-head">
+              <h2 id="heading-watchlist">Privat faglig overvågning</h2>
+              <div class="row-actions">
+                <span id="watchlist-privacy-pill" class="pill pill-yellow">Kun ejer · Skjult fra husstand &amp; kiosk</span>
+                <button id="watchlist-toggle-panel" type="button" class="secondary compact-btn" aria-expanded="false" aria-controls="watchlist-panel">Åbn overvågning</button>
+              </div>
+            </div>
+            <div id="watchlist-status-note" class="muted small-text" role="status" aria-live="polite"></div>
+            <div id="watchlist-panel" class="stack-sm hidden">
+              <div class="row-actions">
+                <span id="watchlist-count-pill" class="pill pill-neutral mono-data">0</span>
+                <button id="watchlist-refresh-btn" type="button" class="ghost compact-btn">Opdater</button>
+                <button id="watchlist-form-toggle" type="button" class="secondary compact-btn" aria-expanded="false" aria-controls="watchlist-form">+ Tilføj punkt</button>
+              </div>
+              <div id="watchlist-preview-box" class="pulse-undo-bar hidden" role="status" aria-live="polite"></div>
+              <form id="watchlist-form" class="v102-inline-form hidden" aria-label="Tilføj eller redigér faglig overvågning">
+                <input id="watchlist-edit-id" type="hidden" value="">
+                <div class="fields-grid">
+                  <label>Navn (kunde, virksomhed, software, cloud eller emne)
+                    <input id="watchlist-name" type="text" maxlength="100" autocomplete="off" placeholder="Fx Nordlys A/S, Leverandør A eller ISAE 3402" required>
+                  </label>
+                  <label>Aliasser (komma-separeret, maks. 12)
+                    <input id="watchlist-aliases" type="text" maxlength="240" autocomplete="off" placeholder="Fx Nordlys, NL-Pay">
+                  </label>
+                </div>
+                <div class="stack-xs">
+                  <span class="small-text muted">Kategori (fast efter oprettelse)</span>
+                  <div id="watchlist-form-categories" class="v102-pill-group" role="group" aria-label="Kategori">
+                    <button type="button" class="secondary compact-btn" data-wl-cat="client" aria-pressed="true">Kunde</button>
+                    <button type="button" class="secondary compact-btn" data-wl-cat="company" aria-pressed="false">Virksomhed</button>
+                    <button type="button" class="secondary compact-btn" data-wl-cat="software" aria-pressed="false">Software</button>
+                    <button type="button" class="secondary compact-btn" data-wl-cat="cloud" aria-pressed="false">Cloud-tjeneste</button>
+                    <button type="button" class="secondary compact-btn" data-wl-cat="topic" aria-pressed="false">Fagligt emne</button>
+                  </div>
+                </div>
+                <div class="stack-xs">
+                  <span class="small-text muted">Prioritet</span>
+                  <div id="watchlist-form-priorities" class="v102-pill-group" role="group" aria-label="Prioritet">
+                    <button type="button" class="secondary compact-btn" data-wl-prio="high" aria-pressed="false">Høj</button>
+                    <button type="button" class="secondary compact-btn" data-wl-prio="normal" aria-pressed="true">Normal</button>
+                  </div>
+                </div>
+                <div id="watchlist-clients-wrap" class="stack-xs hidden">
+                  <span class="small-text muted">Tilknyttede kunder (kun for virksomhed, software, cloud og emne)</span>
+                  <div id="watchlist-clients-group" class="v102-pill-group" role="group" aria-label="Tilknyttede kunder"></div>
+                </div>
+                <label><input id="watchlist-active" type="checkbox" checked> Aktiv (klar til fremtidig overvågning — ingen automatiske advarsler endnu)</label>
+                <div class="row-actions">
+                  <button id="watchlist-submit" type="submit" class="primary compact-btn">Forhåndsvis ændring</button>
+                  <button id="watchlist-cancel" type="button" class="ghost compact-btn">Annuller</button>
+                </div>
+              </form>
+              <div class="inline-form">
+                <label class="sr-only" for="watchlist-search">Søg i faglig overvågning</label>
+                <input id="watchlist-search" type="search" maxlength="80" autocomplete="off" placeholder="Søg på navn, alias eller kategori …">
+                <button id="watchlist-search-clear" type="button" class="ghost compact-btn hidden">Ryd</button>
+              </div>
+              <div id="watchlist-filters" class="v102-pill-group" role="group" aria-label="Filtrér faglig overvågning">
+                <button type="button" class="secondary compact-btn" data-wl-filter="all" aria-pressed="true">Alle</button>
+                <button type="button" class="secondary compact-btn" data-wl-filter="client" aria-pressed="false">Kunder</button>
+                <button type="button" class="secondary compact-btn" data-wl-filter="company" aria-pressed="false">Virksomheder</button>
+                <button type="button" class="secondary compact-btn" data-wl-filter="software" aria-pressed="false">Software</button>
+                <button type="button" class="secondary compact-btn" data-wl-filter="cloud" aria-pressed="false">Cloud</button>
+                <button type="button" class="secondary compact-btn" data-wl-filter="topic" aria-pressed="false">Faglige emner</button>
+              </div>
+              <div id="watchlist-active-filters" class="v102-pill-group" role="group" aria-label="Filtrér efter status og prioritet">
+                <button type="button" class="secondary compact-btn" data-wl-state="all" aria-pressed="true">Alle statusser</button>
+                <button type="button" class="secondary compact-btn" data-wl-state="active" aria-pressed="false">Aktive</button>
+                <button type="button" class="secondary compact-btn" data-wl-state="paused" aria-pressed="false">På pause</button>
+                <button type="button" class="secondary compact-btn" data-wl-state="high" aria-pressed="false">Høj prioritet</button>
+              </div>
+              <div id="watchlist-list" class="stack-sm" role="list" aria-label="Overvågede kunder, leverandører og faglige emner"></div>
             </div>
           </section>
 

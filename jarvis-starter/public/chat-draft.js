@@ -190,7 +190,10 @@
         }
         if (current() && typeof onReply === 'function') {
           const answer = replyPayload?.answer || replyPayload?.reply || '';
-          if (answer) onReply({ prompt: text, answer });
+          const execution = replyPayload?.execution || replyPayload?.toolTrace || replyPayload?.provider || replyPayload?.unavailableIntegrations
+            ? replyPayload
+            : null;
+          if (answer || execution) onReply({ prompt: text, answer, execution });
         }
       } catch (error) {
         if (!current()) return;
