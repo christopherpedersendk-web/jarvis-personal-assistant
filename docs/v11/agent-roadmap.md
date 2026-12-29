@@ -71,3 +71,7 @@ Use five lines for each PR handoff.
 ## 10.2 checkpoint · 29 December 2026
 
 [Draft backend #176](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/pull/176) builds on v10.1.0, which already incorporates #166, #167, #173 and #174. [API and test handoff](v10.2-contract.md) covers reviewed routines and store choice, private Pulse decisions, bounded grocery reads, an opt-in single-product price preview and an owner-only client portfolio. Keep household delivery disabled. Next gates are A11/A12/A13/A11-W integration, real product evidence, broader calendar and local inference tests, then private incident matching and Nordic assurance coverage. No client or incident data on the kiosk.
+
+## 2026-12-29 · C30-W private professional briefing
+
+10.3 draft on the 10.2 integration baseline. Nine focused checks passed locally using synthetic data, including encrypted migration and restore, owner isolation, service matching, source outages and independent Nordic coverage. [Replay instructions and recovery limits](../v10.3/backend-replay.md). Next is A12-W private browser review, then combined regression. Live feeds, broader coverage, retention review and delivery remain pending.

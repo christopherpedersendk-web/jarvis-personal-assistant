@@ -133,7 +133,9 @@ import { LocalSemanticProvider } from './local-semantic-provider.mjs';
 import { IncrementalSemanticIndex } from './semantic-index.mjs';
 import { redactSecrets, rejectSecrets, requireCloudProvider, localProvidersOnly, webChatLocalOnly } from './privacy.mjs';
 import { pricePreview } from './price-preview.mjs';
-import { portfolio, previewChange } from './owner-watchlist.mjs';
+import {createPortfolioStorage} from './portfolio-storage.mjs';
+import {professionalBriefing} from './professional-briefing.mjs';
+import {professionalReplay} from './professional-replay.mjs';
 import { preferences as ownerPreferences, previewPulse, decidePreview } from './private-pulse.mjs';
 import { PersonalClaims, ownerChoice } from './personal-claims.mjs';
 import { FollowUpCases } from './follow-up-cases.mjs';
@@ -333,6 +335,12 @@ try {
 }
 
 const tokenDigest = createHash('sha256').update(accessToken).digest();
+const privatePortfolio = createPortfolioStorage({
+  key:process.env.ASTINUS_SECRETS_KEY || accessToken,
+  previous:[process.env.ASTINUS_SECRETS_PREVIOUS_KEY,accessToken].filter(Boolean),
+});
+privatePortfolio.initialize(state);
+const replayEnabled = process.env.ASTINUS_PROFESSIONAL_REPLAY === 'yes';
 const stateStore = new DurableState({ initial: state,
   write: (snapshot, files) => writeStateBundle(dirname(dataPath), snapshot, files),
   normalize: snapshot => {
@@ -3736,20 +3744,32 @@ async function route(req, res) {
       }
       chatLimit.record();
     }
+    if (path === '/api/assistant/professional-briefing') {
+      res.setHeader('Cache-Control','private, no-store');
+      if (req.method !== 'GET') return json(res,405,{error:'Kun læsning.'});
+      if (req.url.includes('?')) return json(res,400,{error:'Ingen søgeparametre.'});
+      try {
+        const view=professionalBriefing({portfolio:privatePortfolio.read(state),
+          cache:state.professionalEvidence,enabled:replayEnabled && !providerControl.isStopped()});
+        return json(res,200,view);
+      } catch {
+        return json(res,503,{error:'Faglig briefing er midlertidigt utilgængelig.'});
+      }
+    }
     if (['/api/assistant/preferences','/api/assistant/watchlist','/api/assistant/pulse-preview'].includes(path)) {
       res.setHeader('Cache-Control','private, no-store');
       const watch = path.endsWith('/watchlist'), prefs = path.endsWith('/preferences');
-      if (req.method === 'GET') return json(res,200,prefs ? ownerPreferences(state) : watch ? portfolio(state) : shadowCheck());
+      if (req.method === 'GET') return json(res,200,prefs ? ownerPreferences(state) : watch ? privatePortfolio.read(state) : shadowCheck());
       if (req.method !== 'POST' || prefs) return json(res,405,{error:'Ugyldig metode.'});
       let input;
       try { input = await bodyJson(req,12000); } catch { return json(res,400,{error:'Ugyldig anmodning.'}); }
       try {
-        if (watch && input?.confirm !== true) return json(res,200,previewChange(state,input));
+        if (watch && input?.confirm !== true) return json(res,200,privatePortfolio.change(state,input));
         const result = await mutateV5([watch ? 'ownerWatchlist' : 'previewDecisions'],async()=>{
-          if (watch) state.ownerWatchlist = previewChange(state,input);
+          if (watch) privatePortfolio.change(state,input);
           else state.previewDecisions = decidePreview(state,shadowCheck(),input);
           await save();
-          return watch ? portfolio(state) : shadowCheck();
+          return watch ? privatePortfolio.read(state) : shadowCheck();
         });
         return json(res,200,result);
       } catch (error) {
@@ -4067,7 +4087,16 @@ reminders.tick().catch(error => logError('Påmindelsesfejl:', error));
   backgroundTimers.push(timer);
   run();
 }
-const proactiveTimer = setInterval(() => proactive.tick().catch(error => logError('Proaktivt overblik:', error)), 60_000);
+const refreshProfessional = professionalReplay({enabled:replayEnabled,directory:dirname(dataPath),
+  state,control:providerControl,transact:mutateV5,save});
+function refreshPrivatePreview() {
+  refreshProfessional().catch(()=>logError('Faglig briefing:',new Error('Opdatering mislykkedes.')));
+}
+const proactiveTimer = setInterval(() => {
+  proactive.tick().catch(error => logError('Proaktivt overblik:', error));
+  refreshPrivatePreview();
+}, 60_000);
+refreshPrivatePreview();
 proactiveTimer.unref?.();
 proactive.tick().catch(error => logError('Proaktivt overblik:', error));
 const priceWatchTimer = setInterval(() => {
