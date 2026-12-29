@@ -1006,8 +1006,8 @@
 
     let state = Object.hasOwn(GROCERY_OFFER_STATES, rawState) ? rawState : 'unknown';
     let expiresAtMs = null;
-    if (state === 'connected') {
-      if (!parsedTime || parsedTime.ms > nowMs + 60_000) {
+    if (['connected','unavailable','timeout','access_denied','cache_read_only'].includes(state)) {
+      if (!parsedTime || parsedTime.ms > nowMs) {
         state = 'unknown';
       } else if ((nowMs - parsedTime.ms) >= GROCERY_OFFER_FRESH_MS) {
         state = 'stale';
@@ -2656,7 +2656,7 @@
       const stores = sanitizeGroceryOffers(capPayload.rawGroceryOffers, nowMs) || [];
       let soonestExpiry = null;
       for (const s of stores) {
-        if (s.state === 'connected' && Number.isFinite(s.expiresAtMs)) {
+        if (Number.isFinite(s.expiresAtMs)) {
           soonestExpiry = soonestExpiry === null ? s.expiresAtMs : Math.min(soonestExpiry, s.expiresAtMs);
         }
       }
@@ -2900,14 +2900,15 @@
       try {
         const data = await api(path);
         if (!isCurrent()) return { ok: false, stale: true };
-        if (!data || data.version !== 1 || !Array.isArray(data.tools)) {
+        if (!data || data.version !== 1 || !Array.isArray(data.tools)
+            || !Object.hasOwn(TOOL_MODES, data.mode) || (requestedPrivate && data.mode !== 'private_local')) {
           clearCapExpiryTimer();
           capPayload = null;
           capError = 'Status utilgængelig.';
           renderToolCapabilities();
           return { ok: false, status: 500 };
         }
-        const resolvedMode = Object.hasOwn(TOOL_MODES, data.mode) ? data.mode : (requestedPrivate ? 'private_local' : 'standard');
+        const resolvedMode = data.mode;
         const resolvedStopped = Boolean(data.stopped);
         const sanitizedTools = data.tools.map(sanitizeCapabilityRow).filter(Boolean);
         const offersAllowed = sanitizedTools.find(t => t.name === 'list_grocery_offers')?.allowed === true;

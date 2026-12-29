@@ -308,6 +308,10 @@ try {
         await page.locator('#chat-private-toggle').click();
         assert.equal(await page.locator('#chat-private-toggle').getAttribute('aria-pressed'), 'false');
         await page.locator('#chat-readiness').filter({ hasText: 'OpenAI API-nøgle mangler' }).waitFor({ timeout: 5000 });
+        for (const prompt of ['Vis tilbud fra Nemlig', 'Hvornår kan de levere i morgen?', 'Vis afhentningstider hos REMA 1000']) {
+          await page.locator('#message').fill(prompt);
+          await page.waitForSelector('#send:enabled', { timeout: 5000 });
+        }
         await page.locator('#message').fill('Vis tilbud og leveringstider');
         await page.waitForSelector('#send:enabled', { timeout: 5000 });
         await page.locator('#message').fill('!dagsplan');
@@ -1178,9 +1182,9 @@ try {
                 stopped: false,
                 tools: baseTools,
                 groceryOffers: [
-                  { store: 'nemlig', state: 'access_denied', checkedAt: '2026-12-29T16:18:00.000Z' },
-                  { store: 'bilkatogo', state: 'timeout', checkedAt: '2026-12-29T16:18:00.000Z' },
-                  { store: 'rema1000', state: 'unavailable', checkedAt: '2026-12-29T16:18:00.000Z' },
+                  { store: 'nemlig', state: 'access_denied', checkedAt: '2026-12-29T16:22:30.000Z' },
+                  { store: 'bilkatogo', state: 'timeout', checkedAt: '2026-12-29T16:22:30.000Z' },
+                  { store: 'rema1000', state: 'unavailable', checkedAt: '2026-12-29T16:22:30.000Z' },
                 ],
               }),
             });
@@ -1257,11 +1261,13 @@ try {
       assert.equal(await a13Page.locator('#tools-cap-grocery-offers button').count(), 0, `${name}-${width}: UI must not offer store retry buttons`);
       await checkLayout(a13Page, `${name}-${width}-a13-v104-offers`);
 
-      // 4) Advance frozen clock by 4 minutes (16:19:00Z -> 16:23:00Z, crossing 5-min boundary for 16:17:47Z) WITHOUT refreshing!
+      // 4) Advance frozen clock past both expirations (16:19:00Z -> 16:23:10Z, crossing 5-min boundary for 16:17:47Z) WITHOUT refreshing!
       const callsBeforeExpiry = seenCapUrls.length;
-      await a13Page.clock.fastForward('04:00');
+      await a13Page.clock.fastForward('04:10');
       await a13Page.locator('#tools-cap-grocery-offers [data-grocery-store="nemlig"][data-grocery-state="stale"]').filter({ hasText: 'Forældet kontrol' }).waitFor({ timeout: 5000 });
       assert.equal(seenCapUrls.length, callsBeforeExpiry, `${name}-${width}: 5-min expiry must happen client-side without extra probes`);
+
+      await a13Page.locator('#tools-cap-grocery-offers [data-grocery-store="rema1000"][data-grocery-state="stale"]').waitFor({ timeout: 5000 });
 
       // 5) Timeout, access_denied (without password guessing), and unavailable states
       capMode = 'mixed_failures';

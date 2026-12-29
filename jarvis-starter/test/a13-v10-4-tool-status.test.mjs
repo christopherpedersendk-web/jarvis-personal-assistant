@@ -397,3 +397,27 @@ test('A13 v10.4 persona.md reinforces per-store HandleMCP honesty and non-fabric
   assert.match(persona, /skrivebeskyttet UV-cache/i);
   assert.match(persona, /bekræfter aldrig andre butikker/i);
 });
+
+test('A13 combined · actual C31 store evidence renders and expires without another probe', async () => {
+  const { GroceryMcpService } = await import('../grocery-mcp-connector.mjs');
+  const { ownerToolAccess, withOfferStatus } = await import('../owner-tool-access.mjs');
+  const service = new GroceryMcpService({ state: {}, now: () => new Date(FROZEN_NOW),
+    callTool: async (_, { stores }) => {
+      if (stores[0] === 'rema1000') throw Object.assign(Error('SECRET'), {code:'UV_CACHE_READ_ONLY'});
+      return { [stores[0]]: [] };
+    } });
+  await service.offers({store:'nemlig'});
+  await assert.rejects(service.offers({store:'rema1000'}));
+  const inventory = ownerToolAccess([{name:'list_grocery_offers'}], {mode:'isolated_mail',stopped:false,handleMcp:true});
+  const payload = withOfferStatus(inventory, service);
+  let calls=0;
+  const ctx=await mountToolsView(async () => { calls++; return payload; });
+  await ctx.view.refreshToolCapabilities();
+  const panel=ctx.document.getElementById('tools-cap-grocery-offers');
+  const states=()=>panel.findAll(n=>n.dataset?.groceryStore).map(n=>n.dataset.groceryState);
+  assert.deepEqual(states(),['connected','not_verified','cache_read_only']);
+  assert.doesNotMatch(panel.allText(),/SECRET/);
+  ctx.advanceMs(301000);
+  assert.deepEqual(states(),['stale','not_verified','stale']);
+  assert.equal(calls,1);
+});

@@ -283,6 +283,16 @@
     return finished;
   }
 
+  // Match the server's model-free, read-only follow-ups. A store name alone
+  // is a clarification only immediately after the owner was asked to choose.
+  let storeChoiceUntil = 0;
+  function canSendGroceryRead(value, awaitingChoice) {
+    const text = value.toLowerCase().trim().replace(/\s+/gu, ' ').replace(/[?.!]$/u, '');
+    return /^(?:vis|find|hent|tjek) (?:dagens |ugens |aktuelle )?tilbud (?:fra|hos) (?:nemlig(?:\.com)?|bilkatogo|rema ?1000)$/u.test(text)
+      || /^(?:hvornår kan (?:nemlig(?:\.com)?|bilkatogo|rema ?1000) levere|(?:vis (?:leverings|afhentnings)tider|hvilke (?:leverings|afhentnings)tider er (?:der|tilgængelige)) (?:hos|fra) (?:nemlig(?:\.com)?|bilkatogo|rema ?1000)|hvornår kan de levere|hvilke leveringstider har de|hvornår kan jeg hente)(?: i dag| i morgen)?$/u.test(text)
+      || (awaitingChoice && /^(?:nemlig(?:\.com)?|bilkatogo|rema ?1000)$/u.test(text));
+  }
+
   // Attach durable chat drafts
   const chatController = globalThis.JarvisChat.attach({
     document,
@@ -294,11 +304,14 @@
     canSend: () => aiReady
       || (serverLocalOnly && ollamaConfigured)
       || Boolean(commandView.isPrivateLocal?.())
+      || (!serverLocalOnly && !chatContext && canSendGroceryRead(byId('message')?.value || '', Date.now() < storeChoiceUntil))
       || (!serverLocalOnly && !chatContext && /^(?:(?:vis|find|hent|tjek) (?:tilbud og (?:leverings|afhentnings)tider|(?:leverings|afhentnings)tider og tilbud)(?: (?:hos|fra|på) (?:nemlig(?:\.com)?|bilkatogo|rema ?1000))?|(?:brug handlemcp til at (?:hente|finde)|vis|hent|find) (?:fem|5) (?:aktuelle )?tilbud(?: med priser)? (?:fra|hos) (?:henholdsvis )?nemlig(?:\.com)? og rema ?1000(?: med priser)?|brug handlemcp til at (?:undersøge|finde|tjekke|hente) (?:aktuelle )?tilbud på .{1,80} hos (?:alle butikker|de butikker,? du har adgang til))[?.!]?$/iu.test((byId('message')?.value || '').trim().replace(/\s+/gu, ' ')))
       || /^(?:!web status|!dagsplan|!beslutninger(?:\s+[a-z_]+:[a-z0-9_-]{1,120})?|!opfølg(?:\s+\d+)?|hvad skal jeg være opmærksom på i dag[?]?)$/iu.test((byId('message')?.value || '').trim())
       || /^(?:!værktøjer|værktøjsstatus|hvilke værktøjer har du adgang til(?:,? hvilke virker,? og hvilke kræver yderligere opsætning)?)[?.!]?$/iu.test((byId('message')?.value || '').trim().replace(/\s+/gu, ' ')),
     streamMessage,
     onReply: ({ prompt, answer, execution }) => {
+      storeChoiceUntil = answer === 'Hvilken butik mener du – Nemlig, BilkaToGo eller REMA 1000?'
+        ? Date.now() + 300000 : 0;
       commandView.showEphemeralTurn?.(prompt, answer, execution);
       if (/\b(?:handlemcp|tilbud|nemlig|bilkatogo|rema|openclaw|værktøj)/iu.test(String(prompt || ''))
         || (Array.isArray(execution?.steps) && execution.steps.length > 0)) {
@@ -527,6 +540,7 @@
     if (btn) btn.disabled = true;
     commandView.clearState();
     agentsView.clearPrivateState?.();
+    storeChoiceUntil = 0;
     chatController.clearDraft();
     try {
       await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin', keepalive: true });
