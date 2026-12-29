@@ -139,7 +139,17 @@ globalThis.fetch = async (input, options) => {
 };
 `;
 
-async function fixture(t, { replay = null, toolAccess = false, browserResearch = false, strictMail = false, localOnly = false, withoutCloudKey = false, legacy = null, voice = false, kioskLanPort = null, githubHubPort = null, ollamaPort = null } = {}) {
+const mediaBoundary = `
+process.env.JARVIS_LAN_AGENT_URL = 'http://127.0.0.1:8790';
+process.env.JARVIS_LAN_READ_TOKEN = 'R'.repeat(40);
+globalThis.fetch = async (input, options) => {
+  if (String(input) !== 'http://127.0.0.1:8790/home/state' || options.method !== 'GET' ||
+      options.headers.Authorization !== 'Bearer ' + 'R'.repeat(40)) throw Error('unexpected request');
+  return Response.json({configured:true, observedAt:new Date().toISOString(),
+    entities:[{entityId:'media_player.stue',state:'playing'}, {entityId:'light.bad',state:'off'}]});
+};`;
+
+async function fixture(t, { mediaStatus = false, replay = null, toolAccess = false, browserResearch = false, strictMail = false, localOnly = false, withoutCloudKey = false, legacy = null, voice = false, kioskLanPort = null, githubHubPort = null, ollamaPort = null } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'jarvis-v5-http-'));
   if (legacy) await writeFile(join(dir, 'state.json'), JSON.stringify(legacy));
   if (replay) for (const id of ['github','se-fi']) {
@@ -156,7 +166,7 @@ async function fixture(t, { replay = null, toolAccess = false, browserResearch =
   }
   async function start() {
     const port = await freePort(); base = `http://127.0.0.1:${port}`;
-    child = spawn(process.execPath, [...((strictMail || voice || localOnly) ? ['--import', 'data:text/javascript,' + encodeURIComponent(localOnly ? localBoundary : strictMail ? strictMailBoundary + (toolAccess ? accessBoundary : '') : realtimeNetworkFixture)] : []),'server.mjs'], { cwd: appRoot,
+    child = spawn(process.execPath, [...((strictMail || voice || localOnly) ? ['--import', 'data:text/javascript,' + encodeURIComponent(localOnly ? localBoundary : strictMail ? strictMailBoundary + (mediaStatus ? mediaBoundary : toolAccess ? accessBoundary : '') : realtimeNetworkFixture)] : []),'server.mjs'], { cwd: appRoot,
       env: syntheticServerEnv({ browserResearch, professionalReplay: Boolean(replay), strictMail, dataDir: dir, accessToken: token, port, kioskLanPort, githubHubPort, ollamaPort, localOnly,
         ...((strictMail || voice || localOnly) && !withoutCloudKey ? { modelKey: 'sk-synthetic-voice-http-key-32-characters' } : {}) }),
       stdio: ['ignore', 'pipe', 'pipe'] });
@@ -2474,4 +2484,16 @@ test('10.4 owner delivery follow-up uses a fresh read without cloud and asks aft
   await ask('Vis fem tilbud fra Nemlig og REMA 1000');
   assert.match(await ask('Hvornår kan de levere i morgen?'),/Hvilken butik/);
   assert.match(await ask('REMA 1000'),/REMA 1000 · Afhentning · \d{4}-\d{2}-\d{2}/);
+});
+
+test('Sonos status uses only the LAN read token without a model', {timeout:30000}, async t => {
+  const f = await fixture(t, {strictMail:true, mediaStatus:true, withoutCloudKey:true});
+  const pending = async () => (await f.api('GET', '/api/approvals/history')).data.pending.map(row => row.id);
+  const before = await pending();
+  for (const message of ['!sonos status', 'Hvilke Sonos-højttalere har du adgang til gennem Home Assistant, og hvad er deres aktuelle status? Foretag ingen ændringer.']) {
+    const {data} = await f.api('POST', '/api/message', {message});
+    assert.match(data.answer, /media_player.stue · afspiller/);
+    assert.doesNotMatch(data.answer, /light.bad|godkend|forslag/iu);
+    assert.deepEqual(await pending(), before);
+  }
 });

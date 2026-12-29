@@ -102,6 +102,7 @@ import { VoiceSessions } from './voice-sessions.mjs';
 import { createOpenClawConnection } from './openclaw-connection.mjs';
 import { createWebResearch } from './web-research.mjs';
 import { createResearchWorkflow, prepareReportResearch } from './research-workflow.mjs';
+import { asksMediaStatus, readMediaStatus, wantsDeviceControl } from './home-media-status.mjs';
 import { assistantTools, homeTools, liveTools, voiceExtraTools, validateAssistantTool } from './assistant-tools.mjs';
 import { secretaryTools, secretaryWrites, createSecretaryToolHandler } from './secretary-tools.mjs';
 import { ProviderControl } from './provider-control.mjs';
@@ -2670,6 +2671,7 @@ async function textReply(message, channel = 'text', progress = {}, scope = chann
       ? selectChatTools({ message, history, allTools: assistantTools, round, widenToAll: anyFailedLookup || anyMutatingCall || routing.explicitEscalation })
       : { intent: isFinalTextOnlyRound ? 'final_no_tools' : 'full_default', tools: isFinalTextOnlyRound ? [] : assistantTools.map(tool => ({ ...tool, strict: false })) };
     const toolsForRound = toolSelection.tools.filter(tool =>
+      (tool.name !== 'control_home_device' || wantsDeviceControl(message)) &&
       (!requireOpenClaw || (round === 0 && tool.name === 'search_web')) &&
       (!isolated || allowedWithLocalMail(tool.name)) && (!offersOnly || tool.name === 'list_grocery_offers'));
     const offerLookup = offersOnly && round === 0 && toolsForRound.length > 0;
@@ -2790,6 +2792,11 @@ function processTextMessage(message, channel = 'text', conversationScope = chann
   }
   const isolated = isolatedWeb && channel === 'text' && conversationScope === 'owner';
   privateLocal = privateLocal || (isolated ? webChatLocalOnly() : localProvidersOnly());
+  if (typeof asksMediaStatus === 'function' && asksMediaStatus(message)) {
+    if (channel !== 'text' || conversationScope !== 'owner' || privateLocal || providerControl.isStopped())
+      return Promise.resolve('Mediestatus kræver ejerens webchat i normal drift.');
+    return readMediaStatus(lanAgentClient, providerControl);
+  }
   if (channel === 'text' && conversationScope === 'owner' && typeof asksToolStatus === 'function' && asksToolStatus(message)) {
     const context=ownerAccessContext(privateLocal);
     return Promise.resolve(formatToolStatus(withOfferStatus(ownerToolAccess(assistantTools,context),groceryMcp),context.gateway,groceryMcp.status(),openClawSkillPolicy.list()));

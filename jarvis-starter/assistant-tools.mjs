@@ -98,8 +98,8 @@ export const liveTools = [
     parameters: {
       type: 'object',
       properties: {
-        domain: { type: 'string', enum: ['light', 'switch', 'media_player', 'scene', 'script', 'climate', 'fan', 'cover'] },
-        service: { type: 'string', minLength: 1, maxLength: 60 },
+        domain: { type: 'string', enum: ['light', 'switch', 'media_player', 'scene', 'climate'] },
+        service: { type: 'string', enum: ['turn_on', 'turn_off', 'media_play', 'media_pause', 'volume_set', 'set_temperature'] },
         entityId: { type: 'string', minLength: 3, maxLength: 120 },
       },
       required: ['domain', 'service', 'entityId'],
@@ -1157,7 +1157,18 @@ export function validateAssistantTool(name, args, { voice = false } = {}) {
   const definition = definitions.get(name);
   if (!definition || (!voice && voiceExtraTools.includes(definition)))
     throw Object.assign(new Error('Værktøjet er ikke tilladt i denne kanal.'), { noActionTaken: true });
-  try { validate(definition.parameters, args); }
+  try {
+    validate(definition.parameters, args);
+    if (name === 'control_home_device') {
+      const services = {
+        light: ['turn_on', 'turn_off'], switch: ['turn_on', 'turn_off'], scene: ['turn_on'],
+        media_player: ['media_play', 'media_pause', 'volume_set'], climate: ['set_temperature']
+      };
+      if (!services[args.domain]?.includes(args.service) || !args.entityId.startsWith(args.domain + '.') ||
+          !/^[a-z_]+\.[a-z0-9_]+$/u.test(args.entityId))
+        throw new Error('Ugyldig enhed eller handling til Home Assistant.');
+    }
+  }
   catch (error) { error.noActionTaken = true; throw error; }
   return definition;
 }
