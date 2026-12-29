@@ -75,7 +75,7 @@ export function createKioskAndSiriHandler({
       return true;
     }
     try {
-      const snapshot = await buildLiveKioskSnapshot({ device: auth.device });
+      const snapshot = await buildLiveKioskSnapshot({ device: auth.device, includeMedia: auth.mode === 'owner' });
       json(res, 200, snapshot);
     } catch (error) {
       logError('Kiosk snapshot:', error);
@@ -116,7 +116,11 @@ export function createKioskAndSiriHandler({
             handleHomeTool,
             'kiosk',
           ),
-          homeAssistantAction: args => lanAgentClient.homeAction(args),
+          homeAssistantAction: args => lanAgentClient.homeAction({
+            domain: args.domain,
+            service: args.service,
+            entityId: args.entityId || args.entity_id,
+          }),
           completeTask: taskId => mutateV5(['personalTasks'], () => personalTasks.complete(taskId)),
           quickCapture: text => quickCapture.capture(text, { sourceChannel: 'kiosk' }),
           runPlaybook: async playbookId => {

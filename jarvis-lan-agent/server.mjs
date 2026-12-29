@@ -369,15 +369,35 @@ export function createLanAgentServer({
         return true;
       })
       .slice(0, 200)
-      .map(item => ({
-        entityId: item.entity_id,
-        domain: String(item.entity_id || '').split('.')[0],
-        state: item.state,
-        friendlyName: item.attributes?.friendly_name || item.entity_id,
-        unit: item.attributes?.unit_of_measurement || null,
-        deviceClass: item.attributes?.device_class || null,
-        lastChanged: item.last_changed || null,
-      }));
+      .map(item => {
+        const domain = String(item.entity_id || '').split('.')[0];
+        const attrs = item.attributes && typeof item.attributes === 'object' ? item.attributes : {};
+        const base = {
+          entityId: item.entity_id,
+          domain,
+          state: item.state,
+          friendlyName: attrs.friendly_name || item.entity_id,
+          unit: attrs.unit_of_measurement || null,
+          deviceClass: attrs.device_class || null,
+          lastChanged: item.last_changed || null,
+        };
+        if (domain === 'media_player') {
+          const vol = Number(attrs.volume_level);
+          const groupMembers = Array.isArray(attrs.group_members)
+            ? attrs.group_members
+              .map(m => cleanText(m, 80))
+              .filter(m => /^media_player\.[a-z0-9_]{1,64}$/i.test(m))
+              .slice(0, 12)
+            : [];
+          base.mediaTitle = cleanText(attrs.media_title, 120) || null;
+          base.mediaArtist = cleanText(attrs.media_artist, 100) || null;
+          base.mediaAlbum = cleanText(attrs.media_album_name, 100) || null;
+          base.source = cleanText(attrs.source, 80) || null;
+          base.volumeLevel = Number.isFinite(vol) && vol >= 0 && vol <= 1 ? Math.round(vol * 100) / 100 : null;
+          base.groupMembers = groupMembers;
+        }
+        return base;
+      });
     return {
       configured: true,
       observedAt: new Date().toISOString(),
@@ -683,14 +703,17 @@ export function createLanAgentServer({
           return sendJson(res, 403, { error: 'Home Automation writes er deaktiveret på den lokale LAN-agent.' });
         }
         const input = await readBodyJson(req);
-        const domain = String(input.domain || '');
-        const service = String(input.service || '');
-        const entityId = String(input.entityId || '');
+        const domain = String(input.domain || '').trim().toLowerCase();
+        const service = String(input.service || '').trim().toLowerCase();
+        const entityId = String(input.entityId || input.entity_id || '').trim().toLowerCase();
         if (!Object.hasOwn(ALLOWED_HA_WRITE_SERVICES, domain) || !ALLOWED_HA_WRITE_SERVICES[domain].has(service)) {
           return sendJson(res, 403, { error: 'Home Assistant-tjenesten er ikke tilladt.' });
         }
+        if (!entityId || !/^[a-z0-9_]+\.[a-z0-9_]{1,64}$/i.test(entityId) || !entityId.startsWith(`${domain}.`)) {
+          return sendJson(res, 403, { error: 'Enheds-ID matcher ikke det valgte Home Assistant-domæne.' });
+        }
         const allowlist = new Set(liveCfg.allowedEntityIds);
-        if (!entityId || (allowlist.size > 0 && !allowlist.has(entityId))) {
+        if (allowlist.size > 0 && !allowlist.has(entityId)) {
           return sendJson(res, 403, { error: 'Enheden ligger uden for den godkendte allowlist.' });
         }
         const payload = { entity_id: entityId };

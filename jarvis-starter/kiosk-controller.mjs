@@ -39,6 +39,7 @@ export const KIOSK_WIDGET_CATALOG = Object.freeze([
   { type: 'elspot_window', label: 'Billigste strøm', category: 'status', interactive: false, defaultTitle: 'Billig strøm', targetHint: '' },
   { type: 'hue_scene', label: 'Hue-scene', category: 'control', interactive: true, defaultTitle: 'Hue Scene', targetHint: 'Hue scene-ID' },
   { type: 'ha_action', label: 'Hjem-knap (HA)', category: 'control', interactive: true, defaultTitle: 'Hjem-knap', targetHint: 'domain.service:entity_id (fx light.toggle:light.stue)' },
+  { type: 'sonos_zone', label: 'Sonos / Musik (HA)', category: 'control', interactive: true, defaultTitle: 'Sonos', targetHint: 'HA media_player entity_id (tom = aktiv zone, fx media_player.kokken)' },
   { type: 'quick_playbook', label: 'Playbook-knap', category: 'control', interactive: true, defaultTitle: 'Playbook', targetHint: 'Playbook-ID' },
   { type: 'quick_capture_btn', label: 'Hurtig fangst', category: 'control', interactive: true, defaultTitle: 'Tilføj vare', targetHint: 'Tekst der fanges ved tryk (fx Tilføj mælk på indkøbslisten)' },
 ]);
@@ -46,8 +47,22 @@ export const KIOSK_WIDGET_CATALOG = Object.freeze([
 export const VALID_WIDGET_TYPES = new Set(KIOSK_WIDGET_CATALOG.map(w => w.type));
 
 const SAFE_HA_DOMAINS = new Set(['light', 'switch', 'scene', 'script', 'fan', 'climate', 'cover', 'media_player', 'input_boolean']);
-const SAFE_HA_SERVICES = new Set(['turn_on', 'turn_off', 'toggle', 'activate', 'media_play_pause', 'open_cover', 'close_cover', 'stop_cover']);
+const SAFE_HA_SERVICES = new Set(['turn_on', 'turn_off', 'toggle', 'activate', 'media_play', 'media_pause', 'media_play_pause', 'open_cover', 'close_cover', 'stop_cover']);
 const SAFE_ENTITY_RE = /^[a-z0-9_]+\.[a-z0-9_]{1,64}$/i;
+const MEDIA_ENTITY_RE = /^media_player\.[a-z0-9_]{1,64}$/i;
+const MEDIA_STALE_MS = 120_000;
+const MEDIA_FUTURE_SKEW_MS = 30_000;
+const MAX_MEDIA_ZONES = 12;
+const MEDIA_STATE_LABELS = Object.freeze({
+  playing: 'Spiller',
+  paused: 'På pause',
+  buffering: 'Indlæser',
+  idle: 'Inaktiv',
+  standby: 'Standby',
+  off: 'Slukket',
+  on: 'Tændt',
+  unavailable: 'Utilgængelig',
+});
 const MAX_PAGES = 4;
 const MAX_WIDGETS_PER_PAGE = 6;
 
@@ -211,6 +226,12 @@ function normalizeWidgetConfig(type, rawConfig) {
         entityId: SAFE_ENTITY_RE.test(entityId) ? entityId : '',
       };
     }
+    case 'sonos_zone': {
+      const entityId = cleanStr(cfg.entityId || cfg.target, 80).toLowerCase();
+      return {
+        entityId: MEDIA_ENTITY_RE.test(entityId) ? entityId : '',
+      };
+    }
     case 'quick_playbook':
       return {
         playbookId: cleanStr(cfg.playbookId || cfg.target, 64),
@@ -368,6 +389,93 @@ function formatEventTime(iso) {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '';
   return formatClock(d);
+}
+
+function formatMediaZoneName(entity) {
+  const friendly = cleanStr(entity?.friendlyName || '', 36);
+  if (friendly && !MEDIA_ENTITY_RE.test(friendly)) return friendly;
+  const suffix = String(entity?.entityId || '').replace(/^media_player\./i, '').replace(/_/g, ' ').trim();
+  return suffix ? suffix.charAt(0).toUpperCase() + suffix.slice(1) : 'Sonos';
+}
+
+function formatNowPlaying({ mediaArtist = '', mediaTitle = '', source = '' }) {
+  if (mediaArtist && mediaTitle) return cleanStr(`${mediaArtist} – ${mediaTitle}`, 84);
+  if (mediaTitle) return cleanStr(mediaTitle, 84);
+  if (source) return cleanStr(source, 84);
+  return '';
+}
+
+export function extractKioskMediaZones(homeState, now = new Date()) {
+  if (!homeState || typeof homeState !== 'object') {
+    return { configured: false, available: false, observedAt: null, stale: false, zones: [] };
+  }
+  if (homeState.configured === false) {
+    return { configured: false, available: false, observedAt: null, stale: false, zones: [] };
+  }
+  if (!Array.isArray(homeState.entities)) {
+    return { configured: true, available: false, observedAt: null, stale: false, zones: [] };
+  }
+  const nowMs = now instanceof Date ? now.getTime() : Number(now) || Date.now();
+  const observedMs = Date.parse(homeState.observedAt || '');
+  const ageMs = Number.isFinite(observedMs) ? (nowMs - observedMs) : null;
+  const stale = ageMs !== null && (ageMs > MEDIA_STALE_MS || ageMs < -MEDIA_FUTURE_SKEW_MS);
+  const rank = state => (state === 'playing' ? 0 : state === 'buffering' ? 1 : state === 'paused' ? 2 : state === 'unavailable' ? 4 : 3);
+
+  const zones = homeState.entities
+    .filter(e => typeof e?.entityId === 'string' && MEDIA_ENTITY_RE.test(e.entityId))
+    .map(e => {
+      const entityId = cleanStr(e.entityId, 80).toLowerCase();
+      const rawState = cleanStr(e.state || 'unknown', 24).toLowerCase();
+      const mediaTitle = cleanStr(e.mediaTitle || e.attributes?.media_title || '', 84);
+      const mediaArtist = cleanStr(e.mediaArtist || e.attributes?.media_artist || '', 64);
+      const mediaAlbum = cleanStr(e.mediaAlbum || e.attributes?.media_album_name || '', 64);
+      const source = cleanStr(e.source || e.attributes?.source || '', 48);
+      const rawGroup = Array.isArray(e.groupMembers)
+        ? e.groupMembers
+        : (Array.isArray(e.attributes?.group_members) ? e.attributes.group_members : []);
+      const groupMembers = rawGroup
+        .map(m => cleanStr(m, 80).toLowerCase())
+        .filter(m => MEDIA_ENTITY_RE.test(m))
+        .slice(0, 12);
+      const volRaw = e.volumeLevel ?? e.attributes?.volume_level;
+      const volNum = Number(volRaw);
+      const volumePct = volRaw !== null && volRaw !== undefined && Number.isFinite(volNum) && volNum >= 0 && volNum <= 1
+        ? Math.round(volNum * 100)
+        : null;
+      const nowPlaying = formatNowPlaying({ mediaArtist, mediaTitle, source });
+      const isPlaying = rawState === 'playing' || rawState === 'buffering';
+      const hasQueue = Boolean(mediaTitle || mediaArtist || source);
+      let desiredService = null;
+      if (isPlaying) desiredService = 'media_pause';
+      else if (rawState === 'paused' || ((rawState === 'idle' || rawState === 'on' || rawState === 'standby') && hasQueue)) {
+        desiredService = 'media_play';
+      }
+      return {
+        entityId,
+        name: formatMediaZoneName(e),
+        state: rawState,
+        stateLabel: Object.hasOwn(MEDIA_STATE_LABELS, rawState) ? MEDIA_STATE_LABELS[rawState] : 'Ukendt',
+        isPlaying,
+        mediaTitle,
+        mediaArtist,
+        mediaAlbum,
+        source,
+        nowPlaying,
+        groupCount: groupMembers.length > 1 ? groupMembers.length : 0,
+        volumePct,
+        desiredService,
+      };
+    })
+    .sort((a, b) => rank(a.state) - rank(b.state) || a.name.localeCompare(b.name, 'da'))
+    .slice(0, MAX_MEDIA_ZONES);
+
+  return {
+    configured: true,
+    available: true,
+    observedAt: Number.isFinite(observedMs) ? new Date(observedMs).toISOString() : null,
+    stale,
+    zones,
+  };
 }
 
 function resolveTile(widget, ctx, scopes) {
@@ -588,6 +696,106 @@ function resolveTile(widget, ctx, scopes) {
         action: allowed ? { type: 'ha_action', domain, service, entityId } : null,
       };
     }
+    case 'sonos_zone': {
+      const configuredId = cleanStr(widget.config?.entityId, 80).toLowerCase();
+      const media = ctx.media || { configured: false, available: false, stale: false, zones: [] };
+      const zones = Array.isArray(media.zones) ? media.zones : [];
+      const zone = configuredId
+        ? zones.find(z => z.entityId === configuredId) || null
+        : (zones.find(z => z.isPlaying) || zones.find(z => z.state === 'paused') || zones[0] || null);
+
+      const customTitle = widget.title && widget.title !== 'Sonos' ? widget.title : '';
+      const groupSuffix = zone?.groupCount > 1 ? ` (+${zone.groupCount - 1})` : '';
+      const tileTitle = cleanStr(customTitle || (zone ? `${zone.name}${groupSuffix}` : widget.title || 'Sonos'), 28);
+
+      if (!media.configured) {
+        return {
+          id: widget.id,
+          type: widget.type,
+          title: tileTitle,
+          value: 'Ikke forbundet',
+          sub: 'Home Assistant / LAN-agent mangler',
+          level: 'neutral',
+          action: null,
+        };
+      }
+      if (!media.available) {
+        return {
+          id: widget.id,
+          type: widget.type,
+          title: tileTitle,
+          value: 'Utilgængelig',
+          sub: 'Kunne ikke læse Home Assistant',
+          level: 'red',
+          action: null,
+        };
+      }
+      if (!zone) {
+        return {
+          id: widget.id,
+          type: widget.type,
+          title: tileTitle,
+          value: configuredId ? 'Zone ikke fundet' : 'Ingen zoner',
+          sub: configuredId ? configuredId.slice(0, 44) : 'Tjek tilladte HA-enheder',
+          level: 'neutral',
+          action: null,
+        };
+      }
+
+      const canControl = Boolean(
+        !ctx.stopped
+        && !media.stale
+        && hasScope('act:smarthome')
+        && (zone.desiredService === 'media_play' || zone.desiredService === 'media_pause'),
+      );
+      const action = canControl
+        ? { type: 'ha_action', domain: 'media_player', service: zone.desiredService, entityId: zone.entityId }
+        : null;
+
+      let value = zone.stateLabel;
+      if (ctx.stopped) value = 'Stoppet';
+      else if (media.stale) value = `${zone.stateLabel} · Forældet`;
+      else if (zone.isPlaying) value = canControl ? 'Spiller · Pause' : 'Spiller';
+      else if (zone.desiredService === 'media_play') value = canControl ? 'På pause · Afspil' : zone.stateLabel;
+
+      let sub = zone.nowPlaying;
+      if (!sub) {
+        if (zone.state === 'unavailable') sub = 'Højttaler utilgængelig';
+        else if (!zone.desiredService) sub = 'Vælg musik på telefonen';
+        else sub = zone.name;
+      }
+      if (!hasScope('act:smarthome') && zone.desiredService) {
+        sub = sub ? `${sub} · Kun visning` : 'Kræver Smart Home-tilladelse';
+      }
+
+      const level = zone.state === 'unavailable'
+        ? 'red'
+        : media.stale || zone.state === 'paused' || zone.state === 'buffering'
+          ? 'amber'
+          : zone.isPlaying
+            ? 'green'
+            : 'neutral';
+
+      return {
+        id: widget.id,
+        type: widget.type,
+        title: tileTitle,
+        value: cleanStr(value, 28),
+        sub: cleanStr(sub, 44),
+        level,
+        action,
+        media: {
+          entityId: zone.entityId,
+          name: zone.name,
+          state: zone.state,
+          stateLabel: zone.stateLabel,
+          nowPlaying: zone.nowPlaying,
+          desiredService: zone.desiredService,
+          groupCount: zone.groupCount,
+          volumePct: zone.volumePct,
+        },
+      };
+    }
     case 'quick_playbook': {
       const playbookId = cleanStr(widget.config?.playbookId, 64);
       const allowed = Boolean(playbookId && hasScope('act:playbooks'));
@@ -663,6 +871,8 @@ export async function buildKioskSnapshot({
   getTransit = null,
   getOpenDeadlines = null,
   getElspotWindow = null,
+  getHomeState = null,
+  includeMedia = false,
   now = new Date(),
 } = {}) {
   const effectiveLayout = normalizeKioskLayout(device?.layoutOverride || layout);
@@ -682,13 +892,14 @@ export async function buildKioskSnapshot({
   const wantTransit = neededTypes.has('transit_next');
   const wantDeadlines = neededTypes.has('deadlines');
   const wantElspotWindow = neededTypes.has('elspot_window');
+  const wantMedia = neededTypes.has('sonos_zone') || Boolean(includeMedia);
 
   const safeCall = async (fn, fallback) => {
     if (typeof fn !== 'function') return fallback;
     try { return await fn(); } catch { return fallback; }
   };
 
-  const [energyWeather, calendarEvents, dinner, openTasks, shoppingItems, pendingApprovals, transit, openDeadlines, elspotWindow] = await Promise.all([
+  const [energyWeather, calendarEvents, dinner, openTasks, shoppingItems, pendingApprovals, transit, openDeadlines, elspotWindow, rawHomeState] = await Promise.all([
     wantEnergyWeather ? safeCall(getEnergyWeather, null) : null,
     wantCalendar ? safeCall(getCalendarEvents, []) : [],
     wantDinner ? safeCall(getDinnerToday, null) : null,
@@ -698,10 +909,18 @@ export async function buildKioskSnapshot({
     wantTransit ? safeCall(getTransit, null) : null,
     wantDeadlines ? safeCall(getOpenDeadlines, []) : [],
     wantElspotWindow ? safeCall(getElspotWindow, null) : null,
+    wantMedia
+      ? (typeof getHomeState === 'function'
+        ? getHomeState().catch(() => ({ configured: true, available: false, entities: null }))
+        : { configured: false, entities: [] })
+      : null,
   ]);
+
+  const media = wantMedia ? extractKioskMediaZones(rawHomeState, now) : null;
 
   const ctx = {
     now,
+    stopped: Boolean(stopped),
     energyWeather,
     calendarEvents: Array.isArray(calendarEvents) ? calendarEvents : [],
     dinner,
@@ -711,11 +930,12 @@ export async function buildKioskSnapshot({
     transit,
     openDeadlines: Array.isArray(openDeadlines) ? openDeadlines : [],
     elspotWindow,
+    media,
   };
 
   const night = isNightModeActive(effectiveLayout.nightMode, now);
 
-  return {
+  const snapshot = {
     v: 1,
     ts: now.toISOString(),
     device: device
@@ -759,6 +979,17 @@ export async function buildKioskSnapshot({
       })),
     },
   };
+  if (media) {
+    snapshot.media = {
+      configured: media.configured,
+      available: media.available,
+      observedAt: media.observedAt,
+      stale: media.stale,
+      canControl: !stopped && !media.stale && scopes.includes('act:smarthome'),
+      zones: media.zones,
+    };
+  }
+  return snapshot;
 }
 
 export async function executeKioskAction({
@@ -824,11 +1055,19 @@ export async function executeKioskAction({
       if (!SAFE_ENTITY_RE.test(entityId)) {
         throw Object.assign(new Error('Ugyldigt entityId (fx light.stue).'), { status: 400 });
       }
+      if (!entityId.startsWith(`${domain}.`)) {
+        throw Object.assign(new Error(`Enheden '${entityId}' matcher ikke domænet '${domain}'.`), { status: 403 });
+      }
       if (typeof handlers.homeAssistantAction !== 'function') {
         throw Object.assign(new Error('LAN Home Assistant agent er ikke tilgængelig.'), { status: 503 });
       }
       const result = await handlers.homeAssistantAction({ domain, service, entity_id: entityId });
-      return { ok: true, type, message: `${entityId} opdateret.`, result };
+      const msg = domain === 'media_player' && service === 'media_pause'
+        ? `Pause sendt til ${entityId}.`
+        : domain === 'media_player' && service === 'media_play'
+          ? `Afspilning sendt til ${entityId}.`
+          : `${entityId} opdateret.`;
+      return { ok: true, type, message: msg, result };
     }
     case 'complete_task': {
       requireScope('act:tasks');

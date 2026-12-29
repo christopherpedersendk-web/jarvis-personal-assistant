@@ -1333,6 +1333,197 @@ try {
       await a13Ctx.close();
     }
 
+    // Kiosk Sonos Zones (Home Assistant): Now Playing, explicit Play/Pause + readback, empty-queue safety,
+    // interactive 480x320/480x480 preview tile, pin to screen, simulation guard, and logout wipe on 390px & 1280px.
+    for (const width of [390, 1280]) {
+      const sonosCtx = await browser.newContext({ viewport: { width, height: 900 }, serviceWorkers: 'block' });
+      const sonosPage = await sonosCtx.newPage();
+      const sonosConsoleErrors = [];
+      const sonosPageErrors = [];
+      sonosPage.on('console', msg => { if (msg.type() === 'error') sonosConsoleErrors.push(msg.text()); });
+      sonosPage.on('pageerror', err => sonosPageErrors.push(String(err)));
+
+      const sonosState = {
+        kokkenPlaying: true,
+        stuePlaying: false,
+      };
+      const seenKioskActions = [];
+
+      const buildSonosSnapshot = () => ({
+        v: 1,
+        ts: new Date().toISOString(),
+        status: { stopped: false, banner: '', nightMode: false, brightness: 100, refreshSec: 30 },
+        media: {
+          configured: true,
+          available: true,
+          observedAt: new Date().toISOString(),
+          stale: false,
+          canControl: true,
+          zones: [
+            {
+              entityId: 'media_player.kokken',
+              name: 'Køkken',
+              state: sonosState.kokkenPlaying ? 'playing' : 'paused',
+              stateLabel: sonosState.kokkenPlaying ? 'Spiller' : 'På pause',
+              isPlaying: sonosState.kokkenPlaying,
+              nowPlaying: 'DR P3 – Eftermiddag',
+              groupCount: 2,
+              volumePct: 35,
+              desiredService: sonosState.kokkenPlaying ? 'media_pause' : 'media_play',
+            },
+            {
+              entityId: 'media_player.stue',
+              name: 'Stue',
+              state: sonosState.stuePlaying ? 'playing' : 'paused',
+              stateLabel: sonosState.stuePlaying ? 'Spiller' : 'På pause',
+              isPlaying: sonosState.stuePlaying,
+              nowPlaying: 'Coldplay – Clocks',
+              groupCount: 0,
+              volumePct: 24,
+              desiredService: sonosState.stuePlaying ? 'media_pause' : 'media_play',
+            },
+            {
+              entityId: 'media_player.sovevaerelse',
+              name: 'Soveværelse',
+              state: 'idle',
+              stateLabel: 'Inaktiv',
+              isPlaying: false,
+              nowPlaying: '',
+              groupCount: 0,
+              volumePct: 15,
+              desiredService: null,
+            },
+          ],
+        },
+        layout: {
+          preset: 'custom',
+          theme: 'dark',
+          columns: 2,
+          header: [{ type: 'clock', text: '20:15' }],
+          pages: [
+            {
+              id: 'home',
+              title: 'Overblik',
+              tiles: [
+                {
+                  id: 'w-sonos-kokken',
+                  type: 'sonos_zone',
+                  title: 'Køkken (+1)',
+                  value: sonosState.kokkenPlaying ? 'Spiller · Pause' : 'På pause · Afspil',
+                  sub: 'DR P3 – Eftermiddag',
+                  level: sonosState.kokkenPlaying ? 'green' : 'amber',
+                  action: {
+                    type: 'ha_action',
+                    domain: 'media_player',
+                    service: sonosState.kokkenPlaying ? 'media_pause' : 'media_play',
+                    entityId: 'media_player.kokken',
+                  },
+                },
+                {
+                  id: 'w-clock',
+                  type: 'clock_weather',
+                  title: 'Vejr & Tid',
+                  value: '20:15 · 7°C',
+                  sub: 'Let skyet',
+                  level: 'neutral',
+                  action: null,
+                },
+              ],
+            },
+          ],
+        },
+      });
+
+      await sonosCtx.route('**/*', async route => {
+        const parsed = new URL(route.request().url());
+        if (parsed.origin !== origin) return route.abort();
+        if (parsed.pathname === '/api/config/center/kiosk' && route.request().method() === 'GET') {
+          const origRes = await route.fetch();
+          const data = await origRes.json();
+          const snap = buildSonosSnapshot();
+          data.preview = snap;
+          if (data.kiosk?.layout?.pages?.[0]) {
+            data.kiosk.layout.pages[0].widgets = [
+              { id: 'w-sonos-kokken', type: 'sonos_zone', title: 'Sonos', config: { entityId: 'media_player.kokken' } },
+              { id: 'w-clock', type: 'clock_weather', title: 'Vejr & Tid', config: {} },
+            ];
+          }
+          return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(data) });
+        }
+        if (parsed.pathname === '/api/kiosk/snapshot' && route.request().method() === 'GET') {
+          return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(buildSonosSnapshot()) });
+        }
+        if (parsed.pathname === '/api/kiosk/action' && route.request().method() === 'POST') {
+          const body = JSON.parse(route.request().postData() || '{}');
+          seenKioskActions.push(body);
+          if (body.entityId === 'media_player.kokken') {
+            sonosState.kokkenPlaying = body.service === 'media_play';
+          } else if (body.entityId === 'media_player.stue') {
+            sonosState.stuePlaying = body.service === 'media_play';
+          }
+          return route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({
+              ok: true,
+              type: 'ha_action',
+              message: body.service === 'media_pause' ? `Pause sendt til ${body.entityId}.` : `Afspilning sendt til ${body.entityId}.`,
+            }),
+          });
+        }
+        return route.continue();
+      });
+
+      await sonosPage.goto(origin, { waitUntil: 'domcontentloaded' });
+      await sonosPage.locator('#token').fill(token);
+      await sonosPage.locator('#login-submit').click();
+      await sonosPage.locator('#workspace').waitFor({ state: 'visible', timeout: 8000 });
+      await sonosPage.locator('.conversation-header [data-view="agents"]').click();
+      await sonosPage.locator('#view-agents').waitFor({ state: 'visible' });
+      await sonosPage.locator('button[data-agents-tab="kiosk"]').click();
+      await sonosPage.locator('#kiosk-sonos-panel').waitFor({ state: 'visible', timeout: 5000 });
+
+      // 1) All 3 zones render with Now Playing & empty-queue guard
+      await sonosPage.locator('#kiosk-sonos-zones-list [data-sonos-zone="media_player.kokken"]').filter({ hasText: 'DR P3 – Eftermiddag' }).waitFor({ timeout: 5000 });
+      await sonosPage.locator('#kiosk-sonos-zones-list [data-sonos-zone="media_player.stue"]').filter({ hasText: 'Coldplay – Clocks' }).waitFor({ timeout: 5000 });
+      await sonosPage.locator('#kiosk-sonos-zones-list [data-sonos-zone="media_player.sovevaerelse"]').filter({ hasText: 'Vælg musik på telefonen' }).waitFor({ timeout: 5000 });
+      assert.equal(await sonosPage.locator('[data-sonos-toggle="media_player.sovevaerelse"]').isDisabled(), true, `${name}-${width}: idle zone with empty queue must be disabled`);
+      await checkLayout(sonosPage, `${name}-${width}-kiosk-sonos`);
+
+      // 2) Press Pause on Køkken -> sends media_pause + reads back På pause & Afspil
+      await sonosPage.locator('[data-sonos-toggle="media_player.kokken"]').click();
+      await sonosPage.locator('[data-sonos-toggle="media_player.kokken"]').filter({ hasText: 'Afspil' }).waitFor({ timeout: 5000 });
+      assert.deepEqual(seenKioskActions[0], { type: 'ha_action', domain: 'media_player', service: 'media_pause', entityId: 'media_player.kokken' });
+
+      // 3) Press interactive live Sonos tile in 480x320/480x480 preview -> sends media_play + reads back Spiller
+      await sonosPage.locator('#kiosk-preview-frame button[data-sonos-entity="media_player.kokken"]').click();
+      await sonosPage.locator('[data-sonos-toggle="media_player.kokken"]').filter({ hasText: 'Pause' }).waitFor({ timeout: 5000 });
+      assert.deepEqual(seenKioskActions[1], { type: 'ha_action', domain: 'media_player', service: 'media_play', entityId: 'media_player.kokken' });
+
+      // 4) Press Afspil on Stue -> sends media_play + reads back Pause
+      await sonosPage.locator('[data-sonos-toggle="media_player.stue"]').click();
+      await sonosPage.locator('[data-sonos-toggle="media_player.stue"]').filter({ hasText: 'Pause' }).waitFor({ timeout: 5000 });
+
+      // 5) Pin Stue to screen via + På skærm
+      await sonosPage.locator('[data-sonos-pin="media_player.stue"]').click();
+      await sonosPage.locator('[data-sonos-pin="media_player.stue"]').filter({ hasText: 'På skærm' }).waitFor({ timeout: 5000 });
+
+      // 6) Simulated Sonos scenario shows banner & never makes preview tile clickable
+      await sonosPage.locator('#kiosk-preview-scenarios-row [data-preview-scenario="sonos_playing"]').click();
+      await sonosPage.locator('#kiosk-preview-sim-banner').filter({ hasText: 'SIMULERET' }).waitFor({ timeout: 5000 });
+      assert.equal(await sonosPage.locator('#kiosk-preview-frame button[data-sonos-entity]').count(), 0, `${name}-${width}: simulated Sonos scenario must never expose live actions`);
+
+      // 7) Logout clears Sonos zones cleanly
+      await sonosPage.locator('button[data-agents-tab="security"]').click();
+      await sonosPage.locator('#logout-settings').click();
+      await sonosPage.locator('#login').waitFor({ state: 'visible', timeout: 5000 });
+      const sonosAfterLogout = await sonosPage.evaluate(() => document.getElementById('kiosk-sonos-zones-list')?.childElementCount || 0);
+      assert.equal(sonosAfterLogout, 0, `${name}-${width}: logout must clear Kiosk Sonos zones`);
+      assert.deepEqual(sonosConsoleErrors, [], `${name}-${width} Kiosk Sonos console errors`);
+      assert.deepEqual(sonosPageErrors, [], `${name}-${width} Kiosk Sonos page errors`);
+      await sonosCtx.close();
+    }
+
     await browser.close();
     browser = null;
   }

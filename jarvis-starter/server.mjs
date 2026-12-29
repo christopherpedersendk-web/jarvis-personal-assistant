@@ -3508,12 +3508,13 @@ function currentOwnerDay(now = new Date(), overview = projectToday(now)) {
   return ownerDay({ scope: 'owner', state, now, overview, weather: dayWeather, transit: dayTransit, secrets: knownSecrets() });
 }
 
-async function buildLiveKioskSnapshot({ device = null, layout = null } = {}) {
+async function buildLiveKioskSnapshot({ device = null, layout = null, includeMedia = false } = {}) {
   const todayIso = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Copenhagen' }).format(new Date());
   return await buildKioskSnapshot({
     layout: layout || configVault.kioskLayout(),
     device,
     stopped: providerControl.isStopped(),
+    includeMedia,
     getEnergyWeather: () => energyWeatherClient.getSnapshot(),
     getCalendarEvents: () => {
       const cached = googleCalendar.cached();
@@ -3556,6 +3557,10 @@ async function buildLiveKioskSnapshot({ device = null, layout = null } = {}) {
     getElspotWindow: async () => {
       const st = await householdAutomation.status();
       return st.cheapest2h || null;
+    },
+    getHomeState: async () => {
+      if (!lanAgentClient.status().configured) return { configured: false, entities: [] };
+      return await lanAgentClient.homeState();
     },
   });
 }
