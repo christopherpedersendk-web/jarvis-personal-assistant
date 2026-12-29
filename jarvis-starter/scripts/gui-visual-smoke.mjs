@@ -1337,7 +1337,7 @@ try {
     // quiet hours, stopped, failure, out-of-order/mode-change discard, legacy v10.4.0, logout wipe,
     // zero localStorage persistence, and zero outbound notification requests on mobile (390px) & desktop (1280px).
     for (const width of [390, 1280]) {
-      const a12Ctx = await browser.newContext({ viewport: { width, height: 900 } });
+      const a12Ctx = await browser.newContext({ viewport: { width, height: 900 }, serviceWorkers: 'block' });
       const a12Page = await a12Ctx.newPage();
       const a12ConsoleErrors = [];
       const a12PageErrors = [];
@@ -1400,8 +1400,9 @@ try {
         snoozedUntil: null,
       };
 
-      await a12Page.route('**/*', async route => {
+      await a12Ctx.route('**/*', async route => {
         const parsed = new URL(route.request().url());
+        if (parsed.origin !== origin) return route.abort();
         if (route.request().method() !== 'GET' && /^\/api\/(notifications|briefing\/daily\/send|discord|email\/send|push)/.test(parsed.pathname)) {
           outboundNoticeCalls.push(`${route.request().method()} ${parsed.pathname}`);
         }
