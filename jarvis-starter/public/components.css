@@ -1247,8 +1247,62 @@ textarea::placeholder {
   font-weight: 500;
 }
 
+.grocery-offers-box {
+  padding: var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.grocery-offers-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: var(--space-2);
+}
+
+.grocery-store-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  border: 1px solid var(--border);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.grocery-store-row.is-error {
+  border-color: var(--status-red);
+}
+
+.grocery-store-row.is-warn {
+  border-color: var(--status-yellow);
+}
+
+.grocery-store-row.is-ok {
+  border-color: var(--status-green);
+}
+
+.grocery-store-icon {
+  display: inline-block;
+  margin-right: 0.35em;
+  font-weight: 700;
+}
+
+#tools-capabilities-card .pill {
+  white-space: normal;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+
 @media (max-width: 480px) {
-  .tools-lanes-grid {
+  .tools-lanes-grid,
+  .grocery-offers-grid {
     grid-template-columns: 1fr;
   }
 }
