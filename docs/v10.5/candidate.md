@@ -36,3 +36,11 @@ a configured tile can show zone status. Media writes require the existing
 Smart Home scope, explicit LAN allowlist capability and matching fresh desired
 service; no guessed queue playback. A new approved firmware is not required
 for the server contract; physical rendering and touch remain unverified.
+
+## Security audit follow-up
+The integration CI flagged a newly reported high severity tar dependency in both
+optional OpenClaw and semantic runtimes (the semantic quality threshold itself
+passed). Pin tar 8.2.3 in both runtime overrides and regenerate the existing lock
+files. Local lockfile audits return zero vulnerabilities; hosted install and
+contract/security gates still need to pass on the final head. No audit bypass,
+OpenClaw provider replacement or deployment.
