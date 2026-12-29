@@ -121,10 +121,15 @@ try {
       const pageErrors = [];
       const httpFailures = [];
       let capabilitiesOverride = null;
+      let pulseOverride = null;
+      let watchlistOverride = null;
+      let professionalBriefingOverride = null;
       let allowExpectedCapError = false;
+      let allowExpectedV102Error = false;
+      let allowExpectedV103Error = false;
       page.on('console', msg => {
         if (msg.type() !== 'error') return;
-        if (allowExpectedCapError && /403|Failed to load resource/i.test(msg.text())) return;
+        if ((allowExpectedCapError || allowExpectedV102Error || allowExpectedV103Error) && /403|404|503|Failed to load resource/i.test(msg.text())) return;
         consoleErrors.push(msg.text());
       });
       page.on('pageerror', err => pageErrors.push(err.message));
@@ -132,6 +137,8 @@ try {
       page.on('response', res => {
         if (res.status() < 400 || res.url().includes('/api/auth/session')) return;
         if (allowExpectedCapError && res.url().includes('/api/assistant/capabilities')) return;
+        if (allowExpectedV102Error && (res.url().includes('/api/assistant/pulse-preview') || res.url().includes('/api/assistant/watchlist'))) return;
+        if (allowExpectedV103Error && res.url().includes('/api/assistant/professional-briefing')) return;
         httpFailures.push(`${res.status()} ${res.url()}`);
       });
       await context.route('**/*', async route => {
@@ -142,6 +149,15 @@ try {
         }
         if (capabilitiesOverride && parsed.pathname === '/api/assistant/capabilities') {
           return capabilitiesOverride(route, parsed);
+        }
+        if (pulseOverride && parsed.pathname === '/api/assistant/pulse-preview') {
+          return pulseOverride(route, parsed);
+        }
+        if (watchlistOverride && parsed.pathname === '/api/assistant/watchlist') {
+          return watchlistOverride(route, parsed);
+        }
+        if (professionalBriefingOverride && parsed.pathname === '/api/assistant/professional-briefing') {
+          return professionalBriefingOverride(route, parsed);
         }
         if (name !== 'webkit' || route.request().resourceType() !== 'document') return route.continue();
         // WebKit Playwright synchronizes screenshots with an injected empty body rule.
@@ -168,6 +184,100 @@ try {
       await page.locator('#view-home').waitFor({ state: 'visible' });
       await checkLayout(page, `${name}-${width}-home`);
       await page.screenshot({ caret: 'initial', path: join(artifacts, `${name}-${width}-home.png`), fullPage: true });
+
+      // v10.2 A12: Pulse proactive preview (/api/assistant/pulse-preview) across 320px, 390px, tablet (1024px), and desktop (1280px).
+      {
+        let pulseMode = 'active';
+        const rainRow = {
+          id: 'occ-rain-kids',
+          kind: 'rain',
+          title: 'Husk regntøj til børnene',
+          reason: 'Regn omkring kl. 15:00 på en skoledag.',
+          source: 'DMI via Open-Meteo · skolevalg',
+          observedAt: '2026-12-29T06:45:00Z',
+          expiresAt: '2027-12-29T14:00:00Z',
+          priority: 'high',
+          decision: null,
+          snoozedUntil: null,
+        };
+        let activeItems = [rainRow];
+        let hiddenItems = [];
+        pulseOverride = async (route, url) => {
+          if (route.request().method() === 'POST') {
+            const body = JSON.parse(route.request().postData() || '{}');
+            if (body.action === 'complete') {
+              activeItems = [];
+              hiddenItems = [{ ...rainRow, decision: 'complete' }];
+            } else if (body.action === 'undo') {
+              activeItems = [rainRow];
+              hiddenItems = [];
+            }
+            return route.fulfill({
+              status: 200,
+              contentType: 'application/json',
+              body: JSON.stringify({
+                shadow: true,
+                stopped: false,
+                checkedAt: '2026-12-29T07:05:00Z',
+                nextCheckAt: '2026-12-29T07:35:00Z',
+                items: activeItems,
+                hidden: hiddenItems,
+              }),
+            });
+          }
+          if (pulseMode === 'denied') {
+            return route.fulfill({ status: 403, contentType: 'application/json', body: JSON.stringify({ error: 'Adgang nægtet' }) });
+          }
+          if (pulseMode === 'empty') {
+            return route.fulfill({
+              status: 200,
+              contentType: 'application/json',
+              body: JSON.stringify({ shadow: true, stopped: false, checkedAt: '2026-12-29T07:00:00Z', nextCheckAt: '2026-12-29T07:30:00Z', items: [], hidden: [] }),
+            });
+          }
+          return route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({
+              shadow: true,
+              stopped: false,
+              checkedAt: '2026-12-29T07:00:00Z',
+              nextCheckAt: '2026-12-29T07:30:00Z',
+              items: activeItems,
+              hidden: hiddenItems,
+            }),
+          });
+        };
+        try {
+          await page.locator('#pulse-check-now-btn').click();
+          await page.locator('#pulse-suggestions-list [data-pulse-suggestion="occ-rain-kids"]').waitFor({ timeout: 5000 });
+          await page.locator('#pulse-suggestions-list [data-pulse-suggestion="occ-rain-kids"] button', { hasText: 'Hvorfor nu?' }).click();
+          await page.locator('#pulse-suggestions-list [data-pulse-suggestion="occ-rain-kids"]').filter({ hasText: 'Regn omkring kl. 15:00' }).waitFor({ timeout: 5000 });
+          await checkLayout(page, `${name}-${width}-pulse-a12`);
+          // Complete + Undo via /api/assistant/pulse-preview
+          await page.locator('#pulse-suggestions-list [data-pulse-suggestion="occ-rain-kids"] button', { hasText: 'Udført' }).click();
+          await page.locator('#pulse-undo-bar').waitFor({ state: 'visible', timeout: 5000 });
+          await page.locator('#pulse-undo-bar button', { hasText: 'Fortryd' }).click();
+          await page.locator('#pulse-suggestions-list [data-pulse-suggestion="occ-rain-kids"]').waitFor({ timeout: 5000 });
+          // Empty state
+          pulseMode = 'empty';
+          await page.locator('#pulse-check-now-btn').click();
+          await page.locator('#pulse-suggestions-list').filter({ hasText: 'Alt er roligt lige nu' }).waitFor({ timeout: 5000 });
+          // 403 access denied
+          pulseMode = 'denied';
+          allowExpectedV102Error = true;
+          await page.locator('#pulse-check-now-btn').click();
+          await page.locator('#pulse-mode-note').filter({ hasText: 'Adgang nægtet' }).waitFor({ timeout: 5000 });
+          allowExpectedV102Error = false;
+          // Reset cleanly to empty shadow view before removing override
+          pulseMode = 'empty';
+          await page.locator('#pulse-check-now-btn').click();
+          await page.locator('#pulse-suggestions-list').filter({ hasText: 'Alt er roligt lige nu' }).waitFor({ timeout: 5000 });
+        } finally {
+          allowExpectedV102Error = false;
+          pulseOverride = null;
+        }
+      }
 
       // A6/A8: V10-D2 bootstrap flags, keyboard toggle, V10-D4 private !beslutninger, and !dagsplan without OpenAI key.
       if (width === widths[0]) {
@@ -198,6 +308,8 @@ try {
         await page.locator('#chat-private-toggle').click();
         assert.equal(await page.locator('#chat-private-toggle').getAttribute('aria-pressed'), 'false');
         await page.locator('#chat-readiness').filter({ hasText: 'OpenAI API-nøgle mangler' }).waitFor({ timeout: 5000 });
+        await page.locator('#message').fill('Vis tilbud og leveringstider');
+        await page.waitForSelector('#send:enabled', { timeout: 5000 });
         await page.locator('#message').fill('!dagsplan');
         await page.waitForSelector('#send:enabled', { timeout: 5000 });
         await page.locator('#send').click();
@@ -504,10 +616,362 @@ try {
         }
       }
 
+      // v10.2 A11 Personal Memory (real /api/personal-claims) & A11-W Private Watchlist (isolated fixture) across all viewports.
+      {
+        const routineLabel = `Vasketøj-${name}-${width}`;
+        await page.locator('#memory-add-toggle').click();
+        await page.locator('#memory-add-categories [data-memory-cat="routine"]').click();
+        await page.locator('#memory-add-subject').fill(routineLabel);
+        await page.locator('#memory-add-value').fill('Vask torsdag aften kl. 19');
+        await page.locator('#memory-add-expiry').fill('2027-06-30');
+        await page.locator('#memory-add-submit').click();
+        await page.locator('#memory-suggested-list').filter({ hasText: routineLabel }).waitFor({ timeout: 5000 });
+        await page.locator('#memory-suggested-list [data-memory-status="proposed"] button', { hasText: 'Godkend' }).first().click();
+        await page.locator('#memory-approved-list').filter({ hasText: routineLabel }).waitFor({ timeout: 5000 });
+        await checkLayout(page, `${name}-${width}-personal-memory`);
+        await page.locator('#memory-approved-list button', { hasText: 'Arkivér' }).first().click();
+        await page.locator('#memory-approved-list').filter({ hasNotText: routineLabel }).waitFor({ timeout: 5000 });
+
+        // Combined build only. Exercise UI writes against the actual isolated owner server.
+        if (width === 390) {
+          const getOwner = async suffix => {
+            const response = await fetch(origin+'/api/assistant/'+suffix,{headers:{Authorization:'Bearer '+token}});
+            assert.equal(response.status,200);
+            return response.json();
+          };
+          const pref = page.locator('#memory-prefs-list [data-pref-group="groceryStore"]');
+          await page.locator('#memory-prefs-toggle').click();
+          await pref.locator('button',{hasText:'Foreslå: Brug Nemlig'}).click({timeout:5000});
+          await pref.locator('button',{hasText:'Bekræft valg'}).click({timeout:5000});
+          await pref.getByText('Aktiv',{exact:true}).waitFor({timeout:5000});
+          assert.ok((await getOwner('preferences')).records.some(r=>r.group==='groceryStore' && r.active));
+          await pref.locator('button',{hasText:'Glem / slet'}).click();
+          await pref.getByText('Ikke valgt',{exact:true}).waitFor({timeout:5000});
+          await page.locator('#memory-prefs-toggle').click();
+          const label = 'Integration '+name;
+          const before = await getOwner('watchlist');
+          const toggle = page.locator('#watchlist-toggle-panel');
+          const open = async () => {
+            const loaded = page.waitForResponse(r=>r.url()===origin+'/api/assistant/watchlist' && r.request().method()==='GET',{timeout:5000});
+            await toggle.click();
+            assert.equal((await loaded).status(),200);
+          };
+          await open();
+          await page.locator('#watchlist-form-toggle').click();
+          await page.locator('#watchlist-name').fill(label);
+          await page.locator('#watchlist-submit').click();
+          const confirm = page.locator('#watchlist-preview-box button',{hasText:'Bekræft og gem'});
+          await confirm.waitFor({timeout:5000});
+          assert.deepEqual(await getOwner('watchlist'),before);
+          await confirm.click();
+          const row = page.locator('#watchlist-list [data-watchlist-id]').filter({hasText:label});
+          await row.waitFor({timeout:5000});
+          await toggle.click();
+          assert.equal(await row.count(),0);
+          await open();
+          await row.locator('button',{hasText:'Fjern'}).click({timeout:5000});
+          await confirm.click({timeout:5000});
+          await row.waitFor({state:'detached',timeout:5000});
+          assert.deepEqual((await getOwner('watchlist')).items,before.items);
+          assert.equal((await getOwner('pulse-preview')).shadow,true);
+          await toggle.click();
+        }
+
+        // A11-W: Private Professional Watchlist (/api/assistant/watchlist preview+confirm; never shown in kiosk or household views)
+        let wlMode = 'ok';
+        let wlRev = 1;
+        let wlItems = [
+          {
+            id: 'wl-nordlys',
+            name: 'Nordlys A/S',
+            kind: 'client',
+            aliases: ['Nordlys', 'NL-Pay'],
+            clientIds: [],
+            priority: 'high',
+            active: true,
+          },
+        ];
+        watchlistOverride = async route => {
+          if (wlMode === 'denied') {
+            return route.fulfill({ status: 403, contentType: 'application/json', body: JSON.stringify({ error: 'Adgang nægtet' }) });
+          }
+          if (route.request().method() === 'POST') {
+            const body = JSON.parse(route.request().postData() || '{}');
+            if (body.expectedRevision !== wlRev) {
+              return route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: 'Gennemgå ændringer, dubletter og forbindelser igen.' }) });
+            }
+            if (body.confirm !== true) {
+              return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ preview: true, revision: wlRev, items: wlItems }) });
+            }
+            if (body.action === 'save') {
+              const row = { ...body.item, id: body.item.id || 'wl-cloud-1' };
+              const idx = wlItems.findIndex(i => i.id === row.id);
+              if (idx >= 0) wlItems[idx] = row;
+              else wlItems = [...wlItems, row];
+              wlRev += 1;
+            }
+            return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ revision: wlRev, items: wlItems }) });
+          }
+          return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ revision: wlRev, items: wlItems }) });
+        };
+        try {
+          await page.locator('#watchlist-toggle-panel').click();
+          await page.locator('#watchlist-list [data-watchlist-id="wl-nordlys"]').waitFor({ timeout: 5000 });
+          await page.locator('#watchlist-form-toggle').click();
+          await page.locator('#watchlist-name').fill('Azure EU Cloud');
+          await page.locator('#watchlist-aliases').fill('MS-Azure');
+          await page.locator('#watchlist-form-categories [data-wl-cat="cloud"]').click();
+          await page.locator('#watchlist-form-priorities [data-wl-prio="high"]').click();
+          await page.locator('#watchlist-clients-group button', { hasText: 'Nordlys A/S' }).click();
+          await page.locator('#watchlist-submit').click();
+          await page.locator('#watchlist-preview-box').waitFor({ state: 'visible', timeout: 5000 });
+          await page.locator('#watchlist-preview-box button', { hasText: 'Bekræft og gem' }).click();
+          await page.locator('#watchlist-list').filter({ hasText: 'Azure EU Cloud' }).waitFor({ timeout: 5000 });
+          await page.locator('#watchlist-list [data-watchlist-id="wl-cloud-1"]').filter({ hasText: 'Tilknyttede kunder: Nordlys A/S' }).waitFor({ timeout: 5000 });
+          await checkLayout(page, `${name}-${width}-watchlist-private`);
+          // Alias search
+          await page.locator('#watchlist-search').fill('NL-Pay');
+          await page.locator('#watchlist-list [data-watchlist-id="wl-nordlys"]').waitFor({ timeout: 5000 });
+          assert.equal(await page.locator('#watchlist-list [data-watchlist-id="wl-cloud-1"]').count(), 0);
+          await page.locator('#watchlist-search-clear').click();
+          // Access denied (403)
+          wlMode = 'denied';
+          allowExpectedV102Error = true;
+          await page.locator('#watchlist-refresh-btn').click();
+          await page.locator('#watchlist-status-note').filter({ hasText: 'Adgang nægtet' }).waitFor({ timeout: 5000 });
+          allowExpectedV102Error = false;
+          // Collapse watchlist panel before continuing so later navigation does not hit /api/assistant/watchlist on v10.1.0
+          wlMode = 'ok';
+          await page.locator('#watchlist-refresh-btn').click();
+          await page.locator('#watchlist-list [data-watchlist-id="wl-nordlys"]').waitFor({ timeout: 5000 });
+          await page.locator('#watchlist-toggle-panel').click();
+          await page.locator('#watchlist-panel').waitFor({ state: 'hidden', timeout: 5000 });
+        } finally {
+          allowExpectedV102Error = false;
+          watchlistOverride = null;
+        }
+
+        // Combined build check: verify real /api/assistant/professional-briefing auth, query rejection, no-store header, and unconfigured default.
+        if (width === 390) {
+          const pbUnauth = await fetch(`${origin}/api/assistant/professional-briefing`);
+          assert.equal(pbUnauth.status, 401, `${name}: /api/assistant/professional-briefing must reject signed-out requests`);
+          const pbQuery = await fetch(`${origin}/api/assistant/professional-briefing?client=test`, {
+            headers: { Authorization: `Bearer ${token}` },
+          });
+          assert.equal(pbQuery.status, 400, `${name}: /api/assistant/professional-briefing must reject query params`);
+          const pbLive = await fetch(`${origin}/api/assistant/professional-briefing`, {
+            headers: { Authorization: `Bearer ${token}` },
+          });
+          assert.equal(pbLive.status, 200, `${name}: owner GET /api/assistant/professional-briefing must return 200`);
+          assert.match(pbLive.headers.get('cache-control') || '', /no-store/i);
+          const pbLiveJson = await pbLive.json();
+          assert.equal(pbLiveJson.version, 1);
+          assert.equal(pbLiveJson.mode, 'private_preview');
+          assert.equal(pbLiveJson.dataMode, 'unconfigured');
+          assert.deepEqual(pbLiveJson.incidents.items, []);
+          assert.deepEqual(pbLiveJson.nordic.items, []);
+        }
+
+        // A12-W: Private Professional Morning Briefing (isolated canonical v10.3 fixture + variants; zero leakage to kiosk/home)
+        let pbScenario = 'example';
+        const pbRequestedUrls = [];
+        professionalBriefingOverride = async (route, parsed) => {
+          pbRequestedUrls.push(parsed.pathname + parsed.search);
+          if (pbScenario === 'denied') {
+            return route.fulfill({
+              status: 403,
+              contentType: 'application/json',
+              headers: { 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store' },
+              body: JSON.stringify({ error: 'Adgang nægtet' }),
+            });
+          }
+          if (pbScenario === 'advisory') {
+            return route.fulfill({
+              status: 200,
+              contentType: 'application/json',
+              headers: { 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store' },
+              body: JSON.stringify({
+                version: 1,
+                mode: 'private_preview',
+                dataMode: 'offline_replay',
+                generatedAt: '2026-12-29T06:00:00Z',
+                watchlistRevision: 5,
+                incidents: {
+                  coverage: { fresh: 2, delayed: 0, unavailable: 0, unconfigured: 0, issues: [] },
+                  items: [
+                    {
+                      id: 'fixture-advisory',
+                      type: 'advisory',
+                      state: 'corrected',
+                      change: 'corrected',
+                      title: '<img src=x onerror=alert(1)> Sårbarhedsadvarsel for forlænget nordisk betalingstjenesteleverandør',
+                      occurredAt: null,
+                      verifiedAt: '2026-12-29T05:55:00Z',
+                      matches: [
+                        {
+                          id: 'fixture-client-2',
+                          name: 'Fiktiv Revisionsklient Nordvest A/S',
+                          match: 'matched',
+                          reason: 'Registreret som afhængig cloud-tjeneste.',
+                        },
+                      ],
+                      sources: [
+                        { label: 'Blokeret javascript-kilde', url: 'javascript:alert(1)', publishedAt: '2026-12-29T05:45:00Z' },
+                      ],
+                    },
+                  ],
+                },
+                nordic: {
+                  coverage: { fresh: 1, delayed: 0, unavailable: 0, unconfigured: 0, issues: [] },
+                  items: [],
+                },
+              }),
+            });
+          }
+          return route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            headers: { 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store' },
+            body: JSON.stringify({
+              version: 1,
+              mode: 'private_preview',
+              dataMode: 'offline_replay',
+              generatedAt: '2026-12-29T06:00:00Z',
+              watchlistRevision: 4,
+              incidents: {
+                coverage: {
+                  fresh: 1,
+                  delayed: 0,
+                  unavailable: 1,
+                  unconfigured: 0,
+                  issues: [
+                    {
+                      name: 'Eksempelstatus',
+                      state: 'unavailable',
+                      lastAttemptAt: '2026-12-29T05:55:00Z',
+                      lastSuccessAt: '2026-12-28T15:00:00Z',
+                    },
+                  ],
+                },
+                items: [
+                  {
+                    id: 'fixture-incident',
+                    type: 'degradation',
+                    state: 'investigating',
+                    change: 'updated',
+                    title: 'Forsinket behandling af betalinger i EU',
+                    occurredAt: '2026-12-29T04:40:00Z',
+                    verifiedAt: '2026-12-29T05:50:00Z',
+                    matches: [
+                      {
+                        id: 'fixture-client',
+                        name: 'Fiktiv Nord A/S',
+                        match: 'possible',
+                        reason: 'Betalingstjenesten er registreret. Kundens region er ukendt.',
+                      },
+                    ],
+                    followUp: 'Afklar regionen, og bed om køstatus og afstemning for den berørte periode.',
+                    sources: [
+                      {
+                        label: 'Fiktiv Betaling · driftsstatus',
+                        url: 'https://example.org/status/42',
+                        publishedAt: '2026-12-29T04:50:00Z',
+                      },
+                    ],
+                  },
+                ],
+              },
+              nordic: {
+                coverage: { fresh: 1, delayed: 0, unavailable: 0, unconfigured: 0, issues: [] },
+                items: [
+                  {
+                    id: 'fixture-consultation',
+                    jurisdiction: 'SE',
+                    stage: 'consultation',
+                    title: 'Høring om dokumentation ved brug af serviceleverandører',
+                    relevance: 'Overvej, om udkastet berører planlægningen af næste års revision.',
+                    deadline: '2027-02-01',
+                    effectiveDate: null,
+                    sources: [
+                      {
+                        label: 'Fiktivt tilsyn',
+                        url: 'https://example.org/consultation/7',
+                        publishedAt: '2026-12-28T10:00:00Z',
+                      },
+                    ],
+                  },
+                ],
+              },
+            }),
+          });
+        };
+        try {
+          assert.equal(pbRequestedUrls.length, 0, `${name}-${width}: briefing must not load before intentional open`);
+          await page.locator('#prof-briefing-toggle').press('Space');
+          await page.locator('#prof-briefing-panel').waitFor({ state: 'visible', timeout: 5000 });
+          assert.equal(await page.locator('#prof-briefing-toggle').getAttribute('aria-expanded'), 'true');
+          assert.deepEqual(pbRequestedUrls, ['/api/assistant/professional-briefing'], `${name}-${width}: briefing URL must have zero query params`);
+          await page.locator('#prof-briefing-datamode').filter({ hasText: 'Testdata · ingen liveovervågning' }).waitFor({ timeout: 5000 });
+          await page.locator('#prof-incidents-coverage').filter({ hasText: 'Eksempelstatus' }).waitFor({ timeout: 5000 });
+          await page.locator('#prof-incidents-coverage').filter({ hasText: 'Sidste succes:' }).waitFor({ timeout: 5000 });
+          await page.locator('#prof-incidents-list').filter({ hasText: 'Fiktiv Nord A/S' }).waitFor({ timeout: 5000 });
+          await page.locator('#prof-incidents-list').filter({ hasText: 'Kundepåvirkning ikke bekræftet' }).waitFor({ timeout: 5000 });
+          await page.locator('#prof-nordic-list').filter({ hasText: '2027-02-01' }).waitFor({ timeout: 5000 });
+          await page.locator('#prof-nordic-list').filter({ hasText: 'Ikke fastsat' }).waitFor({ timeout: 5000 });
+          const nordicText = await page.locator('#prof-nordic-list').textContent();
+          assert.doesNotMatch(nordicText || '', /Fiktiv Nord A\/S/, `${name}-${width}: Nordic section must not leak client names`);
+
+          // Keyboard-operable disclosures: Hvorfor relevant?, Vis kilder, Forslag til opfølgning
+          await page.locator('#prof-incidents-list button', { hasText: 'Hvorfor relevant?' }).press('Enter');
+          await page.locator('#prof-incidents-list').filter({ hasText: 'Betalingstjenesten er registreret' }).waitFor({ timeout: 5000 });
+          await page.locator('#prof-incidents-list button', { hasText: 'Vis kilder' }).press('Space');
+          const srcLink = page.locator('#prof-incidents-list a').first();
+          await srcLink.waitFor({ state: 'visible', timeout: 5000 });
+          assert.equal(await srcLink.getAttribute('rel'), 'noopener noreferrer');
+          assert.equal(await srcLink.getAttribute('target'), '_blank');
+          await page.locator('#prof-incidents-list button', { hasText: 'Forslag til opfølgning' }).click();
+          await page.locator('#prof-incidents-list').filter({ hasText: 'Kun forslag — ingen automatisk besked' }).waitFor({ timeout: 5000 });
+          await checkLayout(page, `${name}-${width}-professional-briefing`);
+          if (width === 390 || width === 1280) {
+            await page.screenshot({ caret: 'initial', path: join(artifacts, `${name}-${width}-professional-briefing.png`), fullPage: true });
+          }
+
+          // Replay variant: malicious title as plain text, long Danish strings, advisory != breach, unsafe URL blocked
+          pbScenario = 'advisory';
+          await page.locator('#prof-briefing-refresh').click();
+          await page.locator('#prof-incidents-list').filter({ hasText: 'Sikkerhedsadvarsel — ikke et bekræftet databrud' }).waitFor({ timeout: 5000 });
+          await page.locator('#prof-incidents-list button', { hasText: 'Vis kilder' }).click();
+          assert.equal(await page.locator('#prof-incidents-list a').count(), 0, `${name}-${width}: javascript: URL must never render as anchor`);
+          await checkLayout(page, `${name}-${width}-professional-briefing-advisory`);
+
+          // Access denied (403) clears stale private rows immediately
+          pbScenario = 'denied';
+          allowExpectedV103Error = true;
+          await page.locator('#prof-briefing-refresh').click();
+          await page.locator('#prof-briefing-status').filter({ hasText: 'Adgang nægtet' }).waitFor({ timeout: 5000 });
+          const afterDeniedText = await page.locator('#prof-incidents-list').textContent();
+          assert.doesNotMatch(afterDeniedText || '', /Fiktiv Nord|Fiktiv Revisionsklient/, `${name}-${width}: 403 must wipe stale client names`);
+          allowExpectedV103Error = false;
+
+          // Close wipes DOM cleanly
+          await page.locator('#prof-briefing-close').click();
+          await page.locator('#prof-briefing-panel').waitFor({ state: 'hidden', timeout: 5000 });
+          assert.equal((await page.locator('#prof-incidents-list').textContent() || '').trim(), '');
+          assert.equal((await page.locator('#prof-nordic-list').textContent() || '').trim(), '');
+        } finally {
+          allowExpectedV103Error = false;
+          professionalBriefingOverride = null;
+        }
+      }
+
       for (const tab of ['hub', 'integrations', 'kiosk', 'security', 'settings']) {
         await page.locator(`button[data-agents-tab="${tab}"]`).click();
         await page.locator(`#agents-tab-${tab}`).waitFor({ state: 'visible' });
         await checkLayout(page, `${name}-${width}-agents-${tab}`);
+        if (tab === 'kiosk') {
+          const kioskText = await page.locator('#agents-tab-kiosk').textContent();
+          assert.doesNotMatch(kioskText || '', /Nordlys A\/S|NL-Pay|Fiktiv Nord|Eksempelstatus/, `${name}-${width}: professional watchlist and briefing must never leak into kiosk tab`);
+        }
         if (tab === 'kiosk' && (width === 390 || width === 1280)) {
           await page.locator('button[data-preview-scenario="bus_train"]').click();
           await page.locator('#kiosk-preview-sim-banner').filter({ hasText: 'SIMULERET' }).waitFor({ timeout: 5000 });
@@ -609,12 +1073,26 @@ try {
         assert.equal((await logoutDone).status(), 200);
         await page.locator('#login').waitFor({ state: 'visible', timeout: 5000 });
         await page.locator('#workspace').waitFor({ state: 'hidden', timeout: 5000 });
-        const clearedTools = await page.evaluate(() => ({
+        const clearedState = await page.evaluate(() => ({
           lanes: document.getElementById('tools-cap-lanes')?.childElementCount || 0,
           list: document.getElementById('tools-cap-list')?.childElementCount || 0,
           detailHidden: document.getElementById('tools-cap-detail-panel')?.classList.contains('hidden'),
+          pulseSuggestions: document.getElementById('pulse-suggestions-list')?.childElementCount || 0,
+          memoryApproved: document.getElementById('memory-approved-list')?.childElementCount || 0,
+          watchlistItems: document.getElementById('watchlist-list')?.childElementCount || 0,
+          watchlistHidden: document.getElementById('watchlist-panel')?.classList.contains('hidden'),
+          traceHidden: document.getElementById('chat-execution-trace')?.classList.contains('hidden'),
         }));
-        assert.deepEqual(clearedTools, { lanes: 0, list: 0, detailHidden: true }, `${name}-${width}: logout must clear Værktøjer state`);
+        assert.deepEqual(clearedState, {
+          lanes: 0,
+          list: 0,
+          detailHidden: true,
+          pulseSuggestions: 0,
+          memoryApproved: 0,
+          watchlistItems: 0,
+          watchlistHidden: true,
+          traceHidden: true,
+        }, `${name}-${width}: logout must clear Værktøjer, Pulse, Memory, Watchlist, and Execution Trace state`);
         await page.reload({ waitUntil: 'domcontentloaded' });
         await page.locator('#login').waitFor({ state: 'visible', timeout: 5000 });
         await page.locator('#workspace').waitFor({ state: 'hidden', timeout: 5000 });

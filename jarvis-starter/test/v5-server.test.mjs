@@ -139,9 +139,12 @@ globalThis.fetch = async (input, options) => {
 };
 `;
 
-async function fixture(t, { toolAccess = false, browserResearch = false, strictMail = false, localOnly = false, withoutCloudKey = false, legacy = null, voice = false, kioskLanPort = null, githubHubPort = null, ollamaPort = null } = {}) {
+async function fixture(t, { replay = null, toolAccess = false, browserResearch = false, strictMail = false, localOnly = false, withoutCloudKey = false, legacy = null, voice = false, kioskLanPort = null, githubHubPort = null, ollamaPort = null } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'jarvis-v5-http-'));
   if (legacy) await writeFile(join(dir, 'state.json'), JSON.stringify(legacy));
+  if (replay) for (const id of ['github','se-fi']) {
+    await writeFile(join(dir,'professional-'+id+'.json'),JSON.stringify(replay[id]));
+  }
   let child = null, exit = null, base = '';
   const logs = [];
   async function stop() {
@@ -154,7 +157,7 @@ async function fixture(t, { toolAccess = false, browserResearch = false, strictM
   async function start() {
     const port = await freePort(); base = `http://127.0.0.1:${port}`;
     child = spawn(process.execPath, [...((strictMail || voice || localOnly) ? ['--import', 'data:text/javascript,' + encodeURIComponent(localOnly ? localBoundary : strictMail ? strictMailBoundary + (toolAccess ? accessBoundary : '') : realtimeNetworkFixture)] : []),'server.mjs'], { cwd: appRoot,
-      env: syntheticServerEnv({ browserResearch, strictMail, dataDir: dir, accessToken: token, port, kioskLanPort, githubHubPort, ollamaPort, localOnly,
+      env: syntheticServerEnv({ browserResearch, professionalReplay: Boolean(replay), strictMail, dataDir: dir, accessToken: token, port, kioskLanPort, githubHubPort, ollamaPort, localOnly,
         ...((strictMail || voice || localOnly) && !withoutCloudKey ? { modelKey: 'sk-synthetic-voice-http-key-32-characters' } : {}) }),
       stdio: ['ignore', 'pipe', 'pipe'] });
     child.stdout.on('data', chunk => logs.push(String(chunk)));
@@ -185,7 +188,7 @@ async function fixture(t, { toolAccess = false, browserResearch = false, strictM
   }
   t.after(async () => { await stop(); await rm(dir, { recursive: true, force: true }); });
   await start();
-  return { dir, base, start, stop, api, asset, async voiceLease() {
+  return { dir, base, start, stop, api, asset, serverLogs: () => logs.join(''), async voiceLease() {
     const response=await fetch(base+'/api/realtime',{method:'POST',headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/sdp'},body:'v=0\r\nsynthetic-offer'});
     assert.equal(response.status,201,await response.text());const id=response.headers.get('x-jarvis-voice-lease');assert.ok(id);return id;
   } };
@@ -2353,4 +2356,88 @@ test('C29 C31 owner capability endpoint and provider-pinned web reads', {timeout
   assert.match(answer,/Kildeopslag · OpenClaw/);assert.match(answer,/Dagens prøve/);
   assert.ok(answer.includes('https://example.org/news'));
   assert.equal((await f.api('GET',path)).data.tools.find(t=>t.name==='search_web').state,'verified');
+});
+
+test('10.2 owner review, memory-based reads, watchlist isolation and restart', {timeout:30000}, async t=>{
+  const f=await fixture(t,{strictMail:true,toolAccess:true,withoutCloudKey:true});
+  const watch='/api/assistant/watchlist', prefs='/api/assistant/preferences', preview='/api/assistant/pulse-preview';
+  for (const path of [watch,prefs,preview]) {
+    await f.api('GET',path,undefined,401,false);
+    await f.api('POST',path,{},401,false);
+  }
+  const ask=async message=>(await f.api('POST','/api/message',{message})).data.answer;
+  const query='Vis tilbud og leveringstider';
+  assert.match(await ask(query),/Hvilken butik/);
+  const review='/api/agent-hub/learning/reply-style';
+  await f.api('POST',review,{group:'groceryStore',action:'propose',choice:'nemlig'});
+  const [draft]=(await f.api('GET',prefs)).data.records;
+  assert.equal(draft.active,false);
+  assert.match(await ask(query),/Hvilken butik/);
+  await f.api('POST','/api/personal-claims/'+draft.id+'/confirm',{expectedRevision:draft.revision});
+  assert.match(await ask(query),/Testpærer/);
+  const item={kind:'client',name:'PrivateMarker102',priority:'high',active:true,aliases:[],clientIds:[]};
+  const add={expectedRevision:0,action:'save',item};
+  assert.equal((await f.api('POST',watch,add)).data.preview,true);
+  assert.equal((await f.api('GET',watch)).data.items.length,0);
+  const saved=(await f.api('POST',watch,{...add,confirm:true})).data;
+  await f.api('POST',watch,{...add,confirm:true},409);
+  await f.stop(); await f.start();
+  assert.deepEqual((await f.api('GET',watch)).data,saved);
+  for (const path of [preview,prefs,'/api/assistant/capabilities','/api/settings','/api/personal-claims'])
+    assert.doesNotMatch((await f.api('GET',path)).raw,/PrivateMarker102/);
+  assert.equal((await f.api('GET',preview)).data.shadow,true);
+  const off=(await f.api('GET','/api/assistant/professional-briefing')).data;
+  assert.equal(off.dataMode,'unconfigured');
+  assert.equal(off.incidents.coverage.fresh,0);
+  assert.deepEqual(off.incidents.items,[]);
+  await f.api('POST',preview,{id:'unknown',action:'complete'},409);
+  const [active]=(await f.api('GET',prefs)).data.records;
+  assert.equal(active.active,true);
+  await f.api('POST',review,{group:active.group,action:'delete',id:active.id,expectedRevision:active.revision});
+  assert.match(await ask(query),/Hvilken butik/);
+  await f.api('POST',watch,{expectedRevision:1,action:'delete',id:saved.items[0].id,confirm:true});
+  assert.equal((await f.api('GET',watch)).data.items.length,0);
+});
+
+test('C30-W owner briefing stays local, excludes kiosk, survives restart and rechecks paused links', {timeout:30000}, async t=>{
+  const path='/api/assistant/professional-briefing',watch='/api/assistant/watchlist';
+  const client={id:'client-1',kind:'client',active:true,name:'SyntheticCanaryX',priority:'high',clientIds:[],aliases:[]};
+  const service={...client,id:'cloud-1',kind:'cloud',name:'GitHub',clientIds:[client.id]};
+  const observedAt=new Date().toISOString();
+  const replay={
+    github:{observedAt,body:JSON.stringify({incidents:[{id:'abc123',name:'Service delay',created_at:observedAt,updated_at:observedAt,status:'identified'}]})},
+    'se-fi':{observedAt,body:'<rss><channel><item><title>Remiss om revision</title><link>https://www.fi.se/sv/test/</link><pubDate>'+observedAt+'</pubDate></item></channel></rss>'},
+  };
+  const f=await fixture(t,{replay,legacy:{schemaVersion:1,ownerWatchlist:{revision:2,items:[client,service]}}});
+  await f.api('GET',path,undefined,401,false);
+  await f.api('POST',path,{},405);
+  await f.api('GET',path+'?query=ignored',undefined,400);
+  const owner=await fetch(f.base+path,{headers:{Authorization:'Bearer '+token}});
+  assert.match(owner.headers.get('cache-control'),/no-store/);
+  let snapshot=await owner.json();
+  for(let i=0;i<40 && !snapshot.incidents.items.length;i++){
+    await delay(50); snapshot=(await f.api('GET',path)).data;
+  }
+  assert.equal(snapshot.incidents.items[0].matches[0].name,client.name);
+  assert.equal(snapshot.nordic.items[0].stage,'consultation');
+  assert.equal(snapshot.dataMode,'offline_replay');
+  assert.equal(snapshot.watchlistRevision,2);
+  assert.doesNotMatch(JSON.stringify(snapshot.nordic),/SyntheticCanaryX/);
+  const {data:device}=await f.api('POST','/api/config/center/kiosk/devices',{name:'Screen',scopes:['read:snapshot']},201);
+  const headers={Authorization:'Bearer '+device.token};
+  assert.equal((await fetch(f.base+path,{headers})).status,401);
+  const kiosk=await fetch(f.base+'/api/kiosk/snapshot',{headers});
+  assert.equal(kiosk.status,200);
+  assert.doesNotMatch(await kiosk.text(),/SyntheticCanaryX|Service delay/);
+  for (const destination of ['/api/state?scope=bootstrap','/api/settings','/api/assistant/pulse-preview'])
+    assert.doesNotMatch((await f.api('GET',destination)).raw,/SyntheticCanaryX|Service delay/);
+  await f.api('POST',watch,{expectedRevision:2,action:'save',item:{...client,active:false},confirm:true});
+  assert.deepEqual((await f.api('GET',path)).data.incidents.items,[]);
+  const disk=await readFile(join(f.dir,'state.json'),'utf8');
+  assert.doesNotMatch(disk,/SyntheticCanaryX|client-1/);
+  assert.equal(JSON.parse(disk).ownerWatchlist.encrypted,true);
+  await f.stop();await f.start();
+  assert.equal((await f.api('GET',watch)).data.revision,3);
+  assert.deepEqual((await f.api('GET',path)).data.incidents.items,[]);
+  assert.doesNotMatch(f.serverLogs(),/SyntheticCanaryX/);
 });

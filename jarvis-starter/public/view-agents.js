@@ -765,6 +765,32 @@
       label: 'Værktøjer · udbydere, tilladelser og privatlivstilstand',
       description: 'Se adskilt status for søgning, produktlæser, chat-browser, HandleMCP, OpenClaw-skills og stop-tilstand.',
     },
+    {
+      id: 'personal-memory',
+      category: 'agents',
+      tab: 'overview',
+      targetId: 'personal-memory-card',
+      label: 'Personlig hukommelse · præferencer, husstand og rutiner',
+      description: 'Gennemgå godkendte og foreslåede hukommelser, redigér indhold, sæt udløbsdato eller slet punkter.',
+    },
+    {
+      id: 'professional-watchlist',
+      category: 'privacy',
+      tab: 'overview',
+      targetId: 'watchlist-card',
+      expandToggleId: 'watchlist-toggle-panel',
+      label: 'Privat faglig overvågning (Watchlist)',
+      description: 'Administrér kunder, virksomheder, software, cloud-tjenester og faglige emner privat – skjult fra husstand og kiosk.',
+    },
+    {
+      id: 'professional-briefing',
+      category: 'privacy',
+      tab: 'overview',
+      targetId: 'watchlist-card',
+      expandToggleId: 'prof-briefing-toggle',
+      label: 'Faglig morgenbriefing · kunder, driftsrisici og nordisk revision',
+      description: 'Privat ejervisning af relevante driftsrisici for overvågede kunder og nordiske opdateringer om revision og assurance.',
+    },
   ]);
 
   function normalizeSearchText(value) {
@@ -1139,6 +1165,594 @@
     filterTools: filterCapabilityTools,
   });
 
+  // --- A11: Personal Memory Management (pure Danish helpers) ---
+  const MEMORY_CATEGORIES = Object.freeze({
+    preference: Object.freeze({ label: 'Præference', level: 'neutral' }),
+    household: Object.freeze({ label: 'Husstand', level: 'neutral' }),
+    routine: Object.freeze({ label: 'Fast rutine', level: 'neutral' }),
+    fact: Object.freeze({ label: 'Fakta', level: 'neutral' }),
+  });
+
+  const MEMORY_SECRET_RE = /\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{16,})\b|\b(?:api[_ -]?key|password|adgangskode|token|secret)\s*[:=]\s*[^\s,;]+/iu;
+
+  function cleanPlainText(value, maxLen = 300) {
+    if (typeof value !== 'string') return '';
+    const cleaned = value.replace(/[\x00-\x1f\x7f]+/g, ' ').trim();
+    if (!cleaned || MEMORY_SECRET_RE.test(cleaned)) return '';
+    return cleaned.slice(0, maxLen);
+  }
+
+  function formatDateDa(iso) {
+    if (typeof iso !== 'string' || !Number.isFinite(Date.parse(iso))) return null;
+    return new Date(iso).toLocaleDateString('da-DK', {
+      timeZone: 'Europe/Copenhagen',
+      dateStyle: 'short',
+    });
+  }
+
+  function normalizeMemoryCategory(raw, subject = '') {
+    const key = String(raw || '').trim().toLowerCase();
+    if (key === 'planned' || key.includes('routin') || key.includes('habit') || key.includes('recur') || key.includes('tradition')) return 'routine';
+    if (key === 'preference' || key.includes('pref') || key.includes('style') || key.includes('store') || key.includes('provider')) return 'preference';
+    if (key === 'household' || key.includes('house') || key.includes('family') || key.includes('child') || key.includes('member') || key.includes('husstand')) return 'household';
+    const sub = String(subject || '').toLowerCase();
+    if (sub.includes('rutine') || sub.includes('vask') || sub.includes('d&d') || sub.includes('nytår')) return 'routine';
+    if (sub.includes('barn') || sub.includes('husstand') || sub.includes('familie')) return 'household';
+    return 'fact';
+  }
+
+  function toBackendMemoryCategory(uiCategory) {
+    const key = String(uiCategory || '').trim().toLowerCase();
+    if (key === 'preference') return 'preference';
+    if (key === 'routine') return 'planned';
+    return 'fact';
+  }
+
+  function sanitizeMemoryClaim(raw, nowMs = Date.now()) {
+    if (!raw || typeof raw !== 'object' || typeof raw.id !== 'string' || !raw.id.trim()) return null;
+    const statusRaw = String(raw.status || 'proposed').toLowerCase();
+    if (statusRaw === 'archived' || statusRaw === 'invalidated' || statusRaw === 'deleted' || raw.revokedAt) return null;
+    const subject = cleanPlainText(String(raw.subject || raw.title || raw.key || ''), 120) || 'Personlig oplysning';
+    const value = cleanPlainText(String(raw.value || raw.text || ''), 400);
+    if (!value) return null;
+    const category = normalizeMemoryCategory(raw.category || raw.kind, subject);
+    const expiresAt = typeof raw.expiresAt === 'string' && Number.isFinite(Date.parse(raw.expiresAt)) ? raw.expiresAt : null;
+    const expired = Boolean(raw.expired) || (expiresAt ? Date.parse(expiresAt) <= nowMs : false);
+    const confirmed = statusRaw === 'confirmed' || statusRaw === 'approved';
+    const sourceKind = cleanPlainText(String(raw.source?.kind || raw.sourceKind || raw.provenance || ''), 60);
+    const sourceChannel = cleanPlainText(String(raw.source?.channel || raw.sourceChannel || ''), 40);
+    const sourceLabel = [sourceKind, sourceChannel].filter(Boolean).join(' · ') || 'Manuel / samtale';
+    const updatedAt = typeof raw.updatedAt === 'string' && Number.isFinite(Date.parse(raw.updatedAt))
+      ? raw.updatedAt
+      : (typeof raw.createdAt === 'string' && Number.isFinite(Date.parse(raw.createdAt)) ? raw.createdAt : null);
+    return Object.freeze({
+      id: raw.id.trim().slice(0, 120),
+      revision: Number.isSafeInteger(Number(raw.revision)) ? Number(raw.revision) : 1,
+      subject,
+      value,
+      category,
+      categoryLabel: MEMORY_CATEGORIES[category].label,
+      status: expired ? 'expired' : (confirmed ? 'confirmed' : 'proposed'),
+      statusLabel: expired ? 'Udløbet' : (confirmed ? 'Godkendt' : 'Foreslået'),
+      statusLevel: expired ? 'neutral' : (confirmed ? 'green' : 'yellow'),
+      confirmed,
+      expired,
+      expiresAt,
+      expiresDateInput: expiresAt ? expiresAt.slice(0, 10) : '',
+      expiresText: expiresAt ? (expired ? `Udløbet ${formatDateDa(expiresAt)}` : `Udløber ${formatDateDa(expiresAt)}`) : 'Ingen udløbsdato',
+      sourceLabel,
+      reason: cleanPlainText(String(raw.reason || ''), 200),
+      updatedText: updatedAt ? formatDateDa(updatedAt) : '',
+    });
+  }
+
+  function filterMemoryClaims(items, { filter = 'all', query = '' } = {}) {
+    const terms = normalizeSearchText(query).split(' ').filter(Boolean);
+    return (Array.isArray(items) ? items : []).filter(item => {
+      if (!item) return false;
+      if (filter === 'suggested' && item.confirmed) return false;
+      if (filter !== 'all' && filter !== 'suggested' && item.category !== filter) return false;
+      if (!terms.length) return true;
+      const hay = normalizeSearchText(`${item.subject} ${item.value} ${item.categoryLabel} ${item.sourceLabel} ${item.reason}`);
+      return terms.every(term => hay.includes(term));
+    });
+  }
+
+  globalThis.JarvisMemoryUi = Object.freeze({
+    CATEGORIES: MEMORY_CATEGORIES,
+    normalizeCategory: normalizeMemoryCategory,
+    sanitizeClaim: sanitizeMemoryClaim,
+    filterClaims: filterMemoryClaims,
+    nonPrivilegeNote: 'Hukommelse og præferencer giver aldrig ekstra værktøjsrettigheder.',
+  });
+
+  // --- A11-W: Private Professional Watchlist (owner-only, isolated from household & kiosk) ---
+  const WATCHLIST_KINDS = Object.freeze({
+    client: Object.freeze({ label: 'Kunde', level: 'yellow' }),
+    company: Object.freeze({ label: 'Virksomhed', level: 'neutral' }),
+    software: Object.freeze({ label: 'Software', level: 'neutral' }),
+    cloud: Object.freeze({ label: 'Cloud-tjeneste', level: 'neutral' }),
+    topic: Object.freeze({ label: 'Fagligt emne', level: 'neutral' }),
+  });
+
+  const WATCHLIST_PRIORITIES = Object.freeze({
+    high: Object.freeze({ label: 'Høj prioritet', level: 'yellow', rank: 2 }),
+    normal: Object.freeze({ label: 'Normal', level: 'neutral', rank: 1 }),
+  });
+
+  const WATCHLIST_FORBIDDEN_RE = /[<>]|\d{6}[- ]?\d{4}|https?:\/\//iu;
+
+  function cleanWatchlistLabel(value) {
+    const cleaned = cleanPlainText(String(value || ''), 100);
+    if (!cleaned || WATCHLIST_FORBIDDEN_RE.test(cleaned)) return '';
+    return cleaned.normalize('NFKC').replace(/ +/g, ' ');
+  }
+
+  function parseAliases(raw) {
+    const list = Array.isArray(raw)
+      ? raw
+      : typeof raw === 'string'
+        ? raw.split(',')
+        : [];
+    const seen = new Set();
+    const out = [];
+    for (const entry of list) {
+      const clean = cleanWatchlistLabel(entry);
+      if (!clean) continue;
+      const key = clean.toLocaleLowerCase('da-DK');
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(clean);
+      if (out.length >= 12) break;
+    }
+    return out;
+  }
+
+  function sanitizeWatchlistItem(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const id = typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim().slice(0, 120) : null;
+    const name = cleanWatchlistLabel(raw.name || raw.legalName || '');
+    if (!name) return null;
+    const rawKind = String(raw.kind || raw.category || '').toLowerCase();
+    const kind = Object.hasOwn(WATCHLIST_KINDS, rawKind)
+      ? rawKind
+      : (rawKind === 'assurance' ? 'topic' : 'client');
+    const rawPrio = String(raw.priority || '').toLowerCase();
+    const priority = rawPrio === 'high' ? 'high' : 'normal';
+    const active = raw.active !== false && String(raw.status || 'active').toLowerCase() !== 'paused';
+    const aliases = parseAliases(raw.aliases);
+    const clientIds = kind === 'client' || !Array.isArray(raw.clientIds)
+      ? []
+      : [...new Set(raw.clientIds.filter(v => typeof v === 'string' && v.trim()).map(v => v.trim().slice(0, 120)))].slice(0, 100);
+    return Object.freeze({
+      id,
+      name,
+      kind,
+      kindLabel: WATCHLIST_KINDS[kind].label,
+      kindLevel: WATCHLIST_KINDS[kind].level,
+      aliases: Object.freeze(aliases),
+      clientIds: Object.freeze(clientIds),
+      priority,
+      priorityLabel: WATCHLIST_PRIORITIES[priority].label,
+      priorityLevel: WATCHLIST_PRIORITIES[priority].level,
+      priorityRank: WATCHLIST_PRIORITIES[priority].rank,
+      active,
+      activeLabel: active ? 'Aktiv' : 'På pause',
+      visibility: 'owner_private',
+    });
+  }
+
+  function filterWatchlistItems(items, { kind = 'all', state = 'all', query = '' } = {}) {
+    const terms = normalizeSearchText(query).split(' ').filter(Boolean);
+    return (Array.isArray(items) ? items : []).filter(item => {
+      if (!item) return false;
+      if (kind !== 'all' && item.kind !== kind) return false;
+      if (state === 'active' && !item.active) return false;
+      if (state === 'paused' && item.active) return false;
+      if (state === 'high' && item.priority !== 'high') return false;
+      if (!terms.length) return true;
+      const hay = normalizeSearchText([
+        item.name,
+        ...item.aliases,
+        item.kindLabel,
+        item.priorityLabel,
+      ].join(' '));
+      return terms.every(term => hay.includes(term));
+    }).sort((a, b) => Number(b.active) - Number(a.active) || b.priorityRank - a.priorityRank || a.name.localeCompare(b.name, 'da'));
+  }
+
+  function isWatchlistAllowedInSurface(surface) {
+    return surface === 'owner_private';
+  }
+
+  globalThis.JarvisWatchlistUi = Object.freeze({
+    KINDS: WATCHLIST_KINDS,
+    PRIORITIES: WATCHLIST_PRIORITIES,
+    cleanLabel: cleanWatchlistLabel,
+    parseAliases,
+    sanitizeItem: sanitizeWatchlistItem,
+    filterItems: filterWatchlistItems,
+    isAllowedInSurface: isWatchlistAllowedInSurface,
+    containsSecret: value => MEMORY_SECRET_RE.test(String(value || '')) || WATCHLIST_FORBIDDEN_RE.test(String(value || '')),
+  });
+
+  // --- A12-W: Private Professional Briefing (contract v1, owner-only pure helpers) ---
+  const BRIEFING_INCIDENT_TYPES = Object.freeze({
+    outage: Object.freeze({ label: 'Nedbrud', level: 'red' }),
+    degradation: Object.freeze({ label: 'Driftsforstyrrelse', level: 'yellow' }),
+    advisory: Object.freeze({ label: 'Sårbarhedsadvarsel', level: 'yellow' }),
+    reported_incident: Object.freeze({ label: 'Rapporteret hændelse', level: 'yellow' }),
+    confirmed_breach: Object.freeze({ label: 'Bekræftet brud hos udbyder', level: 'red' }),
+  });
+
+  const BRIEFING_INCIDENT_STATES = Object.freeze({
+    investigating: Object.freeze({ label: 'Under undersøgelse', level: 'yellow' }),
+    mitigated: Object.freeze({ label: 'Delvist afhjulpet', level: 'yellow' }),
+    resolved: Object.freeze({ label: 'Løst', level: 'green' }),
+    corrected: Object.freeze({ label: 'Korrigeret', level: 'neutral' }),
+    withdrawn: Object.freeze({ label: 'Trukket tilbage', level: 'neutral' }),
+  });
+
+  const BRIEFING_INCIDENT_CHANGES = Object.freeze({
+    new: Object.freeze({ label: 'Ny', level: 'yellow' }),
+    updated: Object.freeze({ label: 'Opdateret', level: 'yellow' }),
+    unchanged: Object.freeze({ label: 'Uændret', level: 'neutral' }),
+    resolved: Object.freeze({ label: 'Løst', level: 'green' }),
+    corrected: Object.freeze({ label: 'Korrigeret', level: 'neutral' }),
+    withdrawn: Object.freeze({ label: 'Trukket tilbage', level: 'neutral' }),
+  });
+
+  const BRIEFING_MATCH_LEVELS = Object.freeze({
+    matched: Object.freeze({ label: 'Registreret afhængighed', level: 'yellow' }),
+    possible: Object.freeze({ label: 'Mulig relevans', level: 'neutral' }),
+  });
+
+  const BRIEFING_NORDIC_JURISDICTIONS = Object.freeze({
+    DK: 'Danmark (DK)',
+    SE: 'Sverige (SE)',
+    NO: 'Norge (NO)',
+    FI: 'Finland (FI)',
+    IS: 'Island (IS)',
+    EU: 'EU',
+    EEA: 'EØS (EEA)',
+    INT: 'Internationalt (INT)',
+  });
+
+  const BRIEFING_NORDIC_STAGES = Object.freeze({
+    consultation: Object.freeze({ label: 'Høring (ikke bindende krav)', level: 'neutral' }),
+    proposal: Object.freeze({ label: 'Forslag (ikke vedtaget)', level: 'neutral' }),
+    guidance: Object.freeze({ label: 'Vejledning', level: 'neutral' }),
+    adopted: Object.freeze({ label: 'Vedtaget krav', level: 'yellow' }),
+    inspection: Object.freeze({ label: 'Tilsyn / kvalitetskontrol', level: 'yellow' }),
+    news: Object.freeze({ label: 'Faglig nyhed', level: 'neutral' }),
+  });
+
+  const BRIEFING_SOURCE_STATES = Object.freeze({
+    fresh: Object.freeze({ label: 'Opdateret', level: 'green' }),
+    delayed: Object.freeze({ label: 'Forsinket', level: 'yellow' }),
+    unavailable: Object.freeze({ label: 'Utilgængelig', level: 'yellow' }),
+    unconfigured: Object.freeze({ label: 'Ikke opsat', level: 'neutral' }),
+  });
+
+  const BRIEFING_ISO_INSTANT_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/;
+  const BRIEFING_DATE_ONLY_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+  const BRIEFING_PRIVATE_HOST_RE = /^(?:localhost|127\.|10\.|192\.168\.|169\.254\.|172\.(?:1[6-9]|2\d|3[01])\.|0\.0\.0\.0|\[?::1\]?$|\[?fc|\[?fd|\[?fe80)|\.local$/i;
+
+  function briefingText(value, maxLen = 400) {
+    if (typeof value !== 'string') return '';
+    return value.replace(/[\x00-\x1f\x7f]+/g, ' ').trim().slice(0, maxLen);
+  }
+
+  function formatBriefingInstant(value) {
+    if (typeof value !== 'string' || !BRIEFING_ISO_INSTANT_RE.test(value.trim())) return null;
+    const ms = Date.parse(value.trim());
+    if (!Number.isFinite(ms)) return null;
+    return new Date(ms).toLocaleString('da-DK', {
+      timeZone: 'Europe/Copenhagen',
+      dateStyle: 'short',
+      timeStyle: 'short',
+      hourCycle: 'h23',
+    });
+  }
+
+  function validateBriefingDateOnly(value) {
+    if (value == null || value === '') return null;
+    if (typeof value !== 'string') return undefined;
+    const trimmed = value.trim();
+    const m = trimmed.match(BRIEFING_DATE_ONLY_RE);
+    if (!m) return undefined;
+    const year = Number(m[1]), month = Number(m[2]), day = Number(m[3]);
+    const check = new Date(Date.UTC(year, month - 1, day));
+    if (check.getUTCFullYear() !== year || check.getUTCMonth() + 1 !== month || check.getUTCDate() !== day) return undefined;
+    return trimmed;
+  }
+
+  function validateBriefingHttpsUrl(value) {
+    if (typeof value !== 'string') return null;
+    const raw = value.trim();
+    if (!raw || raw.length > 2048 || /[\x00-\x1f\x7f\s]/.test(raw)) return null;
+    try {
+      const parsed = new URL(raw);
+      if (parsed.protocol !== 'https:') return null;
+      if (parsed.username || parsed.password) return null;
+      if (!parsed.hostname || BRIEFING_PRIVATE_HOST_RE.test(parsed.hostname)) return null;
+      return parsed.href;
+    } catch {
+      return null;
+    }
+  }
+
+  function isNonNegativeInt(n) {
+    return typeof n === 'number' && Number.isInteger(n) && n >= 0;
+  }
+
+  function sanitizeBriefingSources(rawSources) {
+    if (!Array.isArray(rawSources) || rawSources.length === 0) return null;
+    const list = [];
+    for (const raw of rawSources.slice(0, 8)) {
+      if (!raw || typeof raw !== 'object') return null;
+      const label = briefingText(raw.label, 160);
+      const url = validateBriefingHttpsUrl(raw.url);
+      const publishedText = raw.publishedAt === null ? null : formatBriefingInstant(raw.publishedAt);
+      if (!label) return null;
+      if (raw.publishedAt !== null && raw.publishedAt !== undefined && !publishedText) return null;
+      list.push(Object.freeze({
+        label,
+        url,
+        publishedAt: typeof raw.publishedAt === 'string' ? raw.publishedAt.trim() : null,
+        publishedText: publishedText || 'Ukendt publiceringstidspunkt',
+      }));
+    }
+    return list.length ? Object.freeze(list) : null;
+  }
+
+  function sanitizeBriefingCoverage(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const { fresh, delayed, unavailable, unconfigured, issues } = raw;
+    if (!isNonNegativeInt(fresh) || !isNonNegativeInt(delayed) || !isNonNegativeInt(unavailable) || !isNonNegativeInt(unconfigured)) {
+      return null;
+    }
+    if (!Array.isArray(issues)) return null;
+    const cleanIssues = [];
+    for (const issue of issues.slice(0, 20)) {
+      if (!issue || typeof issue !== 'object') return null;
+      const name = briefingText(issue.name, 140);
+      if (!name) return null;
+      const stateKey = String(issue.state || '').toLowerCase();
+      const stateMeta = Object.hasOwn(BRIEFING_SOURCE_STATES, stateKey)
+        ? BRIEFING_SOURCE_STATES[stateKey]
+        : { label: 'Ukendt kildestatus', level: 'yellow' };
+      const lastAttemptText = issue.lastAttemptAt == null ? null : formatBriefingInstant(issue.lastAttemptAt);
+      const lastSuccessText = issue.lastSuccessAt == null ? null : formatBriefingInstant(issue.lastSuccessAt);
+      if (issue.lastAttemptAt != null && !lastAttemptText) return null;
+      if (issue.lastSuccessAt != null && !lastSuccessText) return null;
+      cleanIssues.push(Object.freeze({
+        name,
+        state: stateKey || 'unknown',
+        stateLabel: stateMeta.label,
+        stateLevel: stateMeta.level,
+        lastAttemptText: lastAttemptText || 'Ikke forsøgt',
+        lastSuccessText: lastSuccessText || 'Ingen tidligere succes',
+      }));
+    }
+    const total = fresh + delayed + unavailable + unconfigured;
+    const gaps = delayed + unavailable + unconfigured + cleanIssues.length;
+    const status = (total === 0 || (fresh === 0 && delayed === 0 && unavailable === 0 && unconfigured > 0))
+      ? 'unconfigured'
+      : (gaps === 0 && fresh > 0 ? 'fresh' : (fresh > 0 ? 'partial' : 'unavailable'));
+    const statusMeta = status === 'fresh'
+      ? { label: 'Kilder opdateret', level: 'green' }
+      : status === 'partial'
+        ? { label: 'Delvis dækning', level: 'yellow' }
+        : status === 'unconfigured'
+          ? { label: 'Ingen kilder opsat', level: 'neutral' }
+          : { label: 'Kilder utilgængelige', level: 'yellow' };
+    return Object.freeze({
+      fresh,
+      delayed,
+      unavailable,
+      unconfigured,
+      total,
+      gaps,
+      canAllClear: status === 'fresh',
+      status,
+      statusLabel: statusMeta.label,
+      statusLevel: statusMeta.level,
+      issues: Object.freeze(cleanIssues),
+    });
+  }
+
+  function sanitizeBriefingIncident(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const id = briefingText(raw.id, 120);
+    const title = briefingText(raw.title, 220);
+    if (!id || !title) return null;
+    const verifiedText = formatBriefingInstant(raw.verifiedAt);
+    if (!verifiedText) return null;
+    const occurredText = raw.occurredAt == null ? null : formatBriefingInstant(raw.occurredAt);
+    if (raw.occurredAt != null && !occurredText) return null;
+    const sources = sanitizeBriefingSources(raw.sources);
+    if (!sources) return null;
+    if (!Array.isArray(raw.matches)) return null;
+    const matches = [];
+    for (const m of raw.matches.slice(0, 50)) {
+      if (!m || typeof m !== 'object') return null;
+      const mid = briefingText(m.id, 120);
+      const name = briefingText(m.name, 140);
+      const reason = briefingText(m.reason, 280);
+      if (!mid || !name) return null;
+      const matchKey = String(m.match || '').toLowerCase();
+      const matchMeta = Object.hasOwn(BRIEFING_MATCH_LEVELS, matchKey)
+        ? BRIEFING_MATCH_LEVELS[matchKey]
+        : { label: 'Relevans ikke afklaret', level: 'neutral' };
+      matches.push(Object.freeze({
+        id: mid,
+        name,
+        match: matchKey || 'unknown',
+        matchLabel: matchMeta.label,
+        matchLevel: matchMeta.level,
+        reason: reason || 'Registreret i privat overvågning.',
+      }));
+    }
+    const typeKey = String(raw.type || '').toLowerCase();
+    const typeMeta = Object.hasOwn(BRIEFING_INCIDENT_TYPES, typeKey)
+      ? BRIEFING_INCIDENT_TYPES[typeKey]
+      : { label: 'Ukendt hændelsestype', level: 'neutral' };
+    const stateKey = String(raw.state || '').toLowerCase();
+    const stateMeta = Object.hasOwn(BRIEFING_INCIDENT_STATES, stateKey)
+      ? BRIEFING_INCIDENT_STATES[stateKey]
+      : { label: 'Ukendt status', level: 'neutral' };
+    const changeKey = String(raw.change || '').toLowerCase();
+    const changeMeta = Object.hasOwn(BRIEFING_INCIDENT_CHANGES, changeKey)
+      ? BRIEFING_INCIDENT_CHANGES[changeKey]
+      : { label: 'Statusændring ukendt', level: 'neutral' };
+    const followUp = raw.followUp == null ? '' : briefingText(raw.followUp, 360);
+    return Object.freeze({
+      id,
+      title,
+      type: typeKey || 'unknown',
+      typeLabel: typeMeta.label,
+      typeLevel: typeMeta.level,
+      state: stateKey || 'unknown',
+      stateLabel: stateMeta.label,
+      stateLevel: stateMeta.level,
+      change: changeKey || 'unknown',
+      changeLabel: changeMeta.label,
+      changeLevel: changeMeta.level,
+      occurredText: occurredText || 'Ukendt tidspunkt',
+      verifiedText,
+      matches: Object.freeze(matches),
+      hasPossibleMatch: matches.some(m => m.match === 'possible'),
+      hasDirectMatch: matches.some(m => m.match === 'matched'),
+      isAdvisory: typeKey === 'advisory',
+      followUp,
+      sources,
+    });
+  }
+
+  function sanitizeBriefingNordic(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const id = briefingText(raw.id, 120);
+    const title = briefingText(raw.title, 220);
+    const relevance = briefingText(raw.relevance, 360);
+    if (!id || !title || !relevance) return null;
+    const deadline = validateBriefingDateOnly(raw.deadline);
+    const effectiveDate = validateBriefingDateOnly(raw.effectiveDate);
+    if (deadline === undefined || effectiveDate === undefined) return null;
+    const sources = sanitizeBriefingSources(raw.sources);
+    if (!sources) return null;
+    const jurKey = String(raw.jurisdiction || '').toUpperCase();
+    const jurisdictionLabel = Object.hasOwn(BRIEFING_NORDIC_JURISDICTIONS, jurKey)
+      ? BRIEFING_NORDIC_JURISDICTIONS[jurKey]
+      : 'Ukendt jurisdiktion';
+    const stageKey = String(raw.stage || '').toLowerCase();
+    const stageMeta = Object.hasOwn(BRIEFING_NORDIC_STAGES, stageKey)
+      ? BRIEFING_NORDIC_STAGES[stageKey]
+      : { label: 'Ukendt fase', level: 'neutral' };
+    return Object.freeze({
+      id,
+      title,
+      relevance,
+      jurisdiction: jurKey || 'UNKNOWN',
+      jurisdictionLabel,
+      stage: stageKey || 'unknown',
+      stageLabel: stageMeta.label,
+      stageLevel: stageMeta.level,
+      deadline,
+      deadlineText: deadline || 'Ingen frist angivet',
+      effectiveDate,
+      effectiveDateText: effectiveDate || 'Ikke fastsat',
+      publishedText: sources[0]?.publishedText || 'Ukendt publiceringstidspunkt',
+      sources,
+    });
+  }
+
+  function parseProfessionalBriefing(raw, { minWatchlistRevision = 0 } = {}) {
+    if (!raw || typeof raw !== 'object') {
+      return { ok: false, reason: 'invalid_payload', message: 'Ugyldigt svar fra faglig morgenbriefing. Ingen frikendelse kan gives.' };
+    }
+    if (raw.version !== 1) {
+      return { ok: false, reason: 'unsupported_version', message: 'Ukendt eller ikke-understøttet briefingversion. Ingen frikendelse kan gives.' };
+    }
+    const generatedText = formatBriefingInstant(raw.generatedAt);
+    if (!generatedText || !isNonNegativeInt(raw.watchlistRevision)) {
+      return { ok: false, reason: 'invalid_metadata', message: 'Briefingen mangler gyldigt tidspunkt eller revisionsnummer. Ingen frikendelse kan gives.' };
+    }
+    if (raw.watchlistRevision < minWatchlistRevision) {
+      return { ok: false, staleRevision: true, reason: 'stale_revision', message: 'Modtog en forældet briefing-revision efter overvågningsændring. Opdaterer igen.' };
+    }
+    if (!raw.incidents || typeof raw.incidents !== 'object' || !Array.isArray(raw.incidents.items)
+        || !raw.nordic || typeof raw.nordic !== 'object' || !Array.isArray(raw.nordic.items)) {
+      return { ok: false, reason: 'missing_sections', message: 'Briefingen mangler påkrævede sektioner. Ingen frikendelse kan gives.' };
+    }
+    const incCoverage = sanitizeBriefingCoverage(raw.incidents.coverage);
+    const nordicCoverage = sanitizeBriefingCoverage(raw.nordic.coverage);
+    if (!incCoverage || !nordicCoverage) {
+      return { ok: false, reason: 'invalid_coverage', message: 'Kildedækningen er ugyldig. Ingen frikendelse kan gives.' };
+    }
+    const incidents = [];
+    for (const row of raw.incidents.items.slice(0, 50)) {
+      const clean = sanitizeBriefingIncident(row);
+      if (!clean) return { ok: false, reason: 'invalid_incident', message: 'En hændelse indeholder ugyldige felter eller tidspunkter. Ingen frikendelse kan gives.' };
+      incidents.push(clean);
+    }
+    const nordic = [];
+    for (const row of raw.nordic.items.slice(0, 50)) {
+      const clean = sanitizeBriefingNordic(row);
+      if (!clean) return { ok: false, reason: 'invalid_nordic', message: 'En nordisk opdatering indeholder ugyldige felter eller datoer. Ingen frikendelse kan gives.' };
+      nordic.push(clean);
+    }
+    const modeLabel = raw.mode === 'private_preview' ? 'Privat forhåndsvisning' : 'Privat visning';
+    const dataModeKey = typeof raw.dataMode === 'string' ? raw.dataMode.trim().toLowerCase() : '';
+    const dataModeMeta = dataModeKey === 'offline_replay'
+      ? { label: 'Testdata · ingen liveovervågning', level: 'yellow' }
+      : dataModeKey === 'unconfigured'
+        ? { label: 'Ikke konfigureret · ingen liveovervågning', level: 'neutral' }
+        : { label: 'Ingen liveovervågning dokumenteret', level: 'yellow' };
+    return Object.freeze({
+      ok: true,
+      version: 1,
+      mode: typeof raw.mode === 'string' ? raw.mode : 'unknown',
+      modeLabel,
+      dataMode: dataModeKey || 'unknown',
+      dataModeLabel: dataModeMeta.label,
+      dataModeLevel: dataModeMeta.level,
+      generatedAt: raw.generatedAt,
+      generatedText,
+      watchlistRevision: raw.watchlistRevision,
+      incidents: Object.freeze({ coverage: incCoverage, items: Object.freeze(incidents) }),
+      nordic: Object.freeze({ coverage: nordicCoverage, items: Object.freeze(nordic) }),
+    });
+  }
+
+  function briefingEmptyMessage(coverage, kind = 'incidents') {
+    if (!coverage || coverage.status === 'unconfigured') {
+      return 'Ingen kilder er konfigureret endnu. Ingen frikendelse kan gives.';
+    }
+    if (!coverage.canAllClear) {
+      return 'Ingen registrerede emner i de tilgængelige kilder, men kildedækningen er ufuldstændig — ingen fuld frikendelse.';
+    }
+    return kind === 'incidents'
+      ? 'Ingen nye verificerede hændelser i kontrollerede kilder.'
+      : 'Ingen nye nordiske opdateringer i kontrollerede kilder.';
+  }
+
+  globalThis.JarvisProfessionalBriefing = Object.freeze({
+    INCIDENT_TYPES: BRIEFING_INCIDENT_TYPES,
+    INCIDENT_STATES: BRIEFING_INCIDENT_STATES,
+    INCIDENT_CHANGES: BRIEFING_INCIDENT_CHANGES,
+    MATCH_LEVELS: BRIEFING_MATCH_LEVELS,
+    NORDIC_JURISDICTIONS: BRIEFING_NORDIC_JURISDICTIONS,
+    NORDIC_STAGES: BRIEFING_NORDIC_STAGES,
+    SOURCE_STATES: BRIEFING_SOURCE_STATES,
+    formatInstant: formatBriefingInstant,
+    validateDateOnly: validateBriefingDateOnly,
+    validateHttpsUrl: validateBriefingHttpsUrl,
+    sanitizeCoverage: sanitizeBriefingCoverage,
+    parsePayload: parseProfessionalBriefing,
+    emptyMessage: briefingEmptyMessage,
+  });
+
   if (typeof document === 'undefined') return;
 
   function mount({ navigate, onStopVoice }) {
@@ -1154,6 +1768,9 @@
 
     function setTab(tab, { silent = false, preserveHash = false } = {}) {
       activeTab = AGENTS_TABS.includes(tab) ? tab : 'overview';
+      if (activeTab !== 'overview' && typeof resetProfessionalBriefing === 'function') {
+        resetProfessionalBriefing();
+      }
       const tabButtons = typeof document.querySelectorAll === 'function'
         ? document.querySelectorAll('[data-agents-tab]')
         : [];
@@ -1619,6 +2236,9 @@
         });
         if (stopped === true && typeof onStopVoice === 'function') onStopVoice();
         renderAssistantControl(data);
+        if (stopped !== undefined && typeof invalidateProfessionalBriefing === 'function') {
+          invalidateProfessionalBriefing(watchlistRevision);
+        }
         if (stopped !== undefined) toast(stopped ? 'Alt er stoppet.' : 'ASTINUS er genoptaget.');
       } catch (error) {
         toast(error.message);
@@ -1764,6 +2384,8 @@
       latestOcSkills = [];
       byId('tools-cap-lanes')?.replaceChildren();
       byId('tools-cap-list')?.replaceChildren();
+      byId('tools-cap-health-summary')?.replaceChildren();
+      byId('tools-cap-health-summary')?.classList.add('hidden');
       if (byId('tools-cap-mode-note')) byId('tools-cap-mode-note').textContent = '';
       if (byId('tools-cap-counts')) byId('tools-cap-counts').textContent = '';
       if (byId('tools-cap-search')) byId('tools-cap-search').value = '';
@@ -1789,7 +2411,6 @@
         btn.setAttribute?.('aria-pressed', String(active));
       }
     }
-    byId('logout-settings')?.addEventListener('click', resetToolCapabilities);
 
     function currentPrivateLocalState() {
       const storage = typeof localStorage !== 'undefined' ? localStorage : null;
@@ -1817,15 +2438,48 @@
         modeNote.textContent = capError ? `${capError} ${modeInfo.note}` : modeInfo.note;
       }
 
+      const lanes = buildCoreLanes({
+        capabilities: capPayload,
+        openClawConn: latestOcConn,
+        openclawSkills: latestOcSkills,
+        mode: modeInfo.mode,
+        stopped: effectiveStopped,
+      });
+
+      const tools = Array.isArray(capPayload?.tools)
+        ? capPayload.tools.map(sanitizeCapabilityRow).filter(Boolean)
+        : [];
+
+      const healthSummary = byId('tools-cap-health-summary');
+      if (healthSummary) {
+        const unavailableLanes = lanes.filter(l => l.state === 'disabled' || l.state === 'blocked' || l.state === 'unverified');
+        const staleTools = tools.filter(t => formatToolCheckedAt(t.checkedAt).stale);
+        const badges = [];
+        if (effectiveStopped) badges.push(pill('red', 'Stop aktiv · alle kald blokeret'));
+        if (unavailableLanes.length) {
+          badges.push(pill('yellow', `${unavailableLanes.length} ubekræftede/utilgængelige`));
+          badges.push(el('span', {
+            className: 'muted small-text',
+            text: unavailableLanes.map(l => l.title).join(' · '),
+          }));
+        }
+        if (staleTools.length) {
+          badges.push(pill('yellow', `${staleTools.length} forældede kontroller (>24t)`));
+        }
+        if (capPayload?.fallbackProvider) {
+          badges.push(pill('yellow', `Fallback-udbyder: ${toolProviderLabel(capPayload.fallbackProvider)}`));
+        }
+        if (badges.length) {
+          healthSummary.classList.remove('hidden');
+          healthSummary.replaceChildren(...badges);
+        } else {
+          healthSummary.replaceChildren();
+          healthSummary.classList.add('hidden');
+        }
+      }
+
       const lanesHost = byId('tools-cap-lanes');
       if (lanesHost) {
-        const lanes = buildCoreLanes({
-          capabilities: capPayload,
-          openClawConn: latestOcConn,
-          openclawSkills: latestOcSkills,
-          mode: modeInfo.mode,
-          stopped: effectiveStopped,
-        });
         lanesHost.replaceChildren(...lanes.map(lane => {
           const stateClass = lane.state === 'blocked' ? ' is-blocked' : lane.state === 'unverified' ? ' is-unverified' : '';
           return el('article', {
@@ -1853,10 +2507,6 @@
           ));
         }));
       }
-
-      const tools = Array.isArray(capPayload?.tools)
-        ? capPayload.tools.map(sanitizeCapabilityRow).filter(Boolean)
-        : [];
       const countsNode = byId('tools-cap-counts');
       if (countsNode) {
         if (capError) {
@@ -2020,7 +2670,1454 @@
       } else {
         setTimeout(() => { renderToolCapabilities(); }, 0);
       }
+      setTimeout(() => {
+        renderPersonalMemory();
+        renderWatchlist();
+      }, 0);
     });
+
+    // --- A11: Personal Memory Management controller ---
+    let memoryItems = [];
+    let memoryError = '';
+    let memoryFilter = 'all';
+    let memoryQuery = '';
+    let memoryFormCategory = 'preference';
+    let memoryFormOpen = false;
+    let memoryEpoch = 0;
+
+    function syncPillGroup(groupSelector, dataKey, activeValue) {
+      const buttons = typeof document.querySelectorAll === 'function'
+        ? document.querySelectorAll(groupSelector)
+        : [];
+      for (const btn of buttons) {
+        const match = btn.dataset?.[dataKey] === activeValue;
+        btn.setAttribute?.('aria-pressed', String(match));
+      }
+    }
+
+    function closeMemoryForm() {
+      memoryFormOpen = false;
+      const form = byId('memory-add-form');
+      if (form) form.classList.add('hidden');
+      const toggle = byId('memory-add-toggle');
+      if (toggle) toggle.setAttribute('aria-expanded', 'false');
+      if (byId('memory-edit-id')) byId('memory-edit-id').value = '';
+      if (byId('memory-edit-rev')) byId('memory-edit-rev').value = '';
+      if (byId('memory-add-subject')) byId('memory-add-subject').value = '';
+      if (byId('memory-add-value')) byId('memory-add-value').value = '';
+      if (byId('memory-add-expiry')) byId('memory-add-expiry').value = '';
+      if (byId('memory-add-submit')) byId('memory-add-submit').textContent = 'Gem som forslag';
+      memoryFormCategory = 'preference';
+      syncPillGroup('#memory-add-categories [data-memory-cat]', 'memoryCat', memoryFormCategory);
+    }
+
+    function openMemoryForm(item = null) {
+      memoryFormOpen = true;
+      const form = byId('memory-add-form');
+      if (form) form.classList.remove('hidden');
+      const toggle = byId('memory-add-toggle');
+      if (toggle) toggle.setAttribute('aria-expanded', 'true');
+      if (item) {
+        const patchExisting = !item.confirmed;
+        memoryFormCategory = item.category || 'preference';
+        if (byId('memory-edit-id')) byId('memory-edit-id').value = patchExisting ? item.id : '';
+        if (byId('memory-edit-rev')) byId('memory-edit-rev').value = patchExisting ? String(item.revision || 1) : '';
+        if (byId('memory-add-subject')) byId('memory-add-subject').value = item.subject;
+        if (byId('memory-add-value')) byId('memory-add-value').value = item.value;
+        if (byId('memory-add-expiry')) byId('memory-add-expiry').value = item.expiresDateInput || '';
+        if (byId('memory-add-submit')) {
+          byId('memory-add-submit').textContent = patchExisting ? 'Gem ændringer' : 'Gem rettelse som forslag';
+        }
+      } else {
+        memoryFormCategory = 'preference';
+        if (byId('memory-edit-id')) byId('memory-edit-id').value = '';
+        if (byId('memory-edit-rev')) byId('memory-edit-rev').value = '';
+        if (byId('memory-add-subject')) byId('memory-add-subject').value = '';
+        if (byId('memory-add-value')) byId('memory-add-value').value = '';
+        if (byId('memory-add-expiry')) byId('memory-add-expiry').value = '';
+        if (byId('memory-add-submit')) byId('memory-add-submit').textContent = 'Gem som forslag';
+      }
+      syncPillGroup('#memory-add-categories [data-memory-cat]', 'memoryCat', memoryFormCategory);
+      byId('memory-add-subject')?.focus?.();
+    }
+
+    function resetPersonalMemory() {
+      memoryEpoch++;
+      memoryItems = [];
+      memoryError = '';
+      memoryFilter = 'all';
+      memoryQuery = '';
+      closeMemoryForm();
+      if (byId('memory-search')) byId('memory-search').value = '';
+      byId('memory-search-clear')?.classList.add('hidden');
+      if (byId('memory-count-pill')) byId('memory-count-pill').textContent = '0';
+      if (byId('memory-status-note')) byId('memory-status-note').textContent = '';
+      byId('memory-suggested-list')?.replaceChildren();
+      byId('memory-approved-list')?.replaceChildren();
+      syncPillGroup('#memory-filters [data-memory-filter]', 'memoryFilter', 'all');
+    }
+
+    function renderPersonalMemory() {
+      const card = byId('personal-memory-card');
+      if (!card) return;
+      const countPill = byId('memory-count-pill');
+      const statusNote = byId('memory-status-note');
+      const suggestedHost = byId('memory-suggested-list');
+      const approvedHost = byId('memory-approved-list');
+      const clearBtn = byId('memory-search-clear');
+      if (clearBtn) clearBtn.classList.toggle('hidden', !memoryQuery.trim());
+
+      const sanitized = memoryItems.map(item => sanitizeMemoryClaim(item)).filter(Boolean);
+      const filtered = filterMemoryClaims(sanitized, { filter: memoryFilter, query: memoryQuery });
+      const suggested = filtered.filter(item => !item.confirmed);
+      const approved = filtered.filter(item => item.confirmed);
+
+      if (countPill) {
+        const totalSuggested = sanitized.filter(item => !item.confirmed).length;
+        const totalApproved = sanitized.filter(item => item.confirmed).length;
+        countPill.textContent = totalSuggested > 0
+          ? `${totalApproved} godkendt · ${totalSuggested} forslag`
+          : `${totalApproved} godkendt`;
+      }
+
+      if (statusNote) {
+        if (memoryError) {
+          statusNote.textContent = memoryError;
+        } else {
+          const privPrefix = currentPrivateLocalState()
+            ? 'Privat (Lokal): hukommelsen læses og redigeres lokalt uden sky-synkronisering. '
+            : '';
+          statusNote.textContent = `${privPrefix}${globalThis.JarvisMemoryUi.nonPrivilegeNote}`;
+        }
+      }
+
+      const buildMemoryCard = item => {
+        const cardCls = `memory-item-card${item.expired ? ' is-expired' : (!item.confirmed ? ' is-suggested' : '')}`;
+        return el('article', {
+          className: cardCls,
+          role: 'listitem',
+          dataset: { memoryId: item.id, memoryStatus: item.status, memoryCategory: item.category },
+        },
+        el('div', { className: 'card-head' },
+          el('div', { className: 'row-actions' },
+            pill(item.statusLevel, item.statusLabel),
+            pill('neutral', item.categoryLabel),
+            el('strong', { text: item.subject }),
+          ),
+          el('span', { className: 'muted small-text mono-data', text: item.expiresText }),
+        ),
+        el('div', { text: item.value }),
+        el('div', { className: 'tool-cap-meta' },
+          el('span', {}, 'Kilde: ', el('strong', { text: item.sourceLabel })),
+          item.updatedText ? el('span', {}, 'Opdateret: ', el('strong', { text: item.updatedText })) : null,
+          item.reason ? el('span', { text: item.reason }) : null,
+        ),
+        el('div', { className: 'row-actions' },
+          !item.confirmed ? el('button', {
+            type: 'button',
+            className: 'primary compact-btn',
+            text: 'Godkend',
+            onClick: async () => {
+              try {
+                await api(`/api/personal-claims/${encodeURIComponent(item.id)}/confirm`, {
+                  method: 'POST',
+                  body: JSON.stringify({ expectedRevision: item.revision }),
+                });
+                await refreshPersonalMemory();
+                toast(`Godkendt i personlig hukommelse: ${item.subject}`);
+              } catch (error) { toast(error.message || 'Kunne ikke godkende hukommelse.'); }
+            },
+          }) : null,
+          el('button', {
+            type: 'button',
+            className: 'secondary compact-btn',
+            text: 'Redigér',
+            onClick: () => openMemoryForm(item),
+          }),
+          el('button', {
+            type: 'button',
+            className: 'ghost compact-btn',
+            text: item.confirmed ? 'Arkivér' : 'Afvis',
+            onClick: async () => {
+              try {
+                await api(`/api/personal-claims/${encodeURIComponent(item.id)}/archive`, {
+                  method: 'POST',
+                  body: JSON.stringify({ expectedRevision: item.revision }),
+                });
+                await refreshPersonalMemory();
+                await refreshReviewedPreferences();
+                toast(item.confirmed ? 'Arkiveret. Oplysningen er ikke længere aktiv.' : `Forslag afvist: ${item.subject}`);
+              } catch (error) { toast(error.message || 'Kunne ikke slette hukommelse.'); }
+            },
+          }),
+        ));
+      };
+
+      if (suggestedHost) {
+        if (suggested.length) {
+          suggestedHost.replaceChildren(
+            el('strong', { className: 'small-text', text: `Foreslåede hukommelser (${suggested.length})` }),
+            ...suggested.map(buildMemoryCard),
+          );
+        } else {
+          suggestedHost.replaceChildren();
+        }
+      }
+
+      if (approvedHost) {
+        if (memoryError && !sanitized.length) {
+          approvedHost.replaceChildren(el('span', { className: 'muted small-text', text: memoryError }));
+        } else if (!approved.length && !suggested.length) {
+          approvedHost.replaceChildren(el('span', {
+            className: 'muted small-text',
+            text: memoryQuery.trim() || memoryFilter !== 'all'
+              ? 'Ingen hukommelser matcher dit filter.'
+              : 'Ingen godkendte eller foreslåede hukommelser endnu. Brug "+ Ny hukommelse" for at tilføje præferencer, husstandsmedlemmer eller faste rutiner.',
+          }));
+        } else if (approved.length) {
+          approvedHost.replaceChildren(
+            el('strong', { className: 'small-text', text: `Godkendte hukommelser (${approved.length})` }),
+            ...approved.map(buildMemoryCard),
+          );
+        } else {
+          approvedHost.replaceChildren();
+        }
+      }
+    }
+
+    async function refreshPersonalMemory() {
+      if (!byId('personal-memory-card') || !getToken()) return;
+      const reqEpoch = ++memoryEpoch;
+      const owner = getToken();
+      try {
+        const res = await api('/api/personal-claims');
+        if (reqEpoch !== memoryEpoch || owner !== getToken()) return;
+        memoryItems = Array.isArray(res?.claims) ? res.claims : [];
+        memoryError = '';
+        renderPersonalMemory();
+      } catch (error) {
+        if (reqEpoch !== memoryEpoch) return;
+        const status = Number(error?.status || 0);
+        memoryItems = [];
+        memoryError = status === 401 || status === 403
+          ? 'Adgang nægtet til personlig hukommelse. Log ind igen som ejer.'
+          : 'Personlig hukommelse er utilgængelig lige nu.';
+        renderPersonalMemory();
+      }
+    }
+
+    byId('memory-refresh-btn')?.addEventListener('click', () => {
+      refreshPersonalMemory().catch(() => {});
+    });
+    byId('memory-add-toggle')?.addEventListener('click', () => {
+      if (memoryFormOpen) closeMemoryForm();
+      else openMemoryForm(null);
+    });
+    byId('memory-add-cancel')?.addEventListener('click', closeMemoryForm);
+    byId('memory-add-categories')?.addEventListener('click', event => {
+      const btn = event.target?.closest?.('[data-memory-cat]');
+      if (!btn) return;
+      memoryFormCategory = btn.dataset.memoryCat || 'preference';
+      syncPillGroup('#memory-add-categories [data-memory-cat]', 'memoryCat', memoryFormCategory);
+    });
+    byId('memory-filters')?.addEventListener('click', event => {
+      const btn = event.target?.closest?.('[data-memory-filter]');
+      if (!btn) return;
+      memoryFilter = btn.dataset.memoryFilter || 'all';
+      syncPillGroup('#memory-filters [data-memory-filter]', 'memoryFilter', memoryFilter);
+      renderPersonalMemory();
+    });
+    byId('memory-search')?.addEventListener('input', event => {
+      memoryQuery = String(event.target?.value || '');
+      renderPersonalMemory();
+    });
+    byId('memory-search-clear')?.addEventListener('click', () => {
+      memoryQuery = '';
+      if (byId('memory-search')) byId('memory-search').value = '';
+      renderPersonalMemory();
+      byId('memory-search')?.focus?.();
+    });
+    byId('memory-add-form')?.addEventListener('submit', async event => {
+      event.preventDefault();
+      if (!getToken()) return;
+      const editId = String(byId('memory-edit-id')?.value || '').trim();
+      const editRev = Number(byId('memory-edit-rev')?.value || 1);
+      const subject = String(byId('memory-add-subject')?.value || '').trim();
+      const value = String(byId('memory-add-value')?.value || '').trim();
+      const expiryRaw = String(byId('memory-add-expiry')?.value || '').trim();
+      if (!subject || !value) return;
+      if (MEMORY_SECRET_RE.test(subject) || MEMORY_SECRET_RE.test(value)) {
+        toast('Gem aldrig adgangskoder, API-nøgler eller tokens i personlig hukommelse.');
+        return;
+      }
+      const expiresAt = /^\d{4}-\d{2}-\d{2}$/.test(expiryRaw) ? `${expiryRaw}T23:59:59Z` : null;
+      const apiCategory = toBackendMemoryCategory(memoryFormCategory);
+      try {
+        if (editId) {
+          await api(`/api/personal-claims/${encodeURIComponent(editId)}`, {
+            method: 'PATCH',
+            body: JSON.stringify({
+              expectedRevision: editRev,
+              value,
+              category: apiCategory,
+              ...(expiresAt ? { expiresAt } : { expiresAt: null }),
+            }),
+          });
+          toast(`Hukommelse opdateret: ${subject}`);
+        } else {
+          await api('/api/personal-claims', {
+            method: 'POST',
+            body: JSON.stringify({
+              subject,
+              value,
+              category: apiCategory,
+              ...(expiresAt ? { expiresAt } : {}),
+            }),
+          });
+          toast(`Foreslået hukommelse gemt: ${subject}`);
+        }
+        closeMemoryForm();
+        await refreshPersonalMemory();
+      } catch (error) {
+        toast(error.message || 'Kunne ikke gemme hukommelse.');
+      }
+    });
+
+    // --- A11: Reviewed Preferences (/api/assistant/preferences) ---
+    let prefsOpen = false;
+    let prefsLoaded = false;
+    let prefsData = null;
+    let prefsError = '';
+    let prefsEpoch = 0;
+
+    function resetReviewedPreferences() {
+      prefsEpoch++;
+      prefsOpen = false;
+      prefsLoaded = false;
+      prefsData = null;
+      prefsError = '';
+      byId('memory-prefs-panel')?.classList.add('hidden');
+      byId('memory-prefs-toggle')?.setAttribute('aria-expanded', 'false');
+      if (byId('memory-prefs-status')) byId('memory-prefs-status').textContent = '';
+      byId('memory-prefs-list')?.replaceChildren();
+    }
+
+    function renderReviewedPreferences() {
+      const panel = byId('memory-prefs-panel');
+      const toggle = byId('memory-prefs-toggle');
+      const statusEl = byId('memory-prefs-status');
+      const listHost = byId('memory-prefs-list');
+      if (panel) panel.classList.toggle('hidden', !prefsOpen);
+      if (toggle) toggle.setAttribute('aria-expanded', String(prefsOpen));
+      if (!prefsOpen) return;
+      if (statusEl) {
+        statusEl.textContent = prefsError || 'Nye præferencevalg oprettes som forslag og træder først i kraft efter din bekræftelse. Præferencer giver aldrig ekstra værktøjsrettigheder.';
+      }
+      if (!listHost) return;
+      if (prefsError && !prefsData) {
+        listHost.replaceChildren(el('span', { className: 'muted small-text', text: prefsError }));
+        return;
+      }
+      const groups = prefsData?.groups || {};
+      const records = Array.isArray(prefsData?.records) ? prefsData.records : [];
+      const keys = Object.keys(groups);
+      if (!keys.length) {
+        listHost.replaceChildren(el('span', { className: 'muted small-text', text: 'Ingen præferencegrupper tilgængelige.' }));
+        return;
+      }
+
+      const runPrefWrite = async (payload, okMsg) => {
+        try {
+          await api('/api/agent-hub/learning/reply-style', {
+            method: 'POST',
+            body: JSON.stringify(payload),
+          });
+          toast(okMsg);
+          await Promise.allSettled([refreshReviewedPreferences(), refreshPersonalMemory()]);
+        } catch (error) {
+          if (Number(error?.status) === 409) {
+            toast(error.message || 'Præferencen blev ændret — opdaterer listen.');
+            await Promise.allSettled([refreshReviewedPreferences(), refreshPersonalMemory()]);
+            return;
+          }
+          toast(error.message || 'Kunne ikke gemme præferencevalg.');
+        }
+      };
+
+      listHost.replaceChildren(...keys.map(groupKey => {
+        const spec = groups[groupKey];
+        const groupRecords = records.filter(r => r.group === groupKey);
+        const currentRec = groupRecords.find(r => r.status === 'proposed' || r.active) || groupRecords[0] || null;
+        const statusBadge = !currentRec
+          ? pill('neutral', 'Ikke valgt')
+          : currentRec.active
+            ? pill('green', 'Aktiv')
+            : currentRec.status === 'proposed'
+              ? pill('yellow', 'Afventer bekræftelse')
+              : pill('neutral', 'Udløbet / inaktiv');
+        const choiceEntries = Object.entries(spec?.choices || {});
+        return el('article', {
+          className: `memory-item-card${currentRec?.status === 'proposed' ? ' is-suggested' : ''}`,
+          dataset: { prefGroup: groupKey },
+        },
+        el('div', { className: 'card-head' },
+          el('strong', { text: spec?.label || groupKey }),
+          statusBadge,
+        ),
+        spec?.reason ? el('span', { className: 'muted small-text', text: spec.reason }) : null,
+        currentRec ? el('div', { className: 'tool-cap-meta' },
+          el('span', {}, 'Valg: ', el('strong', { text: spec?.choices?.[currentRec.choice] || currentRec.choice || '' })),
+          currentRec.expiresAt ? el('span', {}, 'Udløber: ', el('strong', { text: formatDateDa(currentRec.expiresAt) || '' })) : null,
+        ) : null,
+        el('div', { className: 'row-actions' },
+          ...(!currentRec || (!currentRec.active && currentRec.status !== 'proposed')
+            ? choiceEntries.map(([choiceKey, choiceLabel]) => el('button', {
+              type: 'button',
+              className: 'secondary compact-btn',
+              text: `Foreslå: ${choiceLabel}`,
+              onClick: () => runPrefWrite({ group: groupKey, action: 'propose', choice: choiceKey }, `Forslag gemt: ${spec?.label || groupKey}`),
+            }))
+            : []),
+          ...(currentRec && currentRec.status === 'proposed'
+            ? [
+              el('button', {
+                type: 'button',
+                className: 'primary compact-btn',
+                text: 'Bekræft valg',
+                onClick: async () => {
+                  try {
+                    await api(`/api/personal-claims/${encodeURIComponent(currentRec.id)}/confirm`, {
+                      method: 'POST',
+                      body: JSON.stringify({ expectedRevision: currentRec.revision }),
+                    });
+                    toast(`Bekræftet: ${spec?.label || groupKey}`);
+                    await Promise.allSettled([refreshReviewedPreferences(), refreshPersonalMemory()]);
+                  } catch (error) {
+                    toast(error.message || 'Kunne ikke bekræfte valget.');
+                    if (Number(error?.status) === 409) await refreshReviewedPreferences();
+                  }
+                },
+              }),
+              ...choiceEntries.filter(([choiceKey]) => choiceKey !== currentRec.choice).map(([choiceKey, choiceLabel]) => el('button', {
+                type: 'button',
+                className: 'secondary compact-btn',
+                text: `Skift til: ${choiceLabel}`,
+                onClick: () => runPrefWrite({
+                  group: groupKey,
+                  action: 'edit',
+                  id: currentRec.id,
+                  expectedRevision: currentRec.revision,
+                  choice: choiceKey,
+                }, `Forslag ændret: ${spec?.label || groupKey}`),
+              })),
+            ]
+            : []),
+          ...(currentRec && (currentRec.status === 'proposed' || currentRec.status === 'confirmed')
+            ? [el('button', {
+              type: 'button',
+              className: 'ghost compact-btn',
+              text: 'Glem / slet',
+              onClick: () => runPrefWrite({
+                group: groupKey,
+                action: 'delete',
+                id: currentRec.id,
+                expectedRevision: currentRec.revision,
+              }, `Præference slettet: ${spec?.label || groupKey}`),
+            })]
+            : []),
+        ));
+      }));
+    }
+
+    async function refreshReviewedPreferences() {
+      if (!byId('memory-prefs-panel') || !getToken()) return;
+      const reqEpoch = ++prefsEpoch;
+      const owner = getToken();
+      try {
+        const res = await api('/api/assistant/preferences');
+        if (reqEpoch !== prefsEpoch || owner !== getToken()) return;
+        prefsData = res && typeof res === 'object' ? res : null;
+        prefsLoaded = true;
+        prefsError = '';
+        renderReviewedPreferences();
+      } catch (error) {
+        if (reqEpoch !== prefsEpoch) return;
+        const status = Number(error?.status || 0);
+        prefsData = null;
+        prefsLoaded = true;
+        prefsError = status === 401 || status === 403
+          ? 'Adgang nægtet til gennemgåede præferencer.'
+          : status === 404
+            ? 'Gennemgåede præferencegrupper (/api/assistant/preferences) afventer v10.2-serveren.'
+            : 'Gennemgåede præferencer er utilgængelige lige nu.';
+        renderReviewedPreferences();
+      }
+    }
+
+    byId('memory-prefs-toggle')?.addEventListener('click', () => {
+      prefsOpen = !prefsOpen;
+      renderReviewedPreferences();
+      if (prefsOpen && !prefsLoaded && getToken()) {
+        refreshReviewedPreferences().catch(() => {});
+      }
+    });
+    byId('memory-prefs-refresh')?.addEventListener('click', () => {
+      refreshReviewedPreferences().catch(() => {});
+    });
+
+    // --- A11-W: Private Professional Watchlist (/api/assistant/watchlist, strictly owner-private) ---
+    let watchlistRevision = 0;
+    let watchlistItems = [];
+    let watchlistLoaded = false;
+    let watchlistOpen = false;
+    let watchlistError = '';
+    let watchlistKindFilter = 'all';
+    let watchlistStateFilter = 'all';
+    let watchlistQuery = '';
+    let watchlistFormOpen = false;
+    let watchlistFormKind = 'client';
+    let watchlistFormPrio = 'normal';
+    let watchlistFormClientIds = new Set();
+    let watchlistPendingPreview = null;
+    let watchlistEpoch = 0;
+
+    function clearWatchlistPreview() {
+      watchlistPendingPreview = null;
+      const box = byId('watchlist-preview-box');
+      if (!box) return;
+      box.replaceChildren();
+      box.classList.add('hidden');
+    }
+
+    function renderWatchlistPreviewBox() {
+      const box = byId('watchlist-preview-box');
+      if (!box) return;
+      if (!watchlistPendingPreview) {
+        box.replaceChildren();
+        box.classList.add('hidden');
+        return;
+      }
+      box.classList.remove('hidden');
+      box.replaceChildren(
+        el('span', { text: watchlistPendingPreview.summary }),
+        el('div', { className: 'row-actions' },
+          el('button', {
+            type: 'button',
+            className: 'primary compact-btn',
+            text: 'Bekræft og gem',
+            onClick: () => commitWatchlistPreview(),
+          }),
+          el('button', {
+            type: 'button',
+            className: 'ghost compact-btn',
+            text: 'Annuller forhåndsvisning',
+            onClick: clearWatchlistPreview,
+          }),
+        ),
+      );
+    }
+
+    function renderWatchlistClientLinks() {
+      const wrap = byId('watchlist-clients-wrap');
+      const group = byId('watchlist-clients-group');
+      if (!wrap || !group) return;
+      if (watchlistFormKind === 'client') {
+        wrap.classList.add('hidden');
+        group.replaceChildren();
+        return;
+      }
+      const clients = watchlistItems.map(sanitizeWatchlistItem).filter(item => item && item.kind === 'client' && item.id);
+      wrap.classList.remove('hidden');
+      if (!clients.length) {
+        group.replaceChildren(el('span', { className: 'muted small-text', text: 'Ingen oprettede kunder endnu (valgfrit).' }));
+        return;
+      }
+      group.replaceChildren(...clients.map(client => {
+        const selected = watchlistFormClientIds.has(client.id);
+        return el('button', {
+          type: 'button',
+          className: 'secondary compact-btn',
+          'aria-pressed': String(selected),
+          text: client.name,
+          onClick: () => {
+            if (watchlistFormClientIds.has(client.id)) watchlistFormClientIds.delete(client.id);
+            else watchlistFormClientIds.add(client.id);
+            renderWatchlistClientLinks();
+          },
+        });
+      }));
+    }
+
+    function syncWatchlistKindButtons(locked = false) {
+      const buttons = typeof document.querySelectorAll === 'function'
+        ? document.querySelectorAll('#watchlist-form-categories [data-wl-cat]')
+        : [];
+      for (const btn of buttons) {
+        const match = btn.dataset?.wlCat === watchlistFormKind;
+        btn.setAttribute?.('aria-pressed', String(match));
+        btn.disabled = Boolean(locked);
+      }
+    }
+
+    function closeWatchlistForm() {
+      watchlistFormOpen = false;
+      byId('watchlist-form')?.classList.add('hidden');
+      byId('watchlist-form-toggle')?.setAttribute('aria-expanded', 'false');
+      if (byId('watchlist-edit-id')) byId('watchlist-edit-id').value = '';
+      if (byId('watchlist-name')) byId('watchlist-name').value = '';
+      if (byId('watchlist-aliases')) byId('watchlist-aliases').value = '';
+      if (byId('watchlist-active')) byId('watchlist-active').checked = true;
+      if (byId('watchlist-submit')) byId('watchlist-submit').textContent = 'Forhåndsvis ændring';
+      watchlistFormKind = 'client';
+      watchlistFormPrio = 'normal';
+      watchlistFormClientIds = new Set();
+      syncWatchlistKindButtons(false);
+      syncPillGroup('#watchlist-form-priorities [data-wl-prio]', 'wlPrio', watchlistFormPrio);
+      renderWatchlistClientLinks();
+    }
+
+    function openWatchlistForm(item = null) {
+      clearWatchlistPreview();
+      watchlistFormOpen = true;
+      byId('watchlist-form')?.classList.remove('hidden');
+      byId('watchlist-form-toggle')?.setAttribute('aria-expanded', 'true');
+      if (item && item.id) {
+        watchlistFormKind = item.kind || 'client';
+        watchlistFormPrio = item.priority === 'high' ? 'high' : 'normal';
+        watchlistFormClientIds = new Set(item.clientIds || []);
+        if (byId('watchlist-edit-id')) byId('watchlist-edit-id').value = item.id;
+        if (byId('watchlist-name')) byId('watchlist-name').value = item.name;
+        if (byId('watchlist-aliases')) byId('watchlist-aliases').value = item.aliases.join(', ');
+        if (byId('watchlist-active')) byId('watchlist-active').checked = item.active;
+        if (byId('watchlist-submit')) byId('watchlist-submit').textContent = 'Forhåndsvis redigering';
+        syncWatchlistKindButtons(true);
+      } else {
+        closeWatchlistForm();
+        watchlistFormOpen = true;
+        byId('watchlist-form')?.classList.remove('hidden');
+        byId('watchlist-form-toggle')?.setAttribute('aria-expanded', 'true');
+      }
+      syncPillGroup('#watchlist-form-priorities [data-wl-prio]', 'wlPrio', watchlistFormPrio);
+      renderWatchlistClientLinks();
+      byId('watchlist-name')?.focus?.();
+    }
+
+    function resetWatchlist() {
+      watchlistEpoch++;
+      watchlistRevision = 0;
+      watchlistItems = [];
+      watchlistLoaded = false;
+      watchlistOpen = false;
+      watchlistError = '';
+      watchlistKindFilter = 'all';
+      watchlistStateFilter = 'all';
+      watchlistQuery = '';
+      clearWatchlistPreview();
+      closeWatchlistForm();
+      byId('watchlist-panel')?.classList.add('hidden');
+      const toggle = byId('watchlist-toggle-panel');
+      if (toggle) {
+        toggle.setAttribute('aria-expanded', 'false');
+        toggle.textContent = 'Åbn overvågning';
+      }
+      if (byId('watchlist-search')) byId('watchlist-search').value = '';
+      byId('watchlist-search-clear')?.classList.add('hidden');
+      if (byId('watchlist-count-pill')) byId('watchlist-count-pill').textContent = '0';
+      if (byId('watchlist-status-note')) byId('watchlist-status-note').textContent = '';
+      byId('watchlist-list')?.replaceChildren();
+      syncPillGroup('#watchlist-filters [data-wl-filter]', 'wlFilter', 'all');
+      syncPillGroup('#watchlist-active-filters [data-wl-state]', 'wlState', 'all');
+    }
+
+    async function requestWatchlistPreview(payload, summary) {
+      if (!getToken()) return;
+      const reqEpoch = ++watchlistEpoch;
+      const owner = getToken();
+      try {
+        const res = await api('/api/assistant/watchlist', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+        if (reqEpoch !== watchlistEpoch || owner !== getToken()) return;
+        if (res?.preview === true) {
+          watchlistPendingPreview = { payload, summary };
+          renderWatchlistPreviewBox();
+        } else if (Array.isArray(res?.items)) {
+          watchlistRevision = Number.isSafeInteger(Number(res.revision)) ? Number(res.revision) : watchlistRevision;
+          watchlistItems = res.items;
+          clearWatchlistPreview();
+          closeWatchlistForm();
+          renderWatchlist();
+        }
+      } catch (error) {
+        if (reqEpoch !== watchlistEpoch) return;
+        if (Number(error?.status) === 409) {
+          clearWatchlistPreview();
+          toast(error.message || 'Listen er ændret, eller kunden er stadig tilknyttet et andet punkt — opdaterer listen.');
+          await refreshWatchlist();
+          return;
+        }
+        toast(error.message || 'Kunne ikke forhåndsvise ændringen.');
+      }
+    }
+
+    async function commitWatchlistPreview() {
+      const pending = watchlistPendingPreview;
+      if (!pending || !getToken()) return;
+      const reqEpoch = ++watchlistEpoch;
+      const owner = getToken();
+      try {
+        const res = await api('/api/assistant/watchlist', {
+          method: 'POST',
+          body: JSON.stringify({ ...pending.payload, confirm: true }),
+        });
+        if (reqEpoch !== watchlistEpoch || owner !== getToken()) return;
+        watchlistRevision = Number.isSafeInteger(Number(res?.revision)) ? Number(res.revision) : watchlistRevision;
+        watchlistItems = Array.isArray(res?.items) ? res.items : watchlistItems;
+        clearWatchlistPreview();
+        closeWatchlistForm();
+        renderWatchlist();
+        invalidateProfessionalBriefing(watchlistRevision);
+        toast('Privat overvågning opdateret.');
+      } catch (error) {
+        if (reqEpoch !== watchlistEpoch) return;
+        clearWatchlistPreview();
+        if (Number(error?.status) === 409) {
+          toast(error.message || 'Revisionen er forældet eller punktet har en konflikt — henter listen igen.');
+          await refreshWatchlist();
+          return;
+        }
+        toast(error.message || 'Kunne ikke gemme ændringen.');
+      }
+    }
+
+    function renderWatchlist() {
+      const card = byId('watchlist-card');
+      if (!card) return;
+      const panel = byId('watchlist-panel');
+      const toggle = byId('watchlist-toggle-panel');
+      const statusNote = byId('watchlist-status-note');
+      const countPill = byId('watchlist-count-pill');
+      const listHost = byId('watchlist-list');
+      const clearBtn = byId('watchlist-search-clear');
+      if (panel) panel.classList.toggle('hidden', !watchlistOpen);
+      if (toggle) {
+        toggle.setAttribute('aria-expanded', String(watchlistOpen));
+        toggle.textContent = watchlistOpen ? 'Skjul overvågning' : 'Åbn overvågning';
+      }
+      if (clearBtn) clearBtn.classList.toggle('hidden', !watchlistQuery.trim());
+
+      const sanitized = watchlistItems.map(item => sanitizeWatchlistItem(item)).filter(Boolean);
+      const clientNamesById = new Map(sanitized.filter(i => i.kind === 'client' && i.id).map(i => [i.id, i.name]));
+      const filtered = filterWatchlistItems(sanitized, {
+        kind: watchlistKindFilter,
+        state: watchlistStateFilter,
+        query: watchlistQuery,
+      });
+
+      if (countPill) {
+        const activeCount = sanitized.filter(item => item.active).length;
+        countPill.textContent = `${activeCount} aktive / ${sanitized.length} i alt (rev. ${watchlistRevision})`;
+      }
+
+      if (statusNote) {
+        if (watchlistError) {
+          statusNote.textContent = watchlistError;
+        } else {
+          const privNote = currentPrivateLocalState()
+            ? 'Privat (Lokal): listen administreres lokalt uden eksterne opslag. '
+            : '';
+          statusNote.textContent = `${privNote}Kun ejerens private visning — ingen kundenavne eller overvågningsdata vises på kiosk, husstandsvisning, telemetri eller i chat. Aktiv betyder klar til senere overvågning (ingen automatisk indsamling endnu).`;
+        }
+      }
+
+      if (!listHost || !watchlistOpen) return;
+      if (watchlistError && !sanitized.length) {
+        listHost.replaceChildren(el('span', { className: 'muted small-text', text: watchlistError }));
+        return;
+      }
+      if (!filtered.length) {
+        listHost.replaceChildren(el('span', {
+          className: 'muted small-text',
+          text: sanitized.length
+            ? 'Ingen overvågningspunkter matcher dit filter.'
+            : 'Ingen overvågede kunder, virksomheder, software, cloud-tjenester eller faglige emner endnu.',
+        }));
+        return;
+      }
+
+      listHost.replaceChildren(...filtered.map(item => {
+        const linkedNames = item.clientIds.map(cid => clientNamesById.get(cid) || cid);
+        const cls = `watchlist-item-card${!item.active ? ' is-paused' : (item.priority === 'high' ? ' is-high' : '')}`;
+        return el('article', {
+          className: cls,
+          role: 'listitem',
+          dataset: { watchlistId: item.id || '', watchlistKind: item.kind, watchlistActive: String(item.active) },
+        },
+        el('div', { className: 'card-head' },
+          el('div', { className: 'row-actions' },
+            pill(item.kindLevel, item.kindLabel),
+            pill(item.priorityLevel, item.priorityLabel),
+            pill(item.active ? 'green' : 'neutral', item.activeLabel),
+            el('strong', { text: item.name }),
+          ),
+          el('span', { className: 'muted small-text', text: 'Kun privat' }),
+        ),
+        item.aliases.length ? el('div', { className: 'small-text muted', text: `Aliasser: ${item.aliases.join(', ')}` }) : null,
+        linkedNames.length ? el('div', { className: 'small-text muted', text: `Tilknyttede kunder: ${linkedNames.join(', ')}` }) : null,
+        el('div', { className: 'tool-cap-meta' },
+          el('span', {}, 'Status: ', el('strong', { text: item.active ? 'Klar til fremtidig overvågning' : 'Sat på pause' })),
+          el('span', {}, 'Synlighed: ', el('strong', { text: 'Skjult fra husstand & kiosk' })),
+        ),
+        el('div', { className: 'row-actions' },
+          el('button', {
+            type: 'button',
+            className: 'secondary compact-btn',
+            text: 'Redigér',
+            onClick: () => openWatchlistForm(item),
+          }),
+          el('button', {
+            type: 'button',
+            className: 'ghost compact-btn',
+            text: item.active ? 'Sæt på pause' : 'Aktivér',
+            onClick: () => requestWatchlistPreview({
+              expectedRevision: watchlistRevision,
+              action: 'save',
+              item: {
+                id: item.id,
+                name: item.name,
+                kind: item.kind,
+                aliases: [...item.aliases],
+                clientIds: [...item.clientIds],
+                priority: item.priority,
+                active: !item.active,
+              },
+            }, `Forhåndsvisning: ${item.active ? 'Sæt på pause' : 'Aktivér igen'} — ${item.name}`),
+          }),
+          el('button', {
+            type: 'button',
+            className: 'ghost compact-btn',
+            text: 'Fjern',
+            onClick: () => requestWatchlistPreview({
+              expectedRevision: watchlistRevision,
+              action: 'delete',
+              id: item.id,
+            }, `Forhåndsvisning: Fjern "${item.name}" fra privat overvågning? Tilknyttede kunder skal frakobles først.`),
+          }),
+        ));
+      }));
+    }
+
+    async function refreshWatchlist() {
+      if (!byId('watchlist-card') || !getToken()) return;
+      const reqEpoch = ++watchlistEpoch;
+      const owner = getToken();
+      try {
+        const res = await api('/api/assistant/watchlist');
+        if (reqEpoch !== watchlistEpoch || owner !== getToken()) return;
+        watchlistRevision = Number.isSafeInteger(Number(res?.revision)) ? Number(res.revision) : 0;
+        watchlistItems = Array.isArray(res?.items) ? res.items : [];
+        watchlistLoaded = true;
+        watchlistError = '';
+        renderWatchlist();
+        renderWatchlistClientLinks();
+      } catch (error) {
+        if (reqEpoch !== watchlistEpoch) return;
+        const status = Number(error?.status || 0);
+        watchlistItems = [];
+        clearWatchlistPreview();
+        closeWatchlistForm();
+        watchlistLoaded = true;
+        if (status === 401 || status === 403) {
+          watchlistError = 'Adgang nægtet til privat faglig overvågning. Kun ejer i privat visning.';
+        } else if (status === 404) {
+          watchlistError = 'Faglig overvågning (/api/assistant/watchlist) afventer v10.2-serveren — ingen fiktive data vises.';
+        } else {
+          watchlistError = 'Privat faglig overvågning er utilgængelig lige nu.';
+        }
+        renderWatchlist();
+      }
+    }
+
+    byId('watchlist-toggle-panel')?.addEventListener('click', () => {
+      if (watchlistOpen) {
+        resetWatchlist();
+        return;
+      }
+      watchlistOpen = true;
+      renderWatchlist();
+      if (watchlistOpen && !watchlistLoaded && getToken()) {
+        refreshWatchlist().catch(() => {});
+      }
+    });
+    byId('watchlist-refresh-btn')?.addEventListener('click', () => {
+      clearWatchlistPreview();
+      refreshWatchlist().catch(() => {});
+    });
+    byId('watchlist-form-toggle')?.addEventListener('click', () => {
+      if (watchlistFormOpen) closeWatchlistForm();
+      else openWatchlistForm(null);
+    });
+    byId('watchlist-cancel')?.addEventListener('click', () => {
+      clearWatchlistPreview();
+      closeWatchlistForm();
+    });
+    byId('watchlist-form-categories')?.addEventListener('click', event => {
+      if (byId('watchlist-edit-id')?.value) return;
+      const btn = event.target?.closest?.('[data-wl-cat]');
+      if (!btn) return;
+      watchlistFormKind = btn.dataset.wlCat || 'client';
+      if (watchlistFormKind === 'client') watchlistFormClientIds = new Set();
+      syncWatchlistKindButtons(false);
+      renderWatchlistClientLinks();
+    });
+    byId('watchlist-form-priorities')?.addEventListener('click', event => {
+      const btn = event.target?.closest?.('[data-wl-prio]');
+      if (!btn) return;
+      watchlistFormPrio = btn.dataset.wlPrio === 'high' ? 'high' : 'normal';
+      syncPillGroup('#watchlist-form-priorities [data-wl-prio]', 'wlPrio', watchlistFormPrio);
+    });
+    byId('watchlist-filters')?.addEventListener('click', event => {
+      const btn = event.target?.closest?.('[data-wl-filter]');
+      if (!btn) return;
+      watchlistKindFilter = btn.dataset.wlFilter || 'all';
+      syncPillGroup('#watchlist-filters [data-wl-filter]', 'wlFilter', watchlistKindFilter);
+      renderWatchlist();
+    });
+    byId('watchlist-active-filters')?.addEventListener('click', event => {
+      const btn = event.target?.closest?.('[data-wl-state]');
+      if (!btn) return;
+      watchlistStateFilter = btn.dataset.wlState || 'all';
+      syncPillGroup('#watchlist-active-filters [data-wl-state]', 'wlState', watchlistStateFilter);
+      renderWatchlist();
+    });
+    byId('watchlist-search')?.addEventListener('input', event => {
+      watchlistQuery = String(event.target?.value || '');
+      renderWatchlist();
+    });
+    byId('watchlist-search-clear')?.addEventListener('click', () => {
+      watchlistQuery = '';
+      if (byId('watchlist-search')) byId('watchlist-search').value = '';
+      renderWatchlist();
+      byId('watchlist-search')?.focus?.();
+    });
+    byId('watchlist-form')?.addEventListener('submit', async event => {
+      event.preventDefault();
+      if (!getToken()) return;
+      const editId = String(byId('watchlist-edit-id')?.value || '').trim();
+      const rawName = String(byId('watchlist-name')?.value || '').trim();
+      const rawAliases = String(byId('watchlist-aliases')?.value || '').trim();
+      const active = byId('watchlist-active')?.checked !== false;
+      const name = cleanWatchlistLabel(rawName);
+      if (!name || globalThis.JarvisWatchlistUi.containsSecret(rawName) || globalThis.JarvisWatchlistUi.containsSecret(rawAliases)) {
+        toast('Ugyldigt navn eller alias: undgå hemmeligheder, URL-adresser, CPR-numre og tegnene < >.');
+        return;
+      }
+      const aliases = parseAliases(rawAliases);
+      const itemPayload = {
+        ...(editId ? { id: editId } : {}),
+        name,
+        kind: watchlistFormKind,
+        aliases,
+        clientIds: watchlistFormKind === 'client' ? [] : [...watchlistFormClientIds],
+        priority: watchlistFormPrio,
+        active,
+      };
+      await requestWatchlistPreview({
+        expectedRevision: watchlistRevision,
+        action: 'save',
+        item: itemPayload,
+      }, `Forhåndsvisning (${editId ? 'redigering' : 'nyt punkt'}): ${name} (${WATCHLIST_KINDS[watchlistFormKind]?.label || watchlistFormKind} · ${WATCHLIST_PRIORITIES[watchlistFormPrio]?.label || 'Normal'})`);
+    });
+
+    // --- A12-W Private Professional Morning Briefing (read-only, owner-only, intentional load) ---
+    let briefingOpen = false;
+    let briefingLoading = false;
+    let briefingEpoch = 0;
+    let briefingMinRevision = 0;
+    let briefingData = null;
+    let briefingError = '';
+    let briefingAccessDenied = false;
+    const briefingExpandedWhy = new Set();
+    const briefingExpandedSources = new Set();
+    const briefingExpandedFollowUp = new Set();
+
+    function setBriefingPill(node, text, level = 'neutral') {
+      if (!node) return;
+      node.textContent = text;
+      node.className = `pill pill-${level}`;
+    }
+
+    function clearBriefingDom() {
+      if (byId('prof-briefing-meta')) byId('prof-briefing-meta').textContent = '';
+      if (byId('prof-briefing-status')) byId('prof-briefing-status').textContent = '';
+      setBriefingPill(byId('prof-briefing-datamode'), 'Ingen liveovervågning', 'neutral');
+      setBriefingPill(byId('prof-incidents-pill'), 'Ikke hentet', 'neutral');
+      setBriefingPill(byId('prof-nordic-pill'), 'Ikke hentet', 'neutral');
+      byId('prof-incidents-coverage')?.replaceChildren();
+      byId('prof-incidents-list')?.replaceChildren();
+      byId('prof-nordic-coverage')?.replaceChildren();
+      byId('prof-nordic-list')?.replaceChildren();
+    }
+
+    function resetProfessionalBriefing({ clearRevision = false } = {}) {
+      briefingEpoch += 1;
+      briefingOpen = false;
+      briefingLoading = false;
+      briefingData = null;
+      briefingError = '';
+      briefingAccessDenied = false;
+      if (clearRevision) briefingMinRevision = 0;
+      briefingExpandedWhy.clear();
+      briefingExpandedSources.clear();
+      briefingExpandedFollowUp.clear();
+      byId('prof-briefing-panel')?.classList.add('hidden');
+      const toggle = byId('prof-briefing-toggle');
+      if (toggle) {
+        toggle.setAttribute('aria-expanded', 'false');
+        toggle.textContent = 'Faglig morgenbriefing';
+      }
+      const refreshBtn = byId('prof-briefing-refresh');
+      if (refreshBtn) refreshBtn.disabled = false;
+      clearBriefingDom();
+    }
+
+    function invalidateProfessionalBriefing(nextRevision) {
+      briefingEpoch += 1;
+      const rev = Number(nextRevision);
+      if (Number.isSafeInteger(rev) && rev >= 0) {
+        briefingMinRevision = Math.max(briefingMinRevision, rev);
+      }
+      briefingData = null;
+      briefingError = '';
+      briefingAccessDenied = false;
+      briefingExpandedWhy.clear();
+      briefingExpandedSources.clear();
+      briefingExpandedFollowUp.clear();
+      clearBriefingDom();
+      if (briefingOpen && getToken()) {
+        if (byId('prof-briefing-status')) {
+          byId('prof-briefing-status').textContent = 'Overvågningslisten er opdateret — henter ny faglig briefing …';
+        }
+        refreshProfessionalBriefing().catch(() => {});
+      }
+    }
+
+    function renderBriefingCoverage(host, coverage) {
+      if (!host) return;
+      host.replaceChildren();
+      if (!coverage) return;
+      host.append(el('div', { className: 'prof-coverage-bar mono-data' },
+        el('span', { text: `Opdaterede: ${coverage.fresh}` }),
+        el('span', { text: `Forsinkede: ${coverage.delayed}` }),
+        el('span', { text: `Utilgængelige: ${coverage.unavailable}` }),
+        el('span', { text: `Ikke opsat: ${coverage.unconfigured}` }),
+      ));
+      for (const issue of coverage.issues) {
+        host.append(el('div', { className: 'prof-coverage-issue stack-xs' },
+          el('div', { className: 'row-actions' },
+            el('strong', { text: issue.name }),
+            pill(issue.stateLevel, issue.stateLabel),
+          ),
+          el('span', {
+            className: 'muted mono-data',
+            text: `Sidst forsøgt: ${issue.lastAttemptText} · Sidste succes: ${issue.lastSuccessText}`,
+          }),
+        ));
+      }
+    }
+
+    function renderBriefingSourcesBox(sources, panelId) {
+      const box = el('div', { id: panelId, className: 'prof-disclosure-box', role: 'region', 'aria-label': 'Kilder' });
+      for (const src of sources) {
+        if (src.url) {
+          box.append(el('div', { className: 'stack-xs' },
+            el('a', {
+              href: src.url,
+              target: '_blank',
+              rel: 'noopener noreferrer',
+              text: src.label,
+            }),
+            el('span', { className: 'mono-data', text: `Publiceret: ${src.publishedText}` }),
+          ));
+        } else {
+          box.append(el('div', { className: 'stack-xs' },
+            el('strong', { text: `${src.label} (kildelink blokeret — kræver offentlig HTTPS)` }),
+            el('span', { className: 'mono-data', text: `Publiceret: ${src.publishedText}` }),
+          ));
+        }
+      }
+      return box;
+    }
+
+    function renderBriefingIncidentCard(item, idx) {
+      const cardClasses = ['prof-briefing-card'];
+      if (item.state === 'withdrawn' || item.change === 'withdrawn') cardClasses.push('is-withdrawn');
+      else if (item.state === 'resolved' || item.change === 'resolved') cardClasses.push('is-resolved');
+      else if (item.type === 'confirmed_breach') cardClasses.push('is-breach');
+      else if (item.type === 'outage' || item.type === 'reported_incident') cardClasses.push('is-urgent');
+
+      const card = el('article', { className: cardClasses.join(' '), role: 'listitem' });
+      card.append(el('div', { className: 'row-actions' },
+        pill(item.typeLevel, item.typeLabel),
+        pill(item.stateLevel, item.stateLabel),
+        pill(item.changeLevel, item.changeLabel),
+      ));
+      card.append(el('strong', { text: item.title }));
+      card.append(el('span', {
+        className: 'muted small-text mono-data',
+        text: `Opstået: ${item.occurredText} · Verificeret: ${item.verifiedText}`,
+      }));
+      if (item.isAdvisory) {
+        card.append(el('span', {
+          className: 'muted small-text',
+          text: 'Sikkerhedsadvarsel — ikke et bekræftet databrud.',
+        }));
+      }
+      if (item.matches.length) {
+        const matchRow = el('div', { className: 'row-actions' });
+        for (const m of item.matches) {
+          matchRow.append(pill(m.matchLevel, `${m.name} · ${m.matchLabel}`));
+        }
+        card.append(matchRow);
+      }
+      if (item.hasPossibleMatch || (item.matches.length > 0 && item.type !== 'confirmed_breach')) {
+        card.append(el('span', {
+          className: 'muted small-text',
+          text: 'Kundepåvirkning ikke bekræftet.',
+        }));
+      }
+
+      const whyOpen = briefingExpandedWhy.has(item.id);
+      const srcOpen = briefingExpandedSources.has(item.id);
+      const fuOpen = briefingExpandedFollowUp.has(item.id);
+      const whyPanelId = `prof-inc-why-${idx}`;
+      const srcPanelId = `prof-inc-src-${idx}`;
+      const fuPanelId = `prof-inc-fu-${idx}`;
+
+      const actions = el('div', { className: 'row-actions' },
+        el('button', {
+          type: 'button',
+          className: 'secondary compact-btn',
+          'aria-expanded': String(whyOpen),
+          'aria-controls': whyPanelId,
+          text: 'Hvorfor relevant?',
+          onClick: () => {
+            if (briefingExpandedWhy.has(item.id)) briefingExpandedWhy.delete(item.id);
+            else briefingExpandedWhy.add(item.id);
+            renderProfessionalBriefing();
+          },
+        }),
+        el('button', {
+          type: 'button',
+          className: 'secondary compact-btn',
+          'aria-expanded': String(srcOpen),
+          'aria-controls': srcPanelId,
+          text: `Vis kilder (${item.sources.length})`,
+          onClick: () => {
+            if (briefingExpandedSources.has(item.id)) briefingExpandedSources.delete(item.id);
+            else briefingExpandedSources.add(item.id);
+            renderProfessionalBriefing();
+          },
+        }),
+      );
+      if (item.followUp) {
+        actions.append(el('button', {
+          type: 'button',
+          className: 'ghost compact-btn',
+          'aria-expanded': String(fuOpen),
+          'aria-controls': fuPanelId,
+          text: 'Forslag til opfølgning',
+          onClick: () => {
+            if (briefingExpandedFollowUp.has(item.id)) briefingExpandedFollowUp.delete(item.id);
+            else briefingExpandedFollowUp.add(item.id);
+            renderProfessionalBriefing();
+          },
+        }));
+      }
+      card.append(actions);
+
+      if (whyOpen) {
+        const whyBox = el('div', { id: whyPanelId, className: 'prof-disclosure-box', role: 'region', 'aria-label': 'Begrundelse for relevans' });
+        if (!item.matches.length) {
+          whyBox.append(el('span', { text: 'Ingen direkte tilknytning angivet.' }));
+        } else {
+          for (const m of item.matches) {
+            whyBox.append(el('div', { className: 'stack-xs' },
+              el('strong', { text: `${m.name} (${m.matchLabel})` }),
+              el('span', { text: m.reason }),
+            ));
+          }
+          if (item.hasPossibleMatch || item.type !== 'confirmed_breach') {
+            whyBox.append(el('span', { text: 'Kundepåvirkning ikke bekræftet.' }));
+          }
+        }
+        card.append(whyBox);
+      }
+      if (srcOpen) {
+        card.append(renderBriefingSourcesBox(item.sources, srcPanelId));
+      }
+      if (fuOpen && item.followUp) {
+        card.append(el('div', { id: fuPanelId, className: 'prof-disclosure-box', role: 'region', 'aria-label': 'Forslag til opfølgning' },
+          el('strong', { text: item.followUp }),
+          el('span', { text: 'Kun forslag — ingen automatisk besked, e-mail eller opgave oprettes.' }),
+        ));
+      }
+      return card;
+    }
+
+    function renderBriefingNordicCard(item, idx) {
+      const card = el('article', { className: 'prof-briefing-card', role: 'listitem' });
+      card.append(el('div', { className: 'row-actions' },
+        pill('neutral', item.jurisdictionLabel),
+        pill(item.stageLevel, item.stageLabel),
+      ));
+      card.append(el('strong', { text: item.title }));
+      card.append(el('span', {
+        className: 'muted small-text mono-data',
+        text: `Publiceret: ${item.publishedText} · Høringsfrist: ${item.deadlineText} · Ikrafttrædelse: ${item.effectiveDateText}`,
+      }));
+      card.append(el('span', { className: 'small-text', text: item.relevance }));
+
+      const srcKey = `nordic:${item.id}`;
+      const srcOpen = briefingExpandedSources.has(srcKey);
+      const srcPanelId = `prof-nor-src-${idx}`;
+      card.append(el('div', { className: 'row-actions' },
+        el('button', {
+          type: 'button',
+          className: 'secondary compact-btn',
+          'aria-expanded': String(srcOpen),
+          'aria-controls': srcPanelId,
+          text: `Vis kilder (${item.sources.length})`,
+          onClick: () => {
+            if (briefingExpandedSources.has(srcKey)) briefingExpandedSources.delete(srcKey);
+            else briefingExpandedSources.add(srcKey);
+            renderProfessionalBriefing();
+          },
+        }),
+      ));
+      if (srcOpen) {
+        card.append(renderBriefingSourcesBox(item.sources, srcPanelId));
+      }
+      return card;
+    }
+
+    function renderProfessionalBriefing() {
+      const panel = byId('prof-briefing-panel');
+      const toggle = byId('prof-briefing-toggle');
+      const dataModePill = byId('prof-briefing-datamode');
+      const meta = byId('prof-briefing-meta');
+      const status = byId('prof-briefing-status');
+      const refreshBtn = byId('prof-briefing-refresh');
+      const incPill = byId('prof-incidents-pill');
+      const incCov = byId('prof-incidents-coverage');
+      const incList = byId('prof-incidents-list');
+      const norPill = byId('prof-nordic-pill');
+      const norCov = byId('prof-nordic-coverage');
+      const norList = byId('prof-nordic-list');
+
+      if (panel) panel.classList.toggle('hidden', !briefingOpen);
+      if (toggle) {
+        toggle.setAttribute('aria-expanded', String(briefingOpen));
+        toggle.textContent = briefingOpen ? 'Skjul morgenbriefing' : 'Faglig morgenbriefing';
+      }
+      if (refreshBtn) refreshBtn.disabled = briefingLoading;
+      if (!briefingOpen) {
+        clearBriefingDom();
+        return;
+      }
+
+      if (briefingLoading) {
+        setBriefingPill(dataModePill, 'Henter datatilstand …', 'neutral');
+        if (meta) meta.textContent = 'Privat forhåndsvisning · Kun skrivebeskyttet visning';
+        if (status) status.textContent = 'Henter privat faglig morgenbriefing …';
+        setBriefingPill(incPill, 'Henter …', 'neutral');
+        setBriefingPill(norPill, 'Henter …', 'neutral');
+        incCov?.replaceChildren();
+        incList?.replaceChildren();
+        norCov?.replaceChildren();
+        norList?.replaceChildren();
+        return;
+      }
+
+      if (briefingError || !briefingData) {
+        setBriefingPill(dataModePill, briefingAccessDenied ? 'Adgang nægtet' : 'Ingen liveovervågning', 'yellow');
+        if (meta) meta.textContent = briefingAccessDenied ? 'Adgang nægtet · Privat visning ryddet' : 'Ikke tilgængelig · Ingen frikendelse';
+        if (status) status.textContent = briefingError || 'Ingen gyldig faglig morgenbriefing indlæst. Ingen frikendelse kan gives.';
+        const pillText = briefingAccessDenied ? 'Adgang nægtet' : 'Utilgængelig';
+        setBriefingPill(incPill, pillText, 'yellow');
+        setBriefingPill(norPill, pillText, 'yellow');
+        incCov?.replaceChildren();
+        incList?.replaceChildren(el('span', { className: 'muted small-text', text: briefingError || 'Kunne ikke indlæse hændelser.' }));
+        norCov?.replaceChildren();
+        norList?.replaceChildren(el('span', { className: 'muted small-text', text: briefingError || 'Kunne ikke indlæse nordisk revision.' }));
+        return;
+      }
+
+      const data = briefingData;
+      setBriefingPill(dataModePill, data.dataModeLabel, data.dataModeLevel);
+      if (meta) {
+        meta.textContent = `${data.modeLabel} · Genereret ${data.generatedText} · Overvågning rev. ${data.watchlistRevision}`;
+      }
+      if (status) {
+        status.textContent = data.dataMode === 'offline_replay'
+          ? 'Testdata · ingen liveovervågning. Skrivebeskyttet privat briefing (gemmes ikke i browserlager og deles ikke med kiosk eller husstand).'
+          : 'Skrivebeskyttet privat briefing (gemmes ikke i browserlager og deles ikke med kiosk eller husstand).';
+      }
+
+      // Section 1: Incidents & client relevance (independent coverage)
+      const incCoverage = data.incidents.coverage;
+      const incItems = data.incidents.items;
+      setBriefingPill(
+        incPill,
+        incItems.length ? `${incItems.length} hændelse${incItems.length === 1 ? '' : 'r'} · ${incCoverage.statusLabel}` : incCoverage.statusLabel,
+        incItems.length && incCoverage.status === 'fresh' ? 'yellow' : incCoverage.statusLevel,
+      );
+      renderBriefingCoverage(incCov, incCoverage);
+      if (incList) {
+        if (!incItems.length) {
+          incList.replaceChildren(el('span', {
+            className: 'muted small-text',
+            text: globalThis.JarvisProfessionalBriefing.emptyMessage(incCoverage, 'incidents'),
+          }));
+        } else {
+          incList.replaceChildren(...incItems.map((item, idx) => renderBriefingIncidentCard(item, idx)));
+        }
+      }
+
+      // Section 2: Nordic audit & assurance (independent coverage, zero client names)
+      const norCoverage = data.nordic.coverage;
+      const norItems = data.nordic.items;
+      setBriefingPill(
+        norPill,
+        norItems.length ? `${norItems.length} opdatering${norItems.length === 1 ? '' : 'er'} · ${norCoverage.statusLabel}` : norCoverage.statusLabel,
+        norCoverage.statusLevel,
+      );
+      renderBriefingCoverage(norCov, norCoverage);
+      if (norList) {
+        if (!norItems.length) {
+          norList.replaceChildren(el('span', {
+            className: 'muted small-text',
+            text: globalThis.JarvisProfessionalBriefing.emptyMessage(norCoverage, 'nordic'),
+          }));
+        } else {
+          norList.replaceChildren(...norItems.map((item, idx) => renderBriefingNordicCard(item, idx)));
+        }
+      }
+    }
+
+    async function refreshProfessionalBriefing() {
+      if (!getToken()) {
+        resetProfessionalBriefing({ clearRevision: true });
+        return null;
+      }
+      const reqEpoch = ++briefingEpoch;
+      const owner = getToken();
+      briefingLoading = true;
+      briefingData = null;
+      briefingError = '';
+      briefingAccessDenied = false;
+      briefingExpandedWhy.clear();
+      briefingExpandedSources.clear();
+      briefingExpandedFollowUp.clear();
+      renderProfessionalBriefing();
+      try {
+        const raw = await api('/api/assistant/professional-briefing');
+        if (reqEpoch !== briefingEpoch || owner !== getToken() || !briefingOpen) return null;
+        const parsed = globalThis.JarvisProfessionalBriefing.parsePayload(raw, {
+          minWatchlistRevision: briefingMinRevision,
+        });
+        briefingLoading = false;
+        if (!parsed.ok) {
+          briefingData = null;
+          briefingError = parsed.message;
+          renderProfessionalBriefing();
+          return null;
+        }
+        briefingData = parsed;
+        briefingError = '';
+        briefingMinRevision = Math.max(briefingMinRevision, parsed.watchlistRevision);
+        renderProfessionalBriefing();
+        return parsed;
+      } catch (error) {
+        if (reqEpoch !== briefingEpoch || owner !== getToken() || !briefingOpen) return null;
+        briefingLoading = false;
+        briefingData = null;
+        briefingExpandedWhy.clear();
+        briefingExpandedSources.clear();
+        briefingExpandedFollowUp.clear();
+        const code = Number(error?.status);
+        if (code === 401 || code === 403) {
+          briefingAccessDenied = true;
+          briefingError = 'Adgang nægtet til privat faglig morgenbriefing. Privat visning er ryddet.';
+        } else if (code === 404) {
+          briefingError = 'Faglig morgenbriefing er ikke aktiveret på backend endnu (404). Ingen frikendelse kan gives.';
+        } else if (code === 503) {
+          briefingError = 'Faglig morgenbriefing er midlertidigt utilgængelig (503). Ingen frikendelse kan gives.';
+        } else {
+          briefingError = 'Kunne ikke hente faglig morgenbriefing. Ingen frikendelse kan gives.';
+        }
+        renderProfessionalBriefing();
+        return null;
+      }
+    }
+
+    byId('prof-briefing-toggle')?.addEventListener('click', () => {
+      if (briefingOpen) {
+        resetProfessionalBriefing();
+        return;
+      }
+      if (!getToken()) {
+        toast('Log ind som ejer for at åbne faglig morgenbriefing.');
+        return;
+      }
+      briefingOpen = true;
+      refreshProfessionalBriefing().catch(() => {});
+    });
+
+    byId('prof-briefing-refresh')?.addEventListener('click', () => {
+      if (!briefingOpen || !getToken()) return;
+      refreshProfessionalBriefing().catch(() => {});
+    });
+
+    byId('prof-briefing-close')?.addEventListener('click', () => {
+      resetProfessionalBriefing();
+      byId('prof-briefing-toggle')?.focus?.();
+    });
+
+    if (typeof document.addEventListener === 'function') {
+      document.addEventListener('click', event => {
+        const navBtn = event.target?.closest?.('[data-view]');
+        if (navBtn && navBtn.dataset?.view && navBtn.dataset.view !== 'agents' && (briefingOpen || briefingData)) {
+          resetProfessionalBriefing();
+        }
+      });
+    }
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      const clearBriefingOnLeave = () => {
+        if (!briefingOpen && !briefingData) return;
+        const agentsView = byId('view-agents');
+        if (agentsView && agentsView.classList?.contains('hidden')) {
+          resetProfessionalBriefing();
+        }
+      };
+      window.addEventListener('hashchange', clearBriefingOnLeave);
+      window.addEventListener('popstate', clearBriefingOnLeave);
+      const agentsViewEl = byId('view-agents');
+      if (agentsViewEl && typeof MutationObserver === 'function') {
+        const viewObserver = new MutationObserver(clearBriefingOnLeave);
+        viewObserver.observe(agentsViewEl, { attributes: true, attributeFilter: ['class'] });
+      }
+    }
+
+    function clearPrivateState() {
+      resetToolCapabilities();
+      resetPersonalMemory();
+      resetReviewedPreferences();
+      resetWatchlist();
+      resetProfessionalBriefing({ clearRevision: true });
+    }
+    byId('logout-settings')?.addEventListener('click', clearPrivateState);
 
     async function refreshOpenClawSkills() {
       void connection();
@@ -2093,6 +4190,11 @@
       renderToolCapabilities();
       if (capDetailOpen) {
         refreshToolCapabilities().catch(() => {});
+      }
+      refreshPersonalMemory().catch(() => {});
+      renderWatchlist();
+      if (watchlistOpen) {
+        refreshWatchlist().catch(() => {});
       }
 
       renderAssistantControl(controlRes);
@@ -5108,7 +7210,17 @@
       refresh().then(() => toast('Agentstatus opdateret.')).catch(error => toast(error.message));
     });
 
-    return Object.freeze({ refresh, setTab, refreshToolCapabilities, resetToolCapabilities });
+    return Object.freeze({
+      refresh,
+      setTab,
+      refreshToolCapabilities,
+      resetToolCapabilities,
+      refreshPersonalMemory,
+      refreshWatchlist,
+      refreshProfessionalBriefing,
+      resetProfessionalBriefing,
+      clearPrivateState,
+    });
   }
 
   globalThis.JarvisAgentsView = Object.freeze({ mount });

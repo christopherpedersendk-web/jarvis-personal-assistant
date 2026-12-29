@@ -1,0 +1,77 @@
+{
+  "version": 1,
+  "mode": "private_preview",
+  "dataMode": "offline_replay",
+  "generatedAt": "2026-12-29T06:00:00Z",
+  "watchlistRevision": 4,
+  "incidents": {
+    "coverage": {
+      "fresh": 1,
+      "delayed": 0,
+      "unavailable": 1,
+      "unconfigured": 0,
+      "issues": [
+        {
+          "name": "Eksempelstatus",
+          "state": "unavailable",
+          "lastAttemptAt": "2026-12-29T05:55:00Z",
+          "lastSuccessAt": "2026-12-28T15:00:00Z"
+        }
+      ]
+    },
+    "items": [
+      {
+        "id": "fixture-incident",
+        "type": "degradation",
+        "state": "investigating",
+        "change": "updated",
+        "title": "Forsinket behandling af betalinger i EU",
+        "occurredAt": "2026-12-29T04:40:00Z",
+        "verifiedAt": "2026-12-29T05:50:00Z",
+        "matches": [
+          {
+            "id": "fixture-client",
+            "name": "Fiktiv Nord A/S",
+            "match": "possible",
+            "reason": "Betalingstjenesten er registreret. Kundens region er ukendt."
+          }
+        ],
+        "followUp": "Afklar regionen, og bed om køstatus og afstemning for den berørte periode.",
+        "sources": [
+          {
+            "label": "Fiktiv Betaling · driftsstatus",
+            "url": "https://example.org/status/42",
+            "publishedAt": "2026-12-29T04:50:00Z"
+          }
+        ]
+      }
+    ]
+  },
+  "nordic": {
+    "coverage": {
+      "fresh": 1,
+      "delayed": 0,
+      "unavailable": 0,
+      "unconfigured": 0,
+      "issues": []
+    },
+    "items": [
+      {
+        "id": "fixture-consultation",
+        "jurisdiction": "SE",
+        "stage": "consultation",
+        "title": "Høring om dokumentation ved brug af serviceleverandører",
+        "relevance": "Overvej, om udkastet berører planlægningen af næste års revision.",
+        "deadline": "2027-02-01",
+        "effectiveDate": null,
+        "sources": [
+          {
+            "label": "Fiktivt tilsyn",
+            "url": "https://example.org/consultation/7",
+            "publishedAt": "2026-12-28T10:00:00Z"
+          }
+        ]
+      }
+    ]
+  }
+}

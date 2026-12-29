@@ -634,6 +634,330 @@
     classifyDeliveryRow,
   });
 
+  // --- A12: ASTINUS Pulse Proactive Suggestions (pure Danish helpers) ---
+  const PULSE_TOPICS = Object.freeze({
+    weather: Object.freeze({ label: 'Vejr', short: 'Vejrpåmindelse' }),
+    kids_clothing: Object.freeze({ label: 'Børnetøj', short: 'Tøj til børnene' }),
+    laundry: Object.freeze({ label: 'Vasketøj', short: 'Vaskerutine' }),
+    dnd: Object.freeze({ label: 'D&D-forberedelse', short: 'D&D' }),
+    appointment: Object.freeze({ label: 'Kommende aftale', short: 'Aftale' }),
+    shopping: Object.freeze({ label: 'Indkøb', short: 'Indkøbspåmindelse' }),
+    discount: Object.freeze({ label: 'Relevant rabat', short: 'Tilbud & rabat' }),
+    general: Object.freeze({ label: 'Forslag', short: 'Pulse-forslag' }),
+  });
+
+  const PULSE_URGENCY = Object.freeze({
+    urgent: Object.freeze({ label: 'Haster', level: 'red', rank: 4 }),
+    high: Object.freeze({ label: 'Høj prioritet', level: 'yellow', rank: 3 }),
+    medium: Object.freeze({ label: 'Snart', level: 'yellow', rank: 2 }),
+    soon: Object.freeze({ label: 'Snart', level: 'yellow', rank: 2 }),
+    low: Object.freeze({ label: 'Mulighed', level: 'neutral', rank: 1 }),
+    opportunity: Object.freeze({ label: 'Mulighed', level: 'neutral', rank: 1 }),
+  });
+
+  const PULSE_PRIVACY = Object.freeze({
+    private: 'Kun privat (ejer)',
+    private_preview: 'Privat forhåndsvisning',
+    household: 'Husstandsegnet',
+    kiosk: 'Kiosk-egnet',
+  });
+
+  const PULSE_SECRET_RE = /\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{16,})\b|\b(?:api[_ -]?key|password|adgangskode|token|secret)\s*[:=]\s*[^\s,;]+/iu;
+  const PULSE_STALE_MS = 24 * 60 * 60 * 1000;
+
+  function pulseSafeText(value, maxLen = 280) {
+    if (typeof value !== 'string') return '';
+    const cleaned = value.replace(/[\x00-\x1f\x7f]+/g, ' ').trim();
+    if (!cleaned || PULSE_SECRET_RE.test(cleaned)) return '';
+    return cleaned.slice(0, maxLen);
+  }
+
+  function pulseFormatTime(iso) {
+    if (typeof iso !== 'string' || !Number.isFinite(Date.parse(iso))) return null;
+    return new Date(iso).toLocaleString('da-DK', {
+      timeZone: zone,
+      dateStyle: 'short',
+      timeStyle: 'short',
+      hourCycle: 'h23',
+    });
+  }
+
+  function normalizePulseTopic(raw) {
+    const key = String(raw || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
+    if (Object.hasOwn(PULSE_TOPICS, key)) return { key, ...PULSE_TOPICS[key] };
+    if (key === 'rain' || key === 'snow' || key.includes('vejr')) return { key: 'weather', ...PULSE_TOPICS.weather };
+    if (key.includes('child') || key.includes('kid') || key.includes('cloth') || key.includes('regn') || key.includes('vant')) {
+      return { key: 'kids_clothing', ...PULSE_TOPICS.kids_clothing };
+    }
+    if (key.includes('laundry') || key.includes('vask')) return { key: 'laundry', ...PULSE_TOPICS.laundry };
+    if (key === 'game' || key.includes('dnd') || key.includes('d_d') || key.includes('dungeon')) return { key: 'dnd', ...PULSE_TOPICS.dnd };
+    if (key.includes('appoint') || key.includes('cal') || key.includes('aftale') || key.includes('depart')) {
+      return { key: 'appointment', ...PULSE_TOPICS.appointment };
+    }
+    if (key === 'newyear' || key === 'new_year' || key.includes('shop') || key.includes('indk') || key.includes('champagne')) {
+      return { key: 'shopping', ...PULSE_TOPICS.shopping };
+    }
+    if (key === 'price' || key.includes('discount') || key.includes('offer') || key.includes('rabat') || key.includes('tilbud') || key.includes('cinema')) {
+      return { key: 'discount', ...PULSE_TOPICS.discount };
+    }
+    return { key: 'general', ...PULSE_TOPICS.general };
+  }
+
+  function normalizePulseUrgency(raw) {
+    const key = String(raw || '').trim().toLowerCase();
+    if (key === 'normal') return { key: 'low', label: 'Normal', level: 'neutral', rank: 1 };
+    return Object.hasOwn(PULSE_URGENCY, key)
+      ? { key, ...PULSE_URGENCY[key] }
+      : { key: 'low', ...PULSE_URGENCY.low };
+  }
+
+  function sanitizePulseSuggestion(raw, nowMs = Date.now()) {
+    if (!raw || typeof raw !== 'object') return null;
+    const id = pulseSafeText(String(raw.occurrenceId || raw.id || ''), 120);
+    const title = pulseSafeText(String(raw.title || raw.summary || ''), 180);
+    if (!id || !title) return null;
+    const topic = normalizePulseTopic(raw.topic || raw.category || raw.kind);
+    const urgency = normalizePulseUrgency(raw.urgency || raw.priority);
+    const observedAt = typeof raw.observedAt === 'string' && Number.isFinite(Date.parse(raw.observedAt)) ? raw.observedAt : null;
+    const expiresAt = typeof raw.expiresAt === 'string' && Number.isFinite(Date.parse(raw.expiresAt)) ? raw.expiresAt : null;
+    const expired = Boolean(raw.expired) || (expiresAt ? Date.parse(expiresAt) <= nowMs : false);
+    const stale = Boolean(raw.stale) || (raw.basis !== 'reviewed_routine' && observedAt ? (nowMs - Date.parse(observedAt)) > PULSE_STALE_MS : false);
+    const evidenceList = Array.isArray(raw.evidence)
+      ? raw.evidence.map(entry => {
+        if (typeof entry === 'string') return { label: pulseSafeText(entry, 180), source: '', observedAt: null, missing: false };
+        if (!entry || typeof entry !== 'object') return null;
+        const label = pulseSafeText(entry.label || entry.summary || entry.text || '', 180);
+        const source = pulseSafeText(entry.source || entry.provider || '', 80);
+        const ts = typeof entry.observedAt === 'string' && Number.isFinite(Date.parse(entry.observedAt)) ? entry.observedAt : null;
+        return label || source ? { label: label || source, source, observedAt: ts, missing: entry.missing === true } : null;
+      }).filter(Boolean).slice(0, 5)
+      : [];
+    const source = pulseSafeText(raw.source || raw.provider || evidenceList[0]?.source || '', 100) || 'Lokal observation';
+    const whyNow = pulseSafeText(raw.whyNow || raw.reason || raw.explanation || '', 300)
+      || 'Tidsfølsomt forslag baseret på dine godkendte rutiner og seneste observationer.';
+    const missingEvidence = pulseSafeText(raw.missingEvidence || '', 180);
+    const privacyKey = Object.hasOwn(PULSE_PRIVACY, String(raw.privacyClass || '').toLowerCase())
+      ? String(raw.privacyClass).toLowerCase()
+      : 'private';
+    const nextAction = pulseSafeText(raw.suggestedAction || raw.nextAction || '', 160);
+    const feedback = ['helpful', 'not_helpful'].includes(raw.feedback) ? raw.feedback : null;
+    return Object.freeze({
+      id,
+      recommendationId: typeof raw.recommendationId === 'string' ? raw.recommendationId.slice(0, 120) : null,
+      title,
+      topic: topic.key,
+      topicLabel: topic.label,
+      urgency: urgency.key,
+      urgencyLabel: urgency.label,
+      urgencyLevel: expired ? 'neutral' : urgency.level,
+      urgencyRank: urgency.rank,
+      whyNow,
+      source,
+      evidence: Object.freeze(evidenceList),
+      missingEvidence,
+      observedAt,
+      observedText: observedAt
+        ? `${pulseFormatTime(observedAt)}${stale ? ' (forældet grundlag)' : ''}`
+        : (stale ? 'Forældet grundlag' : 'Tidspunkt ikke oplyst'),
+      expiresAt,
+      expiresText: expiresAt
+        ? (expired ? `Udløbet (${pulseFormatTime(expiresAt)})` : `Udløber ${pulseFormatTime(expiresAt)}`)
+        : 'Ingen udløbstid angivet',
+      expired,
+      stale,
+      privacyClass: privacyKey,
+      privacyLabel: PULSE_PRIVACY[privacyKey],
+      nextAction,
+      feedback,
+      confidence: typeof raw.confidence === 'string' ? pulseSafeText(raw.confidence, 40) : '',
+      decisionWindow: pulseSafeText(raw.decisionWindow || '', 80),
+      canSnooze: raw.canSnooze !== false,
+      canDismiss: raw.canDismiss !== false,
+      canComplete: raw.canComplete !== false,
+    });
+  }
+
+  function sanitizeSuppressedPulse(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const title = pulseSafeText(String(raw.title || raw.topic || ''), 140);
+    const reason = pulseSafeText(String(raw.reason || raw.suppressionReason || ''), 200);
+    if (!title && !reason) return null;
+    return Object.freeze({
+      id: pulseSafeText(String(raw.occurrenceId || raw.id || title), 120),
+      title: title || 'Undertrykt forslag',
+      topicLabel: normalizePulseTopic(raw.topic || raw.category).label,
+      reason: reason || 'Undertrykt af tids- eller evidensregler.',
+    });
+  }
+
+  function presentPulseMode(pulse, { privateLocal = false, unavailable = false, error = '' } = {}) {
+    if (unavailable) {
+      return {
+        level: 'yellow',
+        badge: 'Utilgængelig',
+        note: error || 'Pulse-status utilgængelig lige nu. Ingen forslag er opdigtet lokalt.',
+      };
+    }
+    const mode = String(pulse?.mode || (pulse?.shadowMode ? 'shadow' : pulse?.enabled ? 'active' : 'paused')).toLowerCase();
+    const activeCount = Array.isArray(pulse?.suggestions)
+      ? pulse.suggestions.filter(s => s && !s.expired).length
+      : Number(pulse?.openCount || 0);
+    if (privateLocal) {
+      return {
+        level: 'yellow',
+        badge: `Privat (Lokal) · ${activeCount}`,
+        note: 'Privat lokal tilstand: eksterne vejr- og tilbudsopslag er sat på pause. Kun lokale observationer vises.',
+      };
+    }
+    if (mode === 'shadow' || pulse?.shadowMode === true) {
+      return {
+        level: 'neutral',
+        badge: `Forhåndsvisning · ${activeCount}`,
+        note: 'Privat forhåndsvisning (shadow mode): ingen automatiske beskeder sendes. Brug Tjek nu for manuel opdatering.',
+      };
+    }
+    if (pulse?.enabled) {
+      return {
+        level: 'green',
+        badge: `Aktiv · ${activeCount}`,
+        note: 'Aktiv i ejerens valgte vinduer. "Udført" lukker kun dette forslag og bekræfter ikke eksterne handlinger.',
+      };
+    }
+    return {
+      level: 'neutral',
+      badge: `Pause · ${activeCount}`,
+      note: 'Pulse er sat på pause. Brug Tjek nu for en privat forhåndsvisning uden at sende notifikationer.',
+    };
+  }
+
+  globalThis.JarvisPulse = Object.freeze({
+    TOPICS: PULSE_TOPICS,
+    URGENCY: PULSE_URGENCY,
+    PRIVACY: PULSE_PRIVACY,
+    normalizeTopic: normalizePulseTopic,
+    normalizeUrgency: normalizePulseUrgency,
+    sanitizeSuggestion: sanitizePulseSuggestion,
+    sanitizeSuppressed: sanitizeSuppressedPulse,
+    presentMode: presentPulseMode,
+    formatTime: pulseFormatTime,
+  });
+
+  // --- A13: Agent Execution & Provider Transparency (pure helpers) ---
+  const EXEC_STATUS_META = Object.freeze({
+    running: Object.freeze({ label: 'Kører …', level: 'yellow' }),
+    verified: Object.freeze({ label: 'Bekræftet resultat', level: 'green' }),
+    partial: Object.freeze({ label: 'Delvist resultat', level: 'yellow' }),
+    empty: Object.freeze({ label: 'Intet fundet', level: 'neutral' }),
+    fallback: Object.freeze({ label: 'Fallback brugt', level: 'yellow' }),
+    unavailable: Object.freeze({ label: 'Utilgængelig integration', level: 'yellow' }),
+    blocked: Object.freeze({ label: 'Blokeret af politik', level: 'red' }),
+    failed: Object.freeze({ label: 'Fejlede', level: 'red' }),
+    proposed: Object.freeze({ label: 'Forslag oprettet (afventer godkendelse)', level: 'yellow' }),
+    unknown: Object.freeze({ label: 'Udfald ukendt', level: 'yellow' }),
+  });
+
+  const EXEC_PROVIDER_LABELS = Object.freeze({
+    openclaw: 'OpenClaw',
+    openai: 'OpenAI',
+    anthropic: 'Anthropic',
+    gemini: 'Gemini',
+    ollama: 'Lokal Ollama',
+    local: 'Lokal ASTINUS',
+    handlemcp: 'HandleMCP',
+    handle_mcp: 'HandleMCP',
+    webworkspace: 'Webarbejde',
+    mcp: 'MCP-server',
+    calendar: 'Google Kalender',
+    movia: 'Movia',
+  });
+
+  function execProviderLabel(provider) {
+    if (!provider || typeof provider !== 'string') return '';
+    const key = provider.trim().toLowerCase();
+    return Object.hasOwn(EXEC_PROVIDER_LABELS, key) ? EXEC_PROVIDER_LABELS[key] : pulseSafeText(provider, 60);
+  }
+
+  function sanitizeExecutionStep(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const statusKey = Object.hasOwn(EXEC_STATUS_META, String(raw.status || '').toLowerCase())
+      ? String(raw.status).toLowerCase()
+      : (raw.ok === true ? 'verified' : raw.ok === false ? 'failed' : 'unknown');
+    const meta = EXEC_STATUS_META[statusKey];
+    const tool = pulseSafeText(String(raw.tool || raw.name || ''), 80);
+    const label = pulseSafeText(String(raw.label || raw.summary || tool || 'Værktøjskald'), 160);
+    const provider = execProviderLabel(raw.provider);
+    const fallbackFrom = execProviderLabel(raw.fallbackFrom || raw.requestedProvider);
+    const fallback = Boolean(raw.fallback) || Boolean(fallbackFrom && provider && fallbackFrom !== provider);
+    const fallbackReason = pulseSafeText(String(raw.fallbackReason || ''), 160);
+    const note = pulseSafeText(String(raw.note || raw.error || raw.reason || ''), 200);
+    const receiptId = typeof raw.receiptId === 'string' && /^[a-z_]+:[a-z0-9_-]{1,120}$/i.test(raw.receiptId)
+      ? raw.receiptId
+      : null;
+    const checkedAt = typeof raw.checkedAt === 'string' && Number.isFinite(Date.parse(raw.checkedAt))
+      ? raw.checkedAt
+      : (typeof raw.at === 'string' && Number.isFinite(Date.parse(raw.at)) ? raw.at : null);
+    return Object.freeze({
+      tool,
+      label,
+      provider,
+      fallbackFrom,
+      fallback,
+      fallbackReason,
+      status: statusKey,
+      statusLabel: meta.label,
+      level: meta.level,
+      note,
+      receiptId,
+      checkedAt,
+      checkedText: checkedAt ? pulseFormatTime(checkedAt) : '',
+    });
+  }
+
+  function normalizeExecutionTrace(payload) {
+    if (!payload || typeof payload !== 'object') return null;
+    const exec = payload.execution && typeof payload.execution === 'object' ? payload.execution : payload;
+    const rawSteps = Array.isArray(exec.steps)
+      ? exec.steps
+      : Array.isArray(exec.toolTrace)
+        ? exec.toolTrace
+        : Array.isArray(exec.toolsUsed)
+          ? exec.toolsUsed
+          : [];
+    const steps = rawSteps.map(s => (typeof s === 'string' ? sanitizeExecutionStep({ tool: s, label: s, status: 'verified' }) : sanitizeExecutionStep(s))).filter(Boolean).slice(0, 12);
+    const provider = execProviderLabel(exec.provider || exec.selectedProvider || steps.find(s => s.provider)?.provider || '');
+    const fallbackFrom = execProviderLabel(exec.fallbackFrom || steps.find(s => s.fallback)?.fallbackFrom || '');
+    const fallbackReason = pulseSafeText(String(exec.fallbackReason || steps.find(s => s.fallbackReason)?.fallbackReason || ''), 160);
+    const unavailable = Array.isArray(exec.unavailableIntegrations)
+      ? exec.unavailableIntegrations.map(item => (typeof item === 'string' ? pulseSafeText(item, 80) : pulseSafeText(item?.label || item?.name || '', 80))).filter(Boolean).slice(0, 8)
+      : steps.filter(s => s.status === 'unavailable').map(s => s.provider || s.label).filter(Boolean);
+    const verifiedCount = steps.filter(s => s.status === 'verified').length;
+    const failedCount = steps.filter(s => s.status === 'failed' || s.status === 'blocked').length;
+    const partialCount = steps.filter(s => s.status === 'partial' || s.status === 'unknown').length;
+    const runningCount = steps.filter(s => s.status === 'running').length;
+    const hasFallback = Boolean(fallbackFrom) || steps.some(s => s.fallback);
+    if (!steps.length && !provider && !unavailable.length && !hasFallback) return null;
+    return Object.freeze({
+      provider,
+      fallbackFrom,
+      fallbackReason,
+      hasFallback,
+      unavailable: Object.freeze([...new Set(unavailable)]),
+      steps: Object.freeze(steps),
+      verifiedCount,
+      failedCount,
+      partialCount,
+      runningCount,
+      localOnly: exec.localOnly === true || exec.mode === 'private_local',
+    });
+  }
+
+  globalThis.JarvisExecutionTrace = Object.freeze({
+    STATUS_META: EXEC_STATUS_META,
+    providerLabel: execProviderLabel,
+    sanitizeStep: sanitizeExecutionStep,
+    normalize: normalizeExecutionTrace,
+  });
+
   if (typeof document === 'undefined') return;
 
   const STATUS_LABELS = { green: 'Grøn · OK', yellow: 'Gul · Advarsel', red: 'Rød · Kritisk', unknown: 'Ikke opsat' };
@@ -949,6 +1273,7 @@
       try { localStorage.setItem('astinus_chat_private_local', privateLocalMode ? '1' : '0'); } catch { /* ignore */ }
       syncPrivateToggleUi();
       renderAiReadiness(lastAiReady, { localOnly: lastServerLocalOnly, ollamaConfigured: lastOllamaConfigured });
+      void refreshPulse({ preview: false });
       document.dispatchEvent(new CustomEvent('jarvis:refreshed'));
       toast(privateLocalMode
         ? 'Privat lokal tilstand slået til — beskeder kører KUN på lokal Ollama (intet sendes til skyen).'
@@ -1368,16 +1693,141 @@
       }
     }
 
-    async function refreshPulse() {
+    let pulseRequestId = 0;
+    let pulseUndoState = null;
+    let pulseSuppressedOpen = false;
+    let latestPulsePreview = null;
+    const expandedPulseWhy = new Set();
+    const pulseFeedbackState = new Map();
+
+    function setPulseUndo(entry) {
+      pulseUndoState = entry || null;
+      const bar = byId('pulse-undo-bar');
+      if (!bar) return;
+      if (!pulseUndoState) {
+        bar.replaceChildren();
+        bar.classList.add('hidden');
+        return;
+      }
+      bar.classList.remove('hidden');
+      bar.replaceChildren(
+        el('span', { text: pulseUndoState.message }),
+        el('button', {
+          type: 'button',
+          className: 'secondary compact-btn',
+          text: 'Fortryd',
+          onClick: async () => {
+            const pending = pulseUndoState;
+            if (!pending || !getToken()) return;
+            await runPulsePreviewAction(pending.id, 'undo', pending.title);
+          },
+        }),
+      );
+    }
+
+    function renderPulseUnavailable(error) {
+      const statusPill = byId('pulse-status-pill');
+      const modeNote = byId('pulse-mode-note');
+      const suggestionsList = byId('pulse-suggestions-list');
+      const suppressedToggle = byId('pulse-suppressed-toggle');
+      const suppressedList = byId('pulse-suppressed-list');
+      const list = byId('pulse-items-list');
+      const status = Number(error?.status || 0);
+      const isDenied = status === 401 || status === 403;
+      const isMissing = status === 404;
+      const msg = isDenied
+        ? 'Adgang nægtet til Pulse-status. Log ind igen som ejer.'
+        : isMissing
+          ? 'Privat Pulse-forhåndsvisning (/api/assistant/pulse-preview) afventer v10.2-serveren — ingen fiktive forslag vises.'
+          : 'Pulse-status utilgængelig lige nu. Ingen forslag er opdigtet lokalt.';
+      const mode = presentPulseMode(null, { unavailable: true, error: msg });
+      if (statusPill) {
+        statusPill.className = `pill pill-${mode.level} mono-data`;
+        statusPill.textContent = mode.badge;
+      }
+      if (modeNote) modeNote.textContent = mode.note;
+      if (suggestionsList) {
+        suggestionsList.replaceChildren(el('span', { className: 'muted small-text', text: msg }));
+      }
+      if (suppressedToggle) suppressedToggle.classList.add('hidden');
+      if (suppressedList) { suppressedList.replaceChildren(); suppressedList.classList.add('hidden'); }
+      if (list && !isMissing) list.replaceChildren();
+    }
+
+    function mergePreviewIntoPulse(basePulse, preview) {
+      const base = basePulse && typeof basePulse === 'object' ? basePulse : { enabled: false, openCount: 0, items: [] };
+      if (!preview || typeof preview !== 'object') return base;
+      const previewItems = Array.isArray(preview.items) ? preview.items : [];
+      const hiddenItems = Array.isArray(preview.hidden) ? preview.hidden : [];
+      return {
+        ...base,
+        shadowMode: preview.shadow !== false,
+        stopped: preview.stopped === true,
+        checkedAt: preview.checkedAt || null,
+        nextCheckAt: preview.nextCheckAt || null,
+        suggestions: previewItems,
+        hiddenPreview: hiddenItems,
+      };
+    }
+
+    async function refreshPulse({ preview = false } = {}) {
       const panel = byId('pulse-panel');
       if (!panel || !getToken()) return;
+      const reqId = ++pulseRequestId;
+      const epoch = sessionEpoch;
+      const isPrivate = Boolean(privateLocalMode || lastServerLocalOnly);
       void refreshTelemetry();
       try {
-        const res = await api('/api/pulse');
-        renderPulse(res?.pulse || null);
-      } catch {
-        const list = byId('pulse-items-list');
-        if (list) list.replaceChildren(el('span', { className: 'muted small-text', text: 'Pulse kunne ikke hentes.' }));
+        if (preview) {
+          const qs = isPrivate ? '?privateLocal=1' : '';
+          const previewRes = await api(`/api/assistant/pulse-preview${qs}`);
+          if (reqId !== pulseRequestId || epoch !== sessionEpoch || !getToken()) return;
+          latestPulsePreview = previewRes;
+          renderPulse(mergePreviewIntoPulse(latestPulseState, previewRes));
+          return;
+        }
+        const qs = isPrivate ? '?privateLocal=1' : '';
+        const res = await api(`/api/pulse${qs}`);
+        if (reqId !== pulseRequestId || epoch !== sessionEpoch || !getToken()) return;
+        const pulseData = res?.pulse || (res && typeof res === 'object' ? res : null);
+        renderPulse(latestPulsePreview ? mergePreviewIntoPulse(pulseData, latestPulsePreview) : pulseData);
+      } catch (error) {
+        if (reqId !== pulseRequestId || epoch !== sessionEpoch) return;
+        renderPulseUnavailable(error);
+      }
+    }
+
+    async function runPulsePreviewAction(id, actionName, title = '') {
+      if (!getToken()) return;
+      const reqId = ++pulseRequestId;
+      const epoch = sessionEpoch;
+      const actionLabels = {
+        complete: `Markeret udført (kun denne forhåndsvisning): ${title}`,
+        snooze: `Udsat i 2 timer: ${title}`,
+        dismiss: `Afvist som ikke relevant i dag: ${title}`,
+      };
+      try {
+        const res = await api('/api/assistant/pulse-preview', {
+          method: 'POST',
+          body: JSON.stringify({ id, action: actionName }),
+        });
+        if (reqId !== pulseRequestId || epoch !== sessionEpoch || !getToken()) return;
+        latestPulsePreview = res;
+        if (actionName === 'undo') {
+          setPulseUndo(null);
+          toast('Pulse-beslutning fortrudt.');
+        } else if (actionLabels[actionName]) {
+          setPulseUndo({ id, action: actionName, title, message: actionLabels[actionName] });
+        }
+        renderPulse(mergePreviewIntoPulse(latestPulseState, res));
+      } catch (error) {
+        if (reqId !== pulseRequestId || epoch !== sessionEpoch) return;
+        if (Number(error?.status) === 409) {
+          toast('Forslaget har ændret sig — henter seneste status.');
+          await refreshPulse({ preview: true });
+          return;
+        }
+        toast(error.message || 'Kunne ikke gemme Pulse-beslutning.');
       }
     }
 
@@ -1385,23 +1835,216 @@
       latestPulseState = pulse;
       const statusPill = byId('pulse-status-pill');
       const toggleBtn = byId('pulse-toggle-btn');
+      const modeNote = byId('pulse-mode-note');
+      const suggestionsHost = byId('pulse-suggestions-list');
+      const suppressedToggle = byId('pulse-suppressed-toggle');
+      const suppressedHost = byId('pulse-suppressed-list');
       const ctxRow = byId('pulse-context-row');
       const list = byId('pulse-items-list');
       if (!pulse || !list) return;
 
+      const isPrivate = Boolean(privateLocalMode || lastServerLocalOnly || pulse.privateLocal === true);
+      const isStopped = pulse.stopped === true;
+      const rawSuggestions = Array.isArray(pulse.suggestions) ? pulse.suggestions : [];
+      const suggestions = rawSuggestions
+        .map(s => sanitizePulseSuggestion(s))
+        .filter(Boolean)
+        .sort((a, b) => Number(a.expired) - Number(b.expired) || b.urgencyRank - a.urgencyRank);
+      const visibleSuggestions = pulse.shadowMode ? suggestions.slice(0, 1) : suggestions.slice(0, 6);
+      const activeSuggestions = visibleSuggestions.filter(s => !s.expired);
+      const hiddenPreview = (Array.isArray(pulse.hiddenPreview) ? pulse.hiddenPreview : [])
+        .map(item => {
+          const clean = sanitizePulseSuggestion(item);
+          if (!clean) return null;
+          const decisionLabels = { snooze: 'Udsat', dismiss: 'Afvist', complete: 'Udført' };
+          return {
+            ...clean,
+            decision: String(item.decision || ''),
+            decisionLabel: decisionLabels[item.decision] || 'Skjult',
+            snoozedUntilText: item.snoozedUntil ? pulseFormatTime(item.snoozedUntil) : '',
+          };
+        })
+        .filter(Boolean);
+
+      const modeInfo = isStopped
+        ? {
+          level: 'red',
+          badge: 'Stoppet',
+          note: 'ASTINUS er sat på stop: proaktive forslag er sat på pause, indtil stop ophæves.',
+        }
+        : presentPulseMode(
+          { ...pulse, suggestions: activeSuggestions },
+          { privateLocal: isPrivate, unavailable: pulse.unavailable === true, error: pulse.unavailableReason || '' },
+        );
+
+      const timingBits = [];
+      if (pulse.checkedAt) timingBits.push(`Kontrolleret ${pulseFormatTime(pulse.checkedAt)}`);
+      if (pulse.nextCheckAt) timingBits.push(`Næste tjek ${pulseFormatTime(pulse.nextCheckAt)}`);
+
       const headerPulse = byId('telemetry-pulse');
       if (headerPulse) {
-        headerPulse.className = `pill ${pulse.enabled ? 'pill-green' : 'pill-neutral'} mono-data`;
-        headerPulse.textContent = `Pulse · ${pulse.openCount}`;
+        headerPulse.className = `pill pill-${modeInfo.level} mono-data`;
+        headerPulse.textContent = `Pulse · ${activeSuggestions.length || Number(pulse.openCount || 0)}`;
       }
-
       if (statusPill) {
-        statusPill.className = `pill ${pulse.enabled ? 'pill-green' : 'pill-neutral'} mono-data`;
-        statusPill.textContent = pulse.enabled ? `Aktiv · ${pulse.openCount} åbne` : `Pause · ${pulse.openCount} åbne`;
+        statusPill.className = `pill pill-${modeInfo.level} mono-data`;
+        statusPill.textContent = modeInfo.badge;
+      }
+      if (modeNote) {
+        modeNote.textContent = timingBits.length ? `${modeInfo.note} (${timingBits.join(' · ')})` : modeInfo.note;
       }
       if (toggleBtn) {
         toggleBtn.textContent = pulse.enabled ? 'Sæt på pause' : 'Aktivér';
       }
+
+      if (suggestionsHost) {
+        if (!visibleSuggestions.length) {
+          suggestionsHost.replaceChildren(el('span', {
+            className: 'muted small-text',
+            text: isStopped
+              ? 'Pulse-forslag er sat på pause under stop-tilstand.'
+              : pulse.unavailable === true
+                ? (pulse.unavailableReason || 'Pulse-forslag er utilgængelige lige nu.')
+                : 'Alt er roligt lige nu — ingen proaktive forslag i dette vindue.',
+          }));
+        } else {
+          const rendered = visibleSuggestions.map(item => {
+            const whyId = `pulse-why-${item.id.replace(/[^a-z0-9_-]/gi, '-')}`;
+            const whyOpen = expandedPulseWhy.has(item.id);
+            const localFeedback = pulseFeedbackState.get(item.id) || item.feedback || null;
+            const whyBox = el('div', {
+              id: whyId,
+              className: `pulse-why-box${whyOpen ? '' : ' hidden'}`,
+            },
+            el('div', {}, el('strong', { text: 'Hvorfor nu: ' }), item.whyNow),
+            el('div', {}, el('strong', { text: 'Kilde & observation: ' }), `${item.source} · ${item.observedText}`),
+            item.decisionWindow ? el('div', {}, el('strong', { text: 'Beslutningsvindue: ' }), item.decisionWindow) : null,
+            ...item.evidence.map(ev => el('div', {},
+              el('strong', { text: ev.missing ? 'Manglende evidens: ' : 'Evidens: ' }),
+              `${ev.label}${ev.source ? ` (${ev.source})` : ''}${ev.observedAt ? ` · ${pulseFormatTime(ev.observedAt)}` : ''}`,
+            )),
+            item.missingEvidence ? el('div', {}, el('strong', { text: 'Manglende grundlag: ' }), item.missingEvidence) : null,
+            el('div', {}, el('strong', { text: 'Privatliv & synlighed: ' }), item.privacyLabel),
+            item.nextAction ? el('div', {}, el('strong', { text: 'Foreslået næste skridt: ' }), item.nextAction) : null);
+
+            const whyBtn = el('button', {
+              type: 'button',
+              className: 'ghost compact-btn',
+              'aria-expanded': String(whyOpen),
+              'aria-controls': whyId,
+              text: whyOpen ? 'Skjul hvorfor' : 'Hvorfor nu?',
+              onClick: () => {
+                const next = !expandedPulseWhy.has(item.id);
+                if (next) expandedPulseWhy.add(item.id);
+                else expandedPulseWhy.delete(item.id);
+                whyBox.classList.toggle('hidden', !next);
+                whyBtn.setAttribute('aria-expanded', String(next));
+                whyBtn.textContent = next ? 'Skjul hvorfor' : 'Hvorfor nu?';
+              },
+            });
+
+            const cardClass = `pulse-suggestion-card${item.expired ? ' is-expired' : (item.urgencyRank >= 3 ? ' is-urgent' : '')}`;
+            return el('article', {
+              className: cardClass,
+              role: 'listitem',
+              dataset: { pulseSuggestion: item.id, pulseTopic: item.topic, pulseExpired: String(item.expired) },
+            },
+            el('div', { className: 'card-head' },
+              el('div', { className: 'row-actions' },
+                pill('neutral', item.topicLabel),
+                pill(item.urgencyLevel, item.expired ? 'Udløbet' : item.urgencyLabel),
+                el('strong', { text: item.title }),
+              ),
+              el('span', { className: 'muted small-text mono-data', text: item.expiresText }),
+            ),
+            el('div', { className: 'tool-cap-meta' },
+              el('span', {}, 'Kilde: ', el('strong', { text: item.source })),
+              el('span', {}, 'Observeret: ', el('strong', { text: item.observedText })),
+              el('span', {}, 'Område: ', el('strong', { text: item.privacyLabel })),
+            ),
+            whyBox,
+            el('div', { className: 'row-actions' },
+              whyBtn,
+              !item.expired && item.canComplete ? el('button', {
+                type: 'button',
+                className: 'primary compact-btn',
+                text: 'Udført',
+                onClick: () => runPulsePreviewAction(item.id, 'complete', item.title),
+              }) : null,
+              !item.expired && item.canSnooze ? el('button', {
+                type: 'button',
+                className: 'secondary compact-btn',
+                text: 'Senere (2t)',
+                onClick: () => runPulsePreviewAction(item.id, 'snooze', item.title),
+              }) : null,
+              !item.expired && item.canDismiss ? el('button', {
+                type: 'button',
+                className: 'ghost compact-btn',
+                text: 'Ikke relevant',
+                onClick: () => runPulsePreviewAction(item.id, 'dismiss', item.title),
+              }) : null,
+              el('button', {
+                type: 'button',
+                className: 'ghost compact-btn',
+                'aria-pressed': String(localFeedback === 'helpful'),
+                text: 'Nyttigt',
+                onClick: () => {
+                  pulseFeedbackState.set(item.id, localFeedback === 'helpful' ? null : 'helpful');
+                  renderPulse(latestPulseState);
+                  toast('Feedback registreret lokalt for denne forhåndsvisning.');
+                },
+              }),
+              el('button', {
+                type: 'button',
+                className: 'ghost compact-btn',
+                'aria-pressed': String(localFeedback === 'not_helpful'),
+                text: 'Ikke nyttigt',
+                onClick: () => {
+                  pulseFeedbackState.set(item.id, localFeedback === 'not_helpful' ? null : 'not_helpful');
+                  renderPulse(latestPulseState);
+                  toast('Feedback registreret lokalt for denne forhåndsvisning.');
+                },
+              }),
+            ));
+          });
+          suggestionsHost.replaceChildren(...rendered);
+        }
+      }
+
+      if (suppressedToggle && suppressedHost) {
+        if (!hiddenPreview.length) {
+          suppressedToggle.classList.add('hidden');
+          suppressedHost.replaceChildren();
+          suppressedHost.classList.add('hidden');
+        } else {
+          suppressedToggle.classList.remove('hidden');
+          suppressedToggle.setAttribute('aria-expanded', String(pulseSuppressedOpen));
+          suppressedToggle.textContent = pulseSuppressedOpen
+            ? `Skjul håndterede forslag (${hiddenPreview.length})`
+            : `Vis håndterede forslag (${hiddenPreview.length})`;
+          suppressedHost.classList.toggle('hidden', !pulseSuppressedOpen);
+          suppressedHost.replaceChildren(...hiddenPreview.slice(0, 8).map(item => el('div', { className: 'list-row' },
+            el('div', { className: 'stack-xs' },
+              el('div', { className: 'row-actions' },
+                pill('neutral', item.topicLabel),
+                pill('neutral', item.decisionLabel),
+                el('strong', { text: item.title }),
+              ),
+              el('span', {
+                className: 'muted small-text',
+                text: item.snoozedUntilText ? `${item.whyNow} · Udsat til ${item.snoozedUntilText}` : item.whyNow,
+              }),
+            ),
+            el('button', {
+              type: 'button',
+              className: 'secondary compact-btn',
+              text: 'Fortryd',
+              onClick: () => runPulsePreviewAction(item.id, 'undo', item.title),
+            }),
+          )));
+        }
+      }
+
       if (ctxRow) {
         const energyLabels = { low: 'Lav energi', normal: 'Normal energi', high: 'Høj energi' };
         const ctxBits = [];
@@ -1418,10 +2061,14 @@
       }
 
       if (!pulse.items?.length) {
-        list.replaceChildren(el('span', {
-          className: 'muted small-text',
-          text: 'Ingen åbne opfølgningspunkter lige nu. Skriv i chat eller Discord for at registrere et punkt.',
-        }));
+        if (suggestions.length) {
+          list.replaceChildren();
+        } else {
+          list.replaceChildren(el('span', {
+            className: 'muted small-text',
+            text: 'Ingen åbne opfølgningspunkter lige nu. Skriv i chat eller Discord for at registrere et punkt.',
+          }));
+        }
         return;
       }
 
@@ -1453,6 +2100,15 @@
       });
       list.replaceChildren(...cards);
     }
+
+    byId('pulse-check-now-btn')?.addEventListener('click', () => {
+      refreshPulse({ preview: true }).catch(() => {});
+    });
+
+    byId('pulse-suppressed-toggle')?.addEventListener('click', () => {
+      pulseSuppressedOpen = !pulseSuppressedOpen;
+      if (latestPulseState) renderPulse(latestPulseState);
+    });
 
     byId('pulse-toggle-btn')?.addEventListener('click', async () => {
       if (!getToken()) return;
@@ -2164,10 +2820,14 @@
     function buildActionHistoryCard(action, { detail = false } = {}) {
       const stageInfo = actionStagePresentation(action);
       const times = actionTimestamps(action);
+      const providerLabel = execProviderLabel(action?.provider);
+      const fallbackFromLabel = execProviderLabel(action?.fallbackFrom);
       const metaChildren = [
         el('span', {}, 'ID: ', el('span', { className: 'decision-meta-value mono-data', text: String(action?.id || '') })),
         el('span', {}, 'Oprindelse: ', el('span', { className: 'decision-meta-value', text: actionOriginLabel(action?.origin) })),
         el('span', {}, 'Beslutningskanal: ', el('span', { className: 'decision-meta-value', text: channelLabel(action?.channel) })),
+        ...(providerLabel ? [el('span', {}, 'Udbyder: ', el('span', { className: 'decision-meta-value', text: providerLabel }))] : []),
+        ...(fallbackFromLabel ? [el('span', {}, 'Fallback fra: ', el('span', { className: 'decision-meta-value', text: fallbackFromLabel }))] : []),
         ...times.map(t => el('span', {}, `${t.label}: `, el('span', { className: 'decision-meta-value', text: t.value }))),
       ];
 
@@ -2704,12 +3364,139 @@
       byId('approvals-list')?.replaceChildren();
       byId('pulse-items-list')?.replaceChildren();
       byId('pulse-context-row')?.replaceChildren();
+      byId('pulse-suggestions-list')?.replaceChildren();
+      byId('pulse-suppressed-list')?.replaceChildren();
+      byId('pulse-suppressed-list')?.classList.add('hidden');
+      byId('pulse-suppressed-toggle')?.classList.add('hidden');
+      if (byId('pulse-mode-note')) byId('pulse-mode-note').textContent = '';
+      pulseRequestId++;
+      pulseSuppressedOpen = false;
+      latestPulsePreview = null;
+      expandedPulseWhy.clear();
+      pulseFeedbackState.clear();
+      setPulseUndo(null);
+      clearExecutionTrace();
       byId('daily-briefing-body')?.replaceChildren();
       for (const id of ['telemetry-net', 'telemetry-dk2', 'telemetry-pulse']) {
         const node = byId(id);
         if (node) { node.textContent = ''; node.classList.add('hidden'); }
       }
       latestPulseState = null;
+    }
+
+    let executionStepsLive = [];
+    let executionDetailOpen = false;
+
+    function clearExecutionTrace() {
+      executionStepsLive = [];
+      executionDetailOpen = false;
+      const host = byId('chat-execution-trace');
+      if (!host) return;
+      host.replaceChildren();
+      host.className = 'execution-trace hidden';
+    }
+
+    function renderExecutionTrace(rawTrace, { live = false } = {}) {
+      const host = byId('chat-execution-trace');
+      if (!host) return;
+      const trace = normalizeExecutionTrace(rawTrace);
+      if (!trace) {
+        if (!live) clearExecutionTrace();
+        return;
+      }
+      const cls = ['execution-trace'];
+      if (trace.failedCount > 0) cls.push('has-failure');
+      else if (trace.hasFallback) cls.push('has-fallback');
+      else if (trace.unavailable.length > 0) cls.push('has-unavailable');
+      host.className = cls.join(' ');
+
+      const summaryPills = [];
+      if (live || trace.runningCount > 0) summaryPills.push(pill('yellow', 'Kører …'));
+      if (trace.provider) summaryPills.push(pill(trace.localOnly ? 'yellow' : 'neutral', `Udbyder: ${trace.provider}`));
+      if (trace.hasFallback && trace.fallbackFrom) {
+        summaryPills.push(pill('yellow', `Fallback: ${trace.fallbackFrom} → ${trace.provider || 'anden udbyder'}`));
+      }
+      if (trace.verifiedCount > 0) summaryPills.push(pill('green', `${trace.verifiedCount} bekræftet`));
+      if (trace.partialCount > 0) summaryPills.push(pill('yellow', `${trace.partialCount} delvis/ukendt`));
+      if (trace.failedCount > 0) summaryPills.push(pill('red', `${trace.failedCount} fejlede`));
+      if (trace.unavailable.length > 0) summaryPills.push(pill('yellow', `Utilgængelig: ${trace.unavailable.join(', ')}`));
+
+      const stepList = el('div', {
+        className: `stack-xs${executionDetailOpen || live || trace.failedCount > 0 || trace.hasFallback ? '' : ' hidden'}`,
+        dataset: { execSteps: 'true' },
+      },
+      ...(trace.fallbackReason ? [el('div', { className: 'muted small-text', text: `Fallback-årsag: ${trace.fallbackReason}` })] : []),
+      ...trace.steps.map(step => el('div', { className: 'execution-trace-step', dataset: { execStatus: step.status } },
+        el('div', { className: 'row-actions' },
+          pill(step.level, step.statusLabel),
+          el('strong', { text: step.label }),
+          step.provider ? el('span', { className: 'muted small-text', text: step.fallback && step.fallbackFrom ? `${step.fallbackFrom} → ${step.provider}` : step.provider }) : null,
+          step.checkedText ? el('span', { className: 'muted small-text mono-data', text: step.checkedText }) : null,
+        ),
+        step.note ? el('span', { className: 'muted small-text', text: step.note }) : null,
+        step.receiptId ? el('div', { className: 'row-actions' },
+          el('button', {
+            type: 'button',
+            className: 'ghost compact-btn',
+            text: `Vis kvittering (${step.receiptId})`,
+            onClick: () => {
+              const log = byId('decision-log');
+              if (log) log.open = true;
+              const input = byId('action-history-id');
+              if (input) input.value = step.receiptId;
+              lookupActionById(step.receiptId);
+            },
+          }),
+        ) : null)));
+
+      const toggleBtn = trace.steps.length ? el('button', {
+        type: 'button',
+        className: 'ghost compact-btn',
+        'aria-expanded': String(executionDetailOpen || live || trace.failedCount > 0 || trace.hasFallback),
+        text: (executionDetailOpen || live || trace.failedCount > 0 || trace.hasFallback) ? 'Skjul trin' : `Vis trin (${trace.steps.length})`,
+        onClick: () => {
+          executionDetailOpen = !executionDetailOpen;
+          stepList.classList.toggle('hidden', !executionDetailOpen);
+          toggleBtn.setAttribute('aria-expanded', String(executionDetailOpen));
+          toggleBtn.textContent = executionDetailOpen ? 'Skjul trin' : `Vis trin (${trace.steps.length})`;
+        },
+      }) : null;
+
+      const toolsLinkBtn = trace.unavailable.length || trace.failedCount > 0 ? el('button', {
+        type: 'button',
+        className: 'ghost compact-btn',
+        text: 'Se værktøjsstatus',
+        onClick: () => navigate('agents', { tab: 'overview' }),
+      }) : null;
+
+      host.replaceChildren(
+        el('div', { className: 'row-actions' },
+          ...summaryPills,
+          toggleBtn,
+          toolsLinkBtn,
+        ),
+        trace.steps.length || trace.fallbackReason ? stepList : null,
+      );
+    }
+
+    function updateExecutionProgress(stepPayload) {
+      if (!stepPayload) return;
+      const normalized = typeof stepPayload === 'string'
+        ? { label: stepPayload, status: 'running' }
+        : { status: 'running', ...stepPayload };
+      const existingIdx = normalized.tool
+        ? executionStepsLive.findIndex(item => item.tool && item.tool === normalized.tool && item.status === 'running')
+        : -1;
+      if (existingIdx >= 0) executionStepsLive[existingIdx] = { ...executionStepsLive[existingIdx], ...normalized };
+      else executionStepsLive = [...executionStepsLive.slice(-9), normalized];
+      renderExecutionTrace({
+        provider: normalized.provider || executionStepsLive.find(s => s.provider)?.provider || (privateLocalMode || lastServerLocalOnly ? 'ollama' : ''),
+        fallbackFrom: normalized.fallbackFrom || '',
+        fallbackReason: normalized.fallbackReason || '',
+        unavailableIntegrations: normalized.unavailableIntegrations || [],
+        localOnly: Boolean(privateLocalMode || lastServerLocalOnly),
+        steps: executionStepsLive,
+      }, { live: true });
     }
 
     function prefillPrompt(text) {
@@ -2720,8 +3507,12 @@
       field.focus();
     }
 
-    function showEphemeralTurn(promptText, answerText) {
+    function showEphemeralTurn(promptText, answerText, execution = null) {
       const cleanAnswer = String(answerText || '').trim();
+      if (execution) {
+        executionStepsLive = [];
+        renderExecutionTrace(execution, { live: false });
+      }
       if (!cleanAnswer) return;
       const last = historySnapshot.items[historySnapshot.items.length - 1];
       if (last && last.role === 'assistant' && String(last.text || '').trim() === cleanAnswer) return;
@@ -2750,6 +3541,9 @@
       refreshApprovals,
       refreshActionHistory,
       lookupActionById,
+      updateExecutionProgress,
+      renderExecutionTrace,
+      clearExecutionTrace,
       stopVoice,
       clearState,
       prefillPrompt,

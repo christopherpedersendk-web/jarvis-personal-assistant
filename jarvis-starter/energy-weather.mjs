@@ -221,9 +221,17 @@ export function createEnergyWeatherClient({
       forecast_days: '2',
     });
     const data = await fetchJson(`${weatherBaseUrl}?${params.toString()}`);
+    if (latitude === lat && longitude === lon) {
+      // Keep local forecast hours separate from the shared model and kiosk payloads.
+      const hours = data.hourly;
+      lastForecast = { observedAt:now().toISOString(), hours: Array.isArray(hours?.time)
+        ? hours.time.slice(0, 50).map((time, i) => ({ time, code:hours.weather_code?.[i],
+          mm:hours.precipitation?.[i] })) : [] };
+    }
     return summarizeWeather(data);
   }
 
+  let lastForecast = null;
   let cachedSnapshot = null;
   let cachedAtMs = 0;
   const CACHE_TTL_MS = 5 * 60_000;
@@ -253,6 +261,7 @@ export function createEnergyWeatherClient({
 
   return {
     status: () => ({ configured: true, area, model: 'DMI HARMONIE' }),
+    peekForecast: () => structuredClone(lastForecast),
     getSpotPrices,
     getWeather,
     getSnapshot,
