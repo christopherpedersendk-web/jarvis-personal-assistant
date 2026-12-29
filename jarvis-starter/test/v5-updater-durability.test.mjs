@@ -225,3 +225,35 @@ test('a failed version-check result write keeps the last committed candidate and
   fail = false; await f.manager.check();
   assert.equal(f.manager.snapshot().available.sha, nextSha); assert.equal(f.manager.snapshot().checkOperation.status, 'completed');
 });
+
+test('annotated releases pin the peeled commit through staging and approval', async t => {
+  const f = await fixture(t);
+  const command = f.manager.command;
+  f.manager.command = async (program, args, options) => {
+    if (args[0] !== 'ls-remote') return command(program, args, options);
+    assert.ok(!args.includes('--refs'));
+    return { stdout: [
+      `${nextSha}\trefs/tags/v6.0.0^{}`,
+      `${sha}\trefs/tags/v5.0.0^{}`,
+      `${nextSha}\trefs/tags/v4.9.9`,
+      `${nextSha}\trefs/tags/v5.0.0`,
+    ].join('\n') };
+  };
+  await ready(f);
+  assert.equal(f.manager.snapshot().staged.testedSha, sha);
+  await f.manager.approve('v5.0.0');
+  assert.equal(f.manager.snapshot().approved.sha, sha);
+});
+
+test('annotated release rejects a different checkout even when HEAD equals the tag object ID', async t => {
+  const f = await fixture(t);
+  const command = f.manager.command;
+  f.manager.command = async (program, args, options) => args[0] === 'ls-remote'
+    ? { stdout: `${sha}\trefs/tags/v5.0.0\n${nextSha}\trefs/tags/v5.0.0^{}\n` }
+    : command(program, args, options);
+  await f.manager.check();
+  await assert.rejects(f.manager.stage('v5.0.0', nextSha), /Tag og forventet commit matcher ikke/);
+  assert.equal(f.manager.snapshot().staged, null);
+  assert.equal(f.manager.snapshot().approved, null);
+  assert.ok(!f.calls.some(c => c.program === 'docker'));
+});
