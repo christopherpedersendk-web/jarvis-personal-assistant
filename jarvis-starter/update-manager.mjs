@@ -137,11 +137,20 @@ export class UpdateManager {
     await this.commit(state => { state.checkOperation = { id, status: 'running', startedAt: new Date().toISOString() }; });
     let latest;
     try {
-      const { stdout } = await this.command('git', ['ls-remote', '--tags', '--refs', this.repository], { timeout: 25_000 });
-      const candidates = stdout.split('\n').map(line => {
-        const match = /^([0-9a-f]{40})\s+refs\/tags\/(v\d+\.\d+\.\d+)$/.exec(line);
-        return match ? { sha: match[1], version: match[2] } : null;
-      }).filter(Boolean).sort((a, b) => compareVersions(b.version, a.version));
+      // --refs hides the ^{} lines. Pin the commit checked out as HEAD for
+      // annotated tags, and the direct ref for lightweight tags.
+      const { stdout } = await this.command('git', ['ls-remote', '--tags', this.repository], { timeout: 25_000 });
+      const direct = new Map(), peeled = new Map();
+      for (const line of stdout.split(/\r?\n/)) {
+        const match = /^([0-9a-f]{40})\s+refs\/tags\/(v\d+\.\d+\.\d+)(\^\{\})?$/.exec(line);
+        if (!match) continue;
+        const [, sha, version, suffix] = match;
+        const refs = suffix ? peeled : direct;
+        if (refs.has(version) && refs.get(version) !== sha) throw new Error('Modstridende release-referencer.');
+        refs.set(version, sha);
+      }
+      const candidates = Array.from(direct, ([version, sha]) => ({ version, sha: peeled.get(version) ?? sha }))
+        .sort((a, b) => compareVersions(b.version, a.version));
       latest = candidates.find(entry => compareVersions(entry.version, this.currentVersion) > 0) || null;
     } catch (error) {
       const message = 'Kunne ikke kontrollere GitHub. Kontrollér den skrivebeskyttede deploy key.';
