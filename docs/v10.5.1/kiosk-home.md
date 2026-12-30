@@ -103,7 +103,7 @@ explicit root-worker update, not a chmod of /var/lib/astinus-deploy.
   logout, no stale actions, restore initial view on music end.
 - P1: Hue room/light picker and state-aware control via HA; Nest and wider
   automations later. No arbitrary service, locks, cameras or general approval
-  from household kiosk. Previous/next, groups and album art need distinct
+  from household kiosk. Group changes and album art need distinct
   capability/renderer review. Physical volume control needs firmware/UI
   acceptance, which is not established by backend fixture tests.
 
@@ -130,7 +130,7 @@ points, max 85%, min 0%). Use the whole supplied object exactly once on tap,
 including expectedVolumePct. A stale volume touch returns 409 without write.
 The physical firmware currently serializes only tile.action; extra controls
 need the renderer work in Antigravity's PR. Owner slider retains absolute
-volume_set. No next/previous or group mutation is enabled. No device action
+volume_set. At this stage no group mutation is enabled. No device action
 was performed by the tests.
 
 ### Read-only root receipt publisher (separate manual operator review)
@@ -166,3 +166,32 @@ allowlist, or the reported group list is incomplete. Only the group size and
 The LAN agent also checks the required group against its current allowlist at
 dispatch. Actual group topology can still change after a status read; do not
 represent provider acceptance as physical completion.
+
+## Backend follow-up — track navigation and LAN runtime version
+
+LAN agent 1.1.0 advertises actual process version through authenticated
+GET /health and GET /config (agentVersion, homeControlRevision=3,
+mediaTrackControl=true). Owner kiosk preview exposes these fields under home
+and media when LAN config is available. Existing agents remain compatible;
+missing capability fields disable track navigation, not existing controls.
+The app release alone does not establish that the LAN process has restarted.
+
+A selected Sonos tile can expose optional
+`tile.media.controls.previousTrack` and `nextTrack`; owner inventory exposes
+the same objects in `snapshot.media.zones[].controls`. Buttons must render only
+when their individual action exists. Submit the supplied action once, including
+expectedTrackRef; then refresh. Never generate own reference or automatically
+retry on an unknown result. The LAN agent checks HA supported_features,
+fresh playback, current explicit allowlist including group members, and an
+opaque process-bound observation reference (current or previous 30-second
+bucket). The reference contains no readable provider content ID. No reference
+in read-only kiosk snapshots. A bounded atomic replay claim and ten-second
+group cooldown prevent duplicate commands; stale, unsupported, or repeated
+commands are refused. No arbitrary track URI, queue editing, group mutation,
+source switching or autoplay; no new firmware schema. Test on hardware with
+an owner-selected speaker before declaring live complete.
+
+Antigravity: incorporate these actions into the wide Now Playing renderer;
+disable immediately during request, refresh after receipt, and leave controls
+absent when unsupported. Do not treat 409 or unknown as confirmed playback.
+The existing ESP32 renderer still needs separate touch/layout work.

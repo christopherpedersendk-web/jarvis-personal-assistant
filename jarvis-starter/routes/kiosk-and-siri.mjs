@@ -5,7 +5,7 @@
 
 import http from 'node:http';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
-import { executeKioskAction, extractKioskMediaZones, kioskHomeControlAllowed, kioskMediaControlAllowed, kioskLayoutAllowsHomeAction, extractKioskHomeTargets, selectKioskHomeService, normalizeKioskLayout } from '../kiosk-controller.mjs';
+import { executeKioskAction, extractKioskMediaZones, kioskHomeControlAllowed, kioskMediaControlAllowed, kioskTrackControlAvailable, kioskLayoutAllowsHomeAction, extractKioskHomeTargets, selectKioskHomeService, normalizeKioskLayout } from '../kiosk-controller.mjs';
 
 export function createKioskAndSiriHandler({
   json,
@@ -135,9 +135,10 @@ export function createKioskAndSiriHandler({
             if (args.domain === 'media_player') {
               media = extractKioskMediaZones(await lanAgentClient.homeState());
               const zone = media.zones.find(row => row.entityId === entityId);
+              const isTrack = ['media_next_track', 'media_previous_track'].includes(args.service);
               if (!media.available || media.stale || !zone || zone.state === 'unavailable'
                   || (args.service === 'volume_set' ? zone.volumePct === null
-                    || !['playing','paused','buffering'].includes(zone.state) : zone.desiredService !== args.service))
+                    || !['playing','paused','buffering'].includes(zone.state) : isTrack ? !kioskTrackControlAvailable(controlConfig, zone, args.service) : zone.desiredService !== args.service))
                 throw Object.assign(new Error('Sonos-status har ændret sig. Opdatér visningen.'), { status: 409 });
               if (!kioskMediaControlAllowed(controlConfig, zone))
                 throw Object.assign(new Error('En eller flere grupperede Sonos-zoner er ikke godkendt til styring.'), { status: 403 });
@@ -147,6 +148,7 @@ export function createKioskAndSiriHandler({
                   throw Object.assign(new Error('Lydstyrken er ændret. Opdatér visningen.'), { status: 409 });
                 action.volumeLevel = args.volumeLevel;
               }
+              else if (isTrack) action.expectedTrackRef = args.expectedTrackRef;
               else if (!['media_play','media_pause'].includes(args.service))
                 throw Object.assign(new Error('Musikhandlingen er ikke tilladt.'), { status: 403 });
             } else if (!((['light','switch'].includes(args.domain) && ['turn_on','turn_off'].includes(args.service))

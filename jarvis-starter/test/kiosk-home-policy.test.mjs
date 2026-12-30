@@ -124,3 +124,17 @@ test('state-aware lights, private inventory, volume controls and read-only defau
   assert.throws(()=>normalizeKioskLayout(invalid,{strict:true}),/Ugyldig Sonos/);
   assert.equal((await buildKioskSnapshot({...opts,layout:invalid})).layout.pages[0].tiles[0].action,null);
 });
+
+test('device track action requires advertised running capability and fresh selected target',async()=>{
+  const f=fixture(), ref='a'.repeat(64);
+  f.setHome({configured:true,observedAt:new Date().toISOString(),entities:[{...entity('media_player.kokken'),trackRef:ref,supportsNextTrack:true}]});
+  const action=cmd(undefined,'media_next_track',{expectedTrackRef:ref});
+  assert.equal((await f.action(action)).status,409);
+  f.setConfig({explicitHomeWriteAllowlist:true,allowHomeWrites:true,allowedEntityIds:['media_player.kokken'],mediaTrackControl:true,homeControlRevision:3});
+  assert.equal((await f.action(cmd(undefined,'media_next_track'))).status,400);
+  assert.equal((await f.action(cmd(undefined,'media_previous_track',{expectedTrackRef:ref}))).status,409);
+  assert.equal((await f.action(action)).status,200);
+  assert.equal(f.calls[0].expectedTrackRef,ref);
+  assert.equal(f.calls[0].service,'media_next_track');
+  assert.equal(f.calls.length,1);
+});

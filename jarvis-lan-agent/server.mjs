@@ -4,7 +4,7 @@ import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import {
   analyzeLanSecurity,
@@ -18,13 +18,17 @@ import {
 
 const execFileAsync = promisify(execFile);
 
+const LAN_AGENT_VERSION = '1.1.0';
+const HOME_CONTROL_REVISION = 3;
+const TRACK_SERVICES = new Set(['media_next_track', 'media_previous_track']);
+const TRACK_REF_RE = /^[a-f0-9]{64}$/;
 const ALLOWED_HA_READ_DOMAINS = new Set(['sensor', 'binary_sensor', 'light', 'climate', 'media_player', 'switch', 'scene']);
 const ALLOWED_HA_WRITE_SERVICES = Object.freeze({
   light: new Set(['turn_on', 'turn_off']),
   switch: new Set(['turn_on', 'turn_off']),
   scene: new Set(['turn_on']),
   climate: new Set(['set_temperature']),
-  media_player: new Set(['media_play', 'media_pause', 'volume_set']),
+  media_player: new Set(['media_play', 'media_pause', 'volume_set', ...TRACK_SERVICES]),
   tts: new Set(['speak', 'google_translate_say']),
 });
 const DOMAIN_PATTERN = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i;
@@ -244,6 +248,10 @@ export function createLanAgentServer({
     blockedDomains: Array.isArray(initialPushed?.blockedDomains) ? initialPushed.blockedDomains.slice(0, MAX_BLOCKED_DOMAINS) : [],
   };
 
+  const trackSecret = randomBytes(32);
+  const claimedTrackRefs = new Map();
+  const recentTrackGroups = new Map();
+
   function publicConfig() {
     return {
       homeAssistantUrl: liveCfg.homeAssistantUrl,
@@ -254,6 +262,9 @@ export function createLanAgentServer({
       piholeConfigured: Boolean(liveCfg.piholeApiUrl),
       allowHomeWrites: liveCfg.allowHomeWrites,
       explicitHomeWriteAllowlist: true,
+      agentVersion: LAN_AGENT_VERSION,
+      homeControlRevision: HOME_CONTROL_REVISION,
+      mediaTrackControl: true,
       allowPiholeWrites: liveCfg.allowPiholeWrites,
       allowedEntityIds: [...liveCfg.allowedEntityIds],
     };
@@ -347,7 +358,7 @@ export function createLanAgentServer({
     }
   }
 
-  async function fetchHomeAssistantStates() {
+  async function fetchHomeAssistantStates({ includePreviousTrackRef = false } = {}) {
     if (!liveCfg.homeAssistantUrl || !liveCfg.homeAssistantToken) {
       return { configured: false, entities: [] };
     }
@@ -360,6 +371,7 @@ export function createLanAgentServer({
       throw Object.assign(new Error(`Home Assistant svarede med HTTP ${response.status}.`), { status: 502 });
     }
     const allStates = await response.json();
+    const trackBucket = Math.floor(Date.now() / 30000);
     const allowlist = new Set(liveCfg.allowedEntityIds);
     const entities = (Array.isArray(allStates) ? allStates : [])
       .filter(item => {
@@ -397,6 +409,18 @@ export function createLanAgentServer({
           base.volumeLevel = attrs.volume_level != null && Number.isFinite(vol) && vol >= 0 && vol <= 1 ? Math.round(vol * 100) / 100 : null;
           base.groupMembers = groupMembers;
           base.groupMembersComplete = !Array.isArray(attrs.group_members) || attrs.group_members.length === groupMembers.length;
+          const features = Number.isSafeInteger(attrs.supported_features) && attrs.supported_features >= 0 ? attrs.supported_features : 0;
+          base.supportsNextTrack = Boolean(features & 32);
+          base.supportsPreviousTrack = Boolean(features & 16);
+          if ((base.supportsNextTrack || base.supportsPreviousTrack) && ['playing', 'paused'].includes(item.state)
+              && (attrs.media_content_id || base.mediaTitle)) {
+            const observation = [base.entityId, item.state, String(attrs.media_content_id || '').slice(0, 2048),
+              base.mediaTitle, base.mediaArtist, base.source, item.last_changed || '', item.attributes?.media_position_updated_at || '',
+              [...groupMembers].sort()];
+            const ref = bucket => createHmac('sha256', trackSecret).update(JSON.stringify([bucket, observation])).digest('hex');
+            base.trackRef = ref(trackBucket);
+            if (includePreviousTrackRef) base.previousTrackRef = ref(trackBucket - 1);
+          }
         }
         return base;
       });
@@ -428,6 +452,8 @@ export function createLanAgentServer({
         return sendJson(res, 200, {
           ok: true,
           agent: 'jarvis-lan-agent',
+          agentVersion: LAN_AGENT_VERSION,
+          homeControlRevision: HOME_CONTROL_REVISION,
           hostname: os.hostname(),
           uptimeSeconds: Math.floor(os.uptime()),
           loadAvg: os.loadavg().map(v => Math.round(v * 100) / 100),
@@ -438,6 +464,7 @@ export function createLanAgentServer({
             piholeConfigured: Boolean(liveCfg.piholeApiUrl),
             homeAssistantConfigured: Boolean(liveCfg.homeAssistantUrl && liveCfg.homeAssistantToken),
             homeWritesEnabled: Boolean(liveCfg.allowHomeWrites && writeToken),
+            mediaTrackControl: true,
             piholeWritesEnabled: Boolean(liveCfg.allowPiholeWrites && writeToken),
             pushQueueEnabled: Boolean(writeToken),
           },
@@ -745,6 +772,37 @@ export function createLanAgentServer({
             return sendJson(res, 400, { error: 'TTS-besked skal være 1–240 tegn.' });
           }
           payload.message = msg;
+        }
+        if (TRACK_SERVICES.has(service)) {
+          if (!TRACK_REF_RE.test(typeof input.expectedTrackRef === 'string' ? input.expectedTrackRef : ''))
+            return sendJson(res, 400, { error: 'Nummerskift kræver en frisk afspilningsreference.' });
+          if (!allowlist.has(entityId))
+            return sendJson(res, 403, { error: 'Enheden er ikke eksplicit godkendt.' });
+          const origin = liveCfg.homeAssistantUrl;
+          const token = liveCfg.homeAssistantToken;
+          const observed = await fetchHomeAssistantStates({ includePreviousTrackRef: true });
+          const zone = observed.entities.find(e => e.entityId === entityId);
+          const freshAllowlist = new Set(liveCfg.allowedEntityIds);
+          if (!liveCfg.allowHomeWrites || liveCfg.homeAssistantUrl !== origin || liveCfg.homeAssistantToken !== token
+              || !freshAllowlist.has(entityId) || !zone || !zone.groupMembersComplete
+              || !zone.groupMembers.every(id => freshAllowlist.has(id)))
+            return sendJson(res, 403, { error: 'Sonos-zonen eller gruppen er ikke godkendt.' });
+          const supported = service === 'media_next_track' ? zone.supportsNextTrack : zone.supportsPreviousTrack;
+          if (!supported || !zone.trackRef || ![zone.trackRef, zone.previousTrackRef].includes(input.expectedTrackRef))
+            return sendJson(res, 409, { error: 'Afspilningen er ændret eller understøtter ikke nummerskift.' });
+          const now = Date.now();
+          for (const [ref, until] of claimedTrackRefs) if (until <= now) claimedTrackRefs.delete(ref);
+          for (const [group, until] of recentTrackGroups) if (until <= now) recentTrackGroups.delete(group);
+          const group = [...new Set([entityId, ...zone.groupMembers])].sort().join(',');
+          if (claimedTrackRefs.has(zone.trackRef) || claimedTrackRefs.has(zone.previousTrackRef)
+              || recentTrackGroups.has(group) || claimedTrackRefs.size >= 254)
+            return sendJson(res, 409, { error: 'Nummerskift er allerede sendt. Opdatér afspilningsstatus.' });
+          // Claim both time buckets before network I/O; never retry an uncertain skip.
+          claimedTrackRefs.set(zone.trackRef, now + 70000);
+          claimedTrackRefs.set(zone.previousTrackRef, now + 70000);
+          recentTrackGroups.set(group, now + 10000);
+        } else if (input.expectedTrackRef !== undefined) {
+          return sendJson(res, 400, { error: 'Afspilningsreference er kun gyldig ved nummerskift.' });
         }
         const response = await fetcher(new URL(`/api/services/${domain}/${service}`, liveCfg.homeAssistantUrl), {
           method: 'POST',

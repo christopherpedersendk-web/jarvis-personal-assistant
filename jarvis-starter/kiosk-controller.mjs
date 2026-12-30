@@ -48,7 +48,9 @@ export const KIOSK_WIDGET_CATALOG = Object.freeze([
 export const VALID_WIDGET_TYPES = new Set(KIOSK_WIDGET_CATALOG.map(w => w.type));
 
 const SAFE_HA_DOMAINS = new Set(['light', 'switch', 'scene', 'script', 'fan', 'climate', 'cover', 'media_player', 'input_boolean']);
-const SAFE_HA_SERVICES = new Set(['turn_on', 'turn_off', 'toggle', 'activate', 'media_play', 'media_pause', 'volume_set', 'media_play_pause', 'open_cover', 'close_cover', 'stop_cover']);
+const TRACK_SERVICES = new Set(['media_next_track', 'media_previous_track']);
+const TRACK_REF_RE = /^[a-f0-9]{64}$/;
+const SAFE_HA_SERVICES = new Set(['turn_on', 'turn_off', 'toggle', 'activate', 'media_play', 'media_pause', 'volume_set', ...TRACK_SERVICES, 'media_play_pause', 'open_cover', 'close_cover', 'stop_cover']);
 const SAFE_ENTITY_RE = /^[a-z0-9_]+\.[a-z0-9_]{1,64}$/i;
 const MEDIA_ENTITY_RE = /^media_player\.[a-z0-9_]{1,64}$/i;
 const MEDIA_STALE_MS = 120_000;
@@ -471,6 +473,9 @@ export function extractKioskMediaZones(homeState, now = new Date()) {
         groupMembers,
         groupMembersComplete: e.groupMembersComplete !== false && rawGroup.length <= 12 && groupMembers.length === rawGroup.length,
         volumePct,
+        supportsNextTrack: e.supportsNextTrack === true,
+        supportsPreviousTrack: e.supportsPreviousTrack === true,
+        trackRef: typeof e.trackRef === 'string' && TRACK_REF_RE.test(e.trackRef) ? e.trackRef : null,
         desiredService,
       };
     })
@@ -536,6 +541,31 @@ export function kioskMediaControlAllowed(config, zone) {
     && (zone.groupMembers || []).every(id => kioskHomeControlAllowed(config,id)));
 }
 
+export function kioskTrackControlAvailable(config, zone, service) {
+  return config?.mediaTrackControl === true && Number.isInteger(config.homeControlRevision)
+    && config.homeControlRevision >= 3 && kioskMediaControlAllowed(config, zone)
+    && ['playing', 'paused'].includes(zone.state) && Boolean(zone.trackRef)
+    && (service === 'media_next_track' ? zone.supportsNextTrack === true
+      : service === 'media_previous_track' && zone.supportsPreviousTrack === true);
+}
+
+function kioskTrackControls(config, zone) {
+  const action = service => ({ type: 'ha_action', domain: 'media_player', entityId: zone.entityId,
+    service, expectedTrackRef: zone.trackRef });
+  return {
+    ...(kioskTrackControlAvailable(config, zone, 'media_previous_track') ? { previousTrack: action('media_previous_track') } : {}),
+    ...(kioskTrackControlAvailable(config, zone, 'media_next_track') ? { nextTrack: action('media_next_track') } : {}),
+  };
+}
+
+function kioskAgentInfo(config) {
+  return {
+    agentVersion: typeof config?.agentVersion === 'string' && /^\d+\.\d+\.\d+$/.test(config.agentVersion) ? config.agentVersion : null,
+    homeControlRevision: Number.isSafeInteger(config?.homeControlRevision) ? config.homeControlRevision : null,
+    mediaTrackControl: config?.mediaTrackControl === true && config?.homeControlRevision >= 3,
+  };
+}
+
 function kioskControlStatus(config, scopes, stopped) {
   if (stopped) return 'stopped';
   if (!scopes.includes('act:smarthome')) return 'scope-denied';
@@ -552,9 +582,9 @@ export function kioskLayoutAllowsHomeAction(layout, action, media = null, home =
   return normalizeKioskLayout(layout).pages.some(page => page.widgets.some(w => {
     if (w.type === 'sonos_zone' && action.domain === 'media_player') {
       const zone = selectKioskMediaZone(media, w.config.entityId);
-      return zone?.entityId === action.entityId && ['media_play', 'media_pause', 'volume_set'].includes(action.service);
+      return zone?.entityId === action.entityId && ['media_play', 'media_pause', 'volume_set', ...TRACK_SERVICES].includes(action.service);
     }
-    return w.type === 'ha_action' && w.config.domain === action.domain
+    return !TRACK_SERVICES.has(action.service) && w.type === 'ha_action' && w.config.domain === action.domain
       && w.config.entityId === action.entityId
       && (action.domain === 'media_player' ? w.config.service === action.service
         : selectKioskHomeService(home, action.entityId, w.config.service) === action.service);
@@ -877,12 +907,15 @@ function resolveTile(widget, ctx, scopes) {
           desiredService: zone.desiredService,
           groupCount: zone.groupCount,
           volumePct: zone.volumePct,
-          ...(canControl && zone.volumePct !== null && ['playing','paused','buffering'].includes(zone.state) ? {
+          ...(canControl ? {
             controls: {
+              ...kioskTrackControls(ctx.homeControl, zone),
+              ...(zone.volumePct !== null && ['playing','paused','buffering'].includes(zone.state) ? {
               ...(zone.volumePct > 0 ? { volumeDown: { type:'ha_action',domain:'media_player',service:'volume_set',entityId:zone.entityId,
                 volumeLevel:Math.min(85, Math.max(0,zone.volumePct-5))/100,expectedVolumePct:zone.volumePct }} : {}),
               ...(zone.volumePct < 85 ? { volumeUp: { type:'ha_action',domain:'media_player',service:'volume_set',entityId:zone.entityId,
                 volumeLevel:Math.min(85,zone.volumePct+5)/100,expectedVolumePct:zone.volumePct }} : {}),
+              } : {}),
             },
           } : {}),
         },
@@ -1092,19 +1125,20 @@ export async function buildKioskSnapshot({
     }
   }
   if (home && includeMedia) {
-    snapshot.home = { ...home, controlStatus: kioskControlStatus(homeControl,scopes,stopped), targets: home.targets.map(t => ({...t,
+    snapshot.home = { ...home, ...kioskAgentInfo(homeControl), controlStatus: kioskControlStatus(homeControl,scopes,stopped), targets: home.targets.map(t => ({...t,
       canControl: Boolean(!stopped && !home.stale && t.desiredService && scopes.includes('act:smarthome') && kioskHomeControlAllowed(homeControl, t.entityId)) })) };
   }
   if (media && includeMedia) {
     snapshot.media = {
+      ...kioskAgentInfo(homeControl),
       configured: media.configured,
       available: media.available,
       observedAt: media.observedAt,
       stale: media.stale,
       controlStatus: kioskControlStatus(homeControl,scopes,stopped),
       canControl: !stopped && !media.stale && scopes.includes('act:smarthome') && media.zones.some(z => kioskMediaControlAllowed(homeControl, z)),
-      zones: media.zones.map(({ groupMembers, groupMembersComplete, ...z }) => ({
-        ...z, groupControlBlocked: (groupMembers.length > 1 || !groupMembersComplete) && !kioskMediaControlAllowed(homeControl,{...z,groupMembers,groupMembersComplete}),
+      zones: media.zones.map(({ groupMembers, groupMembersComplete, trackRef, ...z }) => ({
+        ...z, ...(!stopped && !media.stale && scopes.includes('act:smarthome') ? { controls: kioskTrackControls(homeControl,{...z,groupMembers,groupMembersComplete,trackRef}) } : {}), groupControlBlocked: (groupMembers.length > 1 || !groupMembersComplete) && !kioskMediaControlAllowed(homeControl,{...z,groupMembers,groupMembersComplete}),
         canControl: !stopped && !media.stale && scopes.includes('act:smarthome') && kioskMediaControlAllowed(homeControl,{...z,groupMembers,groupMembersComplete}) })),
     };
   }
@@ -1189,7 +1223,11 @@ export async function executeKioskAction({
       const expectedVolumePct = action.expectedVolumePct;
       if (expectedVolumePct !== undefined && (service !== 'volume_set' || !Number.isInteger(expectedVolumePct) || expectedVolumePct < 0 || expectedVolumePct > 100))
         throw Object.assign(new Error('Ugyldig forventet lydstyrke.'), { status: 400 });
-      const result = await handlers.homeAssistantAction({ domain, service, entity_id: entityId, ...(volumeLevel !== undefined ? { volumeLevel } : {}),
+      const expectedTrackRef = action.expectedTrackRef;
+      if (TRACK_SERVICES.has(service) ? domain !== 'media_player' || typeof expectedTrackRef !== 'string' || !TRACK_REF_RE.test(expectedTrackRef) : expectedTrackRef !== undefined)
+        throw Object.assign(new Error('Ugyldig afspilningsreference.'), { status: 400 });
+      const result = await handlers.homeAssistantAction({ domain, service, entity_id: entityId,
+        ...(expectedTrackRef !== undefined ? { expectedTrackRef } : {}), ...(volumeLevel !== undefined ? { volumeLevel } : {}),
         ...(expectedVolumePct !== undefined ? { expectedVolumePct } : {}) });
       const msg = domain === 'media_player' && service === 'media_pause'
         ? `Pause sendt til ${entityId}.`
