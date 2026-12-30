@@ -47,6 +47,7 @@ export class UpdateManager {
     readPackage = readReleasePackage, environment = process.env, writeState = atomicStateWrite,
     readState = readPrivateStateText }) {
     this.stateFile = join(dataDirectory, 'update-state.json');
+    this.deploymentResultFile = join(dataDirectory, 'deployment-result.json');
     this.stagingDirectory = resolve(stagingDirectory);
     this.repository = repository;
     this.currentVersion = currentVersion;
@@ -102,6 +103,33 @@ export class UpdateManager {
       publicationUnknown: this.store.uncertain || Boolean(this.startupError?.statePublished),
       busy: { check: this.state.checkOperation?.status === 'running' && Boolean(this.checkPromise),
         stage: this.state.stageOperation?.status === 'running' && Boolean(this.stagePromise) } };
+  }
+
+  // The root-owned worker is independent. This is read-only diagnostic
+  // evidence, not an instruction to install or retry an approved release.
+  async deploymentStatus() {
+    const approved = this.state.approved;
+    if (!approved || !VERSION.test(approved.version || '') || !SHA.test(approved.sha || ''))
+      return { status: 'unapproved' };
+    const basis = { version: approved.version, sha: approved.sha };
+    const running = this.currentVersion === approved.version;
+    const fallback = { ...basis, status: running ? 'running-version' : 'awaiting-receipt' };
+    try {
+      const file = await lstat(this.deploymentResultFile);
+      if (!file.isFile() || file.isSymbolicLink() || file.size > 8192) return { ...fallback, receipt: 'invalid' };
+      const raw = await readPrivateStateText(this.deploymentResultFile);
+      if (Buffer.byteLength(raw) > 8192) return { ...fallback, receipt: 'invalid' };
+      const receipt = JSON.parse(raw);
+      if (receipt.version !== basis.version || receipt.sha !== basis.sha) return { ...fallback, receipt: 'different-release' };
+      if (!['installed','rolled-back','rollback-blocked','failed','pending'].includes(receipt.status)) return { ...fallback, receipt: 'invalid' };
+      const status = receipt.status === 'installed' && !running ? 'version-mismatch' : receipt.status;
+      const reasonCodes = ['BACKUP_FAILED','ACTIVATION_FAILED','HEALTH_FAILED','ROLLBACK_FAILED','INTERRUPTED','UNKNOWN'];
+      return { ...basis, status, receipt: 'matched',
+        ...(Number.isFinite(Date.parse(receipt.at)) ? { at: new Date(receipt.at).toISOString() } : {}),
+        ...(reasonCodes.includes(receipt.reasonCode) ? { reasonCode: receipt.reasonCode } : {}) };
+    } catch (error) {
+      return { ...fallback, receipt: error.code === 'ENOENT' ? 'missing' : 'unavailable' };
+    }
   }
 
   assertReady() {

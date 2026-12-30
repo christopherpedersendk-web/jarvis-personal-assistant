@@ -286,7 +286,10 @@ test('kiosk-controller sonos_zone snapshot projection, compact byte budget, empt
     ],
   }, { strict: true });
 
+  const getHomeControl = async () => ({ explicitHomeWriteAllowlist: true, allowHomeWrites: true, writeConfigured: true,
+    allowedEntityIds: ['media_player.kokken', 'media_player.stue'] });
   const snap = await buildKioskSnapshot({
+    getHomeControl,
     layout,
     device: { id: 'dev-1', name: 'Køkken 4"', scopes: ['read:snapshot', 'act:smarthome'] },
     getHomeState: async () => homeState,
@@ -324,6 +327,22 @@ test('kiosk-controller sonos_zone snapshot projection, compact byte budget, empt
     getHomeState:async()=>homeState,includeMedia:false,now});
   assert.equal(sharedSnap.media,undefined);
   assert.doesNotMatch(JSON.stringify(sharedSnap),/Coldplay|Eftermiddag|Clocks/);
+  const opted = await buildKioskSnapshot({layout:{...layout,mediaFocus:true},
+    device:{id:'shared',name:'Entré',scopes:['read:snapshot','read:media','act:smarthome']},
+    getHomeControl,getHomeState:async()=>homeState,now});
+  assert.equal(opted.media,undefined,'never return full inventory to a device');
+  assert.equal(opted.layout.pages[0].tiles[0].sub,'DR P3 – Eftermiddag');
+  assert.doesNotMatch(JSON.stringify(opted),/Spotify|Live Radio/);
+  assert.deepEqual(opted.layout.focus,{mode:'media',pageId:'music',tileId:'w-auto'});
+  const oldAgent = await buildKioskSnapshot({layout,device:{scopes:['read:snapshot','act:smarthome','read:media']},
+    getHomeState:async()=>homeState,now});
+  assert.equal(oldAgent.layout.pages[0].tiles[0].action,null);
+  const staleOpted = await buildKioskSnapshot({layout:{...layout,mediaFocus:true},
+    device:{scopes:['read:snapshot','read:media','act:smarthome']},
+    getHomeControl,getHomeState:async()=>({...homeState,observedAt:null}),now});
+  assert.equal(staleOpted.layout.focus,undefined);
+  assert.doesNotMatch(JSON.stringify(staleOpted),/Coldplay|Eftermiddag|Clocks/);
+  assert.equal(staleOpted.layout.pages[0].tiles[0].action,null);
   // Stopped state suppresses action
   const stoppedSnap = await buildKioskSnapshot({
     layout,

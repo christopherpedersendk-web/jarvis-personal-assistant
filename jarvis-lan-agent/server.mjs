@@ -726,8 +726,8 @@ export function createLanAgentServer({
           payload.temperature = temp;
         }
         if (domain === 'media_player' && service === 'volume_set') {
-          const level = Number(input.volumeLevel);
-          if (!Number.isFinite(level) || level < 0 || level > 0.85) {
+          const level = input.volumeLevel;
+          if (typeof level !== 'number' || !Number.isFinite(level) || level < 0 || level > 0.85) {
             return sendJson(res, 400, { error: 'Lydstyrke skal være mellem 0 og 0,85.' });
           }
           payload.volume_level = level;

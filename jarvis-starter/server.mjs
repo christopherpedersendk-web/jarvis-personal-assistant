@@ -3591,6 +3591,12 @@ async function buildLiveKioskSnapshot({ device = null, layout = null, includeMed
       if (!lanAgentClient.status().configured) return { configured: false, entities: [] };
       return await lanAgentClient.homeState();
     },
+    getHomeControl: async () => {
+      const status = lanAgentClient.status();
+      if (!status.writeConfigured) return null;
+      const { config } = await lanAgentClient.getConfig();
+      return { ...config, writeConfigured: status.writeConfigured };
+    },
   });
 }
 

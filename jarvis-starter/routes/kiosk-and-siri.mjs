@@ -5,7 +5,7 @@
 
 import http from 'node:http';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
-import { executeKioskAction, extractKioskMediaZones } from '../kiosk-controller.mjs';
+import { executeKioskAction, extractKioskMediaZones, kioskHomeControlAllowed, kioskLayoutAllowsHomeAction } from '../kiosk-controller.mjs';
 
 export function createKioskAndSiriHandler({
   json,
@@ -117,22 +117,44 @@ export function createKioskAndSiriHandler({
             'kiosk',
           ),
           homeAssistantAction: async args => {
-            const entityId=args.entityId || args.entity_id;
-            const action={domain:args.domain,service:args.service,entityId};
-            if (args.domain==='media_player') {
-              const scope=providerControl.current();
-              providerControl.assertAllowed(scope);
-              const {config}=await lanAgentClient.getConfig();
-              if (!config?.explicitHomeWriteAllowlist || !config.allowHomeWrites || !config.allowedEntityIds?.includes(entityId))
-                throw Object.assign(new Error('Sonos-zonen er ikke eksplicit godkendt til styring.'),{status:403});
-              const media=extractKioskMediaZones(await lanAgentClient.homeState());
-              const zone=media.zones.find(row=>row.entityId===entityId);
-              if (media.stale || !zone || zone.desiredService!==args.service || !['media_play','media_pause'].includes(args.service))
-                throw Object.assign(new Error('Sonos-status har ændret sig. Opdatér visningen.'),{status:409});
-              providerControl.assertAllowed(scope);
-              action.requireExplicitAllowlist=true;
+            const entityId = args.entityId || args.entity_id;
+            const action = { domain: args.domain, service: args.service, entityId, requireExplicitAllowlist: true };
+            const scope = providerControl.current();
+            providerControl.assertAllowed(scope);
+            const { config } = await lanAgentClient.getConfig();
+            if (!kioskHomeControlAllowed({ ...config, writeConfigured: lanAgentClient.status().writeConfigured }, entityId))
+              throw Object.assign(new Error('Enheden er ikke eksplicit godkendt til styring.'), { status: 403 });
+            let media = null;
+            if (args.domain === 'media_player') {
+              media = extractKioskMediaZones(await lanAgentClient.homeState());
+              const zone = media.zones.find(row => row.entityId === entityId);
+              if (!media.available || media.stale || !zone || zone.state === 'unavailable'
+                  || (args.service === 'volume_set' ? zone.volumePct === null
+                    || !['playing','paused','buffering'].includes(zone.state) : zone.desiredService !== args.service))
+                throw Object.assign(new Error('Sonos-status har ændret sig. Opdatér visningen.'), { status: 409 });
+              if (args.service === 'volume_set') action.volumeLevel = args.volumeLevel;
+              else if (!['media_play','media_pause'].includes(args.service))
+                throw Object.assign(new Error('Musikhandlingen er ikke tilladt.'), { status: 403 });
+            } else if (!((['light','switch'].includes(args.domain) && ['turn_on','turn_off'].includes(args.service))
+                || (args.domain === 'scene' && args.service === 'turn_on'))) {
+              throw Object.assign(new Error('Handlingen er ikke tilladt fra kiosk.'), { status: 403 });
             }
-            return lanAgentClient.homeAction(action);
+            // Reauthenticate after async reads. Revoked device tokens/scopes and
+            // removed or retargeted tiles must not authorize a late write.
+            const fresh = authenticateKioskRequest(req, { allowOwnerAuth });
+            if (!fresh.ok || fresh.mode !== auth.mode || fresh.device.id !== auth.device.id
+                || !fresh.device.scopes.includes('act:smarthome'))
+              throw Object.assign(new Error('Skærmens adgang er ændret.'), { status: 403 });
+            if (fresh.mode === 'device' && !kioskLayoutAllowsHomeAction(fresh.device.layoutOverride || configVault.kioskLayout(), action, media))
+              throw Object.assign(new Error('Handlingen findes ikke på denne skærm.'), { status: 403, code: 'KIOSK_ACTION_FORBIDDEN' });
+            providerControl.assertAllowed(scope);
+            // Never report an ambiguous provider outcome as confirmed.
+            let result;
+            try { result = await lanAgentClient.homeAction(action); }
+            catch { throw Object.assign(new Error('Handlingsresultat ukendt. Opdatér status før nyt forsøg.'), { status: 502, code: 'KIOSK_ACTION_UNKNOWN' }); }
+            if (result?.ok !== true || result.entityId !== entityId || result.service !== args.service || result.domain !== args.domain)
+              throw Object.assign(new Error('Handlingsresultat ukendt. Opdatér status før nyt forsøg.'), { status: 502, code: 'KIOSK_ACTION_UNKNOWN' });
+            return result;
           },
           completeTask: taskId => mutateV5(['personalTasks'], () => personalTasks.complete(taskId)),
           quickCapture: text => quickCapture.capture(text, { sourceChannel: 'kiosk' }),
