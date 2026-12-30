@@ -128,7 +128,6 @@
   }
 
   byId('global-search-open')?.addEventListener('click', openSearchModal);
-  byId('sidebar-search-open')?.addEventListener('click', openSearchModal);
   byId('mobile-search-open')?.addEventListener('click', openSearchModal);
   byId('mobile-more-search')?.addEventListener('click', openSearchModal);
   byId('search-close')?.addEventListener('click', closeSearchModal);
@@ -547,6 +546,15 @@
     ollamaConfigured = state.ollamaConfigured === true;
     commandView.acceptHistoryPage({ items: state.history || [], ...(state.historyPagination || {}) });
     commandView.renderAiReadiness(aiReady, { localOnly: serverLocalOnly, isolatedWeb: state.isolatedWeb === true, ollamaConfigured });
+    const statusPill = byId('astinus-status-pill');
+    if (statusPill && (statusPill.textContent || '').trim() === 'Henter status') {
+      const dotCls = aiReady ? 'dot-green' : 'dot-neutral';
+      const label = serverLocalOnly ? 'Lokal tilstand' : (aiReady ? 'Klar' : 'Begrænset');
+      statusPill.replaceChildren(
+        el('span', { class: `status-dot ${dotCls}`, 'aria-hidden': 'true' }),
+        document.createTextNode(label),
+      );
+    }
     if (wasHidden) {
       if (currentRoute.panel === 'search') openSearchModal();
       if (currentRoute.view === 'home' && currentRoute.attention) {
