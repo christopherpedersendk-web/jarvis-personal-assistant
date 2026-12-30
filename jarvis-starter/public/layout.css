@@ -359,6 +359,7 @@
   .mobile-nav-btn {
     background: transparent;
     border: 0;
+    border-radius: 0;
     border-top: 2px solid transparent;
     cursor: pointer;
     width: 100%;
@@ -498,7 +499,21 @@
 }
 
 .command-grid {
-  display: block;
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(300px, 0.95fr);
+  gap: var(--space-5);
+  align-items: start;
+}
+
+.command-primary,
+.command-companion {
+  min-width: 0;
+}
+
+@media (max-width: 1179px) {
+  .command-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 /* AI-first Start overview layout (A11) */
@@ -708,6 +723,19 @@ summary {
 
   .attention {
     top: var(--space-2);
+  }
+
+  .start-header {
+    flex-wrap: nowrap;
+    align-items: flex-start;
+  }
+
+  .start-header > :first-child {
+    min-width: 0;
+  }
+
+  .start-header .row-actions {
+    flex-shrink: 0;
   }
 }
 

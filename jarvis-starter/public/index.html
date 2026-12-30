@@ -88,7 +88,7 @@
           <span id="telemetry-pulse" class="pill pill-neutral mono-data hidden"></span>
         </div>
         <div class="sidebar-footer-actions">
-          <button id="sidebar-search-open" type="button" class="secondary compact-btn">Søg</button>
+          <button id="global-search-open" type="button" class="secondary compact-btn">Søg</button>
           <button id="logout-sidebar" type="button" class="ghost compact-btn">Log ud</button>
         </div>
       </div>
@@ -237,6 +237,7 @@
           </div>
         </details>
         <div class="command-grid">
+          <div class="command-primary stack-md">
           <section id="chat-panel" class="card chat-card" aria-label="Samtale og stemme">
             <div class="card-head">
               <h1 id="heading-home">Din samtale</h1>
@@ -269,7 +270,10 @@
                 </form>
               </div>
             </div>
-            <button type="button" class="secondary" id="web-toggle" aria-expanded="false" aria-controls="web-workspace">Webarbejde · læs en offentlig side</button>
+            <div class="row-actions">
+              <button type="button" class="secondary compact-btn" id="web-toggle" aria-expanded="false" aria-controls="web-workspace">Webarbejde · læs offentlig side</button>
+              <button type="button" class="secondary compact-btn" id="plan-toggle" aria-expanded="false" aria-controls="research-plans">Research i flere trin</button>
+            </div>
             <div class="stack-sm" id="web-workspace" hidden>
                 <p class="muted small-text">Godkend først et website. Gennemgå derefter linket, før serveren henter siden. Ingen login, formularer eller køb. Brug !web status i chatten for at se opsætningen.</p>
                 <label for="web-url">Offentligt HTTPS-link uden søgeparametre</label>
@@ -285,81 +289,81 @@
             <p id="history-status" class="muted small-text" role="status" aria-live="polite"></p>
           </section>
 
-
-        </div>
-
-        <button type="button" class="secondary" id="plan-toggle" aria-expanded="false" aria-controls="research-plans">Research i flere trin</button>
-        <section id="research-plans" class="card stack-sm" aria-labelledby="plan-toggle" hidden>
-          <p>Hvert trin kan koste penge. Mål, trin og op til 6.000 tegn fra sidste godkendte svar kan sendes eksternt.</p>
-          <form id="plan-create" class="stack-sm">
-            <label>Titel <input name="title" maxlength="120" required></label>
-            <label>Mål <textarea name="prompt" maxlength="800" required></textarea></label>
-            <label>2–5 trin, ét pr. linje (maks. 800 tegn pr. trin) <textarea name="steps" rows="4" maxlength="4004" required></textarea></label>
-            <button type="submit">Gem pauset plan</button>
-          </form>
-          <button type="button" class="secondary" id="plan-refresh">Hent planer og resultater</button>
-          <div class="stack-sm" id="research-plan-list" aria-live="polite"></div>
-        </section>
-
-        <section id="pulse-panel" class="card stack-sm" aria-labelledby="heading-pulse">
-          <div class="card-head">
-            <h2 id="heading-pulse">Astinus Pulse</h2>
-            <div class="row-actions">
-              <span id="pulse-status-pill" class="pill pill-neutral mono-data">Pause</span>
-              <button id="pulse-check-now-btn" type="button" class="ghost compact-btn">Tjek nu</button>
-              <button id="pulse-toggle-btn" type="button" class="secondary compact-btn">Aktivér</button>
-            </div>
-          </div>
-          <div id="pulse-mode-note" class="muted small-text" role="status" aria-live="polite"></div>
-          <div id="pulse-undo-bar" class="pulse-undo-bar hidden" role="status" aria-live="polite"></div>
-          <div id="pulse-suggestions-list" class="stack-sm" role="list" aria-label="Proaktive forslag"></div>
-          <div class="row-actions">
-            <button id="pulse-suppressed-toggle" type="button" class="ghost compact-btn hidden" aria-expanded="false" aria-controls="pulse-suppressed-list">Vis undertrykte forslag</button>
-          </div>
-          <div id="pulse-suppressed-list" class="stack-sm hidden" aria-label="Undertrykte Pulse-forslag"></div>
-          <div id="pulse-context-row" class="row-actions"></div>
-          <div id="pulse-items-list" class="stack-sm"></div>
-        </section>
-
-        <section id="daily-briefing-card" class="card stack-sm" aria-labelledby="heading-daily-briefing">
-          <div class="card-head">
-            <h2 id="heading-daily-briefing">Daglig Briefing</h2>
-            <div class="row-actions">
-              <span id="daily-briefing-pill" class="pill pill-neutral mono-data">Henter…</span>
-              <button id="daily-briefing-refresh-btn" type="button" class="ghost compact-btn">Opdater</button>
-              <button id="daily-briefing-send-btn" type="button" class="secondary compact-btn">Send til iPhone &amp; Discord</button>
-            </div>
-          </div>
-          <div id="daily-briefing-body" class="stack-sm"></div>
-          <button type="button" id="briefing-toggle" aria-expanded="false" aria-controls="briefing-controls" class="secondary compact-btn">Plan og seneste leveringer</button>
-          <div id="briefing-controls" class="hidden">
-            <form id="briefing-plan" class="stack-sm">
-              <label><input id="briefing-enabled" type="checkbox" disabled> Send automatisk til indbakke, push og Discord, hvor de er tilsluttet</label>
-              <div class="row-actions">
-                <label>Morgen <input id="briefing-morning" type="time" required max="11:59" disabled></label>
-                <label>Aften <input id="briefing-evening" type="time" required min="12:00" disabled></label>
-              </div>
-              <p class="small-text muted">Dansk tid. Aktivering kan udløse en briefing op til 45 minutter efter det valgte tidspunkt.</p>
-              <div id="briefing-overlap" class="delivery-overlap-box stack-xs hidden" role="status" aria-live="polite">
-                <span class="small-text">Din separate morgenrapport er også aktiv, hvilket kan give overlappende leveringer.</span>
-                <div class="row-actions">
-                  <button id="briefing-overlap-btn" type="button" class="secondary compact-btn">Tjek tidsplan under Agenter</button>
-                </div>
-              </div>
-              <div class="row-actions">
-                <button id="briefing-save" type="submit" class="primary compact-btn" disabled>Gem plan</button>
-                <button id="briefing-reset" type="button" class="secondary compact-btn">Hent plan igen</button>
-              </div>
-              <span id="briefing-result" role="status"></span>
+          <section id="research-plans" class="card stack-sm" aria-labelledby="plan-toggle" hidden>
+            <p>Hvert trin kan koste penge. Mål, trin og op til 6.000 tegn fra sidste godkendte svar kan sendes eksternt.</p>
+            <form id="plan-create" class="stack-sm">
+              <label>Titel <input name="title" maxlength="120" required></label>
+              <label>Mål <textarea name="prompt" maxlength="800" required></textarea></label>
+              <label>2–5 trin, ét pr. linje (maks. 800 tegn pr. trin) <textarea name="steps" rows="4" maxlength="4004" required></textarea></label>
+              <button type="submit">Gem pauset plan</button>
             </form>
-            <div class="card-head">
-              <h3>Seneste leveringer</h3>
-              <span id="briefing-history-summary" class="muted small-text"></span>
-            </div>
-            <span id="briefing-history-note" class="muted small-text">Udbyder-accept betyder kun, at tjenesten tog imod kaldet – ikke at din enhed har modtaget eller vist beskeden.</span>
-            <div id="briefing-history" class="stack-sm"></div>
+            <button type="button" class="secondary" id="plan-refresh">Hent planer og resultater</button>
+            <div class="stack-sm" id="research-plan-list" aria-live="polite"></div>
+          </section>
           </div>
-        </section>
+
+          <aside class="command-companion stack-md" aria-label="Pulse og daglig briefing">
+          <section id="pulse-panel" class="card stack-sm" aria-labelledby="heading-pulse">
+            <div class="card-head">
+              <h2 id="heading-pulse">Astinus Pulse</h2>
+              <div class="row-actions">
+                <span id="pulse-status-pill" class="pill pill-neutral mono-data">Pause</span>
+                <button id="pulse-check-now-btn" type="button" class="ghost compact-btn">Tjek nu</button>
+                <button id="pulse-toggle-btn" type="button" class="secondary compact-btn">Aktivér</button>
+              </div>
+            </div>
+            <div id="pulse-mode-note" class="muted small-text" role="status" aria-live="polite"></div>
+            <div id="pulse-undo-bar" class="pulse-undo-bar hidden" role="status" aria-live="polite"></div>
+            <div id="pulse-suggestions-list" class="stack-sm" role="list" aria-label="Proaktive forslag"></div>
+            <div class="row-actions">
+              <button id="pulse-suppressed-toggle" type="button" class="ghost compact-btn hidden" aria-expanded="false" aria-controls="pulse-suppressed-list">Vis undertrykte forslag</button>
+            </div>
+            <div id="pulse-suppressed-list" class="stack-sm hidden" aria-label="Undertrykte Pulse-forslag"></div>
+            <div id="pulse-context-row" class="row-actions"></div>
+            <div id="pulse-items-list" class="stack-sm"></div>
+          </section>
+
+          <section id="daily-briefing-card" class="card stack-sm" aria-labelledby="heading-daily-briefing">
+            <div class="card-head">
+              <h2 id="heading-daily-briefing">Daglig Briefing</h2>
+              <div class="row-actions">
+                <span id="daily-briefing-pill" class="pill pill-neutral mono-data">Henter…</span>
+                <button id="daily-briefing-refresh-btn" type="button" class="ghost compact-btn">Opdater</button>
+                <button id="daily-briefing-send-btn" type="button" class="secondary compact-btn">Send til iPhone &amp; Discord</button>
+              </div>
+            </div>
+            <div id="daily-briefing-body" class="stack-sm"></div>
+            <button type="button" id="briefing-toggle" aria-expanded="false" aria-controls="briefing-controls" class="secondary compact-btn">Plan og seneste leveringer</button>
+            <div id="briefing-controls" class="hidden">
+              <form id="briefing-plan" class="stack-sm">
+                <label><input id="briefing-enabled" type="checkbox" disabled> Send automatisk til indbakke, push og Discord, hvor de er tilsluttet</label>
+                <div class="row-actions">
+                  <label>Morgen <input id="briefing-morning" type="time" required max="11:59" disabled></label>
+                  <label>Aften <input id="briefing-evening" type="time" required min="12:00" disabled></label>
+                </div>
+                <p class="small-text muted">Dansk tid. Aktivering kan udløse en briefing op til 45 minutter efter det valgte tidspunkt.</p>
+                <div id="briefing-overlap" class="delivery-overlap-box stack-xs hidden" role="status" aria-live="polite">
+                  <span class="small-text">Din separate morgenrapport er også aktiv, hvilket kan give overlappende leveringer.</span>
+                  <div class="row-actions">
+                    <button id="briefing-overlap-btn" type="button" class="secondary compact-btn">Tjek tidsplan under Agenter</button>
+                  </div>
+                </div>
+                <div class="row-actions">
+                  <button id="briefing-save" type="submit" class="primary compact-btn" disabled>Gem plan</button>
+                  <button id="briefing-reset" type="button" class="secondary compact-btn">Hent plan igen</button>
+                </div>
+                <span id="briefing-result" role="status"></span>
+              </form>
+              <div class="card-head">
+                <h3>Seneste leveringer</h3>
+                <span id="briefing-history-summary" class="muted small-text"></span>
+              </div>
+              <span id="briefing-history-note" class="muted small-text">Udbyder-accept betyder kun, at tjenesten tog imod kaldet – ikke at din enhed har modtaget eller vist beskeden.</span>
+              <div id="briefing-history" class="stack-sm"></div>
+            </div>
+          </section>
+          </aside>
+        </div>
       </section>
 
       <!-- View 2: Food & Shopping (Mad & Indkøb) -->
@@ -665,7 +669,7 @@
 
         <section class="stack-md">
           <h2 class="section-title">Hjem &amp; Sensorer</h2>
-          <div id="home-sensors-grid" class="cards-grid"></div>
+          <div id="home-sensors-grid" class="two-col-grid"></div>
         </section>
 
         <section class="stack-md">
@@ -816,7 +820,7 @@
             <h1 id="heading-agents">Agenter &amp; Indstillinger</h1>
           </div>
           <button id="agents-refresh" type="button" class="secondary">Opdater status</button>
-        </header><div class="row-actions"><button id="global-search-open" class="secondary">Søg</button><a href="?view=food" data-view="food">Mad og indkøb</a><a href="?view=home-network" data-view="home-network">Hjem og netværk</a></div>
+        </header>
 
         <section id="settings-index-card" class="card stack-sm" aria-labelledby="heading-settings-index">
           <div class="card-head">
@@ -843,7 +847,7 @@
           </div>
         </section>
 
-        <div class="segmented-tabs" role="tablist" aria-label="Agenter og indstillinger">
+        <div class="segmented-tabs segmented-tabs-6" role="tablist" aria-label="Agenter og indstillinger">
           <button type="button" role="tab" id="tab-btn-agents-overview" class="seg-tab active" data-agents-tab="overview" aria-selected="true" aria-controls="agents-tab-overview">Agenter</button>
           <button type="button" role="tab" id="tab-btn-agents-hub" class="seg-tab" data-agents-tab="hub" aria-selected="false" aria-controls="agents-tab-hub">Agent Hub</button>
           <button type="button" role="tab" id="tab-btn-agents-integrations" class="seg-tab" data-agents-tab="integrations" aria-selected="false" aria-controls="agents-tab-integrations">Mail &amp; Tjenester</button>

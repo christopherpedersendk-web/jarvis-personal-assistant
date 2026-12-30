@@ -4131,9 +4131,44 @@
       }, delay);
     }
 
+    function updateSidebarStatusPill(payload) {
+      const statusPill = byId('astinus-status-pill');
+      if (!statusPill) return;
+      if (payload?.assistant?.state === 'stopped') {
+        statusPill.className = 'pill pill-red mono-data';
+        statusPill.replaceChildren(
+          el('span', { className: 'status-dot dot-red', 'aria-hidden': 'true' }),
+          el('span', { text: 'Stoppet' }),
+        );
+        return;
+      }
+      if (payload?.approvals?.state === 'ready' && Number.isSafeInteger(payload.approvals.pending) && payload.approvals.pending > 0) {
+        statusPill.className = 'pill pill-yellow mono-data';
+        statusPill.replaceChildren(
+          el('span', { className: 'status-dot dot-yellow', 'aria-hidden': 'true' }),
+          el('span', { text: `${payload.approvals.pending} afventer` }),
+        );
+        return;
+      }
+      if (payload?.assistant?.state === 'not_stopped') {
+        statusPill.className = 'pill pill-green mono-data';
+        statusPill.replaceChildren(
+          el('span', { className: 'status-dot dot-green', 'aria-hidden': 'true' }),
+          el('span', { text: 'Klar' }),
+        );
+        return;
+      }
+      statusPill.className = 'pill pill-neutral mono-data';
+      statusPill.replaceChildren(
+        el('span', { className: 'status-dot dot-neutral', 'aria-hidden': 'true' }),
+        el('span', { text: 'Status ukendt' }),
+      );
+    }
+
     function renderAll(payload) {
       const dateEl = byId('start-date-heading');
       if (dateEl) dateEl.textContent = formatDanishDay(payload?.day);
+      updateSidebarStatusPill(payload);
       renderStopBanner(payload?.assistant || { state: 'unknown' });
       renderFocusSection(payload);
       renderApprovalsCard(payload?.approvals);
