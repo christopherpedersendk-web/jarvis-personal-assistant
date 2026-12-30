@@ -528,6 +528,27 @@
 
         <section id="home-overall-banner" class="card banner-card" aria-live="polite"></section>
 
+        <section id="home-sonos-card" class="card stack-md" aria-labelledby="heading-home-sonos">
+          <div class="card-head">
+            <h2 id="heading-home-sonos">Sonos &amp; Lyd (Home Assistant)</h2>
+            <div class="row-actions">
+              <span id="home-sonos-pill" class="pill pill-neutral">Ikke forbundet</span>
+              <button id="home-sonos-refresh-btn" type="button" class="secondary compact-btn">Opdatér zoner</button>
+            </div>
+          </div>
+          <div id="home-sonos-status" class="muted small-text" role="status" aria-live="polite"></div>
+          <div id="home-sonos-list" class="kiosk-sonos-grid"></div>
+        </section>
+
+        <section id="home-hue-rooms-card" class="card stack-md" aria-labelledby="heading-home-hue">
+          <div class="card-head">
+            <h2 id="heading-home-hue">Lys &amp; Scener · Philips Hue (Home Assistant)</h2>
+            <span id="home-hue-pill" class="pill pill-neutral">Ikke forbundet</span>
+          </div>
+          <div id="home-hue-status" class="muted small-text" role="status" aria-live="polite"></div>
+          <div id="home-hue-rooms-list" class="home-hue-rooms-grid"></div>
+        </section>
+
         <section class="stack-md">
           <h2 class="section-title">Hjem &amp; Sensorer</h2>
           <div id="home-sensors-grid" class="cards-grid"></div>
@@ -1318,6 +1339,7 @@
               </div>
               <div class="row-actions">
                 <label class="checkbox-row"><input id="kiosk-night-enabled" type="checkbox" checked> Automatisk natdæmpning</label>
+                <label class="checkbox-row"><input id="kiosk-media-focus" type="checkbox"> Automatisk musikfokus ved afspilning</label>
               </div>
             </div>
 
@@ -1350,6 +1372,7 @@
 
             <div class="stack-sm">
               <h3>Forhåndsvisning (480×320 / 480×480)</h3>
+              <div id="kiosk-preview-mode-row" class="row-actions" role="group" aria-label="Visningstilstand i forhåndsvisning"></div>
               <div id="kiosk-preview-res-row" class="row-actions" role="group" aria-label="Skærmopløsning i forhåndsvisning"></div>
               <div id="kiosk-preview-scenarios-row" class="row-actions" role="group" aria-label="Afspil testscenarier i forhåndsvisning"></div>
               <div id="kiosk-preview-sim-banner" class="kiosk-sim-banner small-text hidden" role="status" aria-live="polite"></div>
@@ -1377,8 +1400,10 @@
                 <label class="checkbox-row"><input id="kiosk-scope-smarthome" type="checkbox" checked> Smart Home</label>
                 <label class="checkbox-row"><input id="kiosk-scope-tasks" type="checkbox" checked> Opgaver</label>
                 <label class="checkbox-row"><input id="kiosk-scope-playbooks" type="checkbox"> Playbooks</label>
+                <label class="checkbox-row"><input id="kiosk-scope-media" type="checkbox"> Vis aktiv musik (read:media)</label>
                 <button id="kiosk-device-submit" type="submit" class="primary compact-btn">+ Tilføj 4&quot; skærm</button>
               </div>
+              <span class="muted small-text">Tilvalg: read:media viser kun kunstner og titel på konfigurerede Sonos-felter på den delte husstandsskærm — aldrig fuld medieoversigt, kilde eller album.</span>
             </form>
             <div id="kiosk-token-notice" class="stack-sm"></div>
             <div id="kiosk-devices-list" class="stack-sm"></div>
@@ -1806,6 +1831,7 @@
                   <h3>Opdateringer &amp; Dev-status</h3>
                 </div>
                 <p id="update-status" class="muted small-text" role="status">Henter versionsstatus …</p>
+                <div id="update-deployment-panel" class="deployment-status-box stack-xs hidden" role="status" aria-live="polite"></div>
                 <button type="button" class="secondary" id="operations-toggle" aria-controls="operations-info" aria-expanded="false">Drift, lokal AI og gendannelse</button>
                 <div id="operations-info" class="stack-sm" hidden>
                   <div id="operations-panel" class="stack-sm"></div>

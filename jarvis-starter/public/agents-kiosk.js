@@ -115,6 +115,33 @@
     unavailable: 'Utilgængelig',
   });
 
+  const PREVIEW_MODES = Object.freeze([
+    { id: 'auto', label: 'Automatisk' },
+    { id: 'overview', label: 'Overblik' },
+    { id: 'music', label: 'Musik' },
+    { id: 'home', label: 'Hjem' },
+  ]);
+
+  const MAX_VOLUME_PCT = 85;
+  const VOLUME_STEP_PCT = 5;
+
+  const SONOS_CONTROL_LABELS = Object.freeze({
+    controllable: 'Kan styres',
+    read_only: 'Kun visning',
+    empty_queue: 'Ingen aktiv kø',
+    stale: 'Forældet',
+    stopped: 'Stoppet',
+    unavailable: 'Utilgængelig',
+  });
+
+  function clampVolumeLevel(rawPct) {
+    const numeric = Number(rawPct);
+    const pct = Number.isFinite(numeric)
+      ? Math.max(0, Math.min(MAX_VOLUME_PCT, Math.round(numeric)))
+      : 0;
+    return { pct, volumeLevel: Number((pct / 100).toFixed(2)) };
+  }
+
   function formatCopenhagenClock(iso) {
     if (typeof iso !== 'string' || !Number.isFinite(Date.parse(iso))) return '';
     try {
@@ -137,6 +164,7 @@
         available: false,
         stale: false,
         canControl: false,
+        anyControllable: false,
         observedText: '',
         zones: [],
       };
@@ -148,12 +176,13 @@
         available: false,
         stale: false,
         canControl: false,
+        anyControllable: false,
         observedText: '',
         zones: [],
       };
     }
     const stale = rawMedia.stale === true;
-    const canControl = !stopped && !stale && rawMedia.canControl !== false;
+    const globalCanControl = !stopped && !stale && rawMedia.canControl !== false;
     const zones = (Array.isArray(rawMedia.zones) ? rawMedia.zones : [])
       .filter(z => z && typeof z.entityId === 'string' && /^media_player\.[a-z0-9_]{1,64}$/i.test(z.entityId))
       .map(z => {
@@ -162,23 +191,55 @@
         const desiredService = z.desiredService === 'media_pause' || z.desiredService === 'media_play'
           ? z.desiredService
           : (isPlaying ? 'media_pause' : (state === 'paused' ? 'media_play' : null));
-        const nowPlaying = String(z.nowPlaying || '').trim();
+        const mediaTitle = String(z.mediaTitle || '').trim();
+        const mediaArtist = String(z.mediaArtist || '').trim();
+        const source = String(z.source || '').trim();
+        const combinedTrack = [mediaArtist, mediaTitle].filter(Boolean).join(' – ');
+        const nowPlaying = String(z.nowPlaying || '').trim() || combinedTrack || source;
+        const volumePct = z.volumePct !== null && z.volumePct !== undefined && Number.isFinite(Number(z.volumePct))
+          ? Math.max(0, Math.min(100, Math.round(Number(z.volumePct))))
+          : null;
+        const zoneCanControl = globalCanControl && (typeof z.canControl === 'boolean' ? z.canControl : true);
+        const canToggle = Boolean(zoneCanControl && desiredService);
+        const canSetVolume = Boolean(
+          zoneCanControl
+          && volumePct !== null
+          && (state === 'playing' || state === 'paused' || state === 'buffering'),
+        );
+        const controlStatus = state === 'unavailable'
+          ? 'unavailable'
+          : stopped
+            ? 'stopped'
+            : stale
+              ? 'stale'
+              : !zoneCanControl
+                ? 'read_only'
+                : !desiredService
+                  ? 'empty_queue'
+                  : 'controllable';
         return {
           entityId: z.entityId.toLowerCase(),
           name: String(z.name || z.entityId).trim(),
           state,
           stateLabel: String(z.stateLabel || (Object.hasOwn(SONOS_STATE_LABELS, state) ? SONOS_STATE_LABELS[state] : 'Ukendt')),
           isPlaying,
+          mediaTitle,
+          mediaArtist,
+          source,
           nowPlaying,
           groupCount: Number(z.groupCount) > 1 ? Number(z.groupCount) : 0,
-          volumePct: z.volumePct !== null && z.volumePct !== undefined && Number.isFinite(Number(z.volumePct))
-            ? Math.max(0, Math.min(100, Math.round(Number(z.volumePct))))
-            : null,
+          volumePct,
+          canControl: zoneCanControl,
           desiredService,
           actionLabel: desiredService === 'media_pause' ? 'Pause' : desiredService === 'media_play' ? 'Afspil' : '',
-          canToggle: Boolean(canControl && desiredService),
+          canToggle,
+          canSetVolume,
+          controlStatus,
+          controlLabel: SONOS_CONTROL_LABELS[controlStatus] || 'Kun visning',
         };
       });
+    const anyControllable = zones.some(z => z.canControl);
+    const canControl = globalCanControl && (zones.length === 0 || anyControllable);
     const status = stopped
       ? 'stopped'
       : stale
@@ -192,6 +253,7 @@
       available: true,
       stale,
       canControl,
+      anyControllable,
       observedText: formatCopenhagenClock(rawMedia.observedAt),
       zones,
     };
@@ -270,13 +332,186 @@
     return { scenario, tiles };
   }
 
+  function resolveDynamicPreview({
+    layout,
+    preview,
+    activePageIdx = 0,
+    requestedMode = 'auto',
+    scenarioId = 'live',
+    widgetMetaFn = () => ({ defaultTitle: '', label: '', interactive: false }),
+  } = {}) {
+    const pages = Array.isArray(layout?.pages) && layout.pages.length
+      ? layout.pages
+      : [{ id: 'home', title: 'Overblik', widgets: [] }];
+    const pIdx = Math.max(0, Math.min(activePageIdx, pages.length - 1));
+    const activePage = pages[pIdx];
+    const livePages = Array.isArray(preview?.layout?.pages) ? preview.layout.pages : [];
+    const livePage = livePages[pIdx] || livePages.find(p => p.id === activePage.id) || null;
+    const { scenario, tiles } = resolvePreviewTiles(activePage.widgets || [], livePage?.tiles || [], scenarioId, widgetMetaFn);
+
+    const stopped = preview?.status?.stopped === true;
+    const media = normalizeSonosMedia(preview?.media, { stopped });
+    const allLiveTiles = livePages.flatMap(p => (Array.isArray(p?.tiles) ? p.tiles : []));
+    const allWidgets = pages.flatMap(p => (Array.isArray(p?.widgets) ? p.widgets : []));
+
+    const focusHint = preview?.layout?.focus && typeof preview.layout.focus === 'object' ? preview.layout.focus : null;
+    const focusTileFromHint = focusHint?.mode === 'media'
+      ? (allLiveTiles.find(t => t.id === focusHint.tileId) || tiles.find(t => t.id === focusHint.tileId) || null)
+      : null;
+    const focusZoneFromHint = focusTileFromHint?.action?.entityId
+      ? media.zones.find(z => z.entityId === String(focusTileFromHint.action.entityId).toLowerCase())
+      : (focusTileFromHint?.media?.entityId
+        ? media.zones.find(z => z.entityId === String(focusTileFromHint.media.entityId).toLowerCase())
+        : null);
+    const livePlayingZone = media.zones.find(z => z.state === 'playing') || null;
+    const mediaFocusEnabled = layout?.mediaFocus === true || (layout?.mediaFocus !== false && focusHint?.mode === 'media');
+    const canAutoFocusLive = !scenario.simulated
+      && !stopped
+      && !media.stale
+      && mediaFocusEnabled
+      && focusHint?.mode === 'media'
+      && (focusZoneFromHint ? focusZoneFromHint.state === 'playing' : (livePlayingZone !== null || Boolean(focusTileFromHint)));
+
+    const modeKey = ['auto', 'overview', 'music', 'home'].includes(requestedMode) ? requestedMode : 'auto';
+    let effectiveMode = 'overview';
+    let autoFocused = false;
+    let focusReason = '';
+
+    if (modeKey === 'music') {
+      effectiveMode = 'music';
+      focusReason = 'Manuel musikvisning';
+    } else if (modeKey === 'home') {
+      effectiveMode = 'home';
+      focusReason = 'Hjem & belysning';
+    } else if (modeKey === 'overview') {
+      effectiveMode = 'overview';
+      focusReason = 'Overblik';
+    } else if (scenario.id === 'sonos_playing') {
+      effectiveMode = 'music';
+      autoFocused = true;
+      focusReason = 'Simuleret automatisk musikfokus (Sonos spiller)';
+    } else if (canAutoFocusLive) {
+      effectiveMode = 'music';
+      autoFocused = true;
+      focusReason = 'Automatisk musikfokus (Sonos spiller)';
+    } else {
+      effectiveMode = 'overview';
+      focusReason = 'Overblik';
+    }
+
+    let focusMusic = null;
+    if (scenario.id === 'sonos_playing') {
+      focusMusic = {
+        simulated: true,
+        entityId: '',
+        name: 'Køkken (+1)',
+        state: 'playing',
+        stateLabel: 'Spiller',
+        isPlaying: true,
+        mediaArtist: 'DR P3',
+        mediaTitle: 'Eftermiddag',
+        nowPlaying: 'DR P3 – Eftermiddag',
+        volumePct: 35,
+        canControl: false,
+        canToggle: false,
+        canSetVolume: false,
+        desiredService: null,
+        actionLabel: 'Pause (simuleret)',
+        controlStatus: 'read_only',
+        controlLabel: 'Simuleret',
+      };
+    } else {
+      const zone = focusZoneFromHint || livePlayingZone || media.zones[0] || null;
+      if (zone) {
+        focusMusic = { ...zone, simulated: false };
+      } else if (focusTileFromHint) {
+        focusMusic = {
+          simulated: false,
+          entityId: focusTileFromHint.action?.entityId || '',
+          name: focusTileFromHint.title || 'Sonos',
+          state: 'playing',
+          stateLabel: focusTileFromHint.value || 'Spiller',
+          isPlaying: true,
+          mediaArtist: '',
+          mediaTitle: '',
+          nowPlaying: focusTileFromHint.sub || '',
+          volumePct: null,
+          canControl: Boolean(focusTileFromHint.action?.entityId && !stopped && !media.stale),
+          canToggle: Boolean(focusTileFromHint.action?.entityId && !stopped && !media.stale),
+          canSetVolume: false,
+          desiredService: focusTileFromHint.action?.service || null,
+          actionLabel: focusTileFromHint.action?.service === 'media_pause' ? 'Pause' : focusTileFromHint.action?.service === 'media_play' ? 'Afspil' : '',
+          controlStatus: focusTileFromHint.action?.entityId ? 'controllable' : 'read_only',
+          controlLabel: focusTileFromHint.action?.entityId ? 'Kan styres' : 'Kun visning',
+        };
+      }
+    }
+
+    const transitTile = tiles.find(t => t.type === 'transit_next')
+      || allLiveTiles.find(t => t.type === 'transit_next')
+      || null;
+    const alertTile = tiles.find(t => t.type === 'approvals' || t.type === 'reminders' || t.type === 'calendar')
+      || allLiveTiles.find(t => t.type === 'approvals' || t.type === 'reminders' || t.type === 'calendar')
+      || null;
+    const headerAlerts = (Array.isArray(preview?.layout?.header) ? preview.layout.header : []).find(h => h.type === 'alerts') || null;
+    const quickStrip = [
+      transitTile
+        ? { kind: 'transport', title: transitTile.title || 'Transport', value: transitTile.value || 'Ingen data', sub: transitTile.sub || '', level: transitTile.level || 'neutral' }
+        : { kind: 'transport', title: 'Transport', value: 'Ikke tilføjet', sub: 'Tilføj Næste afgang på siden', level: 'neutral' },
+      alertTile
+        ? { kind: 'notice', title: alertTile.title || 'Påmindelser', value: alertTile.value || 'Ingen', sub: alertTile.sub || '', level: alertTile.level || 'neutral' }
+        : { kind: 'notice', title: 'Godkendelser', value: headerAlerts?.text || '0 godk.', sub: 'Ingen ventende advarsler', level: 'neutral' },
+    ];
+
+    const homeTypes = new Set(['ha_action', 'hue_scene', 'home_status', 'elspot']);
+    const homeWidgets = allWidgets.filter(w => homeTypes.has(w.type));
+    const homeTiles = homeWidgets.map(w => {
+      const lt = allLiveTiles.find(t => t.id === w.id) || null;
+      const meta = widgetMetaFn(w.type);
+      const isHueOrHa = w.type === 'ha_action' || w.type === 'hue_scene';
+      const controllable = Boolean(lt?.action && !stopped && !scenario.simulated);
+      return {
+        id: w.id,
+        type: w.type,
+        title: lt?.title || w.title || meta.defaultTitle || w.type,
+        value: lt?.value || (isHueOrHa ? 'Klar i Home Assistant' : 'Live data'),
+        sub: lt?.sub || (isHueOrHa ? 'Hue / Home Assistant' : (meta.label || '')),
+        level: lt?.level || 'neutral',
+        controllable,
+        disabledReason: scenario.simulated
+          ? 'Simuleret forhåndsvisning'
+          : (stopped ? 'ASTINUS er stoppet' : (!controllable && isHueOrHa ? 'Kun visning / kræver HA-tilladelse' : '')),
+      };
+    });
+
+    return {
+      requestedMode: modeKey,
+      effectiveMode,
+      autoFocused,
+      focusReason,
+      scenario,
+      activePage,
+      pIdx,
+      pages,
+      tiles,
+      media,
+      focusMusic,
+      quickStrip,
+      homeTiles,
+    };
+  }
+
   globalThis.JarvisKioskPreview = Object.freeze({
     SCENARIOS: HALLWAY_SCENARIOS,
+    PREVIEW_MODES,
     LEVEL_LABELS,
+    MAX_VOLUME_PCT,
+    clampVolumeLevel,
     getScenario,
     levelLabel,
     buildTileAccessibleText,
     resolvePreviewTiles,
+    resolveDynamicPreview,
     normalizeSonosMedia,
   });
 
@@ -291,7 +526,9 @@
       selectedDeviceId: '',
       selectedBoard: 'guition-4848s040',
       activePageIdx: 0,
+      previewMode: 'auto',
       previewScenario: 'live',
+      editingDeviceScopesId: '',
       dirty: false,
       sonosRefreshId: 0,
       pendingMediaIds: new Set(),
@@ -349,6 +586,24 @@
     }
 
     function renderKioskPreviewControls() {
+      const modeRow = byId('kiosk-preview-mode-row');
+      if (modeRow) {
+        modeRow.replaceChildren(...PREVIEW_MODES.map(mode => {
+          const active = kioskState.previewMode === mode.id;
+          return el('button', {
+            type: 'button',
+            className: `${active ? 'primary' : 'secondary'} compact-btn`,
+            'aria-pressed': String(active),
+            dataset: { previewMode: mode.id },
+            text: mode.label,
+            onClick: () => {
+              kioskState.previewMode = mode.id;
+              renderKioskPreview();
+            },
+          });
+        }));
+      }
+
       const resRow = byId('kiosk-preview-res-row');
       const is480x320 = kioskState.selectedBoard === 'generic-480x320';
       if (resRow) {
@@ -406,27 +661,25 @@
       const theme = layout.theme || 'dark';
       const is480x320 = kioskState.selectedBoard === 'generic-480x320';
       const resLabel = is480x320 ? '480×320' : '480×480';
-      frame.className = `kiosk-preview-frame kiosk-theme-${theme}${is480x320 ? ' kiosk-preview-480x320' : ''}`;
-      frame.dataset.resolution = resLabel;
+      const dyn = resolveDynamicPreview({
+        layout,
+        preview: kioskState.preview,
+        activePageIdx: kioskState.activePageIdx,
+        requestedMode: kioskState.previewMode,
+        scenarioId: kioskState.previewScenario,
+        widgetMetaFn: wType => kioskWidgetMeta(wType),
+      });
+      kioskState.activePageIdx = dyn.pIdx;
 
-      const pages = Array.isArray(layout.pages) && layout.pages.length ? layout.pages : [{ id: 'home', title: 'Overblik', widgets: [] }];
-      const pIdx = Math.max(0, Math.min(kioskState.activePageIdx, pages.length - 1));
-      kioskState.activePageIdx = pIdx;
-      const activePage = pages[pIdx];
-      const livePage = kioskState.preview?.layout?.pages?.[pIdx] || null;
+      const { scenario, tiles, activePage, pages, pIdx, effectiveMode, autoFocused } = dyn;
       const liveHdr = kioskState.preview?.layout?.header || [];
 
-      const { scenario, tiles } = resolvePreviewTiles(
-        activePage.widgets || [],
-        livePage?.tiles || [],
-        kioskState.previewScenario,
-        wType => {
-          const meta = kioskWidgetMeta(wType);
-          return meta;
-        },
-      );
+      frame.className = `kiosk-preview-frame kiosk-theme-${theme}${is480x320 ? ' kiosk-preview-480x320' : ''} kiosk-mode-${effectiveMode}`;
+      frame.dataset.resolution = resLabel;
       frame.dataset.scenario = scenario.id;
       frame.dataset.simulated = String(scenario.simulated);
+      frame.dataset.mode = effectiveMode;
+      frame.dataset.autoFocus = String(autoFocused);
 
       const simBanner = byId('kiosk-preview-sim-banner');
       if (simBanner) {
@@ -448,75 +701,261 @@
       }
       if (scenario.simulated) {
         headerBar.append(el('span', { text: 'SIMULERET', title: 'Simuleret testdata i browserens forhåndsvisning' }));
+      } else if (autoFocused) {
+        headerBar.append(el('span', { text: 'AUTO MUSIK', title: 'Automatisk musikfokus via snapshot.layout.focus' }));
       }
 
-      const grid = el('div', { className: `kiosk-preview-grid kiosk-cols-${layout.columns === 3 ? 3 : 2}` });
       const accessibleParts = [];
-      for (const tile of tiles) {
-        const level = ['green', 'amber', 'yellow', 'red', 'neutral'].includes(tile.level) ? tile.level : 'neutral';
-        const fullSub = tile.sub || kioskTargetValue((activePage.widgets || []).find(w => w.id === tile.id)) || '';
-        const isLiveMediaAction = !tile.simulated
-          && tile.type === 'sonos_zone'
-          && tile.action?.type === 'ha_action'
-          && tile.action?.domain === 'media_player'
-          && (tile.action?.service === 'media_play' || tile.action?.service === 'media_pause')
-          && typeof tile.action?.entityId === 'string';
-        const isBusy = isLiveMediaAction && kioskState.pendingMediaIds.has(tile.action.entityId);
-        const valText = isBusy ? 'Sender…' : tile.value;
-        const a11yText = buildTileAccessibleText({
-          title: tile.title,
-          value: valText,
-          sub: fullSub,
-          level,
-          simulated: tile.simulated,
-        });
-        accessibleParts.push(a11yText);
-        if (isLiveMediaAction) {
-          grid.append(el('button', {
-            type: 'button',
-            className: `kiosk-preview-tile kiosk-preview-tile-btn kiosk-tile-${level}`,
-            'aria-label': a11yText,
-            disabled: isBusy,
-            dataset: {
-              tileType: tile.type,
-              tileLevel: level,
-              tileSimulated: 'false',
-              sonosEntity: tile.action.entityId,
-              sonosService: tile.action.service,
+      let bodyNode;
+
+      if (effectiveMode === 'music') {
+        const music = dyn.focusMusic;
+        const musicBody = el('div', { className: 'kiosk-preview-music-layout' });
+        if (music) {
+          const isPending = !music.simulated && Boolean(music.entityId) && kioskState.pendingMediaIds.has(music.entityId);
+          const canLiveToggle = !music.simulated && Boolean(music.canToggle && music.entityId && music.desiredService);
+          const canLiveVol = !music.simulated && Boolean(music.canSetVolume && music.entityId);
+          const trackLine = music.mediaTitle || music.nowPlaying || (music.state === 'unavailable' ? 'Højttaler utilgængelig' : 'Vælg musik på telefonen');
+          const artistLine = music.mediaArtist || (music.source && music.source !== trackLine ? music.source : '');
+          const playLabel = isPending ? 'Sender…' : (music.actionLabel || 'Ingen kø');
+          const volCur = music.volumePct !== null ? Math.min(MAX_VOLUME_PCT, music.volumePct) : null;
+          accessibleParts.push(buildTileAccessibleText({
+            title: `Musik · ${music.name}`,
+            value: `${music.stateLabel}${music.volumePct !== null ? ` · Vol ${music.volumePct}%` : ''}`,
+            sub: [artistLine, trackLine].filter(Boolean).join(' – '),
+            level: music.isPlaying ? 'green' : (music.state === 'unavailable' ? 'red' : 'amber'),
+            simulated: music.simulated,
+          }));
+
+          musicBody.append(
+            el('div', {
+              className: `kiosk-preview-music-hero kiosk-tile-${music.isPlaying ? 'green' : (music.state === 'unavailable' ? 'red' : 'amber')}`,
+              dataset: { musicSimulated: String(Boolean(music.simulated)), musicEntity: music.entityId || '' },
             },
-            onClick: () => {
-              void triggerKioskMediaAction(tile.action.entityId, tile.action.service, tile.title);
-            },
-          },
-            el('span', { className: 'kiosk-preview-tile-title', text: tile.title, title: tile.title }),
-            el('span', { className: 'kiosk-preview-tile-val', text: valText, title: valText }),
-            el('span', { className: 'kiosk-preview-tile-sub', text: fullSub, title: fullSub }),
-          ));
+              el('div', { className: 'kiosk-preview-music-top' },
+                el('strong', { className: 'kiosk-preview-music-zone', text: music.groupCount > 1 ? `${music.name} (+${music.groupCount - 1})` : music.name }),
+                el('span', { className: 'kiosk-preview-music-badge', text: `${music.stateLabel} · ${music.controlLabel}` }),
+              ),
+              el('div', { className: 'kiosk-preview-music-track', text: trackLine, title: trackLine }),
+              artistLine ? el('div', { className: 'kiosk-preview-music-artist', text: artistLine, title: artistLine }) : null,
+              el('div', { className: 'kiosk-preview-music-actions' },
+                el('button', {
+                  type: 'button',
+                  className: 'kiosk-preview-action-btn',
+                  disabled: isPending || !canLiveToggle,
+                  dataset: canLiveToggle
+                    ? {
+                        sonosEntity: music.entityId,
+                        sonosService: music.desiredService,
+                        musicHeroToggle: 'true',
+                      }
+                    : { musicHeroToggle: 'true' },
+                  text: playLabel,
+                  onClick: () => {
+                    if (!canLiveToggle || isPending) return;
+                    void triggerKioskMediaAction(music.entityId, music.desiredService, music.name);
+                  },
+                }),
+                el('button', {
+                  type: 'button',
+                  className: 'kiosk-preview-action-btn',
+                  disabled: isPending || !canLiveVol || volCur === null || volCur <= 0,
+                  dataset: { musicHeroVol: 'down' },
+                  'aria-label': `Sænk lydstyrke på ${music.name}`,
+                  text: 'Vol −',
+                  onClick: () => {
+                    if (!canLiveVol || isPending || volCur === null) return;
+                    const next = clampVolumeLevel(volCur - VOLUME_STEP_PCT);
+                    void triggerKioskMediaAction(music.entityId, 'volume_set', music.name, { volumeLevel: next.volumeLevel, pct: next.pct });
+                  },
+                }),
+                el('span', {
+                  className: 'kiosk-preview-music-vol-label',
+                  text: music.volumePct !== null ? `${music.volumePct}%` : '—',
+                }),
+                el('button', {
+                  type: 'button',
+                  className: 'kiosk-preview-action-btn',
+                  disabled: isPending || !canLiveVol || volCur === null || volCur >= MAX_VOLUME_PCT,
+                  dataset: { musicHeroVol: 'up' },
+                  'aria-label': `Øg lydstyrke på ${music.name}`,
+                  text: 'Vol +',
+                  onClick: () => {
+                    if (!canLiveVol || isPending || volCur === null) return;
+                    const next = clampVolumeLevel(volCur + VOLUME_STEP_PCT);
+                    void triggerKioskMediaAction(music.entityId, 'volume_set', music.name, { volumeLevel: next.volumeLevel, pct: next.pct });
+                  },
+                }),
+                el('button', {
+                  type: 'button',
+                  className: 'kiosk-preview-action-btn kiosk-preview-back-btn',
+                  dataset: { previewBackOverview: 'true' },
+                  text: '← Overblik',
+                  onClick: () => {
+                    kioskState.previewMode = 'overview';
+                    renderKioskPreview();
+                  },
+                }),
+              ),
+            ),
+          );
         } else {
-          grid.append(el('div', {
-            className: `kiosk-preview-tile kiosk-tile-${level}`,
-            role: 'group',
-            'aria-label': a11yText,
-            dataset: { tileType: tile.type, tileLevel: level, tileSimulated: String(tile.simulated) },
+          accessibleParts.push('Musik: Ingen aktiv Sonos-zone fundet');
+          musicBody.append(
+            el('div', { className: 'kiosk-preview-music-hero kiosk-tile-neutral' },
+              el('strong', { text: 'Ingen aktiv Sonos-afspilning' }),
+              el('span', { className: 'kiosk-preview-tile-sub', text: 'Tilslut Home Assistant eller tilføj en Sonos-zone for at bruge musikfokus.' }),
+              el('div', { className: 'kiosk-preview-music-actions' },
+                el('button', {
+                  type: 'button',
+                  className: 'kiosk-preview-action-btn kiosk-preview-back-btn',
+                  dataset: { previewBackOverview: 'true' },
+                  text: '← Overblik',
+                  onClick: () => {
+                    kioskState.previewMode = 'overview';
+                    renderKioskPreview();
+                  },
+                }),
+              ),
+            ),
+          );
+        }
+
+        const quickStrip = el('div', { className: 'kiosk-preview-quick-strip' });
+        for (const item of dyn.quickStrip) {
+          accessibleParts.push(`${item.title}: ${item.value}`);
+          quickStrip.append(el('div', {
+            className: `kiosk-preview-quick-item kiosk-tile-${['green', 'amber', 'yellow', 'red'].includes(item.level) ? item.level : 'neutral'}`,
+            dataset: { quickKind: item.kind },
           },
-            el('span', { className: 'kiosk-preview-tile-title', text: tile.title, title: tile.title }),
-            el('span', { className: 'kiosk-preview-tile-val', text: valText, title: valText }),
-            el('span', { className: 'kiosk-preview-tile-sub', text: fullSub, title: fullSub }),
+            el('span', { className: 'kiosk-preview-tile-title', text: item.title }),
+            el('span', { className: 'kiosk-preview-quick-val', text: item.value }),
           ));
         }
+        musicBody.append(quickStrip);
+        bodyNode = musicBody;
+      } else if (effectiveMode === 'home') {
+        const homeBody = el('div', { className: 'kiosk-preview-music-layout' });
+        const homeGrid = el('div', { className: 'kiosk-preview-grid kiosk-cols-2' });
+        if (dyn.homeTiles.length) {
+          for (const hTile of dyn.homeTiles) {
+            const subText = hTile.disabledReason || hTile.sub;
+            accessibleParts.push(buildTileAccessibleText({
+              title: hTile.title,
+              value: hTile.value,
+              sub: subText,
+              level: hTile.level,
+              simulated: scenario.simulated,
+            }));
+            homeGrid.append(el('div', {
+              className: `kiosk-preview-tile kiosk-tile-${['green', 'amber', 'yellow', 'red'].includes(hTile.level) ? hTile.level : 'neutral'}`,
+              role: 'group',
+              dataset: { homeTileType: hTile.type, controllable: String(hTile.controllable) },
+            },
+              el('span', { className: 'kiosk-preview-tile-title', text: hTile.title }),
+              el('span', { className: 'kiosk-preview-tile-val', text: hTile.value }),
+              el('span', { className: 'kiosk-preview-tile-sub', text: subText }),
+            ));
+          }
+        } else {
+          accessibleParts.push('Hjem: Ingen Home Assistant- eller Hue-felter på skærmsiderne endnu');
+          homeGrid.append(el('div', { className: 'kiosk-preview-tile kiosk-tile-neutral' },
+            el('span', { className: 'kiosk-preview-tile-title', text: 'Philips Hue & Hjem' }),
+            el('span', { className: 'kiosk-preview-tile-val', text: 'Ingen lys/scener valgt' }),
+            el('span', { className: 'kiosk-preview-tile-sub', text: 'Tilføj Hue-scene eller HA-knap i layoutet, eller styr rum under Hjem & Netværk.' }),
+          ));
+        }
+        homeBody.append(
+          homeGrid,
+          el('div', { className: 'kiosk-preview-music-actions' },
+            el('button', {
+              type: 'button',
+              className: 'kiosk-preview-action-btn kiosk-preview-back-btn',
+              dataset: { previewBackOverview: 'true' },
+              text: '← Overblik',
+              onClick: () => {
+                kioskState.previewMode = 'overview';
+                renderKioskPreview();
+              },
+            }),
+          ),
+        );
+        bodyNode = homeBody;
+      } else {
+        const grid = el('div', { className: `kiosk-preview-grid kiosk-cols-${layout.columns === 3 ? 3 : 2}` });
+        for (const tile of tiles) {
+          const level = ['green', 'amber', 'yellow', 'red', 'neutral'].includes(tile.level) ? tile.level : 'neutral';
+          const fullSub = tile.sub || kioskTargetValue((activePage.widgets || []).find(w => w.id === tile.id)) || '';
+          const isLiveMediaAction = !tile.simulated
+            && tile.type === 'sonos_zone'
+            && tile.action?.type === 'ha_action'
+            && tile.action?.domain === 'media_player'
+            && (tile.action?.service === 'media_play' || tile.action?.service === 'media_pause')
+            && typeof tile.action?.entityId === 'string';
+          const isBusy = isLiveMediaAction && kioskState.pendingMediaIds.has(tile.action.entityId);
+          const valText = isBusy ? 'Sender…' : tile.value;
+          const a11yText = buildTileAccessibleText({
+            title: tile.title,
+            value: valText,
+            sub: fullSub,
+            level,
+            simulated: tile.simulated,
+          });
+          accessibleParts.push(a11yText);
+          if (isLiveMediaAction) {
+            grid.append(el('button', {
+              type: 'button',
+              className: `kiosk-preview-tile kiosk-preview-tile-btn kiosk-tile-${level}`,
+              'aria-label': a11yText,
+              disabled: isBusy,
+              dataset: {
+                tileType: tile.type,
+                tileLevel: level,
+                tileSimulated: 'false',
+                sonosEntity: tile.action.entityId,
+                sonosService: tile.action.service,
+              },
+              onClick: () => {
+                void triggerKioskMediaAction(tile.action.entityId, tile.action.service, tile.title);
+              },
+            },
+              el('span', { className: 'kiosk-preview-tile-title', text: tile.title, title: tile.title }),
+              el('span', { className: 'kiosk-preview-tile-val', text: valText, title: valText }),
+              el('span', { className: 'kiosk-preview-tile-sub', text: fullSub, title: fullSub }),
+            ));
+          } else {
+            grid.append(el('div', {
+              className: `kiosk-preview-tile kiosk-tile-${level}`,
+              role: 'group',
+              'aria-label': a11yText,
+              dataset: { tileType: tile.type, tileLevel: level, tileSimulated: String(tile.simulated) },
+            },
+              el('span', { className: 'kiosk-preview-tile-title', text: tile.title, title: tile.title }),
+              el('span', { className: 'kiosk-preview-tile-val', text: valText, title: valText }),
+              el('span', { className: 'kiosk-preview-tile-sub', text: fullSub, title: fullSub }),
+            ));
+          }
+        }
+        bodyNode = grid;
       }
+
+      const modeFooterText = effectiveMode === 'music'
+        ? (autoFocused ? 'Musikfokus (auto)' : 'Musik')
+        : effectiveMode === 'home'
+          ? 'Hjem & Lys'
+          : `${activePage.title} (${pIdx + 1}/${pages.length})`;
 
       const footer = el('div', { className: 'kiosk-preview-footer' },
         el('span', { text: pages.length > 1 ? '< Side' : `4" ${resLabel}` }),
-        el('span', { text: `${activePage.title} (${pIdx + 1}/${pages.length})` }),
+        el('span', { text: modeFooterText }),
         el('span', { text: scenario.simulated ? 'SIMULERET' : (pages.length > 1 ? 'Side >' : `${layout.refreshSeconds || 30}s`) }),
       );
 
-      frame.replaceChildren(headerBar, grid, footer);
+      frame.replaceChildren(headerBar, bodyNode, footer);
 
       const a11yStatus = byId('kiosk-preview-a11y-status');
       if (a11yStatus) {
-        const modePrefix = scenario.simulated ? 'SIMULERET testvisning' : 'Aktuelt snapshot';
+        const modePrefix = scenario.simulated ? 'SIMULERET testvisning' : `${dyn.focusReason} · Aktuelt snapshot`;
         a11yStatus.textContent = `Forhåndsvisning (${resLabel} · ${modePrefix}): ${accessibleParts.join(' | ')}`;
       }
     }
@@ -547,28 +986,56 @@
       }
     }
 
-    async function triggerKioskMediaAction(entityId, service, zoneName = '') {
+    async function triggerKioskMediaAction(entityId, service, zoneName = '', options = {}) {
       const sessionToken = getToken();
-      if (!sessionToken || !entityId || (service !== 'media_play' && service !== 'media_pause')) return;
+      const validService = service === 'media_play' || service === 'media_pause' || service === 'volume_set';
+      if (!sessionToken || !entityId || !validService) return;
       if (kioskState.pendingMediaIds.has(entityId)) return;
+
+      const payload = {
+        type: 'ha_action',
+        domain: 'media_player',
+        service,
+        entityId,
+      };
+      if (service === 'volume_set') {
+        const rawVol = Number(options.volumeLevel);
+        if (!Number.isFinite(rawVol) || rawVol < 0 || rawVol > MAX_VOLUME_PCT / 100) return;
+        payload.volumeLevel = Number(rawVol.toFixed(2));
+      }
+
       kioskState.pendingMediaIds.add(entityId);
       renderKioskSonosZones();
       renderKioskPreview();
       try {
         const res = await api('/api/kiosk/action', {
           method: 'POST',
-          body: JSON.stringify({
-            type: 'ha_action',
-            domain: 'media_player',
-            service,
-            entityId,
-          }),
+          body: JSON.stringify(payload),
         });
         if (sessionToken !== getToken()) return;
-        toast(res?.message || (service === 'media_pause' ? `Pause sendt til ${zoneName || entityId}.` : `Afspilning sendt til ${zoneName || entityId}.`));
+        const pctLabel = options.pct !== undefined ? `${options.pct}%` : `${Math.round((payload.volumeLevel || 0) * 100)}%`;
+        const defaultMsg = res?.status === 'accepted'
+          ? (service === 'volume_set'
+            ? `Lydstyrke (${pctLabel}) accepteret til ${zoneName || entityId} — opdaterer status…`
+            : `Anmodning accepteret for ${zoneName || entityId} — opdaterer status…`)
+          : (service === 'volume_set'
+            ? `Lydstyrke (${pctLabel}) sendt til ${zoneName || entityId}.`
+            : service === 'media_pause'
+              ? `Pause sendt til ${zoneName || entityId}.`
+              : `Afspilning sendt til ${zoneName || entityId}.`);
+        toast(res?.message || defaultMsg);
         await refreshKioskSnapshot({ silent: true });
       } catch (error) {
-        if (sessionToken === getToken()) toast(error.message || 'Kunne ikke styre Sonos-zonen via Home Assistant.');
+        if (sessionToken !== getToken()) return;
+        const code = error?.code || error?.data?.code || '';
+        if (code === 'KIOSK_ACTION_UNKNOWN' || error?.status === 502) {
+          toast('Handlingsresultat ukendt — opdatér status før nyt forsøg.');
+        } else if (error?.status === 409) {
+          toast(error.message || 'Sonos-status har ændret sig — henter seneste status.');
+          await refreshKioskSnapshot({ silent: true });
+        } else {
+          toast(error.message || 'Kunne ikke styre Sonos-zonen via Home Assistant.');
+        }
       } finally {
         if (sessionToken === getToken()) {
           kioskState.pendingMediaIds.delete(entityId);
@@ -652,8 +1119,8 @@
           statusEl.textContent = `Ingen media_player-zoner fundet i Home Assistant${timeSuffix}. Kontrollér Tilladte HA-enheder under Hjem → Lokal LAN-agent.`;
         } else {
           statusEl.textContent = media.canControl
-            ? `Home Assistant mediezoner${timeSuffix} — tryk Pause eller Afspil for direkte styring.`
-            : `Home Assistant mediezoner${timeSuffix} — kun visning (kræver Smart Home-tilladelse).`;
+            ? `Home Assistant mediezoner${timeSuffix} — tryk Pause/Afspil eller justér lydstyrke (maks ${MAX_VOLUME_PCT}%).`
+            : `Home Assistant mediezoner${timeSuffix} — kun visning (kræver Smart Home-tilladelse og allowlist).`;
         }
       }
 
@@ -679,6 +1146,13 @@
             : zone.state === 'paused' || zone.state === 'buffering'
               ? 'yellow'
               : 'neutral';
+        const controlPillLevel = zone.controlStatus === 'controllable'
+          ? 'green'
+          : zone.controlStatus === 'unavailable' || zone.controlStatus === 'stopped'
+            ? 'red'
+            : zone.controlStatus === 'stale'
+              ? 'yellow'
+              : 'neutral';
         const nowPlayingText = zone.nowPlaying
           || (zone.state === 'unavailable'
             ? 'Højttaler utilgængelig'
@@ -688,14 +1162,72 @@
         const alreadyOnPage = activePageWidgets.some(w => w.type === 'sonos_zone' && (w.config?.entityId || '') === zone.entityId);
         const btnLabel = pending
           ? 'Sender…'
-          : (zone.actionLabel || 'Ingen kø');
+          : (!zone.canControl && zone.desiredService)
+            ? 'Kun visning'
+            : (zone.actionLabel || 'Ingen kø');
         const btnDisabled = pending || !zone.canToggle;
+
+        let volControlNode = null;
+        if (zone.volumePct !== null) {
+          const clampedInitial = Math.min(MAX_VOLUME_PCT, zone.volumePct);
+          const volReadout = el('span', { className: 'muted small-text mono-data kiosk-sonos-vol-val', text: `${zone.volumePct}%` });
+          const slider = el('input', {
+            type: 'range',
+            min: '0',
+            max: String(MAX_VOLUME_PCT),
+            step: String(VOLUME_STEP_PCT),
+            value: String(clampedInitial),
+            disabled: pending || !zone.canSetVolume,
+            'aria-label': `Lydstyrke for ${zone.name} (maks ${MAX_VOLUME_PCT}%)`,
+            dataset: { sonosVolSlider: zone.entityId },
+          });
+          slider.addEventListener('input', () => {
+            volReadout.textContent = `${clampVolumeLevel(slider.value).pct}%`;
+          });
+          slider.addEventListener('change', () => {
+            if (pending || !zone.canSetVolume) return;
+            const next = clampVolumeLevel(slider.value);
+            void triggerKioskMediaAction(zone.entityId, 'volume_set', zone.name, { volumeLevel: next.volumeLevel, pct: next.pct });
+          });
+
+          volControlNode = el('div', { className: 'kiosk-sonos-volume' },
+            el('button', {
+              type: 'button',
+              className: 'ghost compact-btn kiosk-sonos-vol-btn',
+              disabled: pending || !zone.canSetVolume || clampedInitial <= 0,
+              'aria-label': `Sænk lydstyrke på ${zone.name}`,
+              dataset: { sonosVolStep: 'down', sonosEntity: zone.entityId },
+              text: '−',
+              onClick: () => {
+                if (pending || !zone.canSetVolume) return;
+                const next = clampVolumeLevel(clampedInitial - VOLUME_STEP_PCT);
+                void triggerKioskMediaAction(zone.entityId, 'volume_set', zone.name, { volumeLevel: next.volumeLevel, pct: next.pct });
+              },
+            }),
+            slider,
+            volReadout,
+            el('button', {
+              type: 'button',
+              className: 'ghost compact-btn kiosk-sonos-vol-btn',
+              disabled: pending || !zone.canSetVolume || clampedInitial >= MAX_VOLUME_PCT,
+              'aria-label': `Øg lydstyrke på ${zone.name}`,
+              dataset: { sonosVolStep: 'up', sonosEntity: zone.entityId },
+              text: '+',
+              onClick: () => {
+                if (pending || !zone.canSetVolume) return;
+                const next = clampVolumeLevel(clampedInitial + VOLUME_STEP_PCT);
+                void triggerKioskMediaAction(zone.entityId, 'volume_set', zone.name, { volumeLevel: next.volumeLevel, pct: next.pct });
+              },
+            }),
+          );
+        }
 
         return el('article', {
           className: `kiosk-sonos-card ${cardStateClass}`.trim(),
           dataset: {
             sonosZone: zone.entityId,
             sonosState: zone.state,
+            sonosControl: zone.controlStatus,
           },
         },
         el('div', { className: 'card-head' },
@@ -703,11 +1235,16 @@
           el('div', { className: 'row-actions' },
             zone.groupCount > 1 ? pill('neutral', `Gruppe: ${zone.groupCount}`) : null,
             zone.volumePct !== null ? pill('neutral', `Vol ${zone.volumePct}%`) : null,
+            pill(controlPillLevel, zone.controlLabel),
             pill(statePillLevel, zone.stateLabel),
           ),
         ),
         el('div', { className: 'kiosk-sonos-now-playing', text: nowPlayingText }),
+        zone.mediaArtist && zone.mediaTitle && zone.nowPlaying !== `${zone.mediaArtist} – ${zone.mediaTitle}`
+          ? el('span', { className: 'muted small-text', text: `${zone.mediaArtist} · ${zone.mediaTitle}` })
+          : null,
         el('span', { className: 'muted small-text mono-data', text: zone.entityId }),
+        volControlNode,
         el('div', { className: 'row-actions' },
           el('button', {
             type: 'button',
@@ -906,6 +1443,8 @@
       setNum('kiosk-night-bright', layout.nightMode?.brightness ?? 15);
       const nightCheck = byId('kiosk-night-enabled');
       if (nightCheck && document.activeElement !== nightCheck) nightCheck.checked = layout.nightMode?.enabled !== false;
+      const mediaFocusCheck = byId('kiosk-media-focus');
+      if (mediaFocusCheck && document.activeElement !== mediaFocusCheck) mediaFocusCheck.checked = layout.mediaFocus === true;
 
       const pages = Array.isArray(layout.pages) && layout.pages.length ? layout.pages : [];
       if (kioskState.activePageIdx >= pages.length) kioskState.activePageIdx = Math.max(0, pages.length - 1);
@@ -1085,12 +1624,19 @@
       renderKioskPreview();
     }
 
+    const DEVICE_SCOPE_OPTIONS = Object.freeze([
+      { id: 'act:smarthome', label: 'Smart Home (lys & Sonos-styring)' },
+      { id: 'act:tasks', label: 'Opgaver' },
+      { id: 'act:playbooks', label: 'Playbooks' },
+      { id: 'read:media', label: 'Vis aktiv musik (read:media)' },
+    ]);
+
     function renderKioskDevices(devices = []) {
-      const pill = byId('kiosk-devices-pill');
+      const pillEl = byId('kiosk-devices-pill');
       const list = byId('kiosk-devices-list');
-      if (pill) {
-        pill.textContent = `${devices.length} skærm${devices.length === 1 ? '' : 'e'}`;
-        pill.className = `pill ${devices.length ? 'pill-green' : 'pill-neutral'}`;
+      if (pillEl) {
+        pillEl.textContent = `${devices.length} skærm${devices.length === 1 ? '' : 'e'}`;
+        pillEl.className = `pill ${devices.length ? 'pill-green' : 'pill-neutral'}`;
       }
       if (!list) return;
       list.replaceChildren();
@@ -1099,47 +1645,137 @@
         return;
       }
       for (const dev of devices) {
-        const scopesText = (dev.scopes || []).join(', ');
+        const devScopes = new Set(Array.isArray(dev.scopes) ? dev.scopes : ['read:snapshot']);
+        const hasMediaScope = devScopes.has('read:media');
+        const scopesText = [...devScopes].join(', ');
         const seenText = dev.lastSeenAt ? ` · Sidst set ${new Date(dev.lastSeenAt).toLocaleTimeString('da-DK', { hour: '2-digit', minute: '2-digit' })}` : '';
-        list.append(el('div', { className: 'list-row' },
-          el('div', { className: 'stack-sm' },
-            el('strong', { text: `${dev.name} (${dev.tokenHint || 'krypteret'})` }),
-            el('span', { className: 'muted small-text', text: `Tilladelser: ${scopesText}${seenText}` }),
+        const isEditing = kioskState.editingDeviceScopesId === dev.id;
+
+        const rowChildren = [
+          el('div', { className: 'list-row' },
+            el('div', { className: 'stack-sm' },
+              el('div', { className: 'row-actions' },
+                el('strong', { text: `${dev.name} (${dev.tokenHint || 'krypteret'})` }),
+                pill(hasMediaScope ? 'green' : 'neutral', hasMediaScope ? 'Musik: aktiv (read:media)' : 'Musik: skjult'),
+              ),
+              el('span', { className: 'muted small-text', text: `Tilladelser: ${scopesText}${seenText}` }),
+            ),
+            el('div', { className: 'row-actions' },
+              el('button', {
+                type: 'button',
+                className: `${isEditing ? 'primary' : 'secondary'} compact-btn`,
+                'aria-expanded': String(isEditing),
+                dataset: { kioskEditScopes: dev.id },
+                text: isEditing ? 'Skjul tilladelser' : 'Tilladelser',
+                onClick: () => {
+                  kioskState.editingDeviceScopesId = isEditing ? '' : dev.id;
+                  renderKioskDevices(kioskState.devices);
+                },
+              }),
+              el('button', {
+                type: 'button',
+                className: 'secondary compact-btn',
+                text: 'YAML',
+                onClick: () => showKioskEspHomeYaml(dev.id),
+              }),
+              el('button', {
+                type: 'button',
+                className: 'secondary compact-btn',
+                text: 'Rotér',
+                onClick: async () => {
+                  try {
+                    const res = await api(`/api/config/center/kiosk/devices/${encodeURIComponent(dev.id)}/rotate`, { method: 'POST', body: '{}' });
+                    showKioskTokenNotice(res.device?.name || dev.name, res.token);
+                    kioskState.devices = res.kiosk?.devices || [];
+                    renderKioskDevices(kioskState.devices);
+                    toast(`Nyt token genereret for ${dev.name}.`);
+                  } catch (error) { toast(error.message); }
+                },
+              }),
+              el('button', {
+                type: 'button',
+                className: 'ghost compact-btn',
+                text: 'Tilbagekald',
+                onClick: async () => {
+                  try {
+                    const res = await api(`/api/config/center/kiosk/devices/${encodeURIComponent(dev.id)}`, { method: 'DELETE' });
+                    if (kioskState.editingDeviceScopesId === dev.id) kioskState.editingDeviceScopesId = '';
+                    kioskState.devices = res.kiosk?.devices || [];
+                    renderKioskDevices(kioskState.devices);
+                    toast(`Skærm tilbagekaldt: ${dev.name}`);
+                  } catch (error) { toast(error.message); }
+                },
+              }),
+            ),
           ),
-          el('div', { className: 'row-actions' },
-            el('button', {
-              type: 'button',
-              className: 'secondary compact-btn',
-              text: 'YAML',
-              onClick: () => showKioskEspHomeYaml(dev.id),
+        ];
+
+        if (isEditing) {
+          const checkMap = new Map();
+          const scopeChecks = DEVICE_SCOPE_OPTIONS.map(opt => {
+            const input = el('input', {
+              type: 'checkbox',
+              dataset: { kioskDeviceScope: opt.id, kioskDeviceId: dev.id },
+            });
+            input.checked = devScopes.has(opt.id);
+            checkMap.set(opt.id, input);
+            return el('label', { className: 'checkbox-row' }, input, ` ${opt.label}`);
+          });
+          const saveScopesBtn = el('button', {
+            type: 'button',
+            className: 'primary compact-btn',
+            dataset: { kioskSaveScopes: dev.id },
+            text: 'Gem tilladelser',
+            onClick: async () => {
+              const sessionToken = getToken();
+              if (!sessionToken) return;
+              const nextScopes = ['read:snapshot'];
+              for (const opt of DEVICE_SCOPE_OPTIONS) {
+                if (checkMap.get(opt.id)?.checked) nextScopes.push(opt.id);
+              }
+              saveScopesBtn.disabled = true;
+              try {
+                const res = await api(`/api/config/center/kiosk/devices/${encodeURIComponent(dev.id)}`, {
+                  method: 'POST',
+                  body: JSON.stringify({ scopes: nextScopes }),
+                });
+                if (sessionToken !== getToken()) return;
+                kioskState.devices = res.kiosk?.devices || kioskState.devices.map(d => (d.id === dev.id ? { ...d, scopes: nextScopes } : d));
+                kioskState.editingDeviceScopesId = '';
+                renderKioskDevices(kioskState.devices);
+                toast(`Tilladelser opdateret for ${dev.name}.`);
+              } catch (error) {
+                if (sessionToken === getToken()) toast(error.message || 'Kunne ikke opdatere skærmens tilladelser.');
+              } finally {
+                if (sessionToken === getToken()) saveScopesBtn.disabled = false;
+              }
+            },
+          });
+          rowChildren.push(el('div', {
+            className: 'kiosk-device-scopes-editor stack-sm',
+            dataset: { kioskScopeEditor: dev.id },
+          },
+            el('div', { className: 'row-actions' }, ...scopeChecks),
+            el('span', {
+              className: 'muted small-text',
+              text: 'Delt skærm-advarsel: read:media giver kun kunstner og titel på konfigurerede Sonos-felter. Ændringer gemmes først når du klikker Gem tilladelser.',
             }),
-            el('button', {
-              type: 'button',
-              className: 'secondary compact-btn',
-              text: 'Rotér',
-              onClick: async () => {
-                try {
-                  const res = await api(`/api/config/center/kiosk/devices/${encodeURIComponent(dev.id)}/rotate`, { method: 'POST', body: '{}' });
-                  showKioskTokenNotice(res.device?.name || dev.name, res.token);
-                  renderKioskDevices(res.kiosk?.devices || []);
-                  toast(`Nyt token genereret for ${dev.name}.`);
-                } catch (error) { toast(error.message); }
-              },
-            }),
-            el('button', {
-              type: 'button',
-              className: 'ghost compact-btn',
-              text: 'Tilbagekald',
-              onClick: async () => {
-                try {
-                  const res = await api(`/api/config/center/kiosk/devices/${encodeURIComponent(dev.id)}`, { method: 'DELETE' });
-                  renderKioskDevices(res.kiosk?.devices || []);
-                  toast(`Skærm tilbagekaldt: ${dev.name}`);
-                } catch (error) { toast(error.message); }
-              },
-            }),
-          ),
-        ));
+            el('div', { className: 'row-actions' },
+              saveScopesBtn,
+              el('button', {
+                type: 'button',
+                className: 'ghost compact-btn',
+                text: 'Annullér',
+                onClick: () => {
+                  kioskState.editingDeviceScopesId = '';
+                  renderKioskDevices(kioskState.devices);
+                },
+              }),
+            ),
+          ));
+        }
+
+        list.append(el('div', { className: 'stack-xs', dataset: { kioskDeviceRow: dev.id } }, ...rowChildren));
       }
     }
 
@@ -1218,6 +1854,14 @@
       }
     });
 
+    byId('kiosk-media-focus')?.addEventListener('change', event => {
+      if (kioskState.layout) {
+        kioskState.layout.mediaFocus = Boolean(event.target.checked);
+        kioskState.dirty = true;
+        renderKioskPreview();
+      }
+    });
+
     byId('kiosk-layout-save-btn')?.addEventListener('click', async () => {
       const btn = byId('kiosk-layout-save-btn');
       if (!kioskState.layout) return;
@@ -1259,6 +1903,7 @@
     byId('kiosk-device-form')?.addEventListener('submit', async event => {
       event.preventDefault();
       const nameInput = byId('kiosk-device-name');
+      const mediaCheck = byId('kiosk-scope-media');
       const btn = byId('kiosk-device-submit');
       const name = nameInput?.value?.trim() || '';
       if (!name) return;
@@ -1266,6 +1911,7 @@
       if (byId('kiosk-scope-smarthome')?.checked) scopes.push('act:smarthome');
       if (byId('kiosk-scope-tasks')?.checked) scopes.push('act:tasks');
       if (byId('kiosk-scope-playbooks')?.checked) scopes.push('act:playbooks');
+      if (mediaCheck?.checked) scopes.push('read:media');
       if (btn) btn.disabled = true;
       try {
         const res = await api('/api/config/center/kiosk/devices', {
@@ -1273,8 +1919,10 @@
           body: JSON.stringify({ name, scopes }),
         });
         if (nameInput) nameInput.value = '';
+        if (mediaCheck) mediaCheck.checked = false;
         showKioskTokenNotice(res.device?.name || name, res.token);
-        renderKioskDevices(res.kiosk?.devices || []);
+        kioskState.devices = res.kiosk?.devices || [];
+        renderKioskDevices(kioskState.devices);
         toast(`4" skærm oprettet: ${res.device?.name || name}`);
       } catch (error) {
         toast(error.message);
@@ -1286,19 +1934,30 @@
     function clearKioskState() {
       kioskState.sonosRefreshId++;
       kioskState.pendingMediaIds.clear();
+      kioskState.editingDeviceScopesId = '';
+      kioskState.previewMode = 'auto';
+      kioskState.previewScenario = 'live';
+      kioskState.devices = [];
+      kioskState.preview = null;
       const refreshBtn = byId('kiosk-sonos-refresh-btn');
       if (refreshBtn) refreshBtn.disabled = false;
-      kioskState.preview = null;
       byId('kiosk-preview-frame')?.replaceChildren();
       const a11y = byId('kiosk-preview-a11y-status');
       if (a11y) a11y.textContent = '';
       byId('kiosk-sonos-zones-list')?.replaceChildren();
+      byId('kiosk-devices-list')?.replaceChildren();
+      byId('kiosk-token-notice')?.replaceChildren();
       const statusEl = byId('kiosk-sonos-status');
       if (statusEl) statusEl.textContent = '';
       const pillEl = byId('kiosk-sonos-pill');
       if (pillEl) {
         pillEl.className = 'pill pill-neutral';
         pillEl.textContent = 'Ikke forbundet';
+      }
+      const devPill = byId('kiosk-devices-pill');
+      if (devPill) {
+        devPill.className = 'pill pill-neutral';
+        devPill.textContent = '0 skærme';
       }
     }
 

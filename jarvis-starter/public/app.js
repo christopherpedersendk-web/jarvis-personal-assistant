@@ -67,6 +67,7 @@
   onUnauthorized(() => {
     setToken('');
     commandView.clearState();
+    homeView.clearState?.();
     agentsView.clearPrivateState?.();
     showLogin();
   });
@@ -323,7 +324,14 @@
     },
   });
 
+  const viewScrollPositions = new Map();
+
   function applyRoute(route, { fromHistory = false, replace = false } = {}) {
+    const previousView = currentRoute?.view || '';
+    const changedView = Boolean(previousView && previousView !== route.view);
+    if (changedView && typeof window.scrollY === 'number') {
+      viewScrollPositions.set(previousView, Math.max(0, Math.round(window.scrollY)));
+    }
     currentRoute = route;
     document.title = `ASTINUS · ${route.title}`;
 
@@ -360,6 +368,14 @@
         if (hashId === 'approvals-panel') targetEl.open = true;
         setTimeout(() => targetEl.scrollIntoView?.({ behavior: 'smooth', block: 'start' }), 120);
       }
+    } else if (changedView && typeof window.scrollTo === 'function') {
+      const restoreY = fromHistory ? (viewScrollPositions.get(route.view) || 0) : 0;
+      const runScroll = () => window.scrollTo({ top: restoreY, left: 0, behavior: 'auto' });
+      if (fromHistory && typeof window.requestAnimationFrame === 'function') {
+        window.requestAnimationFrame(runScroll);
+      } else {
+        runScroll();
+      }
     }
 
     if (route.view === 'agents') {
@@ -384,6 +400,10 @@
     if (!link) return;
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
+    const activeEl = document.activeElement;
+    if (activeEl && /^(INPUT|TEXTAREA)$/.test(activeEl.tagName || '') && typeof activeEl.blur === 'function') {
+      activeEl.blur();
+    }
     navigate(link.dataset.view);
   });
 
@@ -544,6 +564,7 @@
     const btn = byId('logout-settings');
     if (btn) btn.disabled = true;
     commandView.clearState();
+    homeView.clearState?.();
     agentsView.clearPrivateState?.();
     storeChoiceUntil = 0;
     chatController.clearDraft();
