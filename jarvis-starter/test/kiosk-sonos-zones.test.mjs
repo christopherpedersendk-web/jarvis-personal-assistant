@@ -287,7 +287,7 @@ test('kiosk-controller sonos_zone snapshot projection, compact byte budget, empt
   }, { strict: true });
 
   const getHomeControl = async () => ({ explicitHomeWriteAllowlist: true, allowHomeWrites: true, writeConfigured: true,
-    allowedEntityIds: ['media_player.kokken', 'media_player.stue'] });
+    allowedEntityIds: ['media_player.kokken', 'media_player.stue','media_player.alrum'] });
   const snap = await buildKioskSnapshot({
     getHomeControl,
     layout,

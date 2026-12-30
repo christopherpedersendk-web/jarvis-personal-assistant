@@ -14,7 +14,7 @@ const entity = (id,state='playing') => ({entityId:id,state,mediaTitle:'Test trac
 function fixture() {
   let device = {id:'entry',name:'Entré',scopes:['read:snapshot','act:smarthome'],layoutOverride:null};
   let config = {explicitHomeWriteAllowlist:true,allowHomeWrites:true,allowedEntityIds:['media_player.kokken','media_player.stue','light.stue']};
-  let home = {configured:true, observedAt:new Date().toISOString(), entities:[entity('media_player.kokken'),entity('media_player.stue')]};
+  let home = {configured:true, observedAt:new Date().toISOString(), entities:[entity('media_player.kokken'),entity('media_player.stue'),{entityId:'light.stue',state:'on',friendlyName:'Stue'}]};
   let stopped=false, beforeRead=()=>{}, resultOverride=null;
   const calls=[];
   const h=createKioskAndSiriHandler({
@@ -38,14 +38,24 @@ test('device writes require layout target, explicit LAN permission, fresh consis
   assert.equal((await f.action(cmd('media_player.stue'))).status,403);
   assert.equal((await f.action(cmd())).status,200);
   assert.equal(f.calls[0].requireExplicitAllowlist,true);
+  assert.equal((await f.action(cmd(undefined,'volume_set',{volumeLevel:0.35,expectedVolumePct:20}))).status,409);
+  assert.equal((await f.action({type:'hue_scene',sceneId:'unconfigured'})).status,403);
+  assert.equal((await f.action({type:'hue_light',lightId:'arbitrary',on:true})).status,403);
+
   const volume=await f.action(cmd(undefined,'volume_set',{volumeLevel:0.35}));
   assert.equal(volume.status,200);assert.equal(volume.body.status,'accepted');assert.equal(f.calls[1].volumeLevel,0.35);
   for(const v of [null,'0.5',-1,0.86]) assert.equal((await f.action(cmd(undefined,'volume_set',{volumeLevel:v}))).status,400);
-  assert.equal((await f.action({type:'ha_action',domain:'light',entityId:'light.stue',service:'turn_on'})).status,403);
+  assert.equal((await f.action({type:'ha_action',domain:'light',entityId:'light.stue',service:'turn_on'})).status,409);
   assert.equal((await f.action({type:'ha_action',domain:'light',entityId:'light.stue',service:'turn_off'})).status,200);
   f.setConfig({allowHomeWrites:true,allowedEntityIds:['media_player.kokken']});
   assert.equal((await f.action(cmd())).status,403);
   assert.equal(f.calls.length,3);
+  const grouped=fixture();
+  grouped.setHome({configured:true,observedAt:new Date().toISOString(),entities:[{...entity('media_player.kokken'),groupMembers:['media_player.kokken','media_player.secret']}]});
+  assert.equal((await grouped.action(cmd())).status,403);assert.equal(grouped.calls.length,0);
+  grouped.setConfig({explicitHomeWriteAllowlist:true,allowHomeWrites:true,allowedEntityIds:['media_player.kokken','media_player.secret']});
+  assert.equal((await grouped.action(cmd())).status,200);
+  assert.deepEqual(grouped.calls[0].requiredMediaGroup,['media_player.kokken','media_player.secret']);
   const stale=fixture();stale.setHome({configured:true,entities:[entity('media_player.kokken')]});
   assert.equal((await stale.action(cmd())).status,409);assert.equal(stale.calls.length,0);
   const revoked=fixture();revoked.beforeRead(()=>revoked.setDevice(null));
@@ -71,4 +81,46 @@ test('deployment diagnostic does not treat approval as installation and only ret
   assert.equal((await manager.deploymentStatus()).status,'version-mismatch');
   await rm(file);await symlink(join(dir,'update-state.json'),file);
   assert.equal((await manager.deploymentStatus()).receipt,'invalid');
+});
+
+test('state-aware lights, private inventory, volume controls and read-only defaults on kiosk snapshots', async()=>{
+  const { buildKioskSnapshot, normalizeKioskLayout, normalizeKioskScopes } = await import('../kiosk-controller.mjs');
+  const now=new Date();
+  const homeState={configured:true, observedAt:now.toISOString(), entities:[
+    entity('media_player.kokken'),{entityId:'light.stue',state:'on',friendlyName:'Stue'},
+    {entityId:'light.sovevaerelse',state:'off',friendlyName:'Soveværelse'},
+    {entityId:'scene.hygge',state:'2026-12-29T10:00:00Z',friendlyName:'Hygge'},
+  ]};
+  const getHomeControl=async()=>({writeConfigured:true,explicitHomeWriteAllowlist:true,allowHomeWrites:true,allowedEntityIds:['light.stue','scene.hygge','media_player.kokken']});
+  const l={pages:[{id:'p',widgets:[
+    {type:'ha_action',id:'light',config:{domain:'light',service:'toggle',entityId:'light.stue'}},
+    {type:'ha_action',id:'scene',config:{domain:'scene',service:'turn_on',entityId:'scene.hygge'}},
+    {type:'sonos_zone',id:'m',config:{entityId:'media_player.kokken'}},
+  ]}]};
+  const opts={layout:l,getHomeState:async()=>homeState,getHomeControl,now};
+  assert.deepEqual(normalizeKioskScopes(),['read:snapshot']);
+  const snap=await buildKioskSnapshot({...opts,device:{scopes:['read:snapshot','act:smarthome']}});const [light,scene,media]=snap.layout.pages[0].tiles;
+  assert.equal(snap.home,undefined);assert.equal(snap.media,undefined);
+  assert.doesNotMatch(JSON.stringify(snap),/sovevaerelse|Soveværelse/);
+  assert.equal(light.value,'Tændt');assert.equal(light.action.service,'turn_off');assert.equal(scene.action.service,'turn_on');
+  assert.equal(media.media.controls.volumeUp.volumeLevel,0.35);
+  assert.equal(media.media.controls.volumeUp.expectedVolumePct,30);
+  const readonly=await buildKioskSnapshot({...opts,device:{id:'missing-scopes'}});
+  assert.equal(readonly.layout.pages[0].tiles[0].action,null);
+  assert.equal(readonly.layout.pages[0].tiles[2].media.controls,undefined);
+  const blocked=await buildKioskSnapshot({...opts,includeMedia:true,
+    getHomeState:async()=>({...homeState,entities:[{...entity('media_player.kokken'),groupMembers:['media_player.kokken','media_player.secret']}]})});
+  assert.equal(blocked.media.zones[0].canControl,false);
+  assert.equal(blocked.media.zones[0].groupControlBlocked,true);
+  assert.doesNotMatch(JSON.stringify(blocked),/media_player.secret/);
+  const old=await buildKioskSnapshot({...opts,includeMedia:true,getHomeControl:async()=>({writeConfigured:true,allowHomeWrites:true})});
+  assert.equal(old.media.controlStatus,'outdated-agent');
+  const owner=await buildKioskSnapshot({...opts,includeMedia:true});
+  assert.equal(owner.home.targets.find(x=>x.entityId==='light.sovevaerelse').canControl,false);
+  const stale=await buildKioskSnapshot({...opts,getHomeState:async()=>({...homeState,observedAt:null})});
+  assert.equal(stale.layout.pages[0].tiles[0].action,null);
+  assert.equal(stale.layout.pages[0].tiles[2].media.controls,undefined);
+  const invalid={pages:[{widgets:[{type:'sonos_zone',config:{entityId:'bad id'}}]}]};
+  assert.throws(()=>normalizeKioskLayout(invalid,{strict:true}),/Ugyldig Sonos/);
+  assert.equal((await buildKioskSnapshot({...opts,layout:invalid})).layout.pages[0].tiles[0].action,null);
 });

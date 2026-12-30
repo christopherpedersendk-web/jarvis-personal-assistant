@@ -3593,9 +3593,10 @@ async function buildLiveKioskSnapshot({ device = null, layout = null, includeMed
     },
     getHomeControl: async () => {
       const status = lanAgentClient.status();
-      if (!status.writeConfigured) return null;
+      if (!status.configured) return { configured: false, writeConfigured: false };
+      if (!status.writeConfigured) return { configured: true, writeConfigured: false };
       const { config } = await lanAgentClient.getConfig();
-      return { ...config, writeConfigured: status.writeConfigured };
+      return { ...config, configured: true, writeConfigured: status.writeConfigured };
     },
   });
 }

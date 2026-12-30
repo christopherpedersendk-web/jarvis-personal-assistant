@@ -106,3 +106,63 @@ explicit root-worker update, not a chmod of /var/lib/astinus-deploy.
   from household kiosk. Previous/next, groups and album art need distinct
   capability/renderer review. Physical volume control needs firmware/UI
   acceptance, which is not established by backend fixture tests.
+
+## Backend follow-up — state-aware controls and deployment receipt publication
+
+The existing `ha_action` widget now renders actual HA light/switch/scene state
+instead of showing a static service. A configured `light.toggle:light.stue`
+or `switch.toggle:...` is translated to current **explicit** turn_on/turn_off.
+The snapshot action is available only with a fresh observation, allowed
+entity, correct scope and non-stopped assistant; the action route rejects the
+opposite, unavailable, stale or already satisfied state. HA scene.turn_on
+requires a known reachable scene. No raw toggle is sent to HA. The owner
+preview adds `snapshot.home = {configured,available,stale,observedAt,targets}`
+with target entityId/domain/name/state/label/desiredService/canControl. No owner
+inventory on a device snapshot. Invalid nonempty Sonos entity IDs are rejected,
+not interpreted as automatic zone. New/malformed device scopes default read-only.
+Device direct Hue scene calls also have to match a configured tile; direct
+Hue light calls have no matching legacy widget and are denied for device tokens
+(use state-aware HA tile). Existing owner direct Hue path remains unchanged.
+
+For renderer work, a live Sonos tile now optionally includes
+`tile.media.controls.volumeUp` and/or `volumeDown` action objects (±5 percentage
+points, max 85%, min 0%). Use the whole supplied object exactly once on tap,
+including expectedVolumePct. A stale volume touch returns 409 without write.
+The physical firmware currently serializes only tile.action; extra controls
+need the renderer work in Antigravity's PR. Owner slider retains absolute
+volume_set. No next/previous or group mutation is enabled. No device action
+was performed by the tests.
+
+### Read-only root receipt publisher (separate manual operator review)
+
+Added `jarvis-starter/deploy/publish-deployment-receipt.py` and
+`deploy/systemd/astinus-deploy-receipt.service`. This is a separate diagnostic
+helper, not the deployer. Reads a bounded root-owned regular journal, prefers an
+unresolved pending transaction, projects exact version/SHA/status and a known
+reason code without copying raw error/path/backup values. A fixed child process
+running as astinus (without inherited groups) atomically writes only
+deployment-result.json, mode 0600. The root parent never writes a user-owned
+path. No Git, restart, backup or retry in this helper.
+
+Review and separately install the root-owned helper/unit from a verified
+release; never execute it as root from the writable Git checkout. On the actual
+Ubuntu host, verify the expected astinus user/group and root journal directory.
+Run the diagnostic oneshot separately first and verify a matching receipt.
+After operator validation only, the existing astinus-deploy.service can use a
+root-owned systemd drop-in with `[Unit]`, `OnSuccess=astinus-deploy-receipt.service`
+and `OnFailure=astinus-deploy-receipt.service`. The app release does not install
+or enable either. The worker's backup and rollback policy is unchanged. No
+additional permission to HA storage or root journal is granted to the app.
+Offline test: `python3 -B jarvis-starter/deploy/test-publish-deployment-receipt.py`.
+
+Owner `snapshot.home.controlStatus` and `snapshot.media.controlStatus` now
+distinguish stopped, scope-denied, not-configured, unreachable, write-token-missing,
+outdated-agent, writes-disabled, allowlist-empty and ready. Observation freshness
+remains independent. In particular outdated-agent tells the owner to check the
+separate LAN-agent service process/version after an app deployment. Sonos group
+writes fail closed when any known group member is outside the explicit LAN
+allowlist, or the reported group list is incomplete. Only the group size and
+`groupControlBlocked` are returned in owner preview, not hidden group member IDs.
+The LAN agent also checks the required group against its current allowlist at
+dispatch. Actual group topology can still change after a status read; do not
+represent provider acceptance as physical completion.

@@ -204,7 +204,7 @@ export function defaultKioskLayout(presetName = 'balanced') {
   });
 }
 
-function normalizeWidgetConfig(type, rawConfig) {
+function normalizeWidgetConfig(type, rawConfig, { strict = false } = {}) {
   const cfg = rawConfig && typeof rawConfig === 'object' ? rawConfig : {};
   switch (type) {
     case 'hue_scene':
@@ -223,16 +223,18 @@ function normalizeWidgetConfig(type, rawConfig) {
         entityId = cleanStr(right, 80).toLowerCase();
       }
       return {
-        domain: SAFE_HA_DOMAINS.has(domain) ? domain : 'light',
-        service: SAFE_HA_SERVICES.has(service) ? service : 'toggle',
-        entityId: SAFE_ENTITY_RE.test(entityId) ? entityId : '',
+        domain: SAFE_HA_DOMAINS.has(domain) ? domain : '',
+        service: SAFE_HA_SERVICES.has(service) ? service : '',
+        entityId: SAFE_ENTITY_RE.test(entityId) && entityId.startsWith(domain + '.') ? entityId : '',
       };
     }
     case 'sonos_zone': {
       const entityId = cleanStr(cfg.entityId || cfg.target, 80).toLowerCase();
-      return {
-        entityId: MEDIA_ENTITY_RE.test(entityId) ? entityId : '',
-      };
+      if (entityId && !MEDIA_ENTITY_RE.test(entityId)) {
+        if (strict) throw new Error('Ugyldig Sonos entityId. Lad feltet stå tomt for automatisk zone.');
+        return { entityId: 'invalid' }; // Never silently retarget to an active zone.
+      }
+      return { entityId };
     }
     case 'quick_playbook':
       return {
@@ -322,7 +324,7 @@ export function normalizeKioskLayout(raw, { strict = false } = {}) {
         id: cleanStr(w.id, 48) || `w-${pIdx + 1}-${wIdx + 1}-${randomUUID().slice(0, 6)}`,
         type,
         title: cleanStr(w.title || meta?.defaultTitle || type, 28) || (meta?.defaultTitle || type),
-        config: normalizeWidgetConfig(type, w.config),
+        config: normalizeWidgetConfig(type, w.config, { strict }),
       });
     }
     if (!widgets.length) continue;
@@ -351,7 +353,7 @@ export function normalizeKioskLayout(raw, { strict = false } = {}) {
 }
 
 export function normalizeKioskScopes(rawScopes) {
-  const list = Array.isArray(rawScopes) ? rawScopes : ['read:snapshot', 'act:smarthome', 'act:tasks'];
+  const list = Array.isArray(rawScopes) ? rawScopes : ['read:snapshot'];
   const set = new Set(['read:snapshot']);
   for (const s of list) {
     const val = String(s || '').trim();
@@ -466,6 +468,8 @@ export function extractKioskMediaZones(homeState, now = new Date()) {
         source,
         nowPlaying,
         groupCount: groupMembers.length > 1 ? groupMembers.length : 0,
+        groupMembers,
+        groupMembersComplete: e.groupMembersComplete !== false && rawGroup.length <= 12 && groupMembers.length === rawGroup.length,
         volumePct,
         desiredService,
       };
@@ -482,6 +486,36 @@ export function extractKioskMediaZones(homeState, now = new Date()) {
   };
 }
 
+export function extractKioskHomeTargets(homeState, now = new Date()) {
+  const configured = Boolean(homeState && homeState.configured !== false);
+  const available = configured && Array.isArray(homeState.entities);
+  const observed = Date.parse(homeState?.observedAt || '');
+  const age = Number(now) - observed;
+  const stale = !Number.isFinite(age) || age > MEDIA_STALE_MS || age < -MEDIA_FUTURE_SKEW_MS;
+  const targets = available ? homeState.entities.filter(e => typeof e?.entityId === 'string'
+    && SAFE_ENTITY_RE.test(e.entityId) && /^(light|switch|scene)\./.test(e.entityId))
+    .slice(0, 100).map(e => {
+      const domain = e.entityId.split('.')[0];
+      const raw = cleanStr(e.state, 32).toLowerCase();
+      const state = domain === 'scene' ? (raw && !['unknown','unavailable'].includes(raw) ? 'ready' : raw)
+        : raw;
+      const label = {on:'Tændt',off:'Slukket',ready:'Klar',unavailable:'Utilgængelig'}[state] || 'Ukendt';
+      return {entityId:e.entityId, domain, name:cleanStr(e.friendlyName || e.entityId,48),
+        state,label,desiredService:domain==='scene' && state==='ready' ? 'turn_on'
+          : state==='on' ? 'turn_off' : state==='off' ? 'turn_on' : null};
+    }) : [];
+  return {configured,available,stale,observedAt:Number.isFinite(observed)?new Date(observed).toISOString():null,targets};
+}
+
+export function selectKioskHomeService(home, entityId, configuredService) {
+  if (!home?.available || home.stale) return null;
+  const target=home.targets.find(t=>t.entityId===entityId);
+  if (!target?.desiredService) return null;
+  if (configuredService==='toggle' && ['light','switch'].includes(target.domain)) return target.desiredService;
+  if (configuredService===target.desiredService) return configuredService;
+  return null;
+}
+
 export function selectKioskMediaZone(media, entityId = '') {
   const zones = Array.isArray(media?.zones) ? media.zones : [];
   return entityId ? zones.find(z => z.entityId === entityId) || null
@@ -496,14 +530,34 @@ export function kioskHomeControlAllowed(config, entityId) {
     && config.allowedEntityIds.includes(entityId);
 }
 
-export function kioskLayoutAllowsHomeAction(layout, action, media = null) {
+export function kioskMediaControlAllowed(config, zone) {
+  return Boolean(zone && kioskHomeControlAllowed(config, zone.entityId)
+    && zone.groupMembersComplete !== false
+    && (zone.groupMembers || []).every(id => kioskHomeControlAllowed(config,id)));
+}
+
+function kioskControlStatus(config, scopes, stopped) {
+  if (stopped) return 'stopped';
+  if (!scopes.includes('act:smarthome')) return 'scope-denied';
+  if (config?.configured === false) return 'not-configured';
+  if (!config) return 'unreachable';
+  if (config.writeConfigured !== true) return 'write-token-missing';
+  if (config.explicitHomeWriteAllowlist !== true) return 'outdated-agent';
+  if (config.allowHomeWrites !== true) return 'writes-disabled';
+  if (!Array.isArray(config.allowedEntityIds) || !config.allowedEntityIds.length) return 'allowlist-empty';
+  return 'ready';
+}
+
+export function kioskLayoutAllowsHomeAction(layout, action, media = null, home = null) {
   return normalizeKioskLayout(layout).pages.some(page => page.widgets.some(w => {
     if (w.type === 'sonos_zone' && action.domain === 'media_player') {
       const zone = selectKioskMediaZone(media, w.config.entityId);
       return zone?.entityId === action.entityId && ['media_play', 'media_pause', 'volume_set'].includes(action.service);
     }
     return w.type === 'ha_action' && w.config.domain === action.domain
-      && w.config.entityId === action.entityId && w.config.service === action.service;
+      && w.config.entityId === action.entityId
+      && (action.domain === 'media_player' ? w.config.service === action.service
+        : selectKioskHomeService(home, action.entityId, w.config.service) === action.service);
   }));
 }
 
@@ -699,7 +753,7 @@ function resolveTile(widget, ctx, scopes) {
     }
     case 'hue_scene': {
       const sceneId = cleanStr(widget.config?.sceneId, 80);
-      const allowed = Boolean(sceneId && hasScope('act:smarthome'));
+      const allowed = Boolean(sceneId && !ctx.stopped && hasScope('act:smarthome'));
       return {
         id: widget.id,
         type: widget.type,
@@ -711,21 +765,21 @@ function resolveTile(widget, ctx, scopes) {
       };
     }
     case 'ha_action': {
-      const domain = cleanStr(widget.config?.domain, 32);
-      const service = cleanStr(widget.config?.service, 40);
-      const entityId = cleanStr(widget.config?.entityId, 80);
-      const allowed = Boolean(domain && service && entityId && !ctx.stopped && hasScope('act:smarthome')
-        && kioskHomeControlAllowed(ctx.homeControl, entityId)
-        && ((['light','switch'].includes(domain) && ['turn_on','turn_off'].includes(service))
-          || (domain === 'scene' && service === 'turn_on')));
+      const { domain, service, entityId } = widget.config || {};
+      const target = ctx.home?.targets.find(t => t.entityId === entityId);
+      const desired = selectKioskHomeService(ctx.home, entityId, service);
+      const allowed = Boolean(desired && target?.domain === domain && !ctx.stopped && hasScope('act:smarthome')
+        && kioskHomeControlAllowed(ctx.homeControl, entityId));
+      let value = !entityId ? 'Mangler enhed' : !ctx.home?.configured ? 'Ikke forbundet'
+        : !ctx.home.available ? 'Utilgængelig' : !target ? 'Enhed ikke fundet'
+          : ctx.home.stale ? 'Forældet' : target.label;
+      if (ctx.stopped) value = 'Stoppet';
+      const sub = allowed ? (domain === 'scene' ? 'Aktivér scene' : desired === 'turn_on' ? 'Tryk for at tænde' : 'Tryk for at slukke')
+        : target && !ctx.home.stale ? (desired ? 'Kun visning' : 'Ingen handling') : 'Kontrollér Home Assistant';
       return {
-        id: widget.id,
-        type: widget.type,
-        title: widget.title,
-        value: entityId ? `${domain}.${service}` : 'Mangler enhed',
-        sub: allowed ? entityId.slice(0, 44) : 'Kræver Smart Home-tilladelse',
-        level: allowed ? 'green' : 'neutral',
-        action: allowed ? { type: 'ha_action', domain, service, entityId } : null,
+        id: widget.id, type: widget.type, title: widget.title,
+        value, sub, level: allowed || target?.state === 'on' ? 'green' : 'neutral',
+        action: allowed ? { type: 'ha_action', domain, service: desired, entityId } : null,
       };
     }
     case 'sonos_zone': {
@@ -775,7 +829,7 @@ function resolveTile(widget, ctx, scopes) {
         !ctx.stopped
         && !media.stale
         && hasScope('act:smarthome')
-        && kioskHomeControlAllowed(ctx.homeControl, zone.entityId)
+        && kioskMediaControlAllowed(ctx.homeControl, zone)
         && (zone.desiredService === 'media_play' || zone.desiredService === 'media_pause'),
       );
       const action = canControl
@@ -823,6 +877,14 @@ function resolveTile(widget, ctx, scopes) {
           desiredService: zone.desiredService,
           groupCount: zone.groupCount,
           volumePct: zone.volumePct,
+          ...(canControl && zone.volumePct !== null && ['playing','paused','buffering'].includes(zone.state) ? {
+            controls: {
+              ...(zone.volumePct > 0 ? { volumeDown: { type:'ha_action',domain:'media_player',service:'volume_set',entityId:zone.entityId,
+                volumeLevel:Math.min(85, Math.max(0,zone.volumePct-5))/100,expectedVolumePct:zone.volumePct }} : {}),
+              ...(zone.volumePct < 85 ? { volumeUp: { type:'ha_action',domain:'media_player',service:'volume_set',entityId:zone.entityId,
+                volumeLevel:Math.min(85,zone.volumePct+5)/100,expectedVolumePct:zone.volumePct }} : {}),
+            },
+          } : {}),
         },
       };
     }
@@ -907,7 +969,7 @@ export async function buildKioskSnapshot({
   now = new Date(),
 } = {}) {
   const effectiveLayout = normalizeKioskLayout(device?.layoutOverride || layout);
-  const scopes = normalizeKioskScopes(device?.scopes || ['read:snapshot', 'act:smarthome', 'act:tasks', 'act:playbooks']);
+  const scopes = normalizeKioskScopes(device ? device.scopes : ['read:snapshot', 'act:smarthome', 'act:tasks', 'act:playbooks']);
 
   const neededTypes = new Set(effectiveLayout.headerWidgets);
   for (const page of effectiveLayout.pages) {
@@ -924,14 +986,15 @@ export async function buildKioskSnapshot({
   const wantDeadlines = neededTypes.has('deadlines');
   const wantElspotWindow = neededTypes.has('elspot_window');
   const wantMedia = neededTypes.has('sonos_zone') || Boolean(includeMedia);
-  const wantHomeControl = (wantMedia || neededTypes.has('ha_action')) && scopes.includes('act:smarthome');
+  const wantHomeTargets = neededTypes.has('ha_action') || Boolean(includeMedia);
+  const wantHomeControl = (wantMedia || wantHomeTargets) && scopes.includes('act:smarthome');
 
   const safeCall = async (fn, fallback) => {
     if (typeof fn !== 'function') return fallback;
     try { return await fn(); } catch { return fallback; }
   };
 
-  const [energyWeather, calendarEvents, dinner, openTasks, shoppingItems, pendingApprovals, transit, openDeadlines, elspotWindow, rawHomeState] = await Promise.all([
+  const [energyWeather, calendarEvents, dinner, openTasks, shoppingItems, pendingApprovals, transit, openDeadlines, elspotWindow, rawHomeState, homeControl] = await Promise.all([
     wantEnergyWeather ? safeCall(getEnergyWeather, null) : null,
     wantCalendar ? safeCall(getCalendarEvents, []) : [],
     wantDinner ? safeCall(getDinnerToday, null) : null,
@@ -941,14 +1004,10 @@ export async function buildKioskSnapshot({
     wantTransit ? safeCall(getTransit, null) : null,
     wantDeadlines ? safeCall(getOpenDeadlines, []) : [],
     wantElspotWindow ? safeCall(getElspotWindow, null) : null,
-    wantMedia
-      ? (typeof getHomeState === 'function'
-        ? getHomeState().catch(() => ({ configured: true, available: false, entities: null }))
-        : { configured: false, entities: [] })
-      : null,
+    (wantMedia || wantHomeTargets) ? (typeof getHomeState === 'function' ? safeCall(getHomeState, { configured: true, entities: null }) : { configured: false, entities: [] }) : null,
+    wantHomeControl ? safeCall(getHomeControl, null) : null,
   ]);
-
-  const homeControl = wantHomeControl ? await safeCall(getHomeControl, null) : null;
+  const home = wantHomeTargets ? extractKioskHomeTargets(rawHomeState, now) : null;
   const media = wantMedia ? extractKioskMediaZones(rawHomeState, now) : null;
   // A registered device may opt into track/artist on its configured tiles only.
   // Never send the full owner inventory, album or source to a device.
@@ -973,6 +1032,7 @@ export async function buildKioskSnapshot({
     elspotWindow,
     media,
     homeControl,
+    home,
   };
 
   const night = isNightModeActive(effectiveLayout.nightMode, now);
@@ -1031,14 +1091,21 @@ export async function buildKioskSnapshot({
       }
     }
   }
+  if (home && includeMedia) {
+    snapshot.home = { ...home, controlStatus: kioskControlStatus(homeControl,scopes,stopped), targets: home.targets.map(t => ({...t,
+      canControl: Boolean(!stopped && !home.stale && t.desiredService && scopes.includes('act:smarthome') && kioskHomeControlAllowed(homeControl, t.entityId)) })) };
+  }
   if (media && includeMedia) {
     snapshot.media = {
       configured: media.configured,
       available: media.available,
       observedAt: media.observedAt,
       stale: media.stale,
-      canControl: !stopped && !media.stale && scopes.includes('act:smarthome') && media.zones.some(z => kioskHomeControlAllowed(homeControl, z.entityId)),
-      zones: media.zones.map(z => ({...z, canControl: !stopped && !media.stale && scopes.includes('act:smarthome') && kioskHomeControlAllowed(homeControl,z.entityId)})),
+      controlStatus: kioskControlStatus(homeControl,scopes,stopped),
+      canControl: !stopped && !media.stale && scopes.includes('act:smarthome') && media.zones.some(z => kioskMediaControlAllowed(homeControl, z)),
+      zones: media.zones.map(({ groupMembers, groupMembersComplete, ...z }) => ({
+        ...z, groupControlBlocked: (groupMembers.length > 1 || !groupMembersComplete) && !kioskMediaControlAllowed(homeControl,{...z,groupMembers,groupMembersComplete}),
+        canControl: !stopped && !media.stale && scopes.includes('act:smarthome') && kioskMediaControlAllowed(homeControl,{...z,groupMembers,groupMembersComplete}) })),
     };
   }
   return snapshot;
@@ -1119,7 +1186,11 @@ export async function executeKioskAction({
           throw Object.assign(new Error('Lydstyrke skal være et tal mellem 0 og 0,85.'), { status: 400 });
         volumeLevel = action.volumeLevel;
       }
-      const result = await handlers.homeAssistantAction({ domain, service, entity_id: entityId, ...(volumeLevel !== undefined ? { volumeLevel } : {}) });
+      const expectedVolumePct = action.expectedVolumePct;
+      if (expectedVolumePct !== undefined && (service !== 'volume_set' || !Number.isInteger(expectedVolumePct) || expectedVolumePct < 0 || expectedVolumePct > 100))
+        throw Object.assign(new Error('Ugyldig forventet lydstyrke.'), { status: 400 });
+      const result = await handlers.homeAssistantAction({ domain, service, entity_id: entityId, ...(volumeLevel !== undefined ? { volumeLevel } : {}),
+        ...(expectedVolumePct !== undefined ? { expectedVolumePct } : {}) });
       const msg = domain === 'media_player' && service === 'media_pause'
         ? `Pause sendt til ${entityId}.`
         : domain === 'media_player' && service === 'media_play'

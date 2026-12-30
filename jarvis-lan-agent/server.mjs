@@ -396,6 +396,7 @@ export function createLanAgentServer({
           base.source = cleanText(attrs.source, 80) || null;
           base.volumeLevel = attrs.volume_level != null && Number.isFinite(vol) && vol >= 0 && vol <= 1 ? Math.round(vol * 100) / 100 : null;
           base.groupMembers = groupMembers;
+          base.groupMembersComplete = !Array.isArray(attrs.group_members) || attrs.group_members.length === groupMembers.length;
         }
         return base;
       });
@@ -716,6 +717,12 @@ export function createLanAgentServer({
         const allowlist = new Set(liveCfg.allowedEntityIds);
         if ((input.requireExplicitAllowlist === true || allowlist.size > 0) && !allowlist.has(entityId)) {
           return sendJson(res, 403, { error: 'Enheden ligger uden for den godkendte allowlist.' });
+        }
+        if (input.requiredMediaGroup !== undefined) {
+          const members = input.requiredMediaGroup;
+          if (domain !== 'media_player' || !Array.isArray(members) || members.length > 12
+              || members.some(id => typeof id !== 'string' || !/^media_player\.[a-z0-9_]{1,64}$/.test(id) || !allowlist.has(id)))
+            return sendJson(res, 403, { error: 'En eller flere grupperede Sonos-zoner er ikke godkendt.' });
         }
         const payload = { entity_id: entityId };
         if (domain === 'climate' && service === 'set_temperature') {
