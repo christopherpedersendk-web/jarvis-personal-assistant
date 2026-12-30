@@ -61,10 +61,10 @@ test('v7.8.0 configurable display layout: presets, custom pages/widgets, strict 
   }, { strict: true }), /højst have 4 sider/);
 
   // Night mode wrap-around across midnight (22:00 -> 07:00)
-  assert.equal(isNightModeActive({ enabled: true, startHour: 22, endHour: 7 }, new Date('2026-12-08T23:30:00')), true);
-  assert.equal(isNightModeActive({ enabled: true, startHour: 22, endHour: 7 }, new Date('2026-12-08T05:15:00')), true);
-  assert.equal(isNightModeActive({ enabled: true, startHour: 22, endHour: 7 }, new Date('2026-12-08T14:00:00')), false);
-  assert.equal(isNightModeActive({ enabled: false, startHour: 22, endHour: 7 }, new Date('2026-12-08T23:30:00')), false);
+  assert.equal(isNightModeActive({ enabled: true, startHour: 22, endHour: 7 }, new Date('2026-12-08T23:30:00+01:00')), true);
+  assert.equal(isNightModeActive({ enabled: true, startHour: 22, endHour: 7 }, new Date('2026-12-08T05:15:00+01:00')), true);
+  assert.equal(isNightModeActive({ enabled: true, startHour: 22, endHour: 7 }, new Date('2026-12-08T14:00:00+01:00')), false);
+  assert.equal(isNightModeActive({ enabled: false, startHour: 22, endHour: 7 }, new Date('2026-12-08T23:30:00+01:00')), false);
   assert.equal(Object.keys(KIOSK_LAYOUT_PRESETS).length, 4);
   assert.equal(KIOSK_WIDGET_CATALOG.length, 15);
 });
@@ -244,4 +244,43 @@ test('v7.8.0 ESPHome companion YAML generator emits 2x2 and 3x2 LVGL blueprints 
   });
   assert.match(yaml3, /grid_columns: "3"/);
   assert.match(yaml3, /id: tile_5/);
+});
+
+test('kiosk uses Copenhagen civil time independently of host TZ, including CET/CEST and midnight', async () => {
+  const layout = normalizeKioskLayout({
+    headerWidgets: ['clock', 'date'],
+    nightMode: { enabled: true, startHour: 22, endHour: 7, brightness: 15 },
+    pages: [{ id: 'p', title: 'Overblik', widgets: [
+      { id: 'clock', type: 'clock_weather', title: 'Vejr' },
+      { id: 'event', type: 'next_event', title: 'Kalender' },
+    ] }],
+  }, { strict: true });
+
+  for (const [iso, clock, date, night] of [
+    ['2026-12-30T16:45:00Z', '17:45', 'ons 30. dec', false],
+    ['2026-12-30T23:15:00Z', '00:15', 'tor 31. dec', true],
+    ['2026-07-01T14:45:00Z', '16:45', 'ons 1. jul', false],
+    ['2026-03-29T00:59:00Z', '01:59', 'søn 29. mar', true],
+    ['2026-03-29T01:00:00Z', '03:00', 'søn 29. mar', true],
+    ['2026-10-25T00:59:00Z', '02:59', 'søn 25. okt', true],
+    ['2026-10-25T01:00:00Z', '02:00', 'søn 25. okt', true],
+    ['2026-07-01T20:00:00Z', '22:00', 'ons 1. jul', true],
+    ['2026-07-02T05:00:00Z', '07:00', 'tor 2. jul', false],
+  ]) {
+    const now = new Date(iso);
+    const snapshot = await buildKioskSnapshot({
+      layout, now,
+      getCalendarEvents: async () => [{ summary: 'Aftale', start: iso }],
+      getEnergyWeather: async () => ({ weather: { current: { temperatureC: 7, condition: 'Klart' } } }),
+    });
+    assert.equal(snapshot.ts, now.toISOString(), 'machine timestamp stays UTC');
+    assert.equal(snapshot.layout.header[0].text, clock, iso);
+    assert.equal(snapshot.layout.header[1].text, date, iso);
+    const [weather, event] = snapshot.layout.pages[0].tiles;
+    assert.equal(weather.value, clock + ' · 7°C', iso);
+    assert.equal(weather.sub, 'Klart · ' + date, iso);
+    assert.equal(event.sub, 'kl. ' + clock, iso);
+    assert.equal(snapshot.status.nightMode, night, iso);
+    assert.equal(snapshot.status.brightness, night ? 15 : 100, iso);
+  }
 });

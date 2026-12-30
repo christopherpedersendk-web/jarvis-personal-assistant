@@ -26,6 +26,11 @@
     unauthorizedHandler = typeof fn === 'function' ? fn : null;
   }
 
+  function notifyUnauthorized(expectedToken) {
+    if (expectedToken !== token) return;
+    if (unauthorizedHandler) unauthorizedHandler();
+  }
+
   function toast(message) {
     if (typeof document === 'undefined') return;
     const node = document.getElementById('toast');
@@ -38,7 +43,8 @@
 
   async function api(path, options = {}) {
     const { responseMeta, ...requestOptions } = options;
-    const authHeaders = token && !isCookieSession(token) ? { Authorization: `Bearer ${token}` } : {};
+    const requestToken = token;
+    const authHeaders = requestToken && !isCookieSession(requestToken) ? { Authorization: `Bearer ${requestToken}` } : {};
     const headers = { ...authHeaders, ...(requestOptions.headers || {}) };
     if (requestOptions.body && typeof requestOptions.body === 'string' && !headers['Content-Type']) {
       headers['Content-Type'] = 'application/json';
@@ -56,7 +62,7 @@
         payload = await response.json();
         detail = payload?.error || detail;
       } catch { /* non-JSON error body */ }
-      if (response.status === 401 && unauthorizedHandler) unauthorizedHandler();
+      if (response.status === 401) notifyUnauthorized(requestToken);
       const error = new Error(detail);
       error.status = response.status;
       error.code = payload?.code;
@@ -164,7 +170,7 @@
   }
 
   globalThis.JarvisApi = Object.freeze({
-    getToken, setToken, isCookieSession, onUnauthorized,
+    getToken, setToken, isCookieSession, onUnauthorized, notifyUnauthorized,
     api, toast, el, safeUrl, pill, formatTime, appendSafeLinks,
   });
 })();

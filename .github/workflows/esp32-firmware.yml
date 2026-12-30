@@ -1,0 +1,96 @@
+name: ESP32 Dynamic Firmware
+
+on:
+  pull_request:
+    paths:
+      - 'jarvis-starter/deploy/esp32/**'
+      - 'jarvis-starter/test/v10-5-1-esp32-firmware.test.mjs'
+      - '.github/workflows/esp32-firmware.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'jarvis-starter/deploy/esp32/**'
+      - 'jarvis-starter/test/v10-5-1-esp32-firmware.test.mjs'
+      - '.github/workflows/esp32-firmware.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  esphome-compile:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Run compiled C++ real-snapshot firmware regression tests
+        env:
+          ASTINUS_REQUIRE_CPP: '1'
+        run: node --test jarvis-starter/test/v10-5-1-esp32-firmware.test.mjs
+
+      - name: Install ESPHome 2026.12.3
+        run: |
+          python3 -m venv "$RUNNER_TEMP/esphome-venv"
+          "$RUNNER_TEMP/esphome-venv/bin/pip" install --upgrade pip
+          "$RUNNER_TEMP/esphome-venv/bin/pip" install esphome==2026.12.3
+          "$RUNNER_TEMP/esphome-venv/bin/esphome" version
+
+      - name: Validate and compile 480x320 and 480x480 profiles (synthetic secrets & test CA)
+        run: |
+          set -euo pipefail
+          SCRATCH="$RUNNER_TEMP/esp32-build"
+          OUT="$RUNNER_TEMP/esp32-artifacts"
+          mkdir -p "$SCRATCH" "$OUT"
+          cp -r jarvis-starter/deploy/esp32/* "$SCRATCH/"
+
+          # Synthetic placeholders only — never embed real credentials or private keys.
+          cat > "$SCRATCH/secrets.yaml" <<'EOF'
+          wifi_ssid: "SYNTHETIC_CI_SSID"
+          wifi_password: "SYNTHETIC_CI_PASSWORD"
+          astinus_kiosk_bearer: "Bearer synthetic_ci_token_do_not_flash"
+          EOF
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=Synthetic CI Test CA' \
+            -keyout "$SCRATCH/ci-ca.key" -out "$SCRATCH/ubuntu-ca.pem" 2>/dev/null
+          rm -f "$SCRATCH/ci-ca.key"
+
+          ESPHOME="$RUNNER_TEMP/esphome-venv/bin/esphome"
+          for profile in astinus-discovery-480x320.yaml astinus-discovery-480x480.yaml; do
+            echo "::group::esphome config $profile"
+            "$ESPHOME" config "$SCRATCH/$profile"
+            echo "::endgroup::"
+            echo "::group::esphome compile $profile"
+            "$ESPHOME" compile "$SCRATCH/$profile"
+            echo "::endgroup::"
+          done
+
+          mkdir -p "$OUT/480x320" "$OUT/480x480"
+          cp "$SCRATCH/.esphome/build/astinus-kiosk-480x320/build/firmware.factory.bin" "$OUT/480x320/"
+          cp "$SCRATCH/.esphome/build/astinus-kiosk-480x320/build/firmware.ota.bin" "$OUT/480x320/"
+          cp "$SCRATCH/.esphome/build/astinus-kiosk-480x480/build/firmware.factory.bin" "$OUT/480x480/"
+          cp "$SCRATCH/.esphome/build/astinus-kiosk-480x480/build/firmware.ota.bin" "$OUT/480x480/"
+          (cd "$OUT" && sha256sum 480x320/*.bin 480x480/*.bin > SHA256SUMS.txt)
+          cat > "$OUT/README_SYNTHETIC_BUILD.txt" <<'EOF'
+          ASTINUS v10.5.1 ESP32 Dynamic Firmware — Synthetic CI Build Artifacts
+          Compiled with ESPHome 2026.12.3 using placeholder Wi-Fi/token secrets and a throwaway test CA.
+          DO NOT FLASH THESE SYNTHETIC BINARIES TO PRODUCTION HARDWARE.
+          Build locally with your real secrets.yaml and public ubuntu-ca.pem before owner-authorized flashing.
+          EOF
+          ls -lh "$OUT/480x320/" "$OUT/480x480/"
+          cat "$OUT/SHA256SUMS.txt"
+
+      - name: Upload synthetic firmware build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: esp32-dynamic-firmware-synthetic-bins
+          path: ${{ runner.temp }}/esp32-artifacts
+          retention-days: 14

@@ -2540,3 +2540,48 @@ test('10.5 explicit home action is proposed and approved exactly once through th
   const receipt=(await f.api('GET','/api/actions/history/approval:'+id)).data;
   assert.match(JSON.stringify(receipt),/accepted/);
 });
+
+test('V10.6 start HTTP is owner-only, read-only and no-store', { timeout: 30000 }, async t => {
+  const path = '/api/assistant/start';
+  const f = await fixture(t);
+  await f.api('GET', path, undefined, 401, false);
+  await f.api('POST', path, {}, 405);
+  await f.api('GET', path + '?scope=owner', undefined, 400);
+  const response = await fetch(f.base + path, {headers: {Authorization: 'Bearer ' + token}});
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('cache-control'), /private, no-store/);
+  const start = await response.json();
+  const summary = (await f.api('GET', '/api/approvals/summary')).data;
+  assert.equal(start.version, 1);
+  assert.equal(start.focus.state, 'ready');
+  assert.equal(start.approvals.pending, summary.total);
+  assert.equal(start.assistant.state, 'not_stopped');
+  const {data: device} = await f.api('POST', '/api/config/center/kiosk/devices',
+    {name: 'Start page test kiosk', scopes: ['read:snapshot']}, 201);
+  const kiosk = await fetch(f.base + path, {headers: {Authorization: 'Bearer ' + device.token}});
+  assert.equal(kiosk.status, 401);
+});
+
+test('V10.6 start HTTP repeated navigation is local, ephemeral and respects stop', { timeout: 20000 }, async t => {
+  const f = await fixture(t, { localOnly: true, withoutCloudKey: true, ollamaPort: await freePort() });
+  const start = async () => (await f.api('GET', '/api/assistant/start')).data;
+  const bootstrap = async () => (await f.api('GET', '/api/state?scope=bootstrap')).data;
+  const initial = await bootstrap();
+  const batches = await Promise.all([start(), start(), start()]);
+  for (const result of batches) {
+    assert.equal(result.assistant.state, 'not_stopped');
+    assert.equal(result.focus.state, 'ready');
+    assert.equal(result.approvals.pending, (await f.api('GET', '/api/approvals/summary')).data.total);
+  }
+  assert.deepEqual((await bootstrap()).history, initial.history);
+  await f.api('POST', '/api/assistant/control', { stopped: true });
+  assert.equal((await start()).assistant.state, 'stopped');
+  assert.equal((await start()).assistant.state, 'stopped');
+  assert.deepEqual((await bootstrap()).history, initial.history);
+  await f.stop();
+  const events = await readFile(join(f.dir, 'network.log'), 'utf8').catch(error => {
+    if (error.code !== 'ENOENT') throw error;
+    return '';
+  });
+  assert.equal(events.trim(), '');
+});

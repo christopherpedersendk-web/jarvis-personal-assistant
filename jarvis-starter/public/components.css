@@ -2219,3 +2219,47 @@ textarea::placeholder {
   }
 }
 
+/* v10.6 Whole-app responsive polish (A11-A14: 320px / 390px / 1024px / 1280px) */
+.chip {
+  max-width: 100%;
+  white-space: normal;
+  text-align: left;
+}
+
+.pill {
+  max-width: 100%;
+}
+
+@media (max-width: 767px) {
+  .seg-tab {
+    flex: 1 1 132px;
+    min-height: var(--touch-min);
+  }
+
+  .card-head {
+    flex-wrap: wrap;
+    gap: var(--space-2);
+  }
+
+  .list-row {
+    flex-wrap: wrap;
+    gap: var(--space-2);
+  }
+
+  .toast {
+    bottom: calc(var(--mobile-nav-h) + var(--space-3) + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+@media (max-width: 360px) {
+  .seg-tab {
+    flex: 1 1 116px;
+    padding-inline: var(--space-2);
+    font-size: var(--text-xs);
+  }
+
+  .composer-bar {
+    gap: var(--space-2);
+  }
+}
+
