@@ -146,6 +146,16 @@ jobs:
           export NODE_PATH="$RUNNER_TEMP/gui-browser-runtime/node_modules"
           set -o pipefail
           node scripts/gui-visual-smoke.mjs 2>&1 | tee artifacts/gui/gui-browser.log
+      - name: C32 verify Start on actual combined local backend
+        if: always() && steps.identity.outcome == 'success' && steps.binaries.outcome == 'success'
+        working-directory: jarvis-starter
+        shell: bash
+        env:
+          JARVIS_REQUIRE_WEBKIT: 'yes'
+        run: |
+          export NODE_PATH="$RUNNER_TEMP/gui-browser-runtime/node_modules"
+          set -o pipefail
+          node scripts/c32-real-start-smoke.mjs 2>&1 | tee artifacts/gui/c32-real-start.log
       - name: Preserve deep v5 behavior through the redesigned navigation
         if: always() && steps.identity.outcome == 'success' && steps.binaries.outcome == 'success'
         working-directory: jarvis-starter

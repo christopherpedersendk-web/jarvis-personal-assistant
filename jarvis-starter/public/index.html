@@ -39,36 +39,145 @@
   </section>
 
   <div id="workspace" class="app-shell hidden">
-    <header class="conversation-header">
-      <div class="header-brand-group">
-        <a href="?view=home" data-view="home" aria-label="Til samtalen" class="brand-link">
-          <span class="brand-mark brand-crest" aria-hidden="true">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M2 5.5A2.5 2.5 0 0 1 4.5 3H12v18H4.5A2.5 2.5 0 0 1 2 18.5v-13Z"/><path d="M22 5.5A2.5 2.5 0 0 0 19.5 3H12v18h7.5a2.5 2.5 0 0 0 2.5-2.5v-13Z"/><circle cx="12" cy="12" r="2"/><path d="M12 7v3"/><path d="M12 14v3"/></svg>
+    <aside class="sidebar" aria-label="Sidepanel">
+      <div class="sidebar-top">
+        <div class="sidebar-brand">
+          <a href="?view=start" data-view="start" aria-label="Til Start" class="brand-link">
+            <span class="brand-mark brand-crest" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M2 5.5A2.5 2.5 0 0 1 4.5 3H12v18H4.5A2.5 2.5 0 0 1 2 18.5v-13Z"/><path d="M22 5.5A2.5 2.5 0 0 0 19.5 3H12v18h7.5a2.5 2.5 0 0 0 2.5-2.5v-13Z"/><circle cx="12" cy="12" r="2"/><path d="M12 7v3"/><path d="M12 14v3"/></svg>
+            </span>
+            <span class="brand-wordmark">ASTINUS</span>
+          </a>
+          <span id="astinus-status-pill" class="pill pill-neutral mono-data">
+            <span class="status-dot" aria-hidden="true"></span>
+            Henter status
           </span>
-          <span class="brand-wordmark">ASTINUS</span>
-        </a>
-        <span id="astinus-status-pill" class="pill pill-neutral mono-data">
-          <span class="status-dot" aria-hidden="true"></span>
-          Henter status
-        </span>
+        </div>
+        <nav class="sidebar-nav" aria-label="Hovednavigation">
+          <a href="?view=start" data-view="start" class="sidebar-nav-link active" aria-current="page">
+            <span class="nav-icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l2.4 7.2L22 12l-7.6 2.8L12 22l-2.4-7.2L2 12l7.6-2.8z"/></svg></span>
+            <span>Start</span>
+          </a>
+          <a href="?view=home" data-view="home" class="sidebar-nav-link">
+            <span class="nav-icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg></span>
+            <span>Planlægning</span>
+          </a>
+          <a href="?view=home&amp;attention=1" data-view="home" data-attention="1" class="sidebar-nav-link">
+            <span class="nav-icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg></span>
+            <span>Beslutninger</span>
+            <span id="nav-decisions-badge" class="nav-badge mono-data hidden" aria-label="Afventende beslutninger"></span>
+          </a>
+          <a href="?view=food&amp;tab=meals" data-view="food" class="sidebar-nav-link">
+            <span class="nav-icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><line x1="3" y1="6" x2="21" y2="6"/><path d="M16 10a4 4 0 0 1-8 0"/></svg></span>
+            <span>Mad &amp; indkøb</span>
+          </a>
+          <a href="?view=home-network" data-view="home-network" class="sidebar-nav-link">
+            <span class="nav-icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg></span>
+            <span>Hjem &amp; netværk</span>
+          </a>
+          <a href="?view=agents" data-view="agents" class="sidebar-nav-link">
+            <span class="nav-icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></span>
+            <span>Agenter &amp; indstillinger</span>
+          </a>
+        </nav>
       </div>
-      <nav class="header-desktop-nav" aria-label="Hovednavigation">
-        <a href="?view=home" data-view="home" class="header-nav-link active" aria-current="page">I dag</a>
-        <a href="?view=food" data-view="food" class="header-nav-link">Mad &amp; Indkøb</a>
-        <a href="?view=home-network" data-view="home-network" class="header-nav-link">Hjem &amp; Netværk</a>
-        <a href="?view=agents" data-view="agents" class="header-nav-link">Agenter</a>
-      </nav>
-      <div class="header-actions-group">
+      <div class="sidebar-footer">
         <div id="header-telemetry" class="header-telemetry" aria-label="Hurtig telemetri">
           <span id="telemetry-net" class="pill pill-neutral mono-data hidden"></span>
           <span id="telemetry-dk2" class="pill pill-neutral mono-data hidden"></span>
           <span id="telemetry-pulse" class="pill pill-neutral mono-data hidden"></span>
         </div>
+        <div class="sidebar-footer-actions">
+          <button id="sidebar-search-open" type="button" class="secondary compact-btn">Søg</button>
+          <button id="logout-sidebar" type="button" class="ghost compact-btn">Log ud</button>
+        </div>
+      </div>
+    </aside>
+
+    <header class="mobile-header">
+      <a href="?view=start" data-view="start" aria-label="Til Start" class="brand-link">
+        <span class="brand-mark brand-crest" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M2 5.5A2.5 2.5 0 0 1 4.5 3H12v18H4.5A2.5 2.5 0 0 1 2 18.5v-13Z"/><path d="M22 5.5A2.5 2.5 0 0 0 19.5 3H12v18h7.5a2.5 2.5 0 0 0 2.5-2.5v-13Z"/><circle cx="12" cy="12" r="2"/><path d="M12 7v3"/><path d="M12 14v3"/></svg>
+        </span>
+        <span class="brand-wordmark">ASTINUS</span>
+      </a>
+      <div class="mobile-header-actions">
+        <button id="mobile-search-open" type="button" class="ghost compact-btn" aria-label="Søg i ASTINUS">Søg</button>
       </div>
     </header>
+
     <main id="main-content" class="main-content" tabindex="-1">
-      <!-- View 1: Command Center (I dag) -->
-      <section id="view-home" class="view-panel" data-view-panel="home" aria-labelledby="heading-home">
+      <!-- View 0: AI-first Start overview (?view=start) -->
+      <section id="view-start" class="view-panel" data-view-panel="start" aria-labelledby="start-date-heading">
+        <div class="view-header start-header">
+          <div class="stack-xs">
+            <h1 id="start-date-heading">Start</h1>
+            <span id="start-freshness-meta" class="muted small-text" role="status" aria-live="polite"></span>
+          </div>
+          <div class="row-actions">
+            <button id="start-refresh-btn" type="button" class="secondary compact-btn">Opdater</button>
+          </div>
+        </div>
+
+        <div id="start-stop-banner" class="notice-banner start-stop-banner hidden" role="alert"></div>
+
+        <div class="start-layout">
+          <div class="start-primary stack-md">
+            <section id="start-focus-section" class="card stack-md" aria-labelledby="heading-start-focus">
+              <div class="card-head">
+                <h2 id="heading-start-focus">Det vigtigste nu</h2>
+                <button id="start-focus-more-btn" type="button" class="ghost compact-btn hidden" aria-expanded="false">Vis alle</button>
+              </div>
+              <div id="start-sources-strip" class="start-sources-strip" aria-label="Kildestatus"></div>
+              <div id="start-focus-list" class="stack-sm" aria-live="polite"></div>
+            </section>
+
+            <section id="start-ask-section" class="card stack-sm" aria-labelledby="heading-start-ask">
+              <div class="card-head">
+                <h2 id="heading-start-ask">Spørg Astinus</h2>
+                <a href="?view=home" data-view="home" class="ghost compact-btn start-link-btn">Åbn samtalen</a>
+              </div>
+              <div id="start-suggestion-chips" class="chip-row" aria-label="Forslag til spørgsmål"></div>
+              <div id="start-composer-slot" class="composer-slot"></div>
+            </section>
+          </div>
+
+          <aside class="start-companion stack-md" aria-label="Beslutninger og hurtig adgang">
+            <section id="start-approvals-card" class="card stack-sm" aria-labelledby="heading-start-approvals">
+              <div class="card-head">
+                <h2 id="heading-start-approvals">Beslutninger</h2>
+                <span id="start-approvals-pill" class="pill pill-neutral mono-data">Henter …</span>
+              </div>
+              <div id="start-approvals-body" class="stack-sm"></div>
+            </section>
+
+            <section id="start-shortcuts-card" class="card stack-sm" aria-labelledby="heading-start-shortcuts">
+              <h2 id="heading-start-shortcuts">Gå direkte til</h2>
+              <div class="start-shortcuts-list">
+                <a id="start-dayplan-link" href="?view=home-network" class="start-shortcut-link">
+                  <strong>Dagsplan &amp; Hjem</strong>
+                  <span class="muted small-text">Vejr, Sonos, lys og dagens plan</span>
+                </a>
+                <a href="?view=home" data-view="home" class="start-shortcut-link">
+                  <strong>Planlægning &amp; samtale</strong>
+                  <span class="muted small-text">Kalender, opgaver, Pulse og briefing</span>
+                </a>
+                <a href="?view=food&amp;tab=meals" data-view="food" class="start-shortcut-link">
+                  <strong>Madplan &amp; indkøb</strong>
+                  <span class="muted small-text">Ugeplan, indkøbsliste og kvitteringer</span>
+                </a>
+                <a href="?view=agents" data-view="agents" class="start-shortcut-link">
+                  <strong>Agenter &amp; indstillinger</strong>
+                  <span class="muted small-text">Værktøjer, kiosk, sikkerhed og drift</span>
+                </a>
+              </div>
+            </section>
+          </aside>
+        </div>
+      </section>
+
+      <!-- View 1: Command Center (I dag / Planlægning) -->
+      <section id="view-home" class="view-panel hidden" data-view-panel="home" aria-labelledby="heading-home">
         <details id="approvals-panel" class="attention">
           <summary id="attention-label">Indbakke</summary>
           <div class="stack-sm">
@@ -135,26 +244,30 @@
                 <button id="history-older" type="button" class="ghost compact-btn hidden">Vis ældre</button>
               </div>
             </div>
-            <div id="chat-readiness" class="notice-banner hidden" role="status"></div>
             <div id="messages" class="chat-log" role="log" aria-live="polite" aria-label="Beskedhistorik"></div>
             <div id="chat-chips" class="chip-row" aria-label="Hurtige forslag"></div>
-            <form id="message-form" class="composer">
-              <label class="sr-only" for="message">Skriv til ASTINUS</label>
-              <textarea id="message" rows="2" maxlength="5000" placeholder="Skriv til ASTINUS …"></textarea>
-              <div class="composer-bar">
-                <div class="voice-controls">
-                  <button id="voice-toggle" type="button" class="secondary">
-                    <span id="voice-orb" class="voice-orb" aria-hidden="true"></span>
-                    <span id="voice-toggle-label">Start stemme</span>
-                  </button>
-                  <button id="voice-memo-btn" type="button" class="ghost compact-btn">Talenote</button>
-                  <button id="voice-speak-toggle" type="button" class="ghost compact-btn" aria-pressed="false">Læs op: fra</button>
-                  <button id="chat-private-toggle" type="button" class="ghost compact-btn" aria-pressed="false">Privat (Lokal): fra</button>
-                  <span id="voice-status" class="muted small-text" role="status" aria-live="polite"></span>
-                </div>
-                <button id="send" type="submit" class="primary">Send ↗</button>
+            <div id="home-composer-slot" class="composer-slot">
+              <div id="shared-composer-dock" class="shared-composer-dock stack-sm">
+                <div id="chat-readiness" class="notice-banner hidden" role="status"></div>
+                <form id="message-form" class="composer">
+                  <label class="sr-only" for="message">Skriv til ASTINUS</label>
+                  <textarea id="message" rows="2" maxlength="5000" placeholder="Skriv til ASTINUS …"></textarea>
+                  <div class="composer-bar">
+                    <div class="voice-controls">
+                      <button id="voice-toggle" type="button" class="secondary">
+                        <span id="voice-orb" class="voice-orb" aria-hidden="true"></span>
+                        <span id="voice-toggle-label">Start stemme</span>
+                      </button>
+                      <button id="voice-memo-btn" type="button" class="ghost compact-btn">Talenote</button>
+                      <button id="voice-speak-toggle" type="button" class="ghost compact-btn" aria-pressed="false">Læs op: fra</button>
+                      <button id="chat-private-toggle" type="button" class="ghost compact-btn" aria-pressed="false">Privat (Lokal): fra</button>
+                      <span id="voice-status" class="muted small-text" role="status" aria-live="polite"></span>
+                    </div>
+                    <button id="send" type="submit" class="primary">Send ↗</button>
+                  </div>
+                </form>
               </div>
-            </form>
+            </div>
             <button type="button" class="secondary" id="web-toggle" aria-expanded="false" aria-controls="web-workspace">Webarbejde · læs en offentlig side</button>
             <div class="stack-sm" id="web-workspace" hidden>
                 <p class="muted small-text">Godkend først et website. Gennemgå derefter linket, før serveren henter siden. Ingen login, formularer eller køb. Brug !web status i chatten for at se opsætningen.</p>
@@ -2027,23 +2140,67 @@
     </main>
 
     <nav class="mobile-nav" aria-label="Mobilnavigation">
-      <a href="?view=home" class="mobile-nav-link active" data-view="home" aria-current="page">
-        <span class="nav-icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg></span>
-        <span>I dag</span>
+      <a href="?view=start" class="mobile-nav-link active" data-view="start" aria-current="page">
+        <span class="nav-icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l2.4 7.2L22 12l-7.6 2.8L12 22l-2.4-7.2L2 12l7.6-2.8z"/></svg></span>
+        <span>Start</span>
       </a>
-      <a href="?view=food" class="mobile-nav-link" data-view="food">
+      <a href="?view=home" class="mobile-nav-link" data-view="home">
+        <span class="nav-icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg></span>
+        <span>Plan</span>
+      </a>
+      <a href="?view=food&amp;tab=meals" class="mobile-nav-link" data-view="food">
         <span class="nav-icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="21" r="1"/><circle cx="19" cy="21" r="1"/><path d="M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h9.78a2 2 0 0 0 1.95-1.57l1.65-7.43H5.12"/></svg></span>
-        <span>Indkøb</span>
+        <span>Mad</span>
       </a>
       <a href="?view=home-network" class="mobile-nav-link" data-view="home-network">
         <span class="nav-icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg></span>
         <span>Hjem</span>
       </a>
-      <a href="?view=agents" class="mobile-nav-link" data-view="agents">
-        <span class="nav-icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></span>
-        <span>Agenter</span>
-      </a>
+      <button id="mobile-more-toggle" type="button" class="mobile-nav-link mobile-nav-btn" aria-expanded="false" aria-controls="mobile-more-sheet">
+        <span class="nav-icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg></span>
+        <span>Mere</span>
+        <span id="mobile-decisions-badge" class="nav-badge mobile-nav-badge mono-data hidden" aria-label="Afventende beslutninger"></span>
+      </button>
     </nav>
+  </div>
+
+  <div id="mobile-more-sheet" class="modal-backdrop mobile-sheet-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="mobile-more-title">
+    <div class="modal-card mobile-sheet-card stack-md">
+      <div class="card-head">
+        <h2 id="mobile-more-title">Mere i ASTINUS</h2>
+        <button id="mobile-more-close" type="button" class="ghost compact-btn" aria-label="Luk menu">Luk</button>
+      </div>
+      <nav class="mobile-more-list" aria-label="Flere visninger">
+        <a href="?view=home&amp;attention=1" class="mobile-more-link" data-view="home" data-attention="1">
+          <strong>Beslutninger &amp; indbakke</strong>
+          <span class="muted small-text">Godkendelser, kvitteringer og opfølgninger</span>
+        </a>
+        <a href="?view=agents" class="mobile-more-link" data-view="agents">
+          <strong>Agenter &amp; indstillinger</strong>
+          <span class="muted small-text">Oversigt, værktøjer, OpenClaw og playbooks</span>
+        </a>
+        <a href="?view=agents&amp;tab=kiosk" class="mobile-more-link" data-view="agents" data-tab="kiosk">
+          <strong>4" Display (Kiosk)</strong>
+          <span class="muted small-text">Layoutdesigner, skærme og rettigheder</span>
+        </a>
+        <a href="?view=agents&amp;tab=integrations" class="mobile-more-link" data-view="agents" data-tab="integrations">
+          <strong>Mail &amp; tjenester</strong>
+          <span class="muted small-text">Integrationer, kalender og modelvalg</span>
+        </a>
+        <a href="?view=agents&amp;tab=security" class="mobile-more-link" data-view="agents" data-tab="security">
+          <strong>Sikkerhed &amp; backup</strong>
+          <span class="muted small-text">Passkeys, kodeboks, backup og audit</span>
+        </a>
+        <a href="?view=agents&amp;tab=settings" class="mobile-more-link" data-view="agents" data-tab="settings">
+          <strong>Indstillinger</strong>
+          <span class="muted small-text">Global stop, opdateringer, Movia og Discord</span>
+        </a>
+      </nav>
+      <div class="row-actions">
+        <button id="mobile-more-search" type="button" class="secondary">Søg i ASTINUS</button>
+        <button id="mobile-more-logout" type="button" class="ghost">Log ud</button>
+      </div>
+    </div>
   </div>
 
   <div id="search-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="search-modal-title">

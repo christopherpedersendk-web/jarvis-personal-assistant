@@ -9,12 +9,18 @@ vm.runInContext(code, context);
 const navigation = context.JarvisNavigation;
 const plain = value => JSON.parse(JSON.stringify(value));
 
-test('GUI-T02 canonical 4-view IA and legacy destinations map cleanly without adding primary tabs', () => {
-  assert.deepEqual(plain(navigation.mainViews), ['home', 'food', 'home-network', 'agents']);
+test('GUI-T02 canonical 5-view IA (?view=start default + 4 domain views) and legacy destinations map cleanly', () => {
+  assert.deepEqual(plain(navigation.mainViews), ['start', 'home', 'food', 'home-network', 'agents']);
   assert.deepEqual(plain(navigation.foodTabs), ['meals', 'watches', 'receipts']);
+  assert.equal(navigation.fromURL('https://synthetic.invalid/').view, 'start', 'clean launch defaults to ?view=start');
+  assert.equal(navigation.fromURL('https://synthetic.invalid/?view=home').view, 'home', 'explicit ?view=home opens I dag');
+  assert.equal(navigation.fromURL('https://synthetic.invalid/?attention=1').view, 'home', 'attention deep link without view opens I dag');
+  assert.equal(navigation.fromURL('https://synthetic.invalid/?attention=1').attention, true);
 
   const expected = {
+    start: ['start', null],
     home: ['home', null],
+    decisions: ['home', null],
     plan: ['home', null],
     tasks: ['home', null],
     projects: ['home', null],
@@ -95,7 +101,7 @@ test('GUI-T02 explicit search history keeps its underlying destination and valid
 });
 
 test('GUI-T02 unsupported routes and incompatible tabs cannot expose a phantom destination', () => {
-  assert.equal(navigation.resolve('does-not-exist').view, 'home');
+  assert.equal(navigation.resolve('does-not-exist').view, 'start');
   const food = navigation.resolve('food', { tab: 'alien', panel: 'popup' });
   assert.deepEqual([food.view, food.tab, food.panel], ['food', 'meals', null]);
   const agents = navigation.resolve('agents', { tab: 'meals' });

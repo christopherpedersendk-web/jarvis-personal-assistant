@@ -66,9 +66,11 @@
 
   onUnauthorized(() => {
     setToken('');
+    startView.clearState?.();
     commandView.clearState();
     homeView.clearState?.();
     agentsView.clearPrivateState?.();
+    closeMoreSheet();
     showLogin();
   });
 
@@ -77,6 +79,33 @@
     return Boolean(ws && !ws.classList.contains('hidden'));
   }
 
+  // Mobile More Sheet (accessible dialog for secondary destinations on <= 767px)
+  const moreSheet = byId('mobile-more-sheet');
+  const moreToggle = byId('mobile-more-toggle');
+
+  function openMoreSheet() {
+    if (!moreSheet || !isWorkspaceVisible()) return;
+    moreSheet.classList.remove('hidden');
+    moreToggle?.setAttribute('aria-expanded', 'true');
+    byId('mobile-more-close')?.focus?.();
+  }
+
+  function closeMoreSheet({ restoreFocus = false } = {}) {
+    if (!moreSheet || moreSheet.classList.contains('hidden')) return;
+    moreSheet.classList.add('hidden');
+    moreToggle?.setAttribute('aria-expanded', 'false');
+    if (restoreFocus) moreToggle?.focus?.();
+  }
+
+  moreToggle?.addEventListener('click', () => {
+    if (moreSheet?.classList.contains('hidden')) openMoreSheet();
+    else closeMoreSheet({ restoreFocus: true });
+  });
+  byId('mobile-more-close')?.addEventListener('click', () => closeMoreSheet({ restoreFocus: true }));
+  moreSheet?.addEventListener('click', event => {
+    if (event.target === moreSheet) closeMoreSheet({ restoreFocus: true });
+  });
+
   // Global Search Modal (Cmd/Ctrl+K, Escape)
   const searchModal = byId('search-modal');
   const searchInput = byId('search-input');
@@ -84,6 +113,7 @@
 
   function openSearchModal() {
     if (!searchModal || !isWorkspaceVisible()) return;
+    closeMoreSheet();
     searchModal.classList.remove('hidden');
     searchInput?.focus();
   }
@@ -94,6 +124,9 @@
   }
 
   byId('global-search-open')?.addEventListener('click', openSearchModal);
+  byId('sidebar-search-open')?.addEventListener('click', openSearchModal);
+  byId('mobile-search-open')?.addEventListener('click', openSearchModal);
+  byId('mobile-more-search')?.addEventListener('click', openSearchModal);
   byId('search-close')?.addEventListener('click', closeSearchModal);
   searchModal?.addEventListener('click', event => {
     if (event.target === searchModal) closeSearchModal();
@@ -104,9 +137,14 @@
       event.preventDefault();
       if (searchModal?.classList.contains('hidden')) openSearchModal();
       else closeSearchModal();
-    } else if (event.key === 'Escape' && searchModal && !searchModal.classList.contains('hidden')) {
-      event.preventDefault();
-      closeSearchModal();
+    } else if (event.key === 'Escape') {
+      if (searchModal && !searchModal.classList.contains('hidden')) {
+        event.preventDefault();
+        closeSearchModal();
+      } else if (moreSheet && !moreSheet.classList.contains('hidden')) {
+        event.preventDefault();
+        closeMoreSheet({ restoreFocus: true });
+      }
     }
   });
 
@@ -186,7 +224,19 @@
     }
   });
 
-  // Mount the 4 views
+  // Mount the 5 views (Start + 4 domain views)
+  const startView = globalThis.JarvisStartView.mount({
+    navigate: (view, opts) => navigate(view, opts),
+    onPrefillPrompt: prompt => {
+      const field = byId('message');
+      if (!field) return;
+      field.value = String(prompt || '');
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+      field.focus();
+    },
+    isActive: () => currentRoute.view === 'start',
+  });
+
   const commandView = globalThis.JarvisCommandView.mount({
     navigate: (view, opts) => navigate(view, opts),
     onRefreshAll: () => refreshBootstrap(),
@@ -324,11 +374,28 @@
     },
   });
 
+  function dockComposerForView(view) {
+    const dock = byId('shared-composer-dock');
+    const targetSlot = byId(view === 'start' ? 'start-composer-slot' : 'home-composer-slot');
+    if (dock && targetSlot && dock.parentElement !== targetSlot) {
+      targetSlot.append(dock);
+    }
+  }
+
+  byId('message-form')?.addEventListener('submit', () => {
+    if (currentRoute.view === 'start' && (byId('message')?.value || '').trim()) {
+      navigate('home');
+    }
+  });
+
   const viewScrollPositions = new Map();
 
   function applyRoute(route, { fromHistory = false, replace = false } = {}) {
     const previousView = currentRoute?.view || '';
     const changedView = Boolean(previousView && previousView !== route.view);
+    if (previousView === 'start' && route.view !== 'start') {
+      startView.leave?.();
+    }
     if (changedView && typeof window.scrollY === 'number') {
       viewScrollPositions.set(previousView, Math.max(0, Math.round(window.scrollY)));
     }
@@ -338,24 +405,46 @@
     for (const panel of document.querySelectorAll('[data-view-panel]')) {
       panel.classList.toggle('hidden', panel.dataset.viewPanel !== route.view);
     }
+    dockComposerForView(route.view);
+
     for (const link of document.querySelectorAll('[data-view]')) {
-      const active = link.dataset.view === route.view;
+      const linkView = link.dataset.view;
+      const linkAttention = link.dataset.attention === '1';
+      const linkTab = link.dataset.tab || '';
+      let active = false;
+      if (linkAttention) {
+        active = route.view === 'home' && route.attention === true;
+      } else if (linkTab) {
+        active = route.view === linkView && route.tab === linkTab;
+      } else if (linkView === 'home' && link.closest?.('.sidebar-nav')) {
+        active = route.view === 'home' && route.attention !== true;
+      } else {
+        active = linkView === route.view;
+      }
       link.classList.toggle('active', active);
       if (active) link.setAttribute('aria-current', 'page');
       else link.removeAttribute('aria-current');
     }
 
+    if (moreToggle) {
+      const moreActive = route.view === 'agents' || (route.view === 'home' && route.attention === true);
+      moreToggle.classList.toggle('active', moreActive);
+    }
+
     if (!fromHistory) {
       const nextUrl = globalThis.JarvisNavigation.toURL(window.location.href, route);
-      if (replace) history.replaceState({ view: route.view, tab: route.tab }, '', nextUrl);
-      else history.pushState({ view: route.view, tab: route.tab }, '', nextUrl);
+      if (replace) history.replaceState({ view: route.view, tab: route.tab, attention: route.attention }, '', nextUrl);
+      else history.pushState({ view: route.view, tab: route.tab, attention: route.attention }, '', nextUrl);
     }
 
     if (route.panel === 'search') openSearchModal();
 
     if (route.view === 'home' && route.attention) {
-      byId('approvals-panel').open = true;
-      byId('approvals-panel')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+      const approvalsPanel = byId('approvals-panel');
+      if (approvalsPanel) {
+        approvalsPanel.open = true;
+        approvalsPanel.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+      }
     }
 
     const hashId = /^#[a-z0-9-]+$/i.test(window.location.hash || '') ? window.location.hash.slice(1) : '';
@@ -400,14 +489,19 @@
     if (!link) return;
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
+    closeMoreSheet();
     const activeEl = document.activeElement;
     if (activeEl && /^(INPUT|TEXTAREA)$/.test(activeEl.tagName || '') && typeof activeEl.blur === 'function') {
       activeEl.blur();
     }
-    navigate(link.dataset.view);
+    const opts = {};
+    if (link.dataset.attention === '1') opts.attention = true;
+    if (link.dataset.tab) opts.tab = link.dataset.tab;
+    navigate(link.dataset.view, opts);
   });
 
   window.addEventListener('popstate', () => {
+    closeMoreSheet();
     const route = globalThis.JarvisNavigation.fromURL(window.location.href);
     applyRoute(route, { fromHistory: true });
     if (route.view === 'food' && route.tab) foodView.setTab(route.tab, { silent: true });
@@ -415,7 +509,9 @@
 
   function refreshActiveView() {
     if (!getToken() || !isWorkspaceVisible()) return;
-    if (currentRoute.view === 'home') {
+    if (currentRoute.view === 'start') {
+      startView.refresh();
+    } else if (currentRoute.view === 'home') {
       commandView.refreshApprovals();
       commandView.refreshPulse?.();
     } else if (currentRoute.view === 'food') {
@@ -554,18 +650,20 @@
     }
   });
 
-  // Logout (both sidebar and settings button)
+  // Logout (sidebar, mobile More sheet, and settings button)
   let logoutInProgress = false;
   async function performLogout() {
     if (logoutInProgress) return;
     logoutInProgress = true;
     // Invalidate the client session before awaiting server cookie revocation.
     setToken('');
-    const btn = byId('logout-settings');
-    if (btn) btn.disabled = true;
+    const buttons = [byId('logout-settings'), byId('logout-sidebar'), byId('mobile-more-logout')].filter(Boolean);
+    for (const b of buttons) b.disabled = true;
+    startView.clearState?.();
     commandView.clearState();
     homeView.clearState?.();
     agentsView.clearPrivateState?.();
+    closeMoreSheet();
     storeChoiceUntil = 0;
     chatController.clearDraft();
     try {
@@ -579,13 +677,15 @@
       closeSearchModal();
       byId('search-results')?.replaceChildren();
       showLogin();
-      if (btn) btn.disabled = false;
+      for (const b of buttons) b.disabled = false;
       logoutInProgress = false;
       byId('token')?.focus?.();
     }
   }
 
   byId('logout-settings')?.addEventListener('click', performLogout);
+  byId('logout-sidebar')?.addEventListener('click', performLogout);
+  byId('mobile-more-logout')?.addEventListener('click', performLogout);
   // Initial route + session restore
   async function bootstrap() {
     const initial = globalThis.JarvisNavigation.fromURL(window.location.href);

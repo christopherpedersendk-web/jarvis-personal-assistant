@@ -86,11 +86,26 @@ async function runDevice(engine, engineName, label, viewport) {
       await route.fulfill({ response, headers });
     });
 
-    // 1. Login via real cookie session
+    const openView = async view => {
+      const direct = page.locator(`.sidebar-nav a[data-view="${view}"]:not([data-attention]):visible, .mobile-nav a[data-view="${view}"]:visible`).first();
+      if (await direct.count()) {
+        await direct.click();
+        return;
+      }
+      await page.locator('#mobile-more-toggle').click();
+      await page.locator(`#mobile-more-sheet a[data-view="${view}"]:not([data-tab]):not([data-attention])`).first().click();
+    };
+
+    // 1. Login via real cookie session (clean launch lands on ?view=start)
     await page.goto(origin, { waitUntil: 'domcontentloaded' });
     await page.locator('#token').fill(token);
     await page.locator('#login-submit').click();
     await page.locator('#workspace').waitFor({ state: 'visible' });
+    await page.locator('#view-start').waitFor({ state: 'visible' });
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), `${label}: start overflow`);
+    await page.screenshot({ caret: 'initial', path: join(screenshotDir, `${label}-start.png`), fullPage: true });
+
+    await openView('home');
     await page.locator('#view-home').waitFor({ state: 'visible' });
 
     // 2. Verify history pagination (#history-older loads older messages)
@@ -103,9 +118,8 @@ async function runDevice(engine, engineName, label, viewport) {
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), `${label}: home overflow`);
     await page.screenshot({ caret: 'initial', path: join(screenshotDir, `${label}-home.png`), fullPage: true });
 
-    // 3. Navigate across all 4 views + 3 food sub-tabs
-    await page.locator('.conversation-header [data-view="agents"]').click();
-    await page.locator('a[data-view="food"]:visible').first().click();
+    // 3. Navigate across all domain views + 3 food sub-tabs
+    await openView('food');
     await page.locator('#view-food').waitFor({ state: 'visible' });
     for (const tab of ['meals', 'watches', 'receipts']) {
       await page.locator(`button[data-food-tab="${tab}"]`).click();
@@ -114,13 +128,12 @@ async function runDevice(engine, engineName, label, viewport) {
     }
     await page.screenshot({ caret: 'initial', path: join(screenshotDir, `${label}-food.png`), fullPage: true });
 
-    await page.locator('.conversation-header [data-view="agents"]').click();
-    await page.locator('a[data-view="home-network"]:visible').first().click();
+    await openView('home-network');
     await page.locator('#view-home-network').waitFor({ state: 'visible' });
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), `${label}: home-network overflow`);
     await page.screenshot({ caret: 'initial', path: join(screenshotDir, `${label}-home-network.png`), fullPage: true });
 
-    await page.locator('a[data-view="agents"]:visible').first().click();
+    await openView('agents');
     await page.locator('#view-agents').waitFor({ state: 'visible' });
     await page.waitForFunction(() => document.querySelectorAll('#agents-overview-grid > *').length === 12);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), `${label}: agents overflow`);

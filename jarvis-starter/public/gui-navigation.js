@@ -1,11 +1,12 @@
-// Canonical 4-view navigation router and legacy ?view= / ?source= alias resolver.
+// Canonical 5-view navigation router (?view=start default + 4 domain views) and legacy ?view= / ?source= alias resolver.
 // Never mutates data; preserves unrelated query parameters and deep-link source IDs.
 (() => {
-  const mainViews = ['home', 'food', 'home-network', 'agents'];
+  const mainViews = ['start', 'home', 'food', 'home-network', 'agents'];
   const foodTabs = ['meals', 'watches', 'receipts'];
   const agentsTabs = ['overview', 'hub', 'integrations', 'kiosk', 'security', 'settings'];
 
   const names = {
+    start: 'Start',
     home: 'I dag',
     food: 'Mad & Indkøb',
     'home-network': 'Hjem & Netværk',
@@ -25,7 +26,9 @@
   };
 
   const aliases = {
+    start: { view: 'start' },
     home: { view: 'home' },
+    decisions: { view: 'home', attention: true },
     secretary: { view: 'home', attention: true },
     knowledge: { view: 'home', panel: 'search' },
     meals: { view: 'food', tab: 'meals' },
@@ -67,8 +70,8 @@
     return null;
   }
 
-  function resolve(view = 'home', options = {}) {
-    const rawView = typeof view === 'string' ? view : 'home';
+  function resolve(view = 'start', options = {}) {
+    const rawView = typeof view === 'string' && view ? view : 'start';
     const alias = Object.hasOwn(aliases, rawView) ? aliases[rawView] : {};
     const sourceId = typeof options.sourceId === 'string' && options.sourceId.length <= (options.sourceId.startsWith('google-calendar:') ? 2000 : 300)
       ? options.sourceId
@@ -92,7 +95,7 @@
       ...(target ? { panel: explicit.panel === 'search' ? 'search' : null, ...target } : {}),
     };
 
-    const main = mainViews.includes(candidate.view) ? candidate.view : 'home';
+    const main = mainViews.includes(candidate.view) ? candidate.view : 'start';
     const tab = main === 'food'
       ? (foodTabs.includes(candidate.tab) ? candidate.tab : 'meals')
       : main === 'agents'
@@ -114,13 +117,19 @@
 
   function fromURL(value) {
     const url = new URL(value);
-    const rawView = url.searchParams.get('view') || 'home';
+    const explicitView = url.searchParams.get('view');
+    const hasLegacyHomeIntent = !explicitView && (
+      url.searchParams.get('attention') === '1'
+      || Boolean(url.searchParams.get('source'))
+      || url.searchParams.get('panel') === 'search'
+    );
+    const rawView = explicitView || (hasLegacyHomeIntent ? 'home' : 'start');
     return resolve(rawView, {
       tab: url.searchParams.get('tab') || undefined,
       section: url.searchParams.get('section') || undefined,
       panel: url.searchParams.get('panel') || undefined,
       sourceId: url.searchParams.get('source'),
-      attention: url.searchParams.get('attention') === '1' || rawView === 'secretary',
+      attention: url.searchParams.get('attention') === '1' || rawView === 'secretary' || rawView === 'decisions',
       preserveDestination: rawView === 'watches' || rawView === 'receipts',
     });
   }
