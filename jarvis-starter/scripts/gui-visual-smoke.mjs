@@ -67,10 +67,10 @@ async function checkLayout(page, label) {
     const width = document.documentElement.clientWidth;
     const scrollWidth = document.documentElement.scrollWidth;
     const isVisible = el => Boolean(el && el.getClientRects().length);
-    const navSelector = '.conversation-header a[data-view]';
+    const navSelector = width >= 768 ? '.sidebar-nav a[data-view]' : '.mobile-nav .mobile-nav-link';
     const primary = [...document.querySelectorAll(navSelector)].filter(isVisible).map(el => {
       const r = el.getBoundingClientRect();
-      return { view: el.dataset.view, width: r.width, height: r.height, left: r.left, right: r.right };
+      return { view: el.dataset.view || (el.id === 'mobile-more-toggle' ? 'more' : ''), width: r.width, height: r.height, left: r.left, right: r.right };
     });
     const hiddenButtonsVisible = [...document.querySelectorAll('button[hidden]')].filter(isVisible).map(el => el.id || el.textContent.trim());
     const selectCount = document.querySelectorAll('select').length;
@@ -79,8 +79,10 @@ async function checkLayout(page, label) {
   });
 
   assert.ok(metrics.scrollWidth <= metrics.width + 2, `${label}: horizontal overflow ${metrics.scrollWidth} > ${metrics.width}`);
-  const expectedHeaderViews = metrics.width >= 768 ? ['home', 'home', 'food', 'home-network', 'agents'] : ['home', 'agents'];
-  assert.deepEqual(metrics.primary.map(x => x.view), expectedHeaderViews, `${label}: conversation header`);
+  const expectedNavViews = metrics.width >= 768
+    ? ['start', 'home', 'home', 'food', 'home-network', 'agents']
+    : ['start', 'home', 'food', 'home-network', 'more'];
+  assert.deepEqual(metrics.primary.map(x => x.view), expectedNavViews, `${label}: primary navigation`);
   for (const link of metrics.primary) {
     assert.ok(link.height >= 40, `${label}: nav target height < 40px (${link.height})`);
     assert.ok(link.left >= -1 && link.right <= metrics.width + 1, `${label}: nav target clipped`);
@@ -89,6 +91,16 @@ async function checkLayout(page, label) {
   assert.equal(metrics.selectCount, 0, `${label}: zero <select> dropdown walls`);
   assert.equal(metrics.detailsCount, 2, `${label}: pending and past decisions`);
   return metrics;
+}
+
+async function openNavView(targetPage, view) {
+  const direct = targetPage.locator(`.sidebar-nav a[data-view="${view}"]:not([data-attention]):visible, .mobile-nav a[data-view="${view}"]:visible`).first();
+  if (await direct.count()) {
+    await direct.click();
+    return;
+  }
+  await targetPage.locator('#mobile-more-toggle').click();
+  await targetPage.locator(`#mobile-more-sheet a[data-view="${view}"]:not([data-tab]):not([data-attention])`).first().click();
 }
 
 let browser;
@@ -180,7 +192,13 @@ try {
       await page.locator('#login-submit').click();
       await page.locator('#workspace').waitFor({ state: 'visible' });
 
-      // View 1: Command Center (I dag)
+      // View 0: AI-first Start overview (?view=start on clean launch)
+      await page.locator('#view-start').waitFor({ state: 'visible' });
+      await checkLayout(page, `${name}-${width}-start`);
+      await page.screenshot({ caret: 'initial', path: join(artifacts, `${name}-${width}-start.png`), fullPage: true });
+
+      // View 1: Command Center (I dag / Planlægning)
+      await openNavView(page, 'home');
       await page.locator('#view-home').waitFor({ state: 'visible' });
       await checkLayout(page, `${name}-${width}-home`);
       await page.screenshot({ caret: 'initial', path: join(artifacts, `${name}-${width}-home.png`), fullPage: true });
@@ -482,7 +500,7 @@ try {
       await page.locator('#briefing-toggle').click();
 
       // View 2: Food & Shopping + all 3 sub-tabs + inline-form button single-line check
-      await page.locator('.conversation-header [data-view="agents"]').click();
+      await openNavView(page, 'agents');
       await page.locator('a[data-view="food"]:visible').first().click();
       await page.locator('#view-food').waitFor({ state: 'visible' });
       await checkLayout(page, `${name}-${width}-food-meals`);
@@ -502,14 +520,14 @@ try {
       }
 
       // View 3: Home & Network
-      await page.locator('.conversation-header [data-view="agents"]').click();
+      await openNavView(page, 'agents');
       await page.locator('a[data-view="home-network"]:visible').first().click();
       await page.locator('#view-home-network').waitFor({ state: 'visible' });
       await checkLayout(page, `${name}-${width}-home-network`);
       await page.screenshot({ caret: 'initial', path: join(artifacts, `${name}-${width}-home-network.png`), fullPage: true });
 
       // View 4: Agents & Settings (12-agent grid + all 5 sub-screens)
-      await page.locator('a[data-view="agents"]:visible').first().click();
+      await openNavView(page, 'agents');
       await page.locator('#view-agents').waitFor({ state: 'visible' });
       await page.waitForFunction(() => document.querySelectorAll('#agents-overview-grid > *').length === 12);
       await page.locator('#oc-status').filter({hasText:'OpenAI valgt'}).waitFor({timeout:5000});
@@ -1069,7 +1087,7 @@ try {
 
       // A7: Deterministic logout on phone (390px) and desktop (1280px) survives reload.
       if (width === 390 || width === 1280) {
-        await page.locator('.conversation-header [data-view="agents"]').click();
+        await openNavView(page, 'agents');
         await page.locator('button[data-agents-tab="security"]').click();
         await page.locator('#agents-tab-security').waitFor({ state: 'visible' });
         const logoutDone = page.waitForResponse(r => r.url() === origin + '/api/auth/logout' && r.request().method() === 'POST');
@@ -1241,7 +1259,7 @@ try {
       await a13Page.locator('#workspace').waitFor({ state: 'visible', timeout: 8000 });
 
       // 1) Viewing Agenter page must NOT initiate shopping requests or extra capabilities probes
-      await a13Page.locator('.conversation-header [data-view="agents"]').click();
+      await openNavView(a13Page, 'agents');
       await a13Page.locator('#view-agents').waitFor({ state: 'visible' });
       await a13Page.locator('#tools-capabilities-card').waitFor({ state: 'visible' });
       assert.equal(seenCapUrls.length, 0, `${name}-${width}: viewing Agenter must not auto-probe /api/assistant/capabilities`);
@@ -1319,7 +1337,7 @@ try {
       assert.doesNotMatch(storedDump, /groceryOffers|cache_read_only|Seneste tilbudsopslag/i, `${name}-${width}: never persist capability snapshots in localStorage`);
 
       // 8) Logout clears store offers cleanly
-      await a13Page.locator('.conversation-header [data-view="agents"]').click();
+      await openNavView(a13Page, 'agents');
       await a13Page.locator('button[data-agents-tab="security"]').click();
       await a13Page.locator('#logout-settings').click();
       await a13Page.locator('#login').waitFor({ state: 'visible', timeout: 5000 });
@@ -1680,7 +1698,7 @@ try {
       pulseScenario = 'rain';
       await a12Page.locator('#pulse-check-now-btn').click();
       await a12Page.locator('#pulse-suggestions-list [data-pulse-suggestion="pulse:rain:2026-12-29"]').waitFor({ timeout: 5000 });
-      await a12Page.locator('.conversation-header [data-view="agents"]').click();
+      await openNavView(a12Page, 'agents');
       await a12Page.locator('button[data-agents-tab="security"]').click();
       await a12Page.locator('#logout-settings').click();
       await a12Page.locator('#login').waitFor({ state: 'visible', timeout: 5000 });
@@ -1840,7 +1858,7 @@ try {
       await sonosPage.locator('#token').fill(token);
       await sonosPage.locator('#login-submit').click();
       await sonosPage.locator('#workspace').waitFor({ state: 'visible', timeout: 8000 });
-      await sonosPage.locator('.conversation-header [data-view="agents"]').click();
+      await openNavView(sonosPage, 'agents');
       await sonosPage.locator('#view-agents').waitFor({ state: 'visible' });
       await sonosPage.locator('button[data-agents-tab="kiosk"]').click();
       await sonosPage.locator('#kiosk-sonos-panel').waitFor({ state: 'visible', timeout: 5000 });
@@ -2163,7 +2181,7 @@ try {
 
       // 1) P0 Mobile navigation regression (320px & 390px): long scroll, viewport height resize, view switches & history
       if (width <= 390) {
-        await v1051Page.locator('.mobile-nav [data-view="agents"]').click();
+        await openNavView(v1051Page, 'agents');
         await v1051Page.locator('#view-agents').waitFor({ state: 'visible' });
         await v1051Page.evaluate(() => window.scrollTo(0, 1400));
         await v1051Page.setViewportSize({ width, height: 660 });
@@ -2179,7 +2197,7 @@ try {
         await v1051Page.goBack();
         await v1051Page.locator('#view-home-network').waitFor({ state: 'visible' });
       } else {
-        await v1051Page.locator('.conversation-header [data-view="home-network"]').click();
+        await openNavView(v1051Page, 'home-network');
         await v1051Page.locator('#view-home-network').waitFor({ state: 'visible' });
       }
 
@@ -2198,9 +2216,9 @@ try {
 
       // 3) P0 Redesigned Kiosk Designer (KUX-01–06): legacy 2x2 banner, auto music focus + manual dismissal, 480x320, dropdowns, draft-only templates, dimming & device scopes
       if (width <= 390) {
-        await v1051Page.locator('.mobile-nav [data-view="agents"]').click();
+        await openNavView(v1051Page, 'agents');
       } else {
-        await v1051Page.locator('.conversation-header [data-view="agents"]').click();
+        await openNavView(v1051Page, 'agents');
       }
       await v1051Page.locator('#view-agents').waitFor({ state: 'visible' });
       await v1051Page.locator('button[data-agents-tab="kiosk"]').click();
@@ -2270,6 +2288,110 @@ try {
       assert.deepEqual(v1051ConsoleErrors, [], `${name}-${width} v10.5.1 console errors`);
       assert.deepEqual(v1051PageErrors, [], `${name}-${width} v10.5.1 page errors`);
       await v1051Ctx.close();
+
+      // v10.6 A11–A14: AI-first Start overview, shared composer docking, desktop compact left sidebar,
+      // mobile bottom nav + More sheet, request coalescing, stop banner, unknown count, and logout scrub.
+      const v106Ctx = await browser.newContext({ viewport: { width, height: width <= 390 ? 780 : 900 } });
+      const v106Page = await v106Ctx.newPage();
+      const v106PageErrors = [];
+      v106Page.on('pageerror', err => v106PageErrors.push(String(err)));
+      let startCalls = 0;
+      let startMode = 'normal';
+      await v106Page.route('**/api/assistant/start', async route => {
+        startCalls += 1;
+        const nowIso = new Date().toISOString();
+        const futureIso = new Date(Date.now() + 20 * 60_000).toISOString();
+        if (startMode === 'stopped') {
+          return route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            headers: { 'cache-control': 'private, no-store' },
+            body: JSON.stringify({
+              version: 1,
+              day: '2026-12-30',
+              generatedAt: nowIso,
+              assistant: { state: 'stopped' },
+              focus: { state: 'unavailable', cards: [], sources: { calendar: 'unavailable', weather: 'unknown', transit: 'unknown' }, href: '?view=home-network' },
+              approvals: { state: 'unavailable', pending: null, href: '?view=home&attention=1' },
+            }),
+          });
+        }
+        return route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          headers: { 'cache-control': 'private, no-store' },
+          body: JSON.stringify({
+            version: 1,
+            day: '2026-12-30',
+            generatedAt: nowIso,
+            assistant: { state: 'not_stopped' },
+            focus: {
+              state: 'ready',
+              cards: [
+                { source: 'Opgave', title: 'Gennemgå indkøbsliste', reason: 'Fristen nærmer sig i eftermiddag.', priority: 'important', confidence: 'recorded', observedAt: nowIso, expiresAt: futureIso, href: '?view=home' },
+                { source: 'Madplan', title: 'Aftensmad kl. 18', reason: 'Lasagne planlagt til husstanden.', priority: 'relevant', confidence: 'planned', observedAt: nowIso, expiresAt: futureIso, href: '?view=food&tab=meals' },
+                { source: 'Vejr', title: 'Regn sidst på dagen', reason: 'Lokal observation viser byger kl. 16.', priority: 'information', confidence: 'observed', observedAt: nowIso, expiresAt: futureIso, href: '?view=home' },
+                { source: 'Kalender', title: 'Skole-hjem i morgen', reason: 'Forbered spørgsmål i aften.', priority: 'information', confidence: 'recorded', observedAt: nowIso, expiresAt: futureIso, href: '?view=home' },
+              ],
+              sources: { calendar: 'ready', weather: 'observed' === 'observed' ? 'ready' : 'unknown', transit: 'unknown' },
+              href: '?view=home-network',
+            },
+            approvals: { state: 'ready', pending: 2, href: '?view=home&attention=1' },
+          }),
+        });
+      });
+
+      await v106Page.goto(origin, { waitUntil: 'domcontentloaded' });
+      await v106Page.locator('#token').fill(token);
+      await v106Page.locator('#login-submit').click();
+      await v106Page.locator('#view-start').waitFor({ state: 'visible', timeout: 8000 });
+      await v106Page.locator('#start-focus-list article').first().waitFor({ state: 'visible', timeout: 5000 });
+      assert.equal(startCalls, 1, `${name}-${width} v10.6: opening Start must issue exactly 1 GET /api/assistant/start`);
+      assert.equal(await v106Page.locator('#start-focus-list article').count(), 3, `${name}-${width} v10.6: first 3 priorities shown by default`);
+      await v106Page.locator('#start-focus-more-btn').click();
+      assert.equal(await v106Page.locator('#start-focus-list article').count(), 4, `${name}-${width} v10.6: expand reveals remaining priorities`);
+      assert.equal((await v106Page.locator('#start-approvals-pill').textContent()).trim(), '2 afventer');
+      await checkLayout(v106Page, `${name}-${width}-v106-start`);
+      await v106Page.screenshot({ caret: 'initial', path: join(artifacts, `${name}-${width}-v106-start.png`), fullPage: true });
+
+      // Suggestion chip prefills shared composer without auto-sending; draft survives Start -> Planlægning -> Start
+      await v106Page.locator('#start-suggestion-chips button').first().click();
+      const prefilledText = await v106Page.locator('#message').inputValue();
+      assert.ok(prefilledText.length > 5, `${name}-${width} v10.6: chip prefills shared composer`);
+      await openNavView(v106Page, 'home');
+      await v106Page.locator('#view-home').waitFor({ state: 'visible' });
+      assert.equal(await v106Page.locator('#message').inputValue(), prefilledText, `${name}-${width} v10.6: single shared composer preserves draft across navigation`);
+      await checkLayout(v106Page, `${name}-${width}-v106-home`);
+
+      // Mobile More sheet opens Beslutninger and closes cleanly on Escape
+      if (width <= 390) {
+        await v106Page.locator('#mobile-more-toggle').click();
+        await v106Page.locator('#mobile-more-sheet').waitFor({ state: 'visible' });
+        await v106Page.keyboard.press('Escape');
+        await v106Page.locator('#mobile-more-sheet').waitFor({ state: 'hidden' });
+        await v106Page.locator('#mobile-more-toggle').click();
+        await v106Page.locator('#mobile-more-sheet a[data-view="home"][data-attention="1"]').click();
+        await v106Page.locator('#view-home').waitFor({ state: 'visible' });
+        assert.equal(await v106Page.locator('#approvals-panel').evaluate(el => el.open), true);
+      }
+
+      // Global stop + unknown approval count
+      startMode = 'stopped';
+      await openNavView(v106Page, 'start');
+      await v106Page.locator('#start-stop-banner').waitFor({ state: 'visible', timeout: 5000 });
+      assert.equal((await v106Page.locator('#start-approvals-pill').textContent()).trim(), 'Ukendt antal');
+
+      // Logout clears Start DOM completely
+      if (width <= 390) {
+        await v106Page.locator('#mobile-more-toggle').click();
+        await v106Page.locator('#mobile-more-logout').click();
+      } else {
+        await v106Page.locator('#logout-sidebar').click();
+      }
+      await v106Page.locator('#login').waitFor({ state: 'visible', timeout: 5000 });
+      assert.equal(await v106Page.locator('#start-focus-list').evaluate(el => el.childElementCount), 0, `${name}-${width} v10.6: logout clears Start cards`);
+      assert.deepEqual(v106PageErrors, [], `${name}-${width} v10.6 page errors`);
+      await v106Ctx.close();
     }
 
     await browser.close();

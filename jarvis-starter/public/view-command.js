@@ -3741,3 +3741,532 @@
 
   globalThis.JarvisCommandView = Object.freeze({ mount });
 })();
+
+// AI-first Start overview (?view=start) for ASTINUS v10.6 (A11).
+// Consumes authenticated owner-only GET /api/assistant/start without caching or
+// persisting private data. Coalesces concurrent reads, enforces card expiry,
+// aborts stale requests on route leave/logout, and uses strictly safe DOM APIs.
+(() => {
+  if (typeof document === 'undefined') return;
+
+  const { el, pill, getToken, formatTime } = globalThis.JarvisApi;
+  const byId = id => document.getElementById(id);
+
+  const SAFE_HREF_RE = /^\?view=(?:start|home|food|home-network|agents)(?:&(?:tab|attention)=[a-z0-9-]+)*$/;
+  const PRIORITY_META = {
+    important: { level: 'red', label: 'Vigtigt' },
+    relevant: { level: 'yellow', label: 'Relevant' },
+    information: { level: 'neutral', label: 'Info' },
+  };
+  const CONFIDENCE_LABELS = {
+    recorded: 'Registreret',
+    observed: 'Observeret',
+    predicted: 'Forventet',
+    planned: 'Planlagt',
+  };
+  const SOURCE_STATE_META = {
+    ready: { level: 'green', label: 'Lokal plan klar' },
+    unknown: { level: 'neutral', label: 'Ikke tjekket' },
+    stale: { level: 'yellow', label: 'Forældet' },
+    unavailable: { level: 'red', label: 'Utilgængelig' },
+    expired_login: { level: 'red', label: 'Login udløbet' },
+    outside_coverage: { level: 'neutral', label: 'Uden for dækning' },
+  };
+  const SOURCE_NAMES = {
+    calendar: 'Kalender',
+    weather: 'Vejr',
+    transit: 'Transport',
+  };
+  const SUGGESTION_PROMPTS = [
+    'Hvad skal jeg være opmærksom på i dag?',
+    'Lav en rolig plan for resten af dagen',
+    'Vis ugens madplan og manglende indkøb',
+    'Giv mig status på hjem, Sonos og energi',
+  ];
+
+  function safeInternalHref(raw, fallback = '?view=home') {
+    return typeof raw === 'string' && SAFE_HREF_RE.test(raw) ? raw : fallback;
+  }
+
+  function destinationLabel(href) {
+    if (href.includes('attention=1')) return 'Åbn beslutninger';
+    if (href.includes('view=food')) return 'Åbn i Mad & indkøb';
+    if (href.includes('view=home-network')) return 'Åbn i Hjem & netværk';
+    if (href.includes('view=agents')) return 'Åbn i Agenter';
+    return 'Åbn i Planlægning';
+  }
+
+  function formatDanishDay(dayStr) {
+    const parsed = typeof dayStr === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dayStr)
+      ? new Date(`${dayStr}T12:00:00Z`)
+      : new Date();
+    if (!Number.isFinite(parsed.getTime())) return 'I dag';
+    try {
+      const formatted = new Intl.DateTimeFormat('da-DK', {
+        timeZone: 'Europe/Copenhagen',
+        weekday: 'long',
+        day: 'numeric',
+        month: 'long',
+        year: 'numeric',
+      }).format(parsed);
+      return formatted.charAt(0).toUpperCase() + formatted.slice(1);
+    } catch {
+      return dayStr || 'I dag';
+    }
+  }
+
+  function formatShortClock(iso) {
+    if (!iso || !Number.isFinite(Date.parse(iso))) return 'ukendt tid';
+    try {
+      return new Intl.DateTimeFormat('da-DK', {
+        timeZone: 'Europe/Copenhagen',
+        hour: '2-digit',
+        minute: '2-digit',
+        hourCycle: 'h23',
+      }).format(new Date(iso));
+    } catch {
+      return formatTime(iso);
+    }
+  }
+
+  function mount({ navigate, onPrefillPrompt, isActive }) {
+    let generation = 0;
+    let inFlight = null;
+    let abortController = null;
+    let expiryTimer = null;
+    let latestPayload = null;
+    let showAllCards = false;
+    let lastErrorState = null;
+
+    function clearExpiryTimer() {
+      if (expiryTimer !== null) {
+        clearTimeout(expiryTimer);
+        expiryTimer = null;
+      }
+    }
+
+    function navigateHref(href) {
+      const safe = safeInternalHref(href);
+      const url = new URL(safe, window.location.origin);
+      const route = globalThis.JarvisNavigation.fromURL(url.href);
+      navigate(route.view, {
+        tab: route.tab || undefined,
+        attention: route.attention || undefined,
+        panel: route.panel || undefined,
+      });
+    }
+
+    function updateDecisionBadges(approvals) {
+      const badges = [byId('nav-decisions-badge'), byId('mobile-decisions-badge')].filter(Boolean);
+      const hasCount = approvals?.state === 'ready' && Number.isSafeInteger(approvals.pending) && approvals.pending > 0;
+      for (const badge of badges) {
+        badge.textContent = hasCount ? String(approvals.pending) : '';
+        badge.classList.toggle('hidden', !hasCount);
+      }
+    }
+
+    function renderSuggestions() {
+      const host = byId('start-suggestion-chips');
+      if (!host) return;
+      host.replaceChildren();
+      for (const text of SUGGESTION_PROMPTS) {
+        host.append(el('button', {
+          type: 'button',
+          className: 'chip',
+          text,
+          onClick: () => onPrefillPrompt?.(text),
+        }));
+      }
+    }
+
+    function renderStopBanner(assistant) {
+      const banner = byId('start-stop-banner');
+      if (!banner) return;
+      const state = assistant?.state;
+      if (state !== 'stopped' && state !== 'unknown') {
+        banner.classList.add('hidden');
+        banner.replaceChildren();
+        return;
+      }
+      banner.classList.remove('hidden');
+      banner.classList.toggle('start-stop-critical', state === 'stopped');
+      banner.replaceChildren(
+        el('div', { className: 'stack-xs' },
+          el('strong', {
+            text: state === 'stopped'
+              ? 'ASTINUS er sat på pause (global stop)'
+              : 'Stopstatus kan ikke bekræftes lige nu',
+          }),
+          el('span', {
+            className: 'small-text',
+            text: state === 'stopped'
+              ? 'Automatiske handlinger og udgående opgaver er blokeret, indtil du ophæver stop under Indstillinger.'
+              : 'Tjek systemstatus under Indstillinger før du forventer handlinger.',
+          }),
+        ),
+        el('button', {
+          type: 'button',
+          className: 'secondary compact-btn',
+          text: 'Åbn indstillinger',
+          onClick: () => navigate('agents', { tab: 'settings' }),
+        }),
+      );
+    }
+
+    function renderApprovalsCard(approvals) {
+      const body = byId('start-approvals-body');
+      const countEl = byId('start-approvals-pill');
+      if (!body || !countEl) return;
+      updateDecisionBadges(approvals);
+
+      const href = safeInternalHref(approvals?.href, '?view=home&attention=1');
+      if (!approvals || approvals.state !== 'ready' || !Number.isSafeInteger(approvals.pending)) {
+        countEl.className = 'pill pill-yellow';
+        countEl.textContent = 'Ukendt antal';
+        body.replaceChildren(
+          el('span', {
+            className: 'small-text muted',
+            text: 'Afventende beslutninger kunne ikke aflæses lige nu. Ukendt betyder ikke nul.',
+          }),
+          el('div', { className: 'row-actions' },
+            el('a', {
+              href,
+              className: 'secondary compact-btn start-link-btn',
+              text: 'Tjek beslutninger',
+              onClick: event => {
+                if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                event.preventDefault();
+                navigateHref(href);
+              },
+            }),
+          ),
+        );
+        return;
+      }
+
+      const pending = approvals.pending;
+      countEl.className = pending > 0 ? 'pill pill-yellow mono-data' : 'pill pill-neutral mono-data';
+      countEl.textContent = pending === 1 ? '1 afventer' : `${pending} afventer`;
+
+      body.replaceChildren(
+        el('span', {
+          className: 'small-text muted',
+          text: pending > 0
+            ? 'Gennemgå og godkend eller afvis i indbakken. Start-siden udfører aldrig handlinger automatisk.'
+            : 'Ingen afventende beslutninger i køen lige nu.',
+        }),
+        el('div', { className: 'row-actions' },
+          el('a', {
+            href,
+            className: pending > 0 ? 'primary compact-btn start-link-btn' : 'secondary compact-btn start-link-btn',
+            text: pending > 0 ? 'Gennemgå beslutninger' : 'Åbn indbakke & kvitteringer',
+            onClick: event => {
+              if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+              event.preventDefault();
+              navigateHref(href);
+            },
+          }),
+        ),
+      );
+    }
+
+    function renderSources(sources) {
+      const host = byId('start-sources-strip');
+      if (!host) return;
+      host.replaceChildren();
+      for (const [key, label] of Object.entries(SOURCE_NAMES)) {
+        const state = sources && typeof sources[key] === 'string' && Object.hasOwn(SOURCE_STATE_META, sources[key])
+          ? sources[key]
+          : 'unknown';
+        const meta = SOURCE_STATE_META[state];
+        host.append(el('span', { className: `pill pill-${meta.level} start-source-pill` },
+          el('span', { className: `status-dot dot-${meta.level}`, 'aria-hidden': 'true' }),
+          `${label}: ${meta.label}`,
+        ));
+      }
+    }
+
+    function activeCards(payload) {
+      const now = Date.now();
+      const raw = Array.isArray(payload?.focus?.cards) ? payload.focus.cards : [];
+      return raw.filter(card => {
+        if (!card || typeof card.title !== 'string' || !card.title.trim()) return false;
+        const exp = Date.parse(card.expiresAt);
+        return Number.isFinite(exp) && exp > now;
+      }).slice(0, 5);
+    }
+
+    function renderFocusSection(payload) {
+      const list = byId('start-focus-list');
+      const moreBtn = byId('start-focus-more-btn');
+      const metaEl = byId('start-freshness-meta');
+      const dayPlanLink = byId('start-dayplan-link');
+      if (!list) return;
+
+      const dayPlanHref = safeInternalHref(payload?.focus?.href, '?view=home-network');
+      if (dayPlanLink) {
+        dayPlanLink.setAttribute('href', dayPlanHref);
+      }
+
+      renderSources(payload?.focus?.sources);
+
+      if (!payload || payload.focus?.state !== 'ready') {
+        if (moreBtn) moreBtn.classList.add('hidden');
+        if (metaEl) {
+          metaEl.textContent = lastErrorState || 'Lokal oversigt utilgængelig lige nu.';
+        }
+        list.replaceChildren(el('div', { className: 'start-empty-box stack-xs' },
+          el('strong', { text: 'Dagens prioriteter kunne ikke hentes' }),
+          el('span', {
+            className: 'small-text muted',
+            text: lastErrorState || 'Den lokale plan er midlertidigt utilgængelig. Brug Planlægning eller Hjem & netværk direkte.',
+          }),
+        ));
+        return;
+      }
+
+      const cards = activeCards(payload);
+      const totalRaw = Array.isArray(payload.focus.cards) ? payload.focus.cards.length : 0;
+      const expiredDropped = totalRaw > cards.length;
+
+      if (metaEl) {
+        const gen = formatShortClock(payload.generatedAt);
+        metaEl.textContent = expiredDropped
+          ? `Opdateret kl. ${gen} · Udløbne punkter er skjult`
+          : `Lokal oversigt opdateret kl. ${gen}`;
+      }
+
+      if (!cards.length) {
+        if (moreBtn) moreBtn.classList.add('hidden');
+        list.replaceChildren(el('div', { className: 'start-empty-box stack-xs' },
+          el('strong', {
+            text: expiredDropped
+              ? 'Tidligere punkter er udløbet'
+              : 'Ingen aktive prioriteter registreret nu',
+          }),
+          el('span', {
+            className: 'small-text muted',
+            text: expiredDropped
+              ? 'Tryk på Opdater for at hente en frisk lokal oversigt.'
+              : 'Ingen aktuelle punkter i den lokale oversigt. Det bekræfter ikke, at eksterne kilder er opdateret.',
+          }),
+        ));
+        return;
+      }
+
+      const visible = showAllCards ? cards : cards.slice(0, 3);
+      list.replaceChildren();
+      for (const card of visible) {
+        const prio = PRIORITY_META[card.priority] || PRIORITY_META.information;
+        const conf = CONFIDENCE_LABELS[card.confidence] || 'Registreret';
+        const href = safeInternalHref(card.href, '?view=home');
+        list.append(el('article', { className: `start-focus-card start-priority-${card.priority || 'information'}` },
+          el('div', { className: 'start-focus-card-head' },
+            el('div', { className: 'row-actions' },
+              pill(prio.level, prio.label),
+              el('span', { className: 'pill pill-neutral', text: card.source }),
+            ),
+            el('span', {
+              className: 'muted small-text mono-data',
+              text: `${conf} · gyldig til ${formatShortClock(card.expiresAt)}`,
+            }),
+          ),
+          el('h3', { className: 'start-focus-title', text: card.title }),
+          card.reason ? el('span', { className: 'small-text muted start-focus-reason', text: card.reason }) : null,
+          el('div', { className: 'start-focus-card-foot' },
+            el('span', {
+              className: 'muted small-text mono-data',
+              text: `Observeret ${formatShortClock(card.observedAt)}`,
+            }),
+            el('a', {
+              href,
+              className: 'ghost compact-btn start-link-btn',
+              text: destinationLabel(href),
+              onClick: event => {
+                if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                event.preventDefault();
+                navigateHref(href);
+              },
+            }),
+          ),
+        ));
+      }
+
+      if (moreBtn) {
+        if (cards.length > 3) {
+          moreBtn.classList.remove('hidden');
+          moreBtn.textContent = showAllCards ? 'Vis færre' : `Vis alle (${cards.length})`;
+          moreBtn.setAttribute('aria-expanded', String(showAllCards));
+        } else {
+          moreBtn.classList.add('hidden');
+        }
+      }
+    }
+
+    function scheduleExpiryCheck(payload) {
+      clearExpiryTimer();
+      if (!payload || !getToken()) return;
+      const cards = activeCards(payload);
+      if (!cards.length) return;
+      const now = Date.now();
+      let minExp = Infinity;
+      for (const card of cards) {
+        const exp = Date.parse(card.expiresAt);
+        if (Number.isFinite(exp) && exp < minExp) minExp = exp;
+      }
+      if (!Number.isFinite(minExp)) return;
+      const delay = Math.max(5_000, Math.min(minExp - now + 250, 30 * 60_000));
+      expiryTimer = setTimeout(() => {
+        expiryTimer = null;
+        if (!getToken()) return;
+        if (document.visibilityState === 'visible' && isActive?.()) {
+          refresh();
+        } else if (latestPayload) {
+          // Never retain expired cards as current even if tab is hidden or refresh skipped.
+          renderFocusSection(latestPayload);
+        }
+      }, delay);
+    }
+
+    function renderAll(payload) {
+      const dateEl = byId('start-date-heading');
+      if (dateEl) dateEl.textContent = formatDanishDay(payload?.day);
+      renderStopBanner(payload?.assistant);
+      renderFocusSection(payload);
+      renderApprovalsCard(payload?.approvals);
+      scheduleExpiryCheck(payload);
+    }
+
+    async function refresh() {
+      if (!getToken()) return null;
+      if (inFlight) return inFlight;
+
+      const reqGen = ++generation;
+      abortController?.abort();
+      abortController = new AbortController();
+      const controller = abortController;
+      const refreshBtn = byId('start-refresh-btn');
+      if (refreshBtn) refreshBtn.disabled = true;
+
+      inFlight = (async () => {
+        try {
+          const authHeaders = {};
+          const tok = getToken();
+          if (tok && !globalThis.JarvisApi.isCookieSession(tok)) {
+            authHeaders.Authorization = `Bearer ${tok}`;
+          }
+          const resp = await fetch('/api/assistant/start', {
+            method: 'GET',
+            credentials: 'same-origin',
+            cache: 'no-store',
+            headers: authHeaders,
+            signal: controller.signal,
+          });
+          if (reqGen !== generation || !getToken()) return null;
+          if (resp.status === 401) {
+            clearState();
+            return null;
+          }
+          if (!resp.ok) {
+            lastErrorState = resp.status === 404
+              ? 'Start-oversigten afventer v10.6 backend-ruten (/api/assistant/start). Alle andre visninger og samtalen virker som normalt.'
+              : `Kunne ikke hente lokal startoversigt (HTTP ${resp.status}).`;
+            latestPayload = null;
+            renderAll(null);
+            return null;
+          }
+          const data = await resp.json();
+          if (reqGen !== generation || !getToken()) return null;
+          lastErrorState = null;
+          latestPayload = data;
+          renderAll(data);
+          return data;
+        } catch (error) {
+          if (error?.name === 'AbortError' || reqGen !== generation) return null;
+          lastErrorState = 'Forbindelsesfejl ved hentning af lokal oversigt.';
+          if (latestPayload) {
+            // Re-evaluate expiry so expired cards are hidden even when offline.
+            renderFocusSection(latestPayload);
+          } else {
+            renderAll(null);
+          }
+          return null;
+        } finally {
+          if (abortController === controller) abortController = null;
+          inFlight = null;
+          if (refreshBtn) refreshBtn.disabled = false;
+        }
+      })();
+
+      return inFlight;
+    }
+
+    function leave() {
+      generation += 1;
+      abortController?.abort();
+      abortController = null;
+      inFlight = null;
+      clearExpiryTimer();
+    }
+
+    function clearState() {
+      leave();
+      latestPayload = null;
+      showAllCards = false;
+      lastErrorState = null;
+      const dateEl = byId('start-date-heading');
+      if (dateEl) dateEl.textContent = '';
+      const stopBanner = byId('start-stop-banner');
+      if (stopBanner) {
+        stopBanner.classList.add('hidden');
+        stopBanner.replaceChildren();
+      }
+      byId('start-focus-list')?.replaceChildren();
+      byId('start-sources-strip')?.replaceChildren();
+      byId('start-approvals-body')?.replaceChildren();
+      const countEl = byId('start-approvals-pill');
+      if (countEl) countEl.textContent = 'Henter …';
+      const metaEl = byId('start-freshness-meta');
+      if (metaEl) metaEl.textContent = '';
+      byId('start-focus-more-btn')?.classList.add('hidden');
+      updateDecisionBadges(null);
+    }
+
+    byId('start-refresh-btn')?.addEventListener('click', () => {
+      refresh();
+    });
+
+    byId('start-focus-more-btn')?.addEventListener('click', () => {
+      showAllCards = !showAllCards;
+      if (latestPayload) renderFocusSection(latestPayload);
+    });
+
+    byId('start-dayplan-link')?.addEventListener('click', event => {
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      navigateHref(event.currentTarget.getAttribute('href') || '?view=home-network');
+    });
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState !== 'visible' || !getToken() || !isActive?.()) return;
+      if (!latestPayload) {
+        refresh();
+        return;
+      }
+      const rawCount = Array.isArray(latestPayload.focus?.cards) ? latestPayload.focus.cards.length : 0;
+      if (activeCards(latestPayload).length < rawCount) {
+        refresh();
+      }
+    });
+
+    renderSuggestions();
+
+    return Object.freeze({
+      refresh,
+      leave,
+      clearState,
+    });
+  }
+
+  globalThis.JarvisStartView = Object.freeze({ mount });
+})();

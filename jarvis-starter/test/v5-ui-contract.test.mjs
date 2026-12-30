@@ -13,8 +13,8 @@ test('Danish 4-view UI contract: zero duplicate IDs, zero legacy forms/dropdowns
   const ids = [...html.matchAll(/\bid="([^"]+)"/g)].map(x => x[1]);
   assert.equal(ids.length, new Set(ids).size, 'duplicate DOM IDs create ambiguous state and focus');
 
-  // 4 canonical top-level views & 3 Food sub-tabs
-  for (const view of ['home', 'food', 'home-network', 'agents']) {
+  // 5 canonical top-level views (start + 4 domains) & 3 Food sub-tabs
+  for (const view of ['start', 'home', 'food', 'home-network', 'agents']) {
     assert.ok(ids.includes(`view-${view}`), `missing view panel view-${view}`);
   }
   for (const tab of ['meals', 'watches', 'receipts']) {
@@ -128,7 +128,7 @@ test('GUI polish & defense-in-depth regressions: [hidden], inline-form buttons, 
   assert.equal(clicked, true);
 
   // gui-navigation resolve() ignores Object.prototype keys
-  assert.equal(sandbox.JarvisNavigation.resolve('toString').view, 'home');
-  assert.equal(sandbox.JarvisNavigation.resolve('constructor').view, 'home');
+  assert.equal(sandbox.JarvisNavigation.resolve('toString').view, 'start');
+  assert.equal(sandbox.JarvisNavigation.resolve('constructor').view, 'start');
 });
 

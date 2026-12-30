@@ -50,13 +50,17 @@ function report(target, kind = 'text', { focus = false } = {}) {
   return renderedAccessibilityReport([{ name: 'sample', selector: '#sample', kind }], document).checks[0];
 }
 
-test('header and mobile bottom navigation expose canonical destinations', async () => {
+test('desktop left sidebar, mobile bottom navigation, and More sheet expose canonical destinations', async () => {
   const html = await readFile(new URL('../public/index.html', import.meta.url), 'utf8');
-  const header = html.match(/<header class="conversation-header">([\s\S]*?)<\/header>/)[1];
-  const desktopNav = header.match(/<nav class="header-desktop-nav"[\s\S]*?>([\s\S]*?)<\/nav>/)[1];
-  assert.deepEqual([...desktopNav.matchAll(/data-view="([^"]+)"/g)].map(match => match[1]), ['home', 'food', 'home-network', 'agents']);
+  const sidebarNav = html.match(/<nav class="sidebar-nav"[\s\S]*?>([\s\S]*?)<\/nav>/)[1];
+  assert.deepEqual([...sidebarNav.matchAll(/data-view="([^"]+)"/g)].map(match => match[1]), ['start', 'home', 'home', 'food', 'home-network', 'agents']);
+  assert.match(sidebarNav, /data-view="home"[^>]*data-attention="1"/);
   const mobileNav = html.match(/<nav class="mobile-nav"[\s\S]*?>([\s\S]*?)<\/nav>/)[1];
-  assert.deepEqual([...mobileNav.matchAll(/data-view="([^"]+)"/g)].map(match => match[1]), ['home', 'food', 'home-network', 'agents']);
+  assert.deepEqual([...mobileNav.matchAll(/data-view="([^"]+)"/g)].map(match => match[1]), ['start', 'home', 'food', 'home-network']);
+  assert.match(mobileNav, /id="mobile-more-toggle"[^>]*aria-controls="mobile-more-sheet"/);
+  const moreSheet = html.match(/<div id="mobile-more-sheet"[\s\S]*?<\/nav>/)[0];
+  assert.match(moreSheet, /data-view="home"[^>]*data-attention="1"/);
+  assert.match(moreSheet, /data-view="agents"/);
 });
 
 test('K5 contrast math keeps full precision and detects low-contrast text rather than rounding a pass', () => {

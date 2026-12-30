@@ -128,7 +128,12 @@ try {
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'no horizontal overflow');
       await page.screenshot({ path: join(output, `${name}-${width}.png`), fullPage: true });
 
-      await page.locator('a[data-view="agents"]:visible').first().click();
+      if (await page.locator('#mobile-more-toggle').isVisible()) {
+        await page.locator('#mobile-more-toggle').click();
+        await page.locator('#mobile-more-sheet a[data-view="agents"]:not([data-tab])').first().click();
+      } else {
+        await page.locator('a[data-view="agents"]:visible').first().click();
+      }
       await page.locator('button[data-agents-tab="security"]').click();
       await Promise.all([
         page.waitForResponse(r => r.url().includes('/api/auth/logout')),
