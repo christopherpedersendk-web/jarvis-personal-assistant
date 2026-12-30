@@ -2561,3 +2561,27 @@ test('V10.6 start HTTP is owner-only, read-only and no-store', { timeout: 30000 
   const kiosk = await fetch(f.base + path, {headers: {Authorization: 'Bearer ' + device.token}});
   assert.equal(kiosk.status, 401);
 });
+
+test('V10.6 start HTTP repeated navigation is local, ephemeral and respects stop', { timeout: 20000 }, async t => {
+  const f = await fixture(t, { localOnly: true, withoutCloudKey: true, ollamaPort: await freePort() });
+  const start = async () => (await f.api('GET', '/api/assistant/start')).data;
+  const bootstrap = async () => (await f.api('GET', '/api/state?scope=bootstrap')).data;
+  const initial = await bootstrap();
+  const batches = await Promise.all([start(), start(), start()]);
+  for (const result of batches) {
+    assert.equal(result.assistant.state, 'not_stopped');
+    assert.equal(result.focus.state, 'ready');
+    assert.equal(result.approvals.pending, (await f.api('GET', '/api/approvals/summary')).data.total);
+  }
+  assert.deepEqual((await bootstrap()).history, initial.history);
+  await f.api('POST', '/api/assistant/control', { stopped: true });
+  assert.equal((await start()).assistant.state, 'stopped');
+  assert.equal((await start()).assistant.state, 'stopped');
+  assert.deepEqual((await bootstrap()).history, initial.history);
+  await f.stop();
+  const events = await readFile(join(f.dir, 'network.log'), 'utf8').catch(error => {
+    if (error.code !== 'ENOENT') throw error;
+    return '';
+  });
+  assert.equal(events.trim(), '');
+});

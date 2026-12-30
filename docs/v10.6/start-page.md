@@ -3,6 +3,7 @@
 Status: **C31 implementation / A11 handoff**. Baseline: application release
 main `5f8a3d5c2fe3de22526ea94ec12a9c6815e4b0b3`, version 10.5.1.
 [Accepted direction](../decisions/2026-12-30-design-data-kiosk.md).
+Whole-application desktop/mobile scope: [UX programme and acceptance](whole-app-ux.md).
 Firmware [#194](https://github.com/christopherpedersendk-web/jarvis-personal-assistant/pull/194)
 is independent. No version bump, schema migration, new permissions, deployment,
 live provider test or firmware change in this work.
@@ -17,8 +18,8 @@ deep link, original source reference, history entry and settings destination.
 
 | Navigation | First destination | Purpose |
 | --- | --- | --- |
-| Start | `?view=home` | Owner's current priorities, next action, assistant entry |
-| Planlægning | Existing I dag panels | Calendar, tasks, projects, follow-ups |
+| Start | proposed `?view=start` (new UI route) | Owner's current priorities, next action, assistant entry |
+| Planlægning | Existing `?view=home` (I dag) panels | Calendar, tasks, projects, follow-ups |
 | Beslutninger | `?view=home&attention=1` | Pending review, receipts, unknown outcomes |
 | Mad & indkøb | `?view=food&tab=meals` | Meal plan, shopping, inventory; other existing tabs |
 | Hjem & netværk | `?view=home-network` | Existing control and status screens |
@@ -106,7 +107,9 @@ Illustrative response (synthetic data):
   identifiers or execution instructions. Render text with textContent.
   `focus.href` currently opens the existing daily-plan card in Hjem & netværk;
   `?view=home` is the current I dag view. A11 should preserve these legacy
-  destinations when splitting Start from planning.
+  destinations when splitting Start from planning. Reserve a distinct proposed
+  `?view=start` route for the AI-first overview; explicit old `?view=home` links
+  and source/attention deep links must continue to open the existing workflow.
 - No raw mail/document contents, raw calendar event titles or action payloads,
   secrets, new scopes or source IDs in the contract. Personal task summaries
   are still private owner content. No kiosk or shared Discord projection.
@@ -118,7 +121,8 @@ Illustrative response (synthetic data):
 | C31 | Codex | Local summary contract, owner auth, no-store, focused tests |
 | A11 | Antigravity | Start page layout and classic navigation with existing chat |
 | C32 | Codex | Review actual request count, freshness and privacy boundary; fix concrete integration issues |
-| A12 | Antigravity | Cross-view navigation, keyboard, mobile, deep links, logout and no duplicate actions |
+| A12 | Antigravity | Whole-app navigation and responsive layout, keyboard, deep links, logout and no duplicate actions |
+| A13–A14 | Antigravity | Remaining workflow and admin views; complete responsive evidence matrix in whole-app-ux.md |
 | Gate | Both | Exact combined CI; Chromium/WebKit 320/390/1280 with real local route, synthetic data |
 | Release | Christopher | Separate explicit approval after completed integration; no deploy implied |
 
