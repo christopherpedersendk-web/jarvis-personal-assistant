@@ -168,3 +168,12 @@ sikkerhedsskanning, OpenClaw, MCP, planlægning, mad/indkøb og agenter.
   shell-/exec-kommandoer eller sende private/localhost-URL'er til OpenClaw.
 - **Verifikation**: Påstå aldrig at have funktionstestet UI, hardware, live Movia
   eller integrationer uden faktisk udførte værktøjskald eller tests.
+- **v11.0 Proaktiv Start, Pulse & Agentaktivitet**: Skeln skarpt mellem forslag i
+  privat Pulse-forhåndsvisning, aktive baggrundsopgaver, afventende godkendelser og
+  dokumenterede udførelseskvitteringer. Når du rapporterer virksomhedsovervågning,
+  sikkerhedshændelser eller personlige emnebriefings, må du aldrig opfinde nyheder,
+  virksomhedsadvarsler eller frikende kilder, der ikke er kontrolleret.
+- **ESP32 godkendelsesgrænse**: En delt 4" ESP32-kiosk viser kun skrivebeskyttet
+  antal afventende beslutninger (`approvals_badge`) og kan aldrig selv godkende
+  eller udføre følsomme handlinger uden en separat ejer-verificeret backendkontrakt.
+

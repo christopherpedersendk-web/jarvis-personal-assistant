@@ -4312,3 +4312,390 @@
 
   globalThis.JarvisStartView = Object.freeze({ mount });
 })();
+
+// ASTINUS v11.0 Frontend Foundation: Proactive Pulse on Start, Agent Activity &
+// Tool Usage Visibility (reusing A10 C28 receipts), and Monitoring & Insights
+// (Company Watchlist, Security Events, Personal News Topics).
+// Read-only on load, strictly safe DOM APIs, fail-closed on 401/403/404/offline,
+// zero local persistence, full clearState() wipe on logout.
+(() => {
+  if (typeof document === 'undefined') return;
+
+  const { api, el, pill, toast, getToken } = globalThis.JarvisApi;
+  const byId = id => document.getElementById(id);
+
+  function setPill(node, level, text) {
+    if (!node) return;
+    node.className = `pill pill-${level || 'neutral'}`;
+    node.textContent = String(text || '');
+  }
+
+  function formatTimeSafe(iso) {
+    if (!iso) return '';
+    if (globalThis.JarvisActionHistory?.formatCopenhagenTime) {
+      return globalThis.JarvisActionHistory.formatCopenhagenTime(iso);
+    }
+    const d = new Date(iso);
+    return Number.isNaN(d.getTime()) ? '' : d.toLocaleString('da-DK', { hour: '2-digit', minute: '2-digit' });
+  }
+
+  function stageInfo(stage) {
+    if (globalThis.JarvisActionHistory?.stagePresentation) {
+      return globalThis.JarvisActionHistory.stagePresentation(stage);
+    }
+    const s = String(stage || '').toLowerCase();
+    if (s === 'executed') return { level: 'green', label: 'Udført', note: '' };
+    if (s === 'executing' || s === 'accepted' || s === 'pending') return { level: 'yellow', label: 'Aktiv', note: '' };
+    if (s === 'failed' || s === 'stopped' || s === 'unknown' || s === 'partial') return { level: 'red', label: 'Kræver tjek', note: '' };
+    return { level: 'neutral', label: 'Registreret', note: '' };
+  }
+
+  function channelLabel(value) {
+    const map = {
+      web: 'Web',
+      discord: 'Discord',
+      voice: 'Stemme',
+      background: 'Baggrund',
+      auto: 'Automatisk',
+    };
+    const key = String(value || '').toLowerCase();
+    return map[key] || 'Ikke registreret';
+  }
+
+  function mount({ isStartActive, isAgentsActive } = {}) {
+    let generation = 0;
+
+    function renderStartPulse(data, error) {
+      const pillEl = byId('start-pulse-pill');
+      const noteEl = byId('start-pulse-note');
+      const listEl = byId('start-pulse-list');
+      if (!listEl) return;
+
+      if (error) {
+        setPill(pillEl, Number(error?.status) === 404 ? 'neutral' : 'red', Number(error?.status) === 404 ? 'Ikke aktiveret' : 'Utilgængelig');
+        if (noteEl) {
+          noteEl.textContent = Number(error?.status) === 401 || Number(error?.status) === 403
+            ? 'Log ind som ejer for at se privat Pulse-forhåndsvisning.'
+            : 'Kunne ikke hente Pulse-forslag lige nu. Ingen kilder frikendes.';
+        }
+        listEl.replaceChildren();
+        return;
+      }
+
+      const stopped = data?.stopped === true;
+      const paused = data?.enabled === false || data?.paused === true;
+      const rawItems = Array.isArray(data?.suggestions) ? data.suggestions
+        : (Array.isArray(data?.items) ? data.items : []);
+      const visible = rawItems.filter(item => item && item.title).slice(0, 3);
+
+      if (stopped) {
+        setPill(pillEl, 'red', 'Stoppet');
+        if (noteEl) noteEl.textContent = 'ASTINUS er sat på stop: proaktive forslag er sat på pause.';
+        listEl.replaceChildren();
+        return;
+      }
+
+      if (visible.length === 0) {
+        setPill(pillEl, paused ? 'neutral' : 'green', paused ? 'Pause' : 'Roligt');
+        if (noteEl) {
+          noteEl.textContent = paused
+            ? 'Pulse er på pause (privat forhåndsvisning). Ingen forslag vises før du aktiverer eller tjekker.'
+            : 'Ingen aktive proaktive forslag lige nu — dette bekræfter ikke, at alle eksterne kilder er kontrolleret.';
+        }
+        listEl.replaceChildren();
+        return;
+      }
+
+      setPill(pillEl, 'yellow', `${visible.length} forslag`);
+      if (noteEl) {
+        noteEl.textContent = 'Privat forhåndsvisning · handlinger på forslag udfører aldrig betalinger eller eksterne ændringer automatisk.';
+      }
+
+      listEl.replaceChildren(...visible.map(item => {
+        const urgency = String(item.urgency || item.priority || 'normal').toLowerCase();
+        const badgeLevel = urgency === 'high' || urgency === 'important' ? 'red' : (urgency === 'medium' || urgency === 'relevant' ? 'yellow' : 'neutral');
+        const badgeLabel = urgency === 'high' || urgency === 'important' ? 'Vigtigt' : (urgency === 'medium' || urgency === 'relevant' ? 'Relevant' : 'Forslag');
+        const itemId = String(item.id || '');
+
+        const actionsRow = itemId ? el('div', { class: 'row-actions' },
+          el('button', {
+            type: 'button',
+            class: 'secondary compact-btn',
+            onClick: () => submitPulseFeedback(itemId, 'snooze', String(item.title)),
+          }, 'Udsæt 2t'),
+          el('button', {
+            type: 'button',
+            class: 'ghost compact-btn',
+            onClick: () => submitPulseFeedback(itemId, 'dismiss', String(item.title)),
+          }, 'Afvis'),
+        ) : null;
+
+        return el('article', { class: 'v11-pulse-item stack-xs' },
+          el('div', { class: 'card-head' },
+            el('strong', {}, String(item.title)),
+            pill(badgeLevel, badgeLabel),
+          ),
+          item.reason || item.summary
+            ? el('div', { class: 'muted small-text' }, String(item.reason || item.summary))
+            : null,
+          actionsRow,
+        );
+      }));
+    }
+
+    async function submitPulseFeedback(id, actionName, title) {
+      if (!getToken() || !id) return;
+      try {
+        const res = await api('/api/assistant/pulse-preview', {
+          method: 'POST',
+          body: JSON.stringify({ id, action: actionName }),
+        });
+        toast(actionName === 'snooze' ? `Udsat i op til 2 timer: ${title}` : `Afvist som ikke relevant: ${title}`);
+        renderStartPulse(res, null);
+      } catch (err) {
+        toast(err?.message || 'Kunne ikke gemme Pulse-feedback.');
+      }
+    }
+
+    function renderActivityTargets(actionsData, hubData, error) {
+      const startPill = byId('start-activity-pill');
+      const startList = byId('start-activity-list');
+      const agentsPill = byId('agents-activity-pill');
+      const agentsSummary = byId('agents-activity-summary');
+      const agentsList = byId('agents-activity-list');
+
+      if (error && !actionsData && !hubData) {
+        setPill(startPill, 'neutral', 'Utilgængelig');
+        setPill(agentsPill, 'neutral', 'Utilgængelig');
+        if (startList) startList.replaceChildren(el('div', { class: 'muted small-text' }, 'Kunne ikke hente agentaktivitet lige nu.'));
+        if (agentsSummary) agentsSummary.textContent = 'Kunne ikke hente aktive opgaver eller handlingskvitteringer.';
+        if (agentsList) agentsList.replaceChildren();
+        return;
+      }
+
+      const actions = Array.isArray(actionsData?.actions) ? actionsData.actions : [];
+      const hubTasks = Array.isArray(hubData?.tasks) ? hubData.tasks : [];
+      const activeHubTasks = hubTasks.filter(t => ['running', 'pending', 'queued', 'in_progress'].includes(String(t?.status || '').toLowerCase()));
+      const activeActions = actions.filter(a => ['executing', 'accepted', 'pending'].includes(String(a?.stage || '').toLowerCase()));
+      const activeTotal = activeHubTasks.length + activeActions.length;
+
+      const pillLevel = activeTotal > 0 ? 'yellow' : (actions.length > 0 ? 'green' : 'neutral');
+      const pillText = activeTotal > 0
+        ? `${activeTotal} aktive`
+        : `${actions.length} seneste`;
+      setPill(startPill, pillLevel, pillText);
+      setPill(agentsPill, pillLevel, pillText);
+
+      if (agentsSummary) {
+        agentsSummary.textContent = activeTotal > 0
+          ? `${activeHubTasks.length} aktive agent-opgaver og ${activeActions.length} igangværende eller afventende handlinger. Skrivebeskyttet oversigt — godkendelser sker i Web UI eller privat Discord DM.`
+          : `Ingen kørende baggrundsopgaver lige nu. Viser seneste registrerede værktøjsbrug og C28-kvitteringer (${actions.length} af ${Number(actionsData?.total || actions.length)}).`;
+      }
+
+      const buildItem = (entry) => {
+        if (entry.source === 'hub') {
+          const st = String(entry.status || 'queued').toLowerCase();
+          const lvl = st === 'running' || st === 'in_progress' ? 'yellow' : (st === 'completed' || st === 'done' ? 'green' : (st === 'failed' ? 'red' : 'neutral'));
+          return el('article', { class: 'v11-activity-item stack-xs' },
+            el('div', { class: 'card-head' },
+              el('strong', {}, String(entry.title || 'Agent-opgave')),
+              pill(lvl, st === 'running' || st === 'in_progress' ? 'Kører' : st === 'completed' || st === 'done' ? 'Færdig' : st === 'failed' ? 'Fejlet' : 'I kø'),
+            ),
+            el('div', { class: 'v11-activity-meta muted small-text' },
+              el('span', {}, `Agent: ${String(entry.target || 'hub')}`),
+              entry.updatedAt || entry.createdAt ? el('span', {}, formatTimeSafe(entry.updatedAt || entry.createdAt)) : null,
+            ),
+          );
+        }
+        const info = stageInfo(entry.stage);
+        const timeStr = formatTimeSafe(entry.finishedAt || entry.decidedAt || entry.at || entry.createdAt);
+        return el('article', { class: 'v11-activity-item stack-xs' },
+          el('div', { class: 'card-head' },
+            el('strong', {}, String(entry.result || entry.kind || 'Handling')),
+            pill(info.level, info.label),
+          ),
+          el('div', { class: 'v11-activity-meta muted small-text' },
+            el('span', { class: 'mono-data' }, String(entry.id || '')),
+            el('span', {}, `Oprindelse: ${channelLabel(entry.origin)}`),
+            entry.channel ? el('span', {}, `Kanal: ${channelLabel(entry.channel)}`) : null,
+            timeStr ? el('span', {}, timeStr) : null,
+          ),
+        );
+      };
+
+      const combined = [
+        ...activeHubTasks.slice(0, 3).map(t => ({ ...t, source: 'hub' })),
+        ...actions.slice(0, 6).map(a => ({ ...a, source: 'action' })),
+      ];
+
+      if (startList) {
+        if (combined.length === 0) {
+          startList.replaceChildren(el('div', { class: 'muted small-text' }, 'Ingen aktive opgaver eller seneste værktøjskald registreret endnu.'));
+        } else {
+          startList.replaceChildren(...combined.slice(0, 3).map(buildItem));
+        }
+      }
+
+      if (agentsList) {
+        if (combined.length === 0) {
+          agentsList.replaceChildren(el('div', { class: 'muted small-text' }, 'Ingen aktive agent-opgaver eller registrerede værktøjskvitteringer endnu.'));
+        } else {
+          agentsList.replaceChildren(...combined.slice(0, 8).map(buildItem));
+        }
+      }
+    }
+
+    function renderMonitoring({ watchlist, security, topics }) {
+      const intelPill = byId('start-intel-pill');
+      let readyPillars = 0;
+
+      // 1. Virksomhedsovervågning
+      const compPill = byId('start-intel-company-pill');
+      const compBody = byId('start-intel-company-body');
+      if (watchlist && !watchlist._error) {
+        const items = Array.isArray(watchlist.items) ? watchlist.items
+          : (Array.isArray(watchlist.entries) ? watchlist.entries : []);
+        const activeCount = items.filter(i => i && i.enabled !== false).length;
+        if (activeCount > 0) {
+          readyPillars += 1;
+          setPill(compPill, 'green', `${activeCount} overvåges`);
+          if (compBody) compBody.textContent = `${activeCount} virksomheder eller faglige emner i din overvågningsliste. Åbn faglig briefing for verificerede kilder.`;
+        } else {
+          setPill(compPill, 'neutral', 'Ikke opsat');
+          if (compBody) compBody.textContent = 'Ingen virksomheder tilføjet endnu. Tilføj kilder i overvågningslisten uden automatiske opfindelser.';
+        }
+      } else {
+        setPill(compPill, 'neutral', 'Utilgængelig');
+        if (compBody) compBody.textContent = 'Overvågningslisten kunne ikke hentes lige nu.';
+      }
+
+      // 2. Sikkerhedshændelser
+      const secPill = byId('start-intel-security-pill');
+      const secBody = byId('start-intel-security-body');
+      if (security && !security._error) {
+        const events = Array.isArray(security.events) ? security.events
+          : (Array.isArray(security.entries) ? security.entries : []);
+        const warnings = events.filter(e => ['warn', 'warning', 'error', 'critical'].includes(String(e?.severity || '').toLowerCase()));
+        readyPillars += 1;
+        if (warnings.length > 0) {
+          setPill(secPill, 'red', `${warnings.length} advarsler`);
+          const latest = warnings[0];
+          const when = formatTimeSafe(latest?.at || latest?.timestamp);
+          if (secBody) secBody.textContent = `Seneste advarsel: ${String(latest?.event || latest?.type || 'Sikkerhedshændelse')}${when ? ` (${when})` : ''}.`;
+        } else {
+          setPill(secPill, 'green', events.length > 0 ? `${events.length} logget` : 'Ingen advarsler');
+          if (secBody) secBody.textContent = events.length > 0
+            ? `${events.length} seneste sikkerhedshændelser uden advarsler i lokal revisionslog.`
+            : 'Ingen advarsler registreret i lokal sikkerhedslog.';
+        }
+      } else {
+        setPill(secPill, 'neutral', 'Utilgængelig');
+        if (secBody) secBody.textContent = 'Sikkerhedsloggen kunne ikke hentes lige nu.';
+      }
+
+      // 3. Personlige nyheder & emner
+      const newsPill = byId('start-intel-news-pill');
+      const newsBody = byId('start-intel-news-body');
+      if (topics && !topics._error) {
+        const list = Array.isArray(topics.topics) ? topics.topics
+          : (Array.isArray(topics.items) ? topics.items : []);
+        if (list.length > 0) {
+          readyPillars += 1;
+          setPill(newsPill, 'green', `${list.length} emner`);
+          const names = list.slice(0, 2).map(t => String(t?.title || t?.name || t?.query || '').trim()).filter(Boolean).join(', ');
+          if (newsBody) newsBody.textContent = names
+            ? `Aktive emnebriefings: ${names}${list.length > 2 ? ` (+${list.length - 2})` : ''}.`
+            : `${list.length} personlige nyhedsemner er konfigureret.`;
+        } else {
+          setPill(newsPill, 'neutral', 'Ingen emner');
+          if (newsBody) newsBody.textContent = 'Ingen personlige nyhedsemner oprettet endnu. Tilføj emner under Mail & Tjenester.';
+        }
+      } else {
+        setPill(newsPill, 'neutral', 'Utilgængelig');
+        if (newsBody) newsBody.textContent = 'Emnebriefings kunne ikke hentes lige nu.';
+      }
+
+      setPill(intelPill, readyPillars > 0 ? 'green' : 'neutral', `${readyPillars}/3 aktive`);
+    }
+
+    async function refreshStart() {
+      const sessionToken = getToken();
+      if (!sessionToken) return;
+      const reqGen = ++generation;
+      const [pulseRes, actionsRes, hubRes, watchlistRes, securityRes, topicsRes] = await Promise.allSettled([
+        api('/api/assistant/pulse-preview'),
+        api('/api/actions/history'),
+        api('/api/agent-hub'),
+        api('/api/assistant/watchlist'),
+        api('/api/security/audit?limit=5'),
+        api('/api/topics'),
+      ]);
+      if (reqGen !== generation || sessionToken !== getToken()) return;
+
+      if (pulseRes.status === 'fulfilled') renderStartPulse(pulseRes.value, null);
+      else renderStartPulse(null, pulseRes.reason || new Error('Pulse utilgængelig'));
+
+      renderActivityTargets(
+        actionsRes.status === 'fulfilled' ? actionsRes.value : null,
+        hubRes.status === 'fulfilled' ? hubRes.value : null,
+        actionsRes.status === 'rejected' && hubRes.status === 'rejected' ? actionsRes.reason : null,
+      );
+
+      renderMonitoring({
+        watchlist: watchlistRes.status === 'fulfilled' ? watchlistRes.value : { _error: true },
+        security: securityRes.status === 'fulfilled' ? securityRes.value : { _error: true },
+        topics: topicsRes.status === 'fulfilled' ? topicsRes.value : { _error: true },
+      });
+    }
+
+    async function refreshAgentsActivity() {
+      const sessionToken = getToken();
+      if (!sessionToken) return;
+      const reqGen = ++generation;
+      const [actionsRes, hubRes] = await Promise.allSettled([
+        api('/api/actions/history'),
+        api('/api/agent-hub'),
+      ]);
+      if (reqGen !== generation || sessionToken !== getToken()) return;
+      renderActivityTargets(
+        actionsRes.status === 'fulfilled' ? actionsRes.value : null,
+        hubRes.status === 'fulfilled' ? hubRes.value : null,
+        actionsRes.status === 'rejected' && hubRes.status === 'rejected' ? actionsRes.reason : null,
+      );
+    }
+
+    function clearState() {
+      generation += 1;
+      byId('start-pulse-list')?.replaceChildren();
+      const pNote = byId('start-pulse-note');
+      if (pNote) pNote.textContent = '';
+      setPill(byId('start-pulse-pill'), 'neutral', 'Henter …');
+      byId('start-activity-list')?.replaceChildren();
+      setPill(byId('start-activity-pill'), 'neutral', 'Henter …');
+      byId('agents-activity-list')?.replaceChildren();
+      const aSum = byId('agents-activity-summary');
+      if (aSum) aSum.textContent = '';
+      setPill(byId('agents-activity-pill'), 'neutral', 'Henter …');
+      for (const id of ['start-intel-company-body', 'start-intel-security-body', 'start-intel-news-body']) {
+        const node = byId(id);
+        if (node) node.textContent = '';
+      }
+      setPill(byId('start-intel-pill'), 'neutral', 'v11.0');
+    }
+
+    byId('start-refresh-btn')?.addEventListener('click', () => {
+      if (isStartActive?.()) refreshStart();
+    });
+    byId('agents-activity-refresh')?.addEventListener('click', () => {
+      if (isAgentsActive?.()) refreshAgentsActivity();
+    });
+
+    return Object.freeze({
+      refreshStart,
+      refreshAgentsActivity,
+      clearState,
+    });
+  }
+
+  globalThis.JarvisV11Hub = Object.freeze({ mount });
+})();
