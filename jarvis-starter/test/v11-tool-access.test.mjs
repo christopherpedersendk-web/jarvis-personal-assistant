@@ -22,6 +22,12 @@ test('C29 every registered definition has a safe owner projection and isolated m
 });
 test('C29 skills and configured adapters never imply successful operations',()=>{
   assert.equal(toolAccess('search_web',context).reason,'gateway_verified');
+  assert.equal(toolAccess('search_web',context).state,'unverified');
+  for(const [searchState,reason] of [['empty','search_no_sources'],['failed','search_failed'],['stale','search_evidence_stale'],['verified','search_sources_verified']]) {
+    const result=toolAccess('search_web',{...context,gateway:{...context.gateway,searchState,searchCheckedAt:'2026-12-30T12:00:00Z'}});
+    assert.equal(result.reason,reason);assert.equal(result.state,searchState==='verified'?'verified':'unverified');
+    assert.equal(result.allowed,true);assert.equal(result.provider,'openclaw');
+  }
   assert.equal(toolAccess('search_web',{...context,gateway:{enabled:true,verified:false}}).state,'unverified');
   assert.equal(toolAccess('run_openclaw_skill',context).state,'unverified');
   assert.equal(toolAccess('get_delivery_slots',context).state,'configured');

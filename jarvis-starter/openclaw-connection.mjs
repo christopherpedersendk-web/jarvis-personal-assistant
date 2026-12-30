@@ -4,15 +4,16 @@ import { webChatLocalOnly } from './privacy.mjs';
 const fail = message => { throw Object.assign(new Error(message), { safeMessage: message }); };
 const validCredential = value => typeof value === 'string' && /^[!-~]{32,1024}$/.test(value);
 const fresh = at => at && Date.now() - Date.parse(at) < 60_000;
+const SEARCH_EVIDENCE_TTL_MS = 15 * 60_000;
 
 // The owner may supply a new credential for a loopback port. A stored
 // credential is never reused at another address. Host settings take priority.
 export function createOpenClawConnection({ vault, control, env = process.env, fetcher = fetch,
-  hostBrowser, makeBrowser, setBrowser }) {
+  hostBrowser, makeBrowser, setBrowser, now = Date.now }) {
   const managed = env.OPENJARVIS_ENABLED !== undefined;
   const managedBrowser = env.JARVIS_OPENCLAW_CONTAINER !== undefined || env.JARVIS_OPENCLAW_BROWSER !== undefined;
   let saved = vault.openClawInternal(), browser = hostBrowser, busy = false;
-  let lastSearch = null, browserCheck = null;
+  let lastSearch = null, browserCheck = null, searchSequence = 0;
   function build(config) {
     const settings = !managed && config.token ? {
       OPENJARVIS_ENABLED:'yes', OPENJARVIS_GATEWAY_MODE:'restricted-v1',
@@ -38,23 +39,30 @@ export function createOpenClawConnection({ vault, control, env = process.env, fe
     const product = browserCheck && fresh(browserCheck.at)
       ? browserCheck.ok ? 'Miljø kontrolleret · ingen side læst' : (browser ? 'Aktiveret' : 'Fra') + ' · miljøkontrol mislykkedes'
       : browser ? 'Aktiveret · ikke kontrolleret' : 'Fra';
-    const test = lastSearch ? (lastSearch.ok ? 'Kilder modtaget' : 'Ingen bekræftede kilder') + ' · ' + lastSearch.at : 'Ingen søgning testet';
+    const age = lastSearch ? now() - Date.parse(lastSearch.at) : null;
+    const searchState = !s.enabled ? 'not_configured' : !lastSearch ? 'unchecked'
+      : !Number.isFinite(age) || age < 0 || age > SEARCH_EVIDENCE_TTL_MS ? 'stale' : lastSearch.state;
+    const testLabel = {unchecked:'Ingen søgning testet',not_configured:'OpenClaw-søgning slået fra',
+      verified:'Kilder modtaget',empty:'Ingen bekræftede kilder',failed:'Seneste søgning mislykkedes',stale:'Søgekontrol forældet'}[searchState];
+    const test = testLabel + (lastSearch ? ' · ' + lastSearch.at : '');
     return { managed, managedBrowser, enabled:s.enabled, verified, browserEnabled:Boolean(browser),
       browserSaved:!managedBrowser && Boolean(saved.browser), port:managed ? null : saved.port || 18790,
-      localOnly:webChatLocalOnly(env), search, product, test, checkedAt:s.lastCheckedAt };
+      localOnly:webChatLocalOnly(env), search, product, test, checkedAt:s.lastCheckedAt,
+      searchState, searchCheckedAt:lastSearch?.at || null };
   }
 
   async function search(query, count) {
     const current = client;
     if (webChatLocalOnly(env)) fail('Ekstern søgning er blokeret i lokal tilstand.');
-    let ok = false;
+    const sequence = ++searchSequence;
+    let state = 'failed';
     try {
       const result = await current.search(query,count);
       if (client !== current) fail('Forbindelsen er ændret. Prøv igen.');
-      ok = Boolean(result.sources?.length);
+      state = result.sources?.length ? 'verified' : 'empty';
       return result;
     } finally {
-      if (client === current) lastSearch = {ok, at:new Date().toISOString()};
+      if (client === current && searchSequence === sequence) lastSearch = {state, at:new Date(now()).toISOString()};
     }
   }
 
@@ -93,7 +101,8 @@ export function createOpenClawConnection({ vault, control, env = process.env, fe
         await client.inspect();
       } else if (action === 'test') {
         if (!client.status().enabled) fail('Tilslut OpenClaw først.');
-        try { await search('OpenClaw documentation', 1); }
+        try { const result = await search('OpenClaw documentation', 1);
+          if (!result.sources?.length) fail('Ingen bekræftede kilder.'); }
         catch { fail('OpenClaw-søgning mislykkedes. Kontrollér gateway og søgeudbyder.'); }
       } else if (action === 'browserOn' || action === 'browserOff' || action === 'browserCheck') {
         if (managedBrowser && action !== 'browserCheck') fail('Produktbrowseren styres på serveren.');

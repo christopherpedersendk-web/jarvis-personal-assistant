@@ -95,3 +95,10 @@ Stop new scheduled and device work before restoring the previous build. Preserve
 ## v9.8.0 candidate · 19 December 2026
 
 [Candidate runbook](../releases/v9.8.0-candidate.md). Guided Movia call selection, per-row verification, opt-in Python provisioning, Python-capable staging and read-only deployment checks. The local rehearsal used simulated Git, Docker and health responses with temporary state. Host acceptance, live mapping, backup restore and actual rollback remain open. No tag, deployment or device change.
+
+## v10.5.1 follow-up — 30 December 2026
+
+[Home Assistant & dynamic kiosk coordination](../v10.5.1/kiosk-home.md):
+opt-in shared Sonos metadata, scoped fresh HA actions, media focus hints,
+mobile Safari navigation, and deployment receipt visibility. Physical display
+and live Movia acceptance remain independent; no firmware flash or release.
