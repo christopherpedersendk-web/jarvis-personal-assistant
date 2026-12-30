@@ -1,5 +1,6 @@
 import { createRecoveryCentre } from './recovery-centre.mjs';
 import { ownerDay, reviewCommitment, formatOwnerDay } from './owner-day.mjs';
+import { buildOwnerStart } from './owner-start.mjs';
 import { changeRecommendation } from './recommendation-controls.mjs';
 import { buildTodayOverview, planningInsights } from './planning-advisor.mjs';
 import { createOwnerReview, decisionFeed, actionHistory, recoverInterruptedDecisions } from './owner-review.mjs';
@@ -3447,7 +3448,7 @@ const apiRouteHandlers = [
   }),
 ];
 
-function pendingOverview() {
+function pendingOverview(now = Date.now()) {
   return approvalSummary({
     secretary: state.approvals,
     groceries: groceryMcp.status().proposals,
@@ -3457,7 +3458,7 @@ function pendingOverview() {
     energy: state.elspotProposals,
     mcp: state.mcpRegistry?.approvals || [],
     playbook: state.playbookDrafts || [],
-  });
+  }, now);
 }
 
 function getPendingApprovalsCount() {
@@ -3939,6 +3940,14 @@ async function route(req, res) {
         }
         return json(res, 200, briefing);
       } catch (error) { return json(res, 500, { error: error.message }); }
+    }
+    if (path === '/api/assistant/start') {
+      if (req.method !== 'GET') return json(res, 405, { error: 'Kun læsning.' });
+      if (req.url.includes('?')) return json(res, 400, { error: 'Ingen søgeparametre.' });
+      return json(res, 200, buildOwnerStart({
+        scope: 'owner', now: new Date(), getDay: currentOwnerDay, getApprovals: pendingOverview,
+        stopped: providerControl.isStopped(), secrets: knownSecrets(),
+      }), { 'Cache-Control': 'private, no-store' });
     }
     if (req.method === 'GET' && path === '/api/intelligence/day') {
       return json(res, 200, currentOwnerDay());
