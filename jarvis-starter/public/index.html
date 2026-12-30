@@ -103,6 +103,7 @@
       </a>
       <div class="mobile-header-actions">
         <button id="mobile-search-open" type="button" class="ghost compact-btn" aria-label="Søg i ASTINUS">Søg</button>
+        <button id="mobile-header-menu" type="button" class="secondary compact-btn" aria-controls="mobile-more-sheet" aria-label="Åbn navigation">Menu</button>
       </div>
     </header>
 
@@ -2171,9 +2172,25 @@
         <button id="mobile-more-close" type="button" class="ghost compact-btn" aria-label="Luk menu">Luk</button>
       </div>
       <nav class="mobile-more-list" aria-label="Flere visninger">
+        <a href="?view=start" class="mobile-more-link" data-view="start">
+          <strong>Start</strong>
+          <span class="muted small-text">Dagens prioriteter og hurtig adgang</span>
+        </a>
+        <a href="?view=home" class="mobile-more-link" data-view="home">
+          <strong>Planlægning &amp; samtale</strong>
+          <span class="muted small-text">Samtale, kalender, Pulse og briefing</span>
+        </a>
         <a href="?view=home&amp;attention=1" class="mobile-more-link" data-view="home" data-attention="1">
           <strong>Beslutninger &amp; indbakke</strong>
           <span class="muted small-text">Godkendelser, kvitteringer og opfølgninger</span>
+        </a>
+        <a href="?view=food&amp;tab=meals" class="mobile-more-link" data-view="food">
+          <strong>Mad &amp; indkøb</strong>
+          <span class="muted small-text">Madplan, indkøbsliste og kvitteringer</span>
+        </a>
+        <a href="?view=home-network" class="mobile-more-link" data-view="home-network">
+          <strong>Hjem &amp; netværk</strong>
+          <span class="muted small-text">Sonos, Hue, energi og dagens plan</span>
         </a>
         <a href="?view=agents" class="mobile-more-link" data-view="agents">
           <strong>Agenter &amp; indstillinger</strong>

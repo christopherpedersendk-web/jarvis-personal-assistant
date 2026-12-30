@@ -243,13 +243,23 @@
   }
 }
 
-/* Mobile (390px & 320px) — viewport-locked flex shell so iOS Safari never detaches or hides header/bottom nav */
+/* Mobile (390px & 320px) — lock html/body and fit .app-shell to 100dvh (without bottom: 0) so iOS Safari never stretches .mobile-nav behind Safari's toolbar */
 @media (max-width: 767px) {
+  html,
+  body {
+    height: 100%;
+    width: 100%;
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
+
   .app-shell {
     position: fixed;
-    inset: 0;
+    top: 0;
+    left: 0;
+    right: 0;
     width: 100%;
-    height: 100vh;
+    height: 100%;
     height: 100dvh;
     display: flex;
     flex-direction: column;
@@ -272,6 +282,9 @@
     align-items: center;
     justify-content: space-between;
     gap: var(--space-2);
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
   }
 
   .mobile-header-actions {
@@ -314,12 +327,15 @@
     position: relative;
     width: 100%;
     z-index: 60;
-    min-height: calc(var(--mobile-nav-h) + env(safe-area-inset-bottom, 0px));
-    padding: 0 env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+    min-height: calc(var(--mobile-nav-h) + max(6px, env(safe-area-inset-bottom, 0px)));
+    padding: 0 env(safe-area-inset-right, 0px) max(6px, env(safe-area-inset-bottom, 0px)) env(safe-area-inset-left, 0px);
     background: var(--surface);
     border-top: 1px solid var(--border);
     display: grid;
     grid-template-columns: repeat(5, minmax(0, 1fr));
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
   }
 
   .mobile-nav-link {
