@@ -86,3 +86,29 @@ test('bundled restricted-v1 gateway accepts smaller display limits via the fixed
   assert.equal(result.sources.length,1);
   assert.equal(result.provider,'openclaw');
 });
+
+test('gateway and actual public search evidence remain independent; empty test fails and evidence expires',async()=>{
+  let now=Date.now(), mode='empty', requests=0;
+  const controlled=fn=>fn(new AbortController().signal);
+  const c=createOpenClawConnection({
+    env:{},now:()=>now,vault:{openClawInternal:()=>({}),setOpenClaw:async()=>{}},
+    control:{assertAllowed(){},controlled,externalSearch:controlled},
+    fetcher:async(url)=>{
+      if(url.pathname==='/health')return Response.json({status:'ready',runtimeVersion:'2026.11.1',contractVersion:1,tools:['web_search']});
+      requests++;
+      return Response.json({ok:true,result:mode==='failed'?{isError:true,error:'private error'}:
+        mode==='empty'?{results:[]}:{results:[{url:'https://example.org/article'}]}});
+    }
+  });
+  await c.action(connect);
+  assert.equal(c.snapshot().verified,true);assert.equal(c.snapshot().searchState,'unchecked');
+  await assert.rejects(c.action({action:'test'}),/mislykkedes/);
+  assert.equal(c.snapshot().searchState,'empty');assert.equal(c.snapshot().verified,true);
+  mode='failed';await assert.rejects(c.search('public topic'));
+  assert.equal(c.snapshot().searchState,'failed');assert.equal(c.snapshot().verified,true);
+  assert.doesNotMatch(JSON.stringify(c.snapshot()),/private error|public topic/);
+  mode='ok';await c.search('public topic');
+  assert.equal(c.snapshot().searchState,'verified');assert.equal(requests,3);
+  now+=16*60_000;assert.equal(c.snapshot().searchState,'stale');
+  await c.action({action:'disconnect'});assert.equal(c.snapshot().searchState,'not_configured');
+});

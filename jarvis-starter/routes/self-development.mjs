@@ -62,7 +62,7 @@ export function createSelfDevelopmentRoutes({
     }
 
     if (req.method === 'GET' && path === '/api/updates') {
-      json(res, 200, updates.snapshot());
+      json(res, 200, { ...updates.snapshot(), ...(typeof updates.deploymentStatus === 'function' ? { deployment: await updates.deploymentStatus() } : {}) });
       return true;
     }
     if (req.method === 'POST' && path === '/api/updates/action') {

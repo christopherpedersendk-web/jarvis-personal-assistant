@@ -286,9 +286,12 @@ test('kiosk-controller sonos_zone snapshot projection, compact byte budget, empt
     ],
   }, { strict: true });
 
+  const getHomeControl = async () => ({ explicitHomeWriteAllowlist: true, allowHomeWrites: true, writeConfigured: true,
+    allowedEntityIds: ['media_player.kokken', 'media_player.stue','media_player.alrum'] });
   const snap = await buildKioskSnapshot({
+    getHomeControl,
     layout,
-    device: { id: 'dev-1', name: 'Køkken 4"', scopes: ['read:snapshot', 'act:smarthome'] },
+    device: { id: 'dev-1', name: 'Køkken 4"', scopes: ['read:snapshot', 'read:media', 'act:smarthome'] },
     getHomeState: async () => homeState,
     includeMedia: true,
     now,
@@ -309,7 +312,7 @@ test('kiosk-controller sonos_zone snapshot projection, compact byte budget, empt
   assert.equal(idleTile.sub, 'Vælg musik på telefonen');
   assert.equal(idleTile.action, null);
 
-  // Read-only device sees Now Playing but gets action: null
+  // Selected read-only device preview has no private title, but owner inventory stays available.
   const roSnap = await buildKioskSnapshot({
     layout,
     device: { id: 'dev-ro', name: 'Entré', scopes: ['read:snapshot'] },
@@ -319,11 +322,33 @@ test('kiosk-controller sonos_zone snapshot projection, compact byte budget, empt
   });
   assert.equal(roSnap.layout.pages[0].tiles[0].action, null);
   assert.equal(roSnap.media.canControl, false);
+  assert.doesNotMatch(JSON.stringify(roSnap.layout),/Coldplay|Eftermiddag|Clocks/);
+  assert.match(JSON.stringify(roSnap.media),/Eftermiddag/);
+  const noOptInFocus = await buildKioskSnapshot({layout:{...layout,mediaFocus:true},
+    device:{id:'shared',scopes:['read:snapshot']}, getHomeState:async()=>homeState,includeMedia:true,now});
+  assert.equal(noOptInFocus.layout.focus,undefined);
+  assert.doesNotMatch(JSON.stringify(noOptInFocus.layout),/Eftermiddag/);
 
   const sharedSnap=await buildKioskSnapshot({layout,device:{id:'shared',name:'Entré',scopes:['read:snapshot']},
     getHomeState:async()=>homeState,includeMedia:false,now});
   assert.equal(sharedSnap.media,undefined);
   assert.doesNotMatch(JSON.stringify(sharedSnap),/Coldplay|Eftermiddag|Clocks/);
+  const opted = await buildKioskSnapshot({layout:{...layout,mediaFocus:true},
+    device:{id:'shared',name:'Entré',scopes:['read:snapshot','read:media','act:smarthome']},
+    getHomeControl,getHomeState:async()=>homeState,now});
+  assert.equal(opted.media,undefined,'never return full inventory to a device');
+  assert.equal(opted.layout.pages[0].tiles[0].sub,'DR P3 – Eftermiddag');
+  assert.doesNotMatch(JSON.stringify(opted),/Spotify|Live Radio/);
+  assert.deepEqual(opted.layout.focus,{mode:'media',pageId:'music',tileId:'w-auto'});
+  const oldAgent = await buildKioskSnapshot({layout,device:{scopes:['read:snapshot','act:smarthome','read:media']},
+    getHomeState:async()=>homeState,now});
+  assert.equal(oldAgent.layout.pages[0].tiles[0].action,null);
+  const staleOpted = await buildKioskSnapshot({layout:{...layout,mediaFocus:true},
+    device:{scopes:['read:snapshot','read:media','act:smarthome']},
+    getHomeControl,getHomeState:async()=>({...homeState,observedAt:null}),now});
+  assert.equal(staleOpted.layout.focus,undefined);
+  assert.doesNotMatch(JSON.stringify(staleOpted),/Coldplay|Eftermiddag|Clocks/);
+  assert.equal(staleOpted.layout.pages[0].tiles[0].action,null);
   // Stopped state suppresses action
   const stoppedSnap = await buildKioskSnapshot({
     layout,
@@ -546,4 +571,129 @@ test('agents-kiosk.js Sonos zones DOM flow: renders Now Playing, Play/Pause POST
   assert.equal(previewFrame.childElementCount,0);
   assert.equal(zonesList.childElementCount, 0);
   assert.equal(pillEl.textContent, 'Ikke forbundet');
+});
+
+test('LAN agent track actions require fresh opaque observations, explicit permission, supported features and reject replay', async t => {
+  const readToken = 'r'.repeat(40), writeToken = 'w'.repeat(40);
+  const calls = [];
+  let members = ['media_player.kokken'], features = 48, title = 'Track A';
+  const server = createLanAgentServer({readToken, writeToken,
+    homeAssistantUrl: 'http://192.168.1.50:8123', homeAssistantToken: 'ha-secret-token',
+    allowHomeWrites: true, allowedEntityIds: ['media_player.kokken'],
+    fetcher: async (url, init={}) => {
+      if (String(url).endsWith('/api/states')) return {ok:true,json:async()=>[
+        {entity_id:'media_player.kokken',state:'playing',attributes:{media_title:title,media_content_id:'private://secret',supported_features:features,group_members:members}}]};
+      calls.push({url:String(url),body:JSON.parse(init.body)}); return {ok:true};
+    }
+  });
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  t.after(()=>new Promise(resolve=>server.close(resolve)));
+  const base='http://127.0.0.1:'+server.address().port;
+  const get=async path=>(await fetch(base+path,{headers:{Authorization:'Bearer '+readToken}})).json();
+  const post=async (ref,service='media_next_track',token=writeToken)=>fetch(base+'/home/action',{method:'POST',
+    headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+    body:JSON.stringify({domain:'media_player',entityId:'media_player.kokken',service,expectedTrackRef:ref})});
+  const config=(await get('/config')).config;
+  assert.equal(config.agentVersion,'1.2.0');assert.equal(config.homeControlRevision,4);
+  assert.equal((await get('/health')).homeControlRevision,4);
+  const state=await get('/home/state'), zone=state.entities[0];
+  assert.equal(zone.supportsNextTrack,true);assert.equal(zone.supportsPreviousTrack,true);
+  assert.match(zone.trackRef,/^[a-f0-9]{64}$/);assert.doesNotMatch(JSON.stringify(state),/private:\/\/secret|previousTrackRef/);
+  assert.equal((await post(undefined)).status,400);
+  assert.equal((await post(zone.trackRef,'media_next_track',readToken)).status,401);
+  assert.equal((await post('a'.repeat(64))).status,409);
+  features=16;
+  assert.equal((await post(zone.trackRef)).status,409);
+  features=48;members=['media_player.kokken','media_player.secret'];
+  assert.equal((await post(zone.trackRef)).status,403);
+  members=['media_player.kokken']; title='Track B';
+  assert.equal((await post(zone.trackRef)).status,409);
+  const fresh=(await get('/home/state')).entities[0].trackRef;
+  const simultaneous=await Promise.all([post(fresh),post(fresh,'media_previous_track')]);
+  assert.deepEqual(simultaneous.map(r=>r.status).sort(),[200,409]);
+  assert.equal((await post(fresh)).status,409);
+  assert.equal(calls.length,1);assert.deepEqual(calls[0].body,{entity_id:'media_player.kokken'});
+});
+
+test('track controls are additive, capability-gated and never disclose references to read-only kiosks',async()=>{
+  const now=new Date(), trackRef='a'.repeat(64);
+  const layout={pages:[{id:'p',widgets:[{id:'music',type:'sonos_zone',config:{entityId:'media_player.kokken'}}]}]};
+  const config={writeConfigured:true,explicitHomeWriteAllowlist:true,allowHomeWrites:true,allowedEntityIds:['media_player.kokken'],agentVersion:'1.1.0',homeControlRevision:3,mediaTrackControl:true};
+  const getHomeState=async()=>({configured:true,observedAt:now.toISOString(),entities:[{entityId:'media_player.kokken',state:'playing',mediaTitle:'Track',trackRef,supportsNextTrack:true,supportsPreviousTrack:false}]});
+  const opts={layout,now,getHomeState,getHomeControl:async()=>config,device:{scopes:['read:snapshot','act:smarthome']}};
+  const snap=await buildKioskSnapshot(opts);
+  assert.equal(snap.layout.pages[0].tiles[0].media.controls.nextTrack.expectedTrackRef,trackRef);
+  assert.equal(snap.layout.pages[0].tiles[0].media.controls.previousTrack,undefined);
+  const legacy=await buildKioskSnapshot({...opts,getHomeControl:async()=>({...config,homeControlRevision:2})});
+  assert.equal(legacy.layout.pages[0].tiles[0].media.controls?.nextTrack,undefined);
+  const readonly=await buildKioskSnapshot({...opts,device:{scopes:['read:snapshot','read:media']}});
+  assert.doesNotMatch(JSON.stringify(readonly),new RegExp(trackRef));
+  const owner=await buildKioskSnapshot({...opts,includeMedia:true});
+  assert.equal(owner.media.agentVersion,'1.1.0');assert.equal(owner.media.zones[0].trackRef,undefined);
+  assert.equal(owner.media.zones[0].controls.nextTrack.expectedTrackRef,trackRef);
+});
+
+test('LAN brightness control checks fresh on-state, explicit allowlist, dimmability, groups and concurrent writes', async t => {
+  const readToken='r'.repeat(40), writeToken='w'.repeat(40);
+  let state='on', brightness=128, modes=['color_temp'], members, release;
+  const calls=[];
+  const server=createLanAgentServer({readToken,writeToken,homeAssistantUrl:'http://192.168.1.50:8123',
+    homeAssistantToken:'ha-secret',allowHomeWrites:true,allowedEntityIds:['light.stue'],
+    fetcher:async(url,init={})=>{
+      if(String(url).endsWith('/api/states'))return {ok:true,json:async()=>[
+        {entity_id:'light.stue',state,attributes:{brightness,supported_color_modes:modes,entity_id:members}},
+        {entity_id:'light.ikke_tilladt',state:'on',attributes:{brightness:128,supported_color_modes:['brightness']}}]};
+      calls.push(JSON.parse(init.body));
+      await new Promise(resolve=>{release=resolve;});
+      brightness=Math.round(calls.at(-1).brightness_pct*255/100);
+      return {ok:true};
+    }
+  });
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  t.after(()=>new Promise(resolve=>server.close(resolve)));
+  const base='http://127.0.0.1:'+server.address().port;
+  const get=async path=>(await fetch(base+path,{headers:{Authorization:'Bearer '+readToken}})).json();
+  const post=async(extra={},token=writeToken)=>fetch(base+'/home/action',{method:'POST',
+    headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+    body:JSON.stringify({domain:'light',service:'turn_on',entityId:'light.stue',brightnessPct:60,expectedBrightnessPct:50,...extra})});
+  assert.equal((await get('/config')).config.lightBrightnessControl,true);
+  const target=(await get('/home/state')).entities[0];
+  assert.equal(target.brightnessPct,50);assert.equal(target.supportsBrightness,true);assert.equal(target.lightGroup,false);
+  assert.equal((await post({},readToken)).status,401);
+  assert.equal((await post({entityId:'light.ikke_tilladt'})).status,403);
+  for(const bad of [{brightnessPct:0},{brightnessPct:101},{brightnessPct:'60'},{expectedBrightnessPct:undefined},{service:'turn_off'},{brightnessPct:50}])
+    assert.equal((await post(bad)).status,400);
+  state='off';assert.equal((await post()).status,409);state='on';
+  modes=['onoff'];assert.equal((await post()).status,409);modes=['brightness'];
+  members=['light.ikke_tilladt'];assert.equal((await post()).status,403);members=undefined;
+  assert.equal((await post({expectedBrightnessPct:40})).status,409);
+  const first=post();
+  while(!release) await new Promise(resolve=>setTimeout(resolve,1));
+  assert.equal((await post()).status,409);
+  release();assert.equal((await first).status,200);
+  assert.equal((await post()).status,409);
+  assert.deepEqual(calls,[{entity_id:'light.stue',brightness_pct:60}]);
+});
+
+test('kiosk light brightness controls require opt-in toggle widget, modern agent and exact observed state',async()=>{
+  const now=new Date();
+  const config={writeConfigured:true,explicitHomeWriteAllowlist:true,allowHomeWrites:true,
+    allowedEntityIds:['light.stue'],homeControlRevision:4,lightBrightnessControl:true};
+  const layout={pages:[{id:'p',widgets:[{id:'light',type:'ha_action',config:{entityId:'light.stue',domain:'light',service:'toggle'}}]}]};
+  const target={entityId:'light.stue',state:'on',brightnessPct:50,supportsBrightness:true,lightGroup:false};
+  const opts={layout,now,getHomeControl:async()=>config,getHomeState:async()=>({configured:true,observedAt:now.toISOString(),entities:[target]}),
+    device:{scopes:['read:snapshot','act:smarthome']}};
+  const snap=await buildKioskSnapshot(opts);
+  const tile=snap.layout.pages[0].tiles[0];
+  assert.equal(tile.action.service,'turn_off');
+  assert.equal(tile.light.brightnessPct,50);
+  assert.deepEqual(tile.light.controls.brightnessUp,{type:'ha_action',domain:'light',service:'turn_on',entityId:'light.stue',brightnessPct:60,expectedBrightnessPct:50});
+  const old=await buildKioskSnapshot({...opts,getHomeControl:async()=>({...config,homeControlRevision:3})});
+  assert.equal(old.layout.pages[0].tiles[0].light.controls,undefined);
+  const readonly=await buildKioskSnapshot({...opts,device:{scopes:['read:snapshot']}});
+  assert.equal(readonly.layout.pages[0].tiles[0].light.controls,undefined);
+  const grouped=await buildKioskSnapshot({...opts,getHomeState:async()=>({configured:true,observedAt:now.toISOString(),entities:[{...target,lightGroup:true}]})});
+  assert.equal(grouped.layout.pages[0].tiles[0].light.controls,undefined);
+  const owner=await buildKioskSnapshot({...opts,includeMedia:true});
+  assert.equal(owner.home.targets[0].controls.brightnessDown.brightnessPct,40);
 });

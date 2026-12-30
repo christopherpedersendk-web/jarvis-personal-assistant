@@ -4,7 +4,7 @@ import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import {
   analyzeLanSecurity,
@@ -18,13 +18,20 @@ import {
 
 const execFileAsync = promisify(execFile);
 
+const LAN_AGENT_VERSION = '1.2.0';
+const HOME_CONTROL_REVISION = 4;
+const TRACK_SERVICES = new Set(['media_next_track', 'media_previous_track']);
+const TRACK_REF_RE = /^[a-f0-9]{64}$/;
+const DIMMABLE_COLOR_MODES = new Set(['brightness','color_temp','hs','xy','rgb','rgbw','rgbww','white']);
+const brightnessPercent = value => Number.isInteger(value) && value >= 1 && value <= 255 ? Math.max(1, Math.round(value * 100 / 255)) : null;
+const validBrightness = value => Number.isInteger(value) && value >= 1 && value <= 100;
 const ALLOWED_HA_READ_DOMAINS = new Set(['sensor', 'binary_sensor', 'light', 'climate', 'media_player', 'switch', 'scene']);
 const ALLOWED_HA_WRITE_SERVICES = Object.freeze({
   light: new Set(['turn_on', 'turn_off']),
   switch: new Set(['turn_on', 'turn_off']),
   scene: new Set(['turn_on']),
   climate: new Set(['set_temperature']),
-  media_player: new Set(['media_play', 'media_pause', 'volume_set']),
+  media_player: new Set(['media_play', 'media_pause', 'volume_set', ...TRACK_SERVICES]),
   tts: new Set(['speak', 'google_translate_say']),
 });
 const DOMAIN_PATTERN = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i;
@@ -244,6 +251,11 @@ export function createLanAgentServer({
     blockedDomains: Array.isArray(initialPushed?.blockedDomains) ? initialPushed.blockedDomains.slice(0, MAX_BLOCKED_DOMAINS) : [],
   };
 
+  const trackSecret = randomBytes(32);
+  const claimedTrackRefs = new Map();
+  const recentTrackGroups = new Map();
+  const pendingBrightness = new Set();
+
   function publicConfig() {
     return {
       homeAssistantUrl: liveCfg.homeAssistantUrl,
@@ -254,6 +266,10 @@ export function createLanAgentServer({
       piholeConfigured: Boolean(liveCfg.piholeApiUrl),
       allowHomeWrites: liveCfg.allowHomeWrites,
       explicitHomeWriteAllowlist: true,
+      agentVersion: LAN_AGENT_VERSION,
+      homeControlRevision: HOME_CONTROL_REVISION,
+      mediaTrackControl: true,
+      lightBrightnessControl: true,
       allowPiholeWrites: liveCfg.allowPiholeWrites,
       allowedEntityIds: [...liveCfg.allowedEntityIds],
     };
@@ -347,7 +363,7 @@ export function createLanAgentServer({
     }
   }
 
-  async function fetchHomeAssistantStates() {
+  async function fetchHomeAssistantStates({ includePreviousTrackRef = false } = {}) {
     if (!liveCfg.homeAssistantUrl || !liveCfg.homeAssistantToken) {
       return { configured: false, entities: [] };
     }
@@ -360,6 +376,7 @@ export function createLanAgentServer({
       throw Object.assign(new Error(`Home Assistant svarede med HTTP ${response.status}.`), { status: 502 });
     }
     const allStates = await response.json();
+    const trackBucket = Math.floor(Date.now() / 30000);
     const allowlist = new Set(liveCfg.allowedEntityIds);
     const entities = (Array.isArray(allStates) ? allStates : [])
       .filter(item => {
@@ -382,6 +399,14 @@ export function createLanAgentServer({
           deviceClass: attrs.device_class || null,
           lastChanged: item.last_changed || null,
         };
+        if (domain === 'light') {
+          base.brightnessPct = item.state === 'on' ? brightnessPercent(attrs.brightness) : null;
+          base.supportsBrightness = Array.isArray(attrs.supported_color_modes)
+            && attrs.supported_color_modes.some(mode => DIMMABLE_COLOR_MODES.has(mode));
+          // HA groups can change multiple lights. This increment supports only targets
+          // without a reported member list; never expose member IDs to kiosks.
+          base.lightGroup = attrs.entity_id != null && (!Array.isArray(attrs.entity_id) || attrs.entity_id.length > 0);
+        }
         if (domain === 'media_player') {
           const vol = Number(attrs.volume_level);
           const groupMembers = Array.isArray(attrs.group_members)
@@ -396,6 +421,19 @@ export function createLanAgentServer({
           base.source = cleanText(attrs.source, 80) || null;
           base.volumeLevel = attrs.volume_level != null && Number.isFinite(vol) && vol >= 0 && vol <= 1 ? Math.round(vol * 100) / 100 : null;
           base.groupMembers = groupMembers;
+          base.groupMembersComplete = !Array.isArray(attrs.group_members) || attrs.group_members.length === groupMembers.length;
+          const features = Number.isSafeInteger(attrs.supported_features) && attrs.supported_features >= 0 ? attrs.supported_features : 0;
+          base.supportsNextTrack = Boolean(features & 32);
+          base.supportsPreviousTrack = Boolean(features & 16);
+          if ((base.supportsNextTrack || base.supportsPreviousTrack) && ['playing', 'paused'].includes(item.state)
+              && (attrs.media_content_id || base.mediaTitle)) {
+            const observation = [base.entityId, item.state, String(attrs.media_content_id || '').slice(0, 2048),
+              base.mediaTitle, base.mediaArtist, base.source, item.last_changed || '', item.attributes?.media_position_updated_at || '',
+              [...groupMembers].sort()];
+            const ref = bucket => createHmac('sha256', trackSecret).update(JSON.stringify([bucket, observation])).digest('hex');
+            base.trackRef = ref(trackBucket);
+            if (includePreviousTrackRef) base.previousTrackRef = ref(trackBucket - 1);
+          }
         }
         return base;
       });
@@ -427,6 +465,8 @@ export function createLanAgentServer({
         return sendJson(res, 200, {
           ok: true,
           agent: 'jarvis-lan-agent',
+          agentVersion: LAN_AGENT_VERSION,
+          homeControlRevision: HOME_CONTROL_REVISION,
           hostname: os.hostname(),
           uptimeSeconds: Math.floor(os.uptime()),
           loadAvg: os.loadavg().map(v => Math.round(v * 100) / 100),
@@ -437,6 +477,8 @@ export function createLanAgentServer({
             piholeConfigured: Boolean(liveCfg.piholeApiUrl),
             homeAssistantConfigured: Boolean(liveCfg.homeAssistantUrl && liveCfg.homeAssistantToken),
             homeWritesEnabled: Boolean(liveCfg.allowHomeWrites && writeToken),
+            mediaTrackControl: true,
+            lightBrightnessControl: true,
             piholeWritesEnabled: Boolean(liveCfg.allowPiholeWrites && writeToken),
             pushQueueEnabled: Boolean(writeToken),
           },
@@ -717,6 +759,12 @@ export function createLanAgentServer({
         if ((input.requireExplicitAllowlist === true || allowlist.size > 0) && !allowlist.has(entityId)) {
           return sendJson(res, 403, { error: 'Enheden ligger uden for den godkendte allowlist.' });
         }
+        if (input.requiredMediaGroup !== undefined) {
+          const members = input.requiredMediaGroup;
+          if (domain !== 'media_player' || !Array.isArray(members) || members.length > 12
+              || members.some(id => typeof id !== 'string' || !/^media_player\.[a-z0-9_]{1,64}$/.test(id) || !allowlist.has(id)))
+            return sendJson(res, 403, { error: 'En eller flere grupperede Sonos-zoner er ikke godkendt.' });
+        }
         const payload = { entity_id: entityId };
         if (domain === 'climate' && service === 'set_temperature') {
           const temp = Number(input.temperature);
@@ -726,8 +774,8 @@ export function createLanAgentServer({
           payload.temperature = temp;
         }
         if (domain === 'media_player' && service === 'volume_set') {
-          const level = Number(input.volumeLevel);
-          if (!Number.isFinite(level) || level < 0 || level > 0.85) {
+          const level = input.volumeLevel;
+          if (typeof level !== 'number' || !Number.isFinite(level) || level < 0 || level > 0.85) {
             return sendJson(res, 400, { error: 'Lydstyrke skal være mellem 0 og 0,85.' });
           }
           payload.volume_level = level;
@@ -738,6 +786,66 @@ export function createLanAgentServer({
             return sendJson(res, 400, { error: 'TTS-besked skal være 1–240 tegn.' });
           }
           payload.message = msg;
+        }
+        const isBrightness = input.brightnessPct !== undefined || input.expectedBrightnessPct !== undefined;
+        if (isBrightness) {
+          if (domain !== 'light' || service !== 'turn_on' || !validBrightness(input.brightnessPct)
+              || !validBrightness(input.expectedBrightnessPct) || input.brightnessPct === input.expectedBrightnessPct)
+            return sendJson(res, 400, { error: 'Ugyldig lysstyrke. Angiv to forskellige hele procenter mellem 1 og 100.' });
+          if (!allowlist.has(entityId))
+            return sendJson(res, 403, { error: 'Lyskilden er ikke eksplicit godkendt.' });
+          if (pendingBrightness.has(entityId))
+            return sendJson(res, 409, { error: 'Lysstyrken er allerede under ændring.' });
+          const origin = liveCfg.homeAssistantUrl;
+          const token = liveCfg.homeAssistantToken;
+          // Hold a per-target claim across preflight and dispatch.
+          pendingBrightness.add(entityId);
+          try {
+            const observed = await fetchHomeAssistantStates();
+            const target = observed.entities.find(e => e.entityId === entityId);
+            if (!liveCfg.allowHomeWrites || liveCfg.homeAssistantUrl !== origin || liveCfg.homeAssistantToken !== token
+                || !liveCfg.allowedEntityIds.includes(entityId) || !target || target.lightGroup)
+              return sendJson(res, 403, { error: 'Lyskilden eller gruppen er ikke godkendt.' });
+            if (target.state !== 'on' || target.supportsBrightness !== true || target.brightnessPct !== input.expectedBrightnessPct)
+              return sendJson(res, 409, { error: 'Lysstatus er ændret eller lysstyrke understøttes ikke.' });
+            const response = await fetcher(new URL('/api/services/light/turn_on', origin), {
+              method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+              body: JSON.stringify({entity_id:entityId, brightness_pct:input.brightnessPct}), redirect:'error', signal:AbortSignal.timeout(8000)
+            });
+            if (!response.ok) return sendJson(res, 502, {error:'Home Assistant afviste lysstyrken.'});
+            return sendJson(res, 200, {ok:true,domain,service,entityId,brightnessPct:input.brightnessPct});
+          } finally { pendingBrightness.delete(entityId); }
+        }
+        if (TRACK_SERVICES.has(service)) {
+          if (!TRACK_REF_RE.test(typeof input.expectedTrackRef === 'string' ? input.expectedTrackRef : ''))
+            return sendJson(res, 400, { error: 'Nummerskift kræver en frisk afspilningsreference.' });
+          if (!allowlist.has(entityId))
+            return sendJson(res, 403, { error: 'Enheden er ikke eksplicit godkendt.' });
+          const origin = liveCfg.homeAssistantUrl;
+          const token = liveCfg.homeAssistantToken;
+          const observed = await fetchHomeAssistantStates({ includePreviousTrackRef: true });
+          const zone = observed.entities.find(e => e.entityId === entityId);
+          const freshAllowlist = new Set(liveCfg.allowedEntityIds);
+          if (!liveCfg.allowHomeWrites || liveCfg.homeAssistantUrl !== origin || liveCfg.homeAssistantToken !== token
+              || !freshAllowlist.has(entityId) || !zone || !zone.groupMembersComplete
+              || !zone.groupMembers.every(id => freshAllowlist.has(id)))
+            return sendJson(res, 403, { error: 'Sonos-zonen eller gruppen er ikke godkendt.' });
+          const supported = service === 'media_next_track' ? zone.supportsNextTrack : zone.supportsPreviousTrack;
+          if (!supported || !zone.trackRef || ![zone.trackRef, zone.previousTrackRef].includes(input.expectedTrackRef))
+            return sendJson(res, 409, { error: 'Afspilningen er ændret eller understøtter ikke nummerskift.' });
+          const now = Date.now();
+          for (const [ref, until] of claimedTrackRefs) if (until <= now) claimedTrackRefs.delete(ref);
+          for (const [group, until] of recentTrackGroups) if (until <= now) recentTrackGroups.delete(group);
+          const group = [...new Set([entityId, ...zone.groupMembers])].sort().join(',');
+          if (claimedTrackRefs.has(zone.trackRef) || claimedTrackRefs.has(zone.previousTrackRef)
+              || recentTrackGroups.has(group) || claimedTrackRefs.size >= 254)
+            return sendJson(res, 409, { error: 'Nummerskift er allerede sendt. Opdatér afspilningsstatus.' });
+          // Claim both time buckets before network I/O; never retry an uncertain skip.
+          claimedTrackRefs.set(zone.trackRef, now + 70000);
+          claimedTrackRefs.set(zone.previousTrackRef, now + 70000);
+          recentTrackGroups.set(group, now + 10000);
+        } else if (input.expectedTrackRef !== undefined) {
+          return sendJson(res, 400, { error: 'Afspilningsreference er kun gyldig ved nummerskift.' });
         }
         const response = await fetcher(new URL(`/api/services/${domain}/${service}`, liveCfg.homeAssistantUrl), {
           method: 'POST',
