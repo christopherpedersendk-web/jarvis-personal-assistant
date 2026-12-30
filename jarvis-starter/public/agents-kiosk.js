@@ -128,10 +128,19 @@
   const SONOS_CONTROL_LABELS = Object.freeze({
     controllable: 'Kan styres',
     read_only: 'Kun visning',
+    group_blocked: 'Gruppe blokeret',
     empty_queue: 'Ingen aktiv kø',
     stale: 'Forældet',
     stopped: 'Stoppet',
     unavailable: 'Utilgængelig',
+  });
+
+  const BACKEND_CONTROL_STATUS_HINTS = Object.freeze({
+    'outdated-agent': 'LAN-agenten på værten skal opdateres/genstartes før udvidet styring er aktiv.',
+    'write-token-missing': 'Skrivetoken mangler på LAN-agenten — kun visning.',
+    'writes-disabled': 'Skriveadgang til Home Assistant er slået fra — kun visning.',
+    'allowlist-empty': 'Ingen tilladte HA-enheder på allowlist — kun visning.',
+    'scope-denied': 'Kræver Smart Home-tilladelse — kun visning.',
   });
 
   function clampVolumeLevel(rawPct) {
@@ -165,6 +174,8 @@
         stale: false,
         canControl: false,
         anyControllable: false,
+        backendControlStatus: '',
+        controlHint: '',
         observedText: '',
         zones: [],
       };
@@ -177,11 +188,17 @@
         stale: false,
         canControl: false,
         anyControllable: false,
+        backendControlStatus: String(rawMedia.controlStatus || ''),
+        controlHint: '',
         observedText: '',
         zones: [],
       };
     }
     const stale = rawMedia.stale === true;
+    const backendControlStatus = String(rawMedia.controlStatus || '').trim();
+    const controlHint = Object.hasOwn(BACKEND_CONTROL_STATUS_HINTS, backendControlStatus)
+      ? BACKEND_CONTROL_STATUS_HINTS[backendControlStatus]
+      : '';
     const globalCanControl = !stopped && !stale && rawMedia.canControl !== false;
     const zones = (Array.isArray(rawMedia.zones) ? rawMedia.zones : [])
       .filter(z => z && typeof z.entityId === 'string' && /^media_player\.[a-z0-9_]{1,64}$/i.test(z.entityId))
@@ -199,24 +216,36 @@
         const volumePct = z.volumePct !== null && z.volumePct !== undefined && Number.isFinite(Number(z.volumePct))
           ? Math.max(0, Math.min(100, Math.round(Number(z.volumePct))))
           : null;
-        const zoneCanControl = globalCanControl && (typeof z.canControl === 'boolean' ? z.canControl : true);
+        const groupControlBlocked = z.groupControlBlocked === true;
+        const zoneCanControl = globalCanControl && !groupControlBlocked && (typeof z.canControl === 'boolean' ? z.canControl : true);
         const canToggle = Boolean(zoneCanControl && desiredService);
         const canSetVolume = Boolean(
           zoneCanControl
           && volumePct !== null
           && (state === 'playing' || state === 'paused' || state === 'buffering'),
         );
+        const rawControls = z.controls && typeof z.controls === 'object' ? z.controls : null;
+        const controls = zoneCanControl && rawControls
+          ? {
+              previousTrack: rawControls.previousTrack && typeof rawControls.previousTrack === 'object' ? rawControls.previousTrack : null,
+              nextTrack: rawControls.nextTrack && typeof rawControls.nextTrack === 'object' ? rawControls.nextTrack : null,
+              volumeUp: rawControls.volumeUp && typeof rawControls.volumeUp === 'object' ? rawControls.volumeUp : null,
+              volumeDown: rawControls.volumeDown && typeof rawControls.volumeDown === 'object' ? rawControls.volumeDown : null,
+            }
+          : null;
         const controlStatus = state === 'unavailable'
           ? 'unavailable'
           : stopped
             ? 'stopped'
             : stale
               ? 'stale'
-              : !zoneCanControl
-                ? 'read_only'
-                : !desiredService
-                  ? 'empty_queue'
-                  : 'controllable';
+              : groupControlBlocked
+                ? 'group_blocked'
+                : !zoneCanControl
+                  ? 'read_only'
+                  : !desiredService
+                    ? 'empty_queue'
+                    : 'controllable';
         return {
           entityId: z.entityId.toLowerCase(),
           name: String(z.name || z.entityId).trim(),
@@ -228,12 +257,14 @@
           source,
           nowPlaying,
           groupCount: Number(z.groupCount) > 1 ? Number(z.groupCount) : 0,
+          groupControlBlocked,
           volumePct,
           canControl: zoneCanControl,
           desiredService,
           actionLabel: desiredService === 'media_pause' ? 'Pause' : desiredService === 'media_play' ? 'Afspil' : '',
           canToggle,
           canSetVolume,
+          controls,
           controlStatus,
           controlLabel: SONOS_CONTROL_LABELS[controlStatus] || 'Kun visning',
         };
@@ -254,6 +285,8 @@
       stale,
       canControl,
       anyControllable,
+      backendControlStatus,
+      controlHint,
       observedText: formatCopenhagenClock(rawMedia.observedAt),
       zones,
     };
@@ -417,14 +450,19 @@
         canSetVolume: false,
         desiredService: null,
         actionLabel: 'Pause (simuleret)',
+        controls: null,
         controlStatus: 'read_only',
         controlLabel: 'Simuleret',
       };
     } else {
       const zone = focusZoneFromHint || livePlayingZone || media.zones[0] || null;
+      const tileControls = focusTileFromHint?.media?.controls && typeof focusTileFromHint.media.controls === 'object'
+        ? focusTileFromHint.media.controls
+        : null;
       if (zone) {
-        focusMusic = { ...zone, simulated: false };
+        focusMusic = { ...zone, controls: zone.controls || (zone.canControl ? tileControls : null), simulated: false };
       } else if (focusTileFromHint) {
+        const canTileCtrl = Boolean(focusTileFromHint.action?.entityId && !stopped && !media.stale);
         focusMusic = {
           simulated: false,
           entityId: focusTileFromHint.action?.entityId || '',
@@ -436,13 +474,14 @@
           mediaTitle: '',
           nowPlaying: focusTileFromHint.sub || '',
           volumePct: null,
-          canControl: Boolean(focusTileFromHint.action?.entityId && !stopped && !media.stale),
-          canToggle: Boolean(focusTileFromHint.action?.entityId && !stopped && !media.stale),
-          canSetVolume: false,
+          canControl: canTileCtrl,
+          canToggle: canTileCtrl,
+          canSetVolume: Boolean(canTileCtrl && (tileControls?.volumeUp || tileControls?.volumeDown)),
           desiredService: focusTileFromHint.action?.service || null,
           actionLabel: focusTileFromHint.action?.service === 'media_pause' ? 'Pause' : focusTileFromHint.action?.service === 'media_play' ? 'Afspil' : '',
-          controlStatus: focusTileFromHint.action?.entityId ? 'controllable' : 'read_only',
-          controlLabel: focusTileFromHint.action?.entityId ? 'Kan styres' : 'Kun visning',
+          controls: canTileCtrl ? tileControls : null,
+          controlStatus: canTileCtrl ? 'controllable' : 'read_only',
+          controlLabel: canTileCtrl ? 'Kan styres' : 'Kun visning',
         };
       }
     }
@@ -739,6 +778,20 @@
               el('div', { className: 'kiosk-preview-music-track', text: trackLine, title: trackLine }),
               artistLine ? el('div', { className: 'kiosk-preview-music-artist', text: artistLine, title: artistLine }) : null,
               el('div', { className: 'kiosk-preview-music-actions' },
+                !music.simulated && music.controls?.previousTrack
+                  ? el('button', {
+                      type: 'button',
+                      className: 'kiosk-preview-action-btn',
+                      disabled: isPending,
+                      'aria-label': `Forrige nummer på ${music.name}`,
+                      dataset: { musicHeroTrack: 'previous', sonosTrackEntity: music.entityId },
+                      text: '⏮',
+                      onClick: () => {
+                        if (isPending || !music.controls?.previousTrack) return;
+                        void triggerKioskMediaAction(music.entityId, 'media_previous_track', music.name, { suppliedAction: music.controls.previousTrack });
+                      },
+                    })
+                  : null,
                 el('button', {
                   type: 'button',
                   className: 'kiosk-preview-action-btn',
@@ -756,15 +809,34 @@
                     void triggerKioskMediaAction(music.entityId, music.desiredService, music.name);
                   },
                 }),
+                !music.simulated && music.controls?.nextTrack
+                  ? el('button', {
+                      type: 'button',
+                      className: 'kiosk-preview-action-btn',
+                      disabled: isPending,
+                      'aria-label': `Næste nummer på ${music.name}`,
+                      dataset: { musicHeroTrack: 'next', sonosTrackEntity: music.entityId },
+                      text: '⏭',
+                      onClick: () => {
+                        if (isPending || !music.controls?.nextTrack) return;
+                        void triggerKioskMediaAction(music.entityId, 'media_next_track', music.name, { suppliedAction: music.controls.nextTrack });
+                      },
+                    })
+                  : null,
                 el('button', {
                   type: 'button',
                   className: 'kiosk-preview-action-btn',
-                  disabled: isPending || !canLiveVol || volCur === null || volCur <= 0,
+                  disabled: isPending || (!music.controls?.volumeDown && (!canLiveVol || volCur === null || volCur <= 0)),
                   dataset: { musicHeroVol: 'down' },
                   'aria-label': `Sænk lydstyrke på ${music.name}`,
                   text: 'Vol −',
                   onClick: () => {
-                    if (!canLiveVol || isPending || volCur === null) return;
+                    if (isPending || music.simulated) return;
+                    if (music.controls?.volumeDown) {
+                      void triggerKioskMediaAction(music.entityId, 'volume_set', music.name, { suppliedAction: music.controls.volumeDown });
+                      return;
+                    }
+                    if (!canLiveVol || volCur === null) return;
                     const next = clampVolumeLevel(volCur - VOLUME_STEP_PCT);
                     void triggerKioskMediaAction(music.entityId, 'volume_set', music.name, { volumeLevel: next.volumeLevel, pct: next.pct });
                   },
@@ -776,12 +848,17 @@
                 el('button', {
                   type: 'button',
                   className: 'kiosk-preview-action-btn',
-                  disabled: isPending || !canLiveVol || volCur === null || volCur >= MAX_VOLUME_PCT,
+                  disabled: isPending || (!music.controls?.volumeUp && (!canLiveVol || volCur === null || volCur >= MAX_VOLUME_PCT)),
                   dataset: { musicHeroVol: 'up' },
                   'aria-label': `Øg lydstyrke på ${music.name}`,
                   text: 'Vol +',
                   onClick: () => {
-                    if (!canLiveVol || isPending || volCur === null) return;
+                    if (isPending || music.simulated) return;
+                    if (music.controls?.volumeUp) {
+                      void triggerKioskMediaAction(music.entityId, 'volume_set', music.name, { suppliedAction: music.controls.volumeUp });
+                      return;
+                    }
+                    if (!canLiveVol || volCur === null) return;
                     const next = clampVolumeLevel(volCur + VOLUME_STEP_PCT);
                     void triggerKioskMediaAction(music.entityId, 'volume_set', music.name, { volumeLevel: next.volumeLevel, pct: next.pct });
                   },
@@ -988,23 +1065,36 @@
 
     async function triggerKioskMediaAction(entityId, service, zoneName = '', options = {}) {
       const sessionToken = getToken();
-      const validService = service === 'media_play' || service === 'media_pause' || service === 'volume_set';
-      if (!sessionToken || !entityId || !validService) return;
-      if (kioskState.pendingMediaIds.has(entityId)) return;
+      const supplied = options.suppliedAction && typeof options.suppliedAction === 'object' ? options.suppliedAction : null;
+      const effectiveService = supplied?.service || service;
+      const effectiveEntity = supplied?.entityId || entityId;
+      const validService = effectiveService === 'media_play'
+        || effectiveService === 'media_pause'
+        || effectiveService === 'volume_set'
+        || effectiveService === 'media_previous_track'
+        || effectiveService === 'media_next_track';
+      if (!sessionToken || !effectiveEntity || !validService) return;
+      if (kioskState.pendingMediaIds.has(effectiveEntity)) return;
 
-      const payload = {
-        type: 'ha_action',
-        domain: 'media_player',
-        service,
-        entityId,
-      };
-      if (service === 'volume_set') {
-        const rawVol = Number(options.volumeLevel);
-        if (!Number.isFinite(rawVol) || rawVol < 0 || rawVol > MAX_VOLUME_PCT / 100) return;
-        payload.volumeLevel = Number(rawVol.toFixed(2));
+      let payload;
+      if (supplied) {
+        payload = { ...supplied };
+      } else {
+        if (effectiveService === 'media_previous_track' || effectiveService === 'media_next_track') return;
+        payload = {
+          type: 'ha_action',
+          domain: 'media_player',
+          service: effectiveService,
+          entityId: effectiveEntity,
+        };
+        if (effectiveService === 'volume_set') {
+          const rawVol = Number(options.volumeLevel);
+          if (!Number.isFinite(rawVol) || rawVol < 0 || rawVol > MAX_VOLUME_PCT / 100) return;
+          payload.volumeLevel = Number(rawVol.toFixed(2));
+        }
       }
 
-      kioskState.pendingMediaIds.add(entityId);
+      kioskState.pendingMediaIds.add(effectiveEntity);
       renderKioskSonosZones();
       renderKioskPreview();
       try {
@@ -1015,14 +1105,18 @@
         if (sessionToken !== getToken()) return;
         const pctLabel = options.pct !== undefined ? `${options.pct}%` : `${Math.round((payload.volumeLevel || 0) * 100)}%`;
         const defaultMsg = res?.status === 'accepted'
-          ? (service === 'volume_set'
-            ? `Lydstyrke (${pctLabel}) accepteret til ${zoneName || entityId} — opdaterer status…`
-            : `Anmodning accepteret for ${zoneName || entityId} — opdaterer status…`)
-          : (service === 'volume_set'
-            ? `Lydstyrke (${pctLabel}) sendt til ${zoneName || entityId}.`
-            : service === 'media_pause'
-              ? `Pause sendt til ${zoneName || entityId}.`
-              : `Afspilning sendt til ${zoneName || entityId}.`);
+          ? (effectiveService === 'volume_set'
+            ? `Lydstyrke (${pctLabel}) accepteret til ${zoneName || effectiveEntity} — opdaterer status…`
+            : `Anmodning accepteret for ${zoneName || effectiveEntity} — opdaterer status…`)
+          : (effectiveService === 'volume_set'
+            ? `Lydstyrke (${pctLabel}) sendt til ${zoneName || effectiveEntity}.`
+            : effectiveService === 'media_pause'
+              ? `Pause sendt til ${zoneName || effectiveEntity}.`
+              : effectiveService === 'media_previous_track'
+                ? `Forrige nummer sendt til ${zoneName || effectiveEntity}.`
+                : effectiveService === 'media_next_track'
+                  ? `Næste nummer sendt til ${zoneName || effectiveEntity}.`
+                  : `Afspilning sendt til ${zoneName || effectiveEntity}.`);
         toast(res?.message || defaultMsg);
         await refreshKioskSnapshot({ silent: true });
       } catch (error) {
@@ -1038,7 +1132,7 @@
         }
       } finally {
         if (sessionToken === getToken()) {
-          kioskState.pendingMediaIds.delete(entityId);
+          kioskState.pendingMediaIds.delete(effectiveEntity);
           renderKioskSonosZones();
           renderKioskPreview();
         }
@@ -1117,6 +1211,8 @@
           statusEl.textContent = `Målingen fra Home Assistant er forældet${timeSuffix}. Tryk Opdatér zoner før styring.`;
         } else if (media.status === 'empty') {
           statusEl.textContent = `Ingen media_player-zoner fundet i Home Assistant${timeSuffix}. Kontrollér Tilladte HA-enheder under Hjem → Lokal LAN-agent.`;
+        } else if (media.controlHint) {
+          statusEl.textContent = `Home Assistant mediezoner${timeSuffix} — ${media.controlHint}`;
         } else {
           statusEl.textContent = media.canControl
             ? `Home Assistant mediezoner${timeSuffix} — tryk Pause/Afspil eller justér lydstyrke (maks ${MAX_VOLUME_PCT}%).`
@@ -1150,7 +1246,7 @@
           ? 'green'
           : zone.controlStatus === 'unavailable' || zone.controlStatus === 'stopped'
             ? 'red'
-            : zone.controlStatus === 'stale'
+            : zone.controlStatus === 'stale' || zone.controlStatus === 'group_blocked'
               ? 'yellow'
               : 'neutral';
         const nowPlayingText = zone.nowPlaying
@@ -1163,7 +1259,7 @@
         const btnLabel = pending
           ? 'Sender…'
           : (!zone.canControl && zone.desiredService)
-            ? 'Kun visning'
+            ? (zone.groupControlBlocked ? 'Gruppe blokeret' : 'Kun visning')
             : (zone.actionLabel || 'Ingen kø');
         const btnDisabled = pending || !zone.canToggle;
 
@@ -1194,12 +1290,17 @@
             el('button', {
               type: 'button',
               className: 'ghost compact-btn kiosk-sonos-vol-btn',
-              disabled: pending || !zone.canSetVolume || clampedInitial <= 0,
+              disabled: pending || (!zone.controls?.volumeDown && (!zone.canSetVolume || clampedInitial <= 0)),
               'aria-label': `Sænk lydstyrke på ${zone.name}`,
               dataset: { sonosVolStep: 'down', sonosEntity: zone.entityId },
               text: '−',
               onClick: () => {
-                if (pending || !zone.canSetVolume) return;
+                if (pending) return;
+                if (zone.controls?.volumeDown) {
+                  void triggerKioskMediaAction(zone.entityId, 'volume_set', zone.name, { suppliedAction: zone.controls.volumeDown });
+                  return;
+                }
+                if (!zone.canSetVolume) return;
                 const next = clampVolumeLevel(clampedInitial - VOLUME_STEP_PCT);
                 void triggerKioskMediaAction(zone.entityId, 'volume_set', zone.name, { volumeLevel: next.volumeLevel, pct: next.pct });
               },
@@ -1209,12 +1310,17 @@
             el('button', {
               type: 'button',
               className: 'ghost compact-btn kiosk-sonos-vol-btn',
-              disabled: pending || !zone.canSetVolume || clampedInitial >= MAX_VOLUME_PCT,
+              disabled: pending || (!zone.controls?.volumeUp && (!zone.canSetVolume || clampedInitial >= MAX_VOLUME_PCT)),
               'aria-label': `Øg lydstyrke på ${zone.name}`,
               dataset: { sonosVolStep: 'up', sonosEntity: zone.entityId },
               text: '+',
               onClick: () => {
-                if (pending || !zone.canSetVolume) return;
+                if (pending) return;
+                if (zone.controls?.volumeUp) {
+                  void triggerKioskMediaAction(zone.entityId, 'volume_set', zone.name, { suppliedAction: zone.controls.volumeUp });
+                  return;
+                }
+                if (!zone.canSetVolume) return;
                 const next = clampVolumeLevel(clampedInitial + VOLUME_STEP_PCT);
                 void triggerKioskMediaAction(zone.entityId, 'volume_set', zone.name, { volumeLevel: next.volumeLevel, pct: next.pct });
               },
@@ -1246,6 +1352,20 @@
         el('span', { className: 'muted small-text mono-data', text: zone.entityId }),
         volControlNode,
         el('div', { className: 'row-actions' },
+          zone.controls?.previousTrack
+            ? el('button', {
+                type: 'button',
+                className: 'ghost compact-btn',
+                disabled: pending,
+                'aria-label': `Forrige nummer på ${zone.name}`,
+                dataset: { sonosTrack: 'previous', sonosEntity: zone.entityId },
+                text: '⏮',
+                onClick: () => {
+                  if (pending || !zone.controls?.previousTrack) return;
+                  void triggerKioskMediaAction(zone.entityId, 'media_previous_track', zone.name, { suppliedAction: zone.controls.previousTrack });
+                },
+              })
+            : null,
           el('button', {
             type: 'button',
             className: `${zone.isPlaying ? 'secondary' : 'primary'} compact-btn kiosk-sonos-play-btn`,
@@ -1261,6 +1381,20 @@
               void triggerKioskMediaAction(zone.entityId, zone.desiredService, zone.name);
             },
           }),
+          zone.controls?.nextTrack
+            ? el('button', {
+                type: 'button',
+                className: 'ghost compact-btn',
+                disabled: pending,
+                'aria-label': `Næste nummer på ${zone.name}`,
+                dataset: { sonosTrack: 'next', sonosEntity: zone.entityId },
+                text: '⏭',
+                onClick: () => {
+                  if (pending || !zone.controls?.nextTrack) return;
+                  void triggerKioskMediaAction(zone.entityId, 'media_next_track', zone.name, { suppliedAction: zone.controls.nextTrack });
+                },
+              })
+            : null,
           el('button', {
             type: 'button',
             className: 'ghost compact-btn',

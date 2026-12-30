@@ -690,6 +690,153 @@ test('v10.5.1 JarvisHealth.deploymentPresentation: distinguishes all deployment 
   assert.match(legacy.detail, /Godkendelse er ikke installation/);
 });
 
+test('v10.5.1 PR #191 99e419e contract: guarded previousTrack/nextTrack with expectedTrackRef, volumeUp/Down with expectedVolumePct, groupControlBlocked, and outdated-agent', async () => {
+  const { document, register } = createMiniDom();
+  for (const id of [
+    'kiosk-target-row', 'kiosk-boards-row', 'kiosk-presets-row', 'kiosk-style-row',
+    'kiosk-header-row', 'kiosk-pages-bar', 'kiosk-tiles-editor', 'kiosk-widget-palette',
+    'kiosk-preview-mode-row', 'kiosk-preview-res-row', 'kiosk-preview-scenarios-row',
+    'kiosk-preview-sim-banner', 'kiosk-preview-frame', 'kiosk-preview-a11y-status',
+    'kiosk-sonos-pill', 'kiosk-sonos-status', 'kiosk-sonos-zones-list',
+    'kiosk-devices-pill', 'kiosk-devices-list', 'kiosk-token-notice',
+  ]) register(id, 'div');
+  register('kiosk-sonos-refresh-btn', 'button');
+
+  const sandbox = {
+    URL, URLSearchParams, Intl, Date, Math, Number, String, Array, Object, Map, Set, Boolean, JSON, console,
+    structuredClone,
+    Event: class { constructor(type) { this.type = type; } },
+    document,
+    navigator: {},
+  };
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(apiJs, sandbox);
+  vm.runInNewContext(kioskJs, sandbox);
+
+  const kp = sandbox.JarvisKioskPreview;
+  const outdated = kp.normalizeSonosMedia({
+    configured: true,
+    available: true,
+    controlStatus: 'outdated-agent',
+    canControl: false,
+    zones: [{ entityId: 'media_player.stue', name: 'Stue', state: 'playing', groupCount: 2, groupControlBlocked: true }],
+  });
+  assert.match(outdated.controlHint, /LAN-agenten/i);
+  assert.equal(outdated.zones[0].controlStatus, 'group_blocked');
+  assert.equal(outdated.zones[0].controlLabel, 'Gruppe blokeret');
+  assert.equal(outdated.zones[0].canToggle, false);
+
+  const posted = [];
+  const nextAction = {
+    type: 'ha_action',
+    domain: 'media_player',
+    service: 'media_next_track',
+    entityId: 'media_player.kokken',
+    expectedTrackRef: 'opaque-ref-30s',
+  };
+  const volUpAction = {
+    type: 'ha_action',
+    domain: 'media_player',
+    service: 'volume_set',
+    entityId: 'media_player.kokken',
+    volumeLevel: 0.45,
+    expectedVolumePct: 40,
+  };
+  const snap = {
+    v: 1,
+    status: { stopped: false, refreshSec: 30 },
+    media: {
+      configured: true,
+      available: true,
+      stale: false,
+      canControl: true,
+      zones: [{
+        entityId: 'media_player.kokken',
+        name: 'Køkken',
+        state: 'playing',
+        isPlaying: true,
+        mediaArtist: 'DR P3',
+        mediaTitle: 'Morgen',
+        volumePct: 40,
+        canControl: true,
+        desiredService: 'media_pause',
+        controls: {
+          previousTrack: null,
+          nextTrack: nextAction,
+          volumeUp: volUpAction,
+          volumeDown: null,
+        },
+      }],
+    },
+    layout: {
+      preset: 'custom',
+      theme: 'dark',
+      columns: 2,
+      mediaFocus: true,
+      focus: { mode: 'media', pageId: 'home', tileId: 'w-sonos-1' },
+      header: [{ type: 'clock', text: '09:00' }],
+      pages: [{
+        id: 'home',
+        title: 'Overblik',
+        tiles: [{
+          id: 'w-sonos-1',
+          type: 'sonos_zone',
+          title: 'Køkken',
+          value: 'Spiller · Pause',
+          sub: 'DR P3 – Morgen',
+          level: 'green',
+          action: { type: 'ha_action', domain: 'media_player', service: 'media_pause', entityId: 'media_player.kokken' },
+          media: { controls: { previousTrack: null, nextTrack: nextAction, volumeUp: volUpAction } },
+        }],
+      }],
+    },
+  };
+
+  const controller = sandbox.JarvisAgentsKiosk.create({
+    getToken: () => 'owner-tok',
+    api: async (url, opts = {}) => {
+      if (url === '/api/kiosk/action' && opts.method === 'POST') {
+        posted.push(JSON.parse(opts.body));
+        return { ok: true, status: 'accepted' };
+      }
+      if (url.startsWith('/api/kiosk/snapshot')) return snap;
+      return {};
+    },
+    toast: () => {},
+    el: sandbox.JarvisApi.el,
+    pill: sandbox.JarvisApi.pill,
+    byId: id => document.getElementById(id),
+  });
+
+  controller.renderKioskController({
+    widgetCatalog: [{ type: 'sonos_zone', label: 'Sonos', defaultTitle: 'Sonos', interactive: true }],
+    layout: {
+      preset: 'custom',
+      theme: 'dark',
+      columns: 2,
+      mediaFocus: true,
+      headerWidgets: ['clock'],
+      pages: [{ id: 'home', title: 'Overblik', widgets: [{ id: 'w-sonos-1', type: 'sonos_zone', title: 'Køkken', config: { entityId: 'media_player.kokken' } }] }],
+    },
+    devices: [],
+  }, snap);
+
+  const frame = document.getElementById('kiosk-preview-frame');
+  const flush = () => new Promise(r => setTimeout(r, 15));
+  // previousTrack is absent because backend did not supply it; nextTrack is present
+  assert.equal(frame.findAll(n => n.tagName === 'BUTTON' && n.dataset.musicHeroTrack === 'previous').length, 0);
+  const nextBtn = frame.findAll(n => n.tagName === 'BUTTON' && n.dataset.musicHeroTrack === 'next')[0];
+  assert.ok(nextBtn);
+  nextBtn.dispatchEvent(new sandbox.Event('click'));
+  await flush();
+  assert.deepEqual(posted[0], nextAction, 'must submit supplied nextTrack action verbatim with expectedTrackRef');
+
+  const volUpBtn = frame.findAll(n => n.tagName === 'BUTTON' && n.dataset.musicHeroVol === 'up')[0];
+  volUpBtn.dispatchEvent(new sandbox.Event('click'));
+  await flush();
+  assert.deepEqual(posted[1], volUpAction, 'must submit supplied volumeUp action verbatim with expectedVolumePct');
+});
+
 test('v10.5.1 iPhone Safari mobile navigation CSS & app.js scroll/history invariants', () => {
   const bodyRule = stylesCss.match(/body\s*\{[^}]*\}/)?.[0] || '';
   assert.doesNotMatch(bodyRule, /overflow-x\s*:\s*clip/, 'body must not clip position:fixed mobile-nav on iOS Safari');
