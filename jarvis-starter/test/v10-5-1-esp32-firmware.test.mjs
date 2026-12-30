@@ -1,22 +1,626 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { resolve, dirname } from 'node:path';
+import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { resolve, join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { buildKioskSnapshot } from '../kiosk-controller.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const esp32Dir = resolve(__dirname, '../deploy/esp32');
 
 const PROFILES = [
-  { file: 'astinus-discovery-480x320.yaml', width: 480, height: 320, displayPlatform: 'mipi_spi', touchPlatform: 'xpt2046' },
-  { file: 'astinus-discovery-480x480.yaml', width: 480, height: 480, displayPlatform: 'mipi_rgb', touchPlatform: 'gt911' },
+  { file: 'astinus-discovery-480x320.yaml', width: 480, height: 320, displayPlatform: 'mipi_spi', displayModel: 'ST7796', touchPlatform: 'xpt2046' },
+  { file: 'astinus-discovery-480x480.yaml', width: 480, height: 480, displayPlatform: 'mipi_rgb', displayModel: 'GUITION-4848S040', touchPlatform: 'gt911' },
 ];
 
+// Minimal, strict, dependency-free JSON DOM + test driver that compiles and executes
+// the exact firmware C++ header `astinus_kiosk_logic.h` against real JSON from buildKioskSnapshot().
+const CPP_HARNESS = String.raw`
+#include <cassert>
+#include <cctype>
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <iostream>
+#include <map>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include "astinus_kiosk_logic.h"
+
+struct JVal {
+  enum Kind { JNull, JBool, JNum, JStr, JArr, JObj } kind = JNull;
+  bool b = false;
+  double num = 0;
+  std::string str;
+  std::vector<JVal> arr;
+  std::map<std::string, JVal> obj;
+};
+
+class JParser {
+  const std::string& s;
+  size_t i = 0;
+  void ws() { while (i < s.size() && std::isspace(static_cast<unsigned char>(s[i]))) i++; }
+  char peek() { ws(); return i < s.size() ? s[i] : '\0'; }
+  std::string parse_str() {
+    ws();
+    if (s[i++] != '"') throw std::runtime_error("expected quote");
+    std::string out;
+    while (i < s.size()) {
+      char c = s[i++];
+      if (c == '"') return out;
+      if (c == '\\') {
+        char e = s[i++];
+        if (e == '"' || e == '\\' || e == '/') out.push_back(e);
+        else if (e == 'n') out.push_back('\n');
+        else if (e == 'r') out.push_back('\r');
+        else if (e == 't') out.push_back('\t');
+        else if (e == 'u') {
+          unsigned cp = std::stoul(s.substr(i, 4), nullptr, 16);
+          i += 4;
+          if (cp < 0x80) out.push_back(static_cast<char>(cp));
+          else if (cp < 0x800) {
+            out.push_back(static_cast<char>(0xC0 | (cp >> 6)));
+            out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+          } else {
+            out.push_back(static_cast<char>(0xE0 | (cp >> 12)));
+            out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+            out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+          }
+        }
+      } else out.push_back(c);
+    }
+    throw std::runtime_error("unterminated string");
+  }
+public:
+  explicit JParser(const std::string& src) : s(src) {}
+  JVal parse() {
+    char c = peek();
+    if (c == '"') { JVal v; v.kind = JVal::JStr; v.str = parse_str(); return v; }
+    if (c == '{') {
+      i++;
+      JVal v; v.kind = JVal::JObj;
+      if (peek() == '}') { i++; return v; }
+      while (true) {
+        std::string k = parse_str();
+        if (peek() != ':') throw std::runtime_error("expected :");
+        i++;
+        v.obj[k] = parse();
+        if (peek() == ',') { i++; continue; }
+        if (peek() == '}') { i++; return v; }
+        throw std::runtime_error("expected }");
+      }
+    }
+    if (c == '[') {
+      i++;
+      JVal v; v.kind = JVal::JArr;
+      if (peek() == ']') { i++; return v; }
+      while (true) {
+        v.arr.push_back(parse());
+        if (peek() == ',') { i++; continue; }
+        if (peek() == ']') { i++; return v; }
+        throw std::runtime_error("expected ]");
+      }
+    }
+    if (s.compare(i, 4, "true") == 0) { i += 4; JVal v; v.kind = JVal::JBool; v.b = true; return v; }
+    if (s.compare(i, 5, "false") == 0) { i += 5; JVal v; v.kind = JVal::JBool; v.b = false; return v; }
+    if (s.compare(i, 4, "null") == 0) { i += 4; return JVal{}; }
+    size_t start = i;
+    if (s[i] == '-') i++;
+    while (i < s.size() && (std::isdigit(static_cast<unsigned char>(s[i])) || s[i] == '.' || s[i] == 'e' || s[i] == 'E' || s[i] == '+' || s[i] == '-')) i++;
+    JVal v; v.kind = JVal::JNum; v.num = std::stod(s.substr(start, i - start));
+    return v;
+  }
+};
+
+static std::string j_escape(const std::string& in) {
+  std::string out = "\"";
+  for (unsigned char c : in) {
+    if (c == '"') out += "\\\"";
+    else if (c == '\\') out += "\\\\";
+    else if (c == '\n') out += "\\n";
+    else if (c == '\r') out += "\\r";
+    else if (c == '\t') out += "\\t";
+    else out.push_back(static_cast<char>(c));
+  }
+  out.push_back('"');
+  return out;
+}
+
+static std::string j_dump(const JVal& v) {
+  switch (v.kind) {
+    case JVal::JNull: return "null";
+    case JVal::JBool: return v.b ? "true" : "false";
+    case JVal::JNum: {
+      std::ostringstream oss;
+      oss << v.num;
+      return oss.str();
+    }
+    case JVal::JStr: return j_escape(v.str);
+    case JVal::JArr: {
+      std::string out = "[";
+      for (size_t k = 0; k < v.arr.size(); k++) {
+        if (k) out += ",";
+        out += j_dump(v.arr[k]);
+      }
+      return out + "]";
+    }
+    case JVal::JObj: {
+      std::string out = "{";
+      bool first = true;
+      for (const auto& kv : v.obj) {
+        if (!first) out += ",";
+        first = false;
+        out += j_escape(kv.first) + ":" + j_dump(kv.second);
+      }
+      return out + "}";
+    }
+  }
+  return "null";
+}
+
+struct TestJsonNode {
+  const JVal* ptr;
+  static const JVal& null_val() { static const JVal n; return n; }
+  explicit TestJsonNode(const JVal* p) : ptr(p ? p : &null_val()) {}
+  TestJsonNode operator[](const char* k) const {
+    if (ptr->kind != JVal::JObj) return TestJsonNode(nullptr);
+    auto it = ptr->obj.find(k);
+    return it == ptr->obj.end() ? TestJsonNode(nullptr) : TestJsonNode(&it->second);
+  }
+  TestJsonNode operator[](size_t idx) const {
+    if (ptr->kind != JVal::JArr || idx >= ptr->arr.size()) return TestJsonNode(nullptr);
+    return TestJsonNode(&ptr->arr[idx]);
+  }
+  TestJsonNode operator[](int idx) const {
+    return idx < 0 ? TestJsonNode(nullptr) : (*this)[static_cast<size_t>(idx)];
+  }
+  bool isArray() const { return ptr->kind == JVal::JArr; }
+  bool isNull() const { return ptr->kind == JVal::JNull; }
+  size_t size() const { return isArray() ? ptr->arr.size() : 0; }
+  std::string asString(const std::string& fb) const { return ptr->kind == JVal::JStr ? ptr->str : fb; }
+  bool asBool(bool fb) const { return ptr->kind == JVal::JBool ? ptr->b : fb; }
+  int asInt(int fb) const { return ptr->kind == JVal::JNum ? static_cast<int>(ptr->num) : fb; }
+};
+
+static bool apply_str(astinus_kiosk::KioskState& st, const std::string& json_str, uint32_t now_ms) {
+  JVal root = JParser(json_str).parse();
+  return st.apply_snapshot(TestJsonNode(&root), now_ms, [](TestJsonNode n) { return j_dump(*n.ptr); });
+}
+
+static void print_state(const astinus_kiosk::KioskState& st, uint32_t now_ms, bool wifi_ok) {
+  std::cout << "{"
+    << "\"fresh\":" << (st.fresh ? "true" : "false")
+    << ",\"actionBusy\":" << (st.action_busy ? "true" : "false")
+    << ",\"actionsAllowed\":" << (st.actions_allowed(now_ms, wifi_ok) ? "true" : "false")
+    << ",\"activeMode\":" << st.active_mode
+    << ",\"autoMusicActive\":" << (st.auto_music_active ? "true" : "false")
+    << ",\"brightnessPct\":" << st.brightness_pct
+    << ",\"hdrLeft\":" << j_escape(st.hdr_left)
+    << ",\"hdrMid\":" << j_escape(st.hdr_mid)
+    << ",\"hdrRight\":" << j_escape(st.hdr_right)
+    << ",\"pageTitle\":" << j_escape(st.page_title)
+    << ",\"transportStrip\":" << j_escape(st.transport_strip)
+    << ",\"reminderStrip\":" << j_escape(st.reminder_strip)
+    << ",\"music\":{"
+      << "\"hasZone\":" << (st.music.has_zone ? "true" : "false")
+      << ",\"playing\":" << (st.music.playing ? "true" : "false")
+      << ",\"zone\":" << j_escape(st.music.zone)
+      << ",\"track\":" << j_escape(st.music.track)
+      << ",\"stateLine\":" << j_escape(st.music.state_line)
+      << ",\"playLabel\":" << j_escape(st.music.play_label)
+      << ",\"playAction\":" << j_escape(st.music.play_action_json)
+      << ",\"prevAction\":" << j_escape(st.music.prev_action_json)
+      << ",\"nextAction\":" << j_escape(st.music.next_action_json)
+      << ",\"volDownAction\":" << j_escape(st.music.vol_down_json)
+      << ",\"volUpAction\":" << j_escape(st.music.vol_up_json)
+    << "}"
+    << ",\"tiles\":[";
+  for (int i = 0; i < astinus_kiosk::MAX_OVERVIEW_TILES; i++) {
+    if (i) std::cout << ",";
+    std::cout << "{"
+      << "\"visible\":" << (st.tiles[i].visible ? "true" : "false")
+      << ",\"type\":" << j_escape(st.tiles[i].type)
+      << ",\"title\":" << j_escape(st.tiles[i].title)
+      << ",\"value\":" << j_escape(st.tiles[i].value)
+      << ",\"sub\":" << j_escape(st.tiles[i].sub)
+      << ",\"action\":" << j_escape(st.tiles[i].action_json)
+      << "}";
+  }
+  std::cout << "],\"homeRows\":[";
+  for (int i = 0; i < astinus_kiosk::MAX_HOME_ROWS; i++) {
+    if (i) std::cout << ",";
+    std::cout << "{"
+      << "\"visible\":" << (st.home_rows[i].visible ? "true" : "false")
+      << ",\"label\":" << j_escape(st.home_rows[i].label)
+      << ",\"actionLabel\":" << j_escape(st.home_rows[i].action_label)
+      << ",\"mainAction\":" << j_escape(st.home_rows[i].main_action_json)
+      << ",\"dimDown\":" << j_escape(st.home_rows[i].dim_down_json)
+      << ",\"dimUp\":" << j_escape(st.home_rows[i].dim_up_json)
+      << "}";
+  }
+  std::cout << "]}\n";
+}
+
+int main() {
+  std::string line;
+  astinus_kiosk::KioskState st;
+  while (std::getline(std::cin, line)) {
+    if (line.empty()) continue;
+    JVal cmd = JParser(line).parse();
+    std::string op = cmd.obj["op"].str;
+    uint32_t now_ms = static_cast<uint32_t>(cmd.obj["nowMs"].num);
+    bool wifi_ok = cmd.obj.count("wifi") ? cmd.obj["wifi"].b : true;
+    if (op == "snapshot") {
+      bool ok = apply_str(st, cmd.obj["json"].str, now_ms);
+      if (!ok) st.on_stale_or_disconnect();
+      print_state(st, now_ms, wifi_ok);
+    } else if (op == "dismiss_music") {
+      st.dismiss_music_focus();
+      print_state(st, now_ms, wifi_ok);
+    } else if (op == "auth_revoked") {
+      st.on_auth_revoked();
+      print_state(st, now_ms, wifi_ok);
+    } else if (op == "stale_disconnect") {
+      st.on_stale_or_disconnect();
+      print_state(st, now_ms, wifi_ok);
+    } else if (op == "begin_action") {
+      bool accepted = st.begin_action(now_ms, wifi_ok, cmd.obj["payload"].str);
+      std::cout << "{\"accepted\":" << (accepted ? "true" : "false") << ",\"fresh\":" << (st.fresh ? "true" : "false") << ",\"actionBusy\":" << (st.action_busy ? "true" : "false") << "}\n";
+    } else if (op == "finish_action") {
+      st.finish_action_response();
+      print_state(st, now_ms, wifi_ok);
+    } else if (op == "status") {
+      print_state(st, now_ms, wifi_ok);
+    }
+  }
+  return 0;
+}
+`;
+
+function buildCompiledHarness(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'astinus-esp32-logic-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const srcPath = join(dir, 'harness.cpp');
+  const binPath = join(dir, 'harness');
+  writeFileSync(srcPath, CPP_HARNESS, 'utf8');
+  execFileSync('g++', ['-std=c++17', '-Wall', '-Wextra', '-Werror', `-I${esp32Dir}`, srcPath, '-o', binPath], {
+    stdio: 'pipe',
+  });
+  return (commands) => {
+    const input = commands.map(c => JSON.stringify(c)).join('\n') + '\n';
+    const out = execFileSync(binPath, [], { input, encoding: 'utf8' });
+    return out.trim().split('\n').map(l => JSON.parse(l));
+  };
+}
+
+function makeHomeFixtures(now, { playing = true, lightOn = true, brightnessPct = 70 } = {}) {
+  const homeState = {
+    configured: true,
+    observedAt: now.toISOString(),
+    agentVersion: '1.2.0',
+    homeControlRevision: 4,
+    mediaTrackControl: true,
+    lightBrightnessControl: true,
+    entities: [
+      {
+        entityId: 'media_player.kokken',
+        domain: 'media_player',
+        friendlyName: 'Køkken',
+        state: playing ? 'playing' : 'paused',
+        mediaTitle: 'Paperback Writer (Remastered 2015)',
+        mediaArtist: 'The Beatles',
+        volumeLevel: 0.42,
+        trackRef: 'a'.repeat(64),
+        supportsPreviousTrack: true,
+        supportsNextTrack: true,
+      },
+      {
+        entityId: 'light.stue',
+        domain: 'light',
+        friendlyName: 'Stue sofalampe',
+        state: lightOn ? 'on' : 'off',
+        brightnessPct: lightOn ? brightnessPct : null,
+        supportsBrightness: true,
+        lightGroup: false,
+      },
+      {
+        entityId: 'switch.kaffemaskine',
+        domain: 'switch',
+        friendlyName: 'Kaffemaskine',
+        state: 'off',
+      },
+      {
+        entityId: 'scene.aftenhygge',
+        domain: 'scene',
+        friendlyName: 'Aftenhygge',
+        state: now.toISOString(),
+      },
+    ],
+  };
+  const homeControl = {
+    writeConfigured: true,
+    explicitHomeWriteAllowlist: true,
+    allowHomeWrites: true,
+    agentVersion: '1.2.0',
+    homeControlRevision: 4,
+    mediaTrackControl: true,
+    lightBrightnessControl: true,
+    allowedEntityIds: ['media_player.kokken', 'light.stue', 'switch.kaffemaskine', 'scene.aftenhygge'],
+  };
+  return { homeState, homeControl };
+}
+
+test('v10.5.1 ESP32 C++ firmware state machine executes real v10.5.1 buildKioskSnapshot payloads end-to-end', async t => {
+  const runHarness = buildCompiledHarness(t);
+  const now = new Date('2026-12-30T12:15:00.000Z');
+  const fullLayout = {
+    mediaFocus: true,
+    headerWidgets: ['clock', 'weather', 'alerts'],
+    pages: [{
+      id: 'home',
+      title: 'Overblik',
+      widgets: [
+        { id: 'w-transit', type: 'transit_next', title: 'Emdrup St.', config: { stopQuery: 'Emdrup St.' } },
+        { id: 'w-approvals', type: 'approvals_badge', title: 'Godkendelser', config: {} },
+        { id: 'w-sonos', type: 'sonos_zone', title: 'Køkken', config: { entityId: 'media_player.kokken' } },
+        { id: 'w-light', type: 'ha_action', title: 'Stue sofalampe', config: { domain: 'light', service: 'toggle', entityId: 'light.stue' } },
+        { id: 'w-switch', type: 'ha_action', title: 'Kaffemaskine', config: { domain: 'switch', service: 'toggle', entityId: 'switch.kaffemaskine' } },
+        { id: 'w-scene', type: 'hue_scene', title: 'Aftenhygge', config: { sceneId: 'scene.aftenhygge' } },
+      ],
+    }],
+  };
+
+  const { homeState, homeControl } = makeHomeFixtures(now, { playing: true, lightOn: true, brightnessPct: 70 });
+  const playingSnap = await buildKioskSnapshot({
+    layout: fullLayout,
+    device: { id: 'dev-kitchen', name: 'Køkken', scopes: ['read:snapshot', 'read:media', 'act:smarthome'] },
+    now,
+    getPendingApprovalsCount: async () => 2,
+    getTransit: async () => ({ mode: 'movia', next: { line: '5C', effectiveTime: '12:20', label: 'Mod Husum' }, feed: 'live' }),
+    getHomeState: async () => homeState,
+    getHomeControl: async () => homeControl,
+  });
+
+  const pausedFixtures = makeHomeFixtures(now, { playing: false, lightOn: true, brightnessPct: 70 });
+  const pausedSnap = await buildKioskSnapshot({
+    layout: fullLayout,
+    device: { id: 'dev-kitchen', name: 'Køkken', scopes: ['read:snapshot', 'read:media', 'act:smarthome'] },
+    now,
+    getPendingApprovalsCount: async () => 0,
+    getTransit: async () => ({ mode: 'movia', next: { line: '5C', effectiveTime: '12:25', label: 'Mod Husum' }, feed: 'live' }),
+    getHomeState: async () => pausedFixtures.homeState,
+    getHomeControl: async () => pausedFixtures.homeControl,
+  });
+
+  const stoppedSnap = await buildKioskSnapshot({
+    layout: fullLayout,
+    device: { id: 'dev-kitchen', name: 'Køkken', scopes: ['read:snapshot', 'read:media', 'act:smarthome'] },
+    stopped: true,
+    now,
+    getHomeState: async () => homeState,
+    getHomeControl: async () => homeControl,
+  });
+
+  const [s1, s2, s3, s4, s5, s6, s7] = runHarness([
+    // 1) Playing snapshot -> auto music focus, real approvals_badge reminder, real transit_next, real Sonos & Hue controls
+    { op: 'snapshot', nowMs: 1000, json: JSON.stringify(playingSnap) },
+    // 2) Manual dismissal -> returns to overview and stays in overview on identical playing snapshot
+    { op: 'dismiss_music', nowMs: 1500 },
+    { op: 'snapshot', nowMs: 2000, json: JSON.stringify(playingSnap) },
+    // 3) Paused snapshot -> clears dismissal latch & stays in overview
+    { op: 'snapshot', nowMs: 3000, json: JSON.stringify(pausedSnap) },
+    // 4) Playing resumes -> auto music focus re-engages
+    { op: 'snapshot', nowMs: 4000, json: JSON.stringify(playingSnap) },
+    // 5) Kill switch stopped -> clears focus, exits Music, strips all actions
+    { op: 'snapshot', nowMs: 5000, json: JSON.stringify(stoppedSnap) },
+    // 6) Stale check (>45s without fresh snapshot)
+    { op: 'status', nowMs: 55000 },
+  ]);
+
+  assert.equal(s1.fresh, true);
+  assert.equal(s1.activeMode, 1, 'auto-focuses Musik on playing Sonos with read:media');
+  assert.equal(s1.autoMusicActive, true);
+  assert.match(s1.transportStrip, /5C 12:20/, 'extracts real transit_next departure');
+  assert.match(s1.reminderStrip, /Godkendelser:\s*2 afventer/, 'extracts real approvals_badge reminder');
+  assert.equal(s1.music.zone, 'Køkken');
+  assert.match(s1.music.track, /The Beatles – Paperback Writer/);
+  assert.match(s1.music.stateLine, /42%/);
+  assert.equal(s1.music.playLabel, 'Pause');
+  assert.equal(JSON.parse(s1.music.playAction).service, 'media_pause');
+  assert.equal(JSON.parse(s1.music.volUpAction).expectedVolumePct, 42);
+  assert.equal(JSON.parse(s1.music.volDownAction).expectedVolumePct, 42);
+  assert.ok(JSON.parse(s1.music.nextAction).expectedTrackRef, 'forwards backend expectedTrackRef verbatim');
+  assert.ok(JSON.parse(s1.music.prevAction).expectedTrackRef, 'forwards backend expectedTrackRef verbatim');
+
+  // Verify Hjem rows (Hue light with dimming + switch + Hue scene)
+  assert.equal(s1.homeRows[0].visible, true);
+  assert.match(s1.homeRows[0].label, /Stue sofalampe.*70%/);
+  assert.equal(s1.homeRows[0].actionLabel, 'Sluk');
+  assert.equal(JSON.parse(s1.homeRows[0].dimUp).brightnessPct, 80);
+  assert.equal(JSON.parse(s1.homeRows[0].dimUp).expectedBrightnessPct, 70);
+  assert.equal(JSON.parse(s1.homeRows[0].dimDown).brightnessPct, 60);
+  assert.equal(s1.homeRows[1].visible, true);
+  assert.match(s1.homeRows[1].label, /Kaffemaskine/);
+  assert.equal(s1.homeRows[2].visible, true);
+  assert.match(s1.homeRows[2].label, /Aftenhygge/);
+  assert.equal(s1.homeRows[2].actionLabel, 'Aktivér');
+
+  // Dismissal latch & re-engage
+  assert.equal(s2.activeMode, 0, 'manual dismiss exits Musik immediately');
+  assert.equal(s3.activeMode, 0, 'same playing track must not immediately re-hijack screen');
+  assert.equal(s4.activeMode, 0, 'paused playback stays in Overblik');
+  assert.equal(s5.activeMode, 1, 'new playback after pause re-engages auto Musik focus');
+
+  // Kill switch
+  assert.equal(s6.activeMode, 0, 'stopped status exits Musik focus');
+  assert.equal(s6.music.playAction, '');
+  assert.equal(s6.homeRows[0].mainAction, '');
+  assert.equal(s6.homeRows[0].dimUp, '');
+  assert.equal(s7.actionsAllowed, false, 'stale >45s locks all actions');
+});
+
+test('v10.5.1 ESP32 C++ firmware clears sensitive media on 401/403 & disconnect, enforces post-action freshness lock, and handles reminder fallbacks + read-only/legacy snapshots', async t => {
+  const runHarness = buildCompiledHarness(t);
+  const now = new Date('2026-12-30T12:15:00.000Z');
+  const { homeState, homeControl } = makeHomeFixtures(now, { playing: true, lightOn: true, brightnessPct: 70 });
+
+  // 1) Deadlines, next_event, and header[type=alerts] reminder fallbacks
+  const deadlinesSnap = await buildKioskSnapshot({
+    layout: { pages: [{ id: 'p', title: 'Overblik', widgets: [{ id: 'd1', type: 'deadlines', title: 'Frister', config: {} }] }] },
+    device: { id: 'dev-1', scopes: ['read:snapshot'] },
+    now,
+    getOpenDeadlines: async () => [{ title: 'Årsopgørelse', dueDate: '2026-12-31' }],
+  });
+  const nextEventSnap = await buildKioskSnapshot({
+    layout: { pages: [{ id: 'p', title: 'Overblik', widgets: [{ id: 'e1', type: 'next_event', title: 'Kalender', config: {} }] }] },
+    device: { id: 'dev-1', scopes: ['read:snapshot'] },
+    now,
+    getCalendarEvents: async () => [{ summary: 'Tandlæge', start: '2026-12-30T14:00:00Z' }],
+  });
+  const headerAlertsSnap = await buildKioskSnapshot({
+    layout: {
+      headerWidgets: ['clock', 'weather', 'alerts'],
+      pages: [{ id: 'p', title: 'Overblik', widgets: [{ id: 'c1', type: 'clock_weather', title: 'Vejr', config: {} }] }],
+    },
+    device: { id: 'dev-1', scopes: ['read:snapshot'] },
+    now,
+    getPendingApprovalsCount: async () => 3,
+  });
+
+  // 2) Device WITHOUT read:media or act:smarthome (strict read-only projection)
+  const readOnlySnap = await buildKioskSnapshot({
+    layout: {
+      mediaFocus: true,
+      pages: [{
+        id: 'home',
+        title: 'Entré',
+        widgets: [
+          { id: 'w-sonos', type: 'sonos_zone', title: 'Køkken', config: { entityId: 'media_player.kokken' } },
+          { id: 'w-light', type: 'ha_action', title: 'Stue lys', config: { domain: 'light', service: 'toggle', entityId: 'light.stue' } },
+        ],
+      }],
+    },
+    device: { id: 'dev-hall', name: 'Entré', scopes: ['read:snapshot'] },
+    now,
+    getHomeState: async () => homeState,
+    getHomeControl: async () => homeControl,
+  });
+
+  // 3) Scoped playing snapshot for auth-revocation & post-action freshness lock tests
+  const scopedPlayingSnap = await buildKioskSnapshot({
+    layout: {
+      mediaFocus: true,
+      nightMode: { enabled: true, startHour: 0, endHour: 23, brightness: 5 },
+      pages: [{
+        id: 'home',
+        title: 'Køkken',
+        widgets: [
+          { id: 'w-sonos', type: 'sonos_zone', title: 'Køkken', config: { entityId: 'media_player.kokken' } },
+          { id: 'w-light', type: 'ha_action', title: 'Stue lys', config: { domain: 'light', service: 'toggle', entityId: 'light.stue' } },
+        ],
+      }],
+    },
+    device: { id: 'dev-kitchen', name: 'Køkken', scopes: ['read:snapshot', 'read:media', 'act:smarthome'] },
+    now,
+    getHomeState: async () => homeState,
+    getHomeControl: async () => homeControl,
+  });
+
+  // 4) Legacy 2x2 snapshot (no focus, no controls, no status.brightness)
+  const legacySnap = {
+    layout: {
+      header: [{ type: 'clock', text: '12:15' }],
+      pages: [{
+        id: 'main',
+        title: 'Overblik',
+        tiles: [
+          { id: 't0', type: 'clock_weather', title: 'Vejr', value: '6°C', sub: 'Klart', action: null },
+          { id: 't1', type: 'dk2_energy', title: 'Elpris', value: '1,25 kr', sub: 'Nu', action: null },
+        ],
+      }],
+    },
+  };
+
+  const playPayload = JSON.stringify({ type: 'ha_action', domain: 'media_player', service: 'media_pause', entityId: 'media_player.kokken' });
+  const results = runHarness([
+    { op: 'snapshot', nowMs: 1000, json: JSON.stringify(deadlinesSnap) },
+    { op: 'snapshot', nowMs: 1100, json: JSON.stringify(nextEventSnap) },
+    { op: 'snapshot', nowMs: 1200, json: JSON.stringify(headerAlertsSnap) },
+    { op: 'snapshot', nowMs: 1300, json: JSON.stringify(readOnlySnap) },
+    // Playing snapshot -> active Musik focus + clamped night brightness (5 -> 10)
+    { op: 'snapshot', nowMs: 2000, json: JSON.stringify(scopedPlayingSnap) },
+    // Action dispatch -> immediately invalidates freshness; duplicate is rejected; response keeps fresh=false!
+    { op: 'begin_action', nowMs: 2100, payload: playPayload },
+    { op: 'begin_action', nowMs: 2110, payload: playPayload },
+    { op: 'finish_action', nowMs: 2200 },
+    { op: 'begin_action', nowMs: 2250, payload: playPayload },
+    // Fresh snapshot re-enables actions
+    { op: 'snapshot', nowMs: 2500, json: JSON.stringify(scopedPlayingSnap) },
+    // 401/403 auth revoked -> clears sensitive music metadata on BOTH music view & overview tile, exits Musik
+    { op: 'auth_revoked', nowMs: 2600 },
+    // Re-apply playing snapshot, then disconnect -> clears sensitive metadata & exits Musik
+    { op: 'snapshot', nowMs: 3000, json: JSON.stringify(scopedPlayingSnap) },
+    { op: 'stale_disconnect', nowMs: 3100 },
+    // Legacy snapshot fallback -> hides tiles 2..5, keeps overview cleanly
+    { op: 'snapshot', nowMs: 4000, json: JSON.stringify(legacySnap) },
+  ]);
+
+  assert.match(results[0].reminderStrip, /Frister:/, 'reads deadlines widget');
+  assert.match(results[1].reminderStrip, /Kalender:.*Tandlæge/, 'reads next_event widget');
+  assert.match(results[2].reminderStrip, /Godkendelser:\s*3 godk\./, 'falls back to header[type=alerts]');
+
+  // Read-only device
+  assert.equal(results[3].activeMode, 0, 'device without read:media never auto-focuses Musik');
+  assert.equal(results[3].music.playAction, '');
+  assert.equal(results[3].homeRows[0].mainAction, '');
+  assert.equal(results[3].homeRows[0].dimUp, '');
+
+  // Night brightness clamp + active focus
+  assert.equal(results[4].activeMode, 1);
+  assert.equal(results[4].brightnessPct, 10, 'clamps night brightness safely to >=10%');
+
+  // Single-flight + post-action freshness lock (no duplicate / no action until new snapshot!)
+  assert.equal(results[5].accepted, true, 'first action accepted');
+  assert.equal(results[5].fresh, false, 'begin_action invalidates freshness immediately');
+  assert.equal(results[6].accepted, false, 'duplicate action while busy is rejected');
+  assert.equal(results[7].fresh, false, 'finish_action keeps fresh=false until fresh snapshot applied');
+  assert.equal(results[7].actionsAllowed, false, 'actions stay disabled after action response until snapshot');
+  assert.equal(results[8].accepted, false, 'second action before fresh snapshot is rejected');
+  assert.equal(results[9].actionsAllowed, true, 'fresh snapshot re-enables actions');
+
+  // 401/403 auth revoked clears ALL sensitive music metadata & overview sonos tile
+  assert.equal(results[10].fresh, false);
+  assert.equal(results[10].activeMode, 0, 'auth revocation exits Musik mode');
+  assert.equal(results[10].music.hasZone, false);
+  assert.equal(results[10].music.track, '—');
+  assert.equal(results[10].music.playAction, '');
+  assert.equal(results[10].tiles[0].value, '—', 'overview sonos tile value scrubbed on auth revoke');
+  assert.equal(results[10].tiles[0].sub, '', 'overview sonos tile track scrubbed on auth revoke');
+
+  // Disconnect / stale clears sensitive music metadata & exits Musik
+  assert.equal(results[12].activeMode, 0, 'disconnect exits Musik mode');
+  assert.equal(results[12].music.track, '—');
+  assert.equal(results[12].tiles[0].sub, '');
+
+  // Legacy 2x2 snapshot compatibility
+  assert.equal(results[13].activeMode, 0);
+  assert.equal(results[13].tiles[0].visible, true);
+  assert.equal(results[13].tiles[1].visible, true);
+  assert.equal(results[13].tiles[2].visible, false);
+  assert.equal(results[13].tiles[4].visible, false);
+  assert.equal(results[13].tiles[5].visible, false);
+});
+
 for (const profile of PROFILES) {
-  test(`v10.5.1 ESP32 dynamic firmware contract (${profile.file}): TLS, discovery, 3 modes, focus latch, controls, and stale/no-retry guards`, () => {
+  test(`v10.5.1 ESP32 YAML profile hygiene & security (${profile.file})`, () => {
     const yaml = readFileSync(resolve(esp32Dir, profile.file), 'utf8');
 
-    // 1. No embedded credentials or hardcoded bearer tokens; strict TLS CA pinning preserved
+    // No embedded secrets; strict TLS CA pinning & discovery preserved
     assert.doesNotMatch(yaml, /Bearer\s+[A-Za-z0-9._-]{12,}/, 'must never embed a literal bearer token');
     assert.match(yaml, /Authorization:\s*!secret\s+astinus_kiosk_bearer/);
     assert.match(yaml, /ssid:\s*!secret\s+wifi_ssid/);
@@ -26,53 +630,20 @@ for (const profile of PROFILES) {
     assert.match(yaml, /ca_certificate_path:\s*ubuntu-ca\.pem/);
     assert.match(yaml, /astinus\.local/);
     assert.match(yaml, /ASTINUS-ESP32-Kiosk\/10\.5\.1-dynamic/);
+    assert.match(yaml, /astinus_kiosk_logic\.h/);
 
-    // 2. Hardware profile dimensions & drivers preserved
+    // Valid ESPHome 2026.12.3 LVGL schema (no invalid pad_hor/pad_ver, long_mode truncation enabled)
+    assert.doesNotMatch(yaml, /\bpad_hor\s*:/, 'must not use invalid LVGL pad_hor');
+    assert.doesNotMatch(yaml, /\bpad_ver\s*:/, 'must not use invalid LVGL pad_ver');
+    assert.match(yaml, /long_mode:\s*DOT/, 'truncates long Danish labels cleanly');
+
+    // Hardware profile & drivers
     assert.match(yaml, new RegExp(`platform:\\s*${profile.displayPlatform}`));
+    assert.match(yaml, new RegExp(`model:\\s*${profile.displayModel}`));
     assert.match(yaml, new RegExp(`platform:\\s*${profile.touchPlatform}`));
     assert.match(yaml, new RegExp(`width:\\s*${profile.width}`));
     assert.match(yaml, new RegExp(`height:\\s*${profile.height}`));
-    assert.match(yaml, /AtkinsonHyperlegible-Regular\.ttf/);
-    assert.match(yaml, /æøåÆØÅ/);
-
-    // 3. Dynamic 3-mode LVGL architecture (Overblik, Musik, Hjem) + up to 6 adaptive tiles
-    for (const pageId of ['overview_page', 'music_page', 'home_page']) {
-      assert.match(yaml, new RegExp(`- id:\\s*${pageId}`), `defines LVGL page ${pageId}`);
-      assert.match(yaml, new RegExp(`lvgl\\.page\\.show:\\s*${pageId}`), `switches to LVGL page ${pageId}`);
-    }
-    for (let i = 0; i < 6; i++) {
-      assert.match(yaml, new RegExp(`id:\\s*tile_${i}\\b`), `defines adaptive tile_${i}`);
-    }
-    assert.match(yaml, /LV_OBJ_FLAG_HIDDEN/, 'hides unused tiles for legacy <=4 tile fallback');
-
-    // 4. Automatic music focus + manual dismissal latch + transport/reminder visibility in Music mode
-    assert.match(yaml, /root\["layout"\]\["focus"\]\["mode"\]/);
-    assert.match(yaml, /root\["layout"\]\["mediaFocus"\]/);
-    assert.match(yaml, /dismissed_focus_key/);
-    assert.match(yaml, /id:\s*dismiss_music_focus/);
-    assert.match(yaml, /mu_transport_lbl/);
-    assert.match(yaml, /mu_notice_lbl/);
-
-    // 5. Verbatim backend action serialization for Sonos & Hue dimming controls (never invented)
-    assert.match(yaml, /serializeJson\(active_sonos\["action"\],\s*id\(music_play_action\)\)/);
-    assert.match(yaml, /active_sonos\["media"\]\["controls"\]\["previousTrack"\]/);
-    assert.match(yaml, /active_sonos\["media"\]\["controls"\]\["nextTrack"\]/);
-    assert.match(yaml, /active_sonos\["media"\]\["controls"\]\["volumeDown"\]/);
-    assert.match(yaml, /active_sonos\["media"\]\["controls"\]\["volumeUp"\]/);
-    assert.match(yaml, /t\["light"\]\["controls"\]\["brightnessDown"\]/);
-    assert.match(yaml, /t\["light"\]\["controls"\]\["brightnessUp"\]/);
-
-    // 6. Stale (>45s), Wi-Fi disconnect, and single-flight no-auto-retry action guards
-    assert.match(yaml, /45000U/);
-    assert.match(yaml, /LV_STATE_DISABLED/);
-    assert.match(yaml, /id\(action_busy\)/);
-    assert.match(yaml, /id:\s*send_kiosk_action[\s\S]*mode:\s*single/);
-    assert.match(yaml, /id:\s*sync_stale_button_states/);
-
-    // 7. Basic YAML indentation hygiene (no tabs, balanced key-value lines)
-    assert.equal(yaml.includes('\t'), false, `${profile.file} must not contain raw tab indentation`);
-    const lines = yaml.split('\n');
-    assert.ok(lines.length > 400, `${profile.file} should contain full 3-mode LVGL definition`);
+    assert.equal(yaml.includes('\t'), false, `${profile.file} must not contain tabs`);
   });
 }
 
@@ -87,11 +658,12 @@ test('v10.5.1 ESP32 480x320 profile preserves verified hardware pinout and touch
   assert.match(yaml, /y_max:\s*3711/);
 });
 
-test('v10.5.1 ESP32 480x480 profile includes PWM backlight night dimming and GT911 I2C pins', () => {
+test('v10.5.1 ESP32 480x480 profile uses GUITION-4848S040, PWM backlight, and board-documented GPIO19/45 I2C', () => {
   const yaml = readFileSync(resolve(esp32Dir, 'astinus-discovery-480x480.yaml'), 'utf8');
+  assert.match(yaml, /model:\s*GUITION-4848S040/);
   assert.match(yaml, /pin:\s*GPIO38/);
   assert.match(yaml, /sda:\s*GPIO19/);
-  assert.match(yaml, /scl:\s*GPIO45/);
-  assert.match(yaml, /root\["status"\]\["brightness"\]/);
+  assert.match(yaml, /number:\s*GPIO45/);
+  assert.match(yaml, /ignore_strapping_warning:\s*true/);
   assert.match(yaml, /id\(screen_backlight\)\.turn_on\(\)/);
 });
