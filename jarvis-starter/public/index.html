@@ -1313,100 +1313,201 @@
           </section>
         </div>
 
-        <!-- Agents Sub-screen 3: 4" ESP32 Home Controller & Layout -->
+        <!-- Agents Sub-screen 3: 4" ESP32 Home Controller & Visual Kiosk Designer -->
         <div id="agents-tab-kiosk" class="agents-tab-panel stack-lg hidden" data-agents-tab-panel="kiosk" role="tabpanel" aria-labelledby="tab-btn-agents-kiosk">
           <section id="kiosk-controller-card" class="card stack-md">
             <div class="card-head">
-              <h2>4&quot; ESP32 Hus-display &amp; Layout</h2>
+              <h2>Kiosk-designer &amp; 4&quot; Skærme</h2>
               <span id="kiosk-devices-pill" class="pill pill-neutral">0 skærme</span>
             </div>
 
-            <div class="stack-sm">
-              <h3>Skærmlayout (opdateres live uden re-flash)</h3>
-              <div id="kiosk-target-row" class="row-actions"></div>
-              <div id="kiosk-presets-row" class="row-actions"></div>
-              <div id="kiosk-style-row" class="row-actions"></div>
-              <div id="kiosk-header-row" class="row-actions"></div>
-              <div class="fields-grid">
-                <label class="sr-only" for="kiosk-refresh-sec">Opdateringsinterval i sekunder</label>
-                <input id="kiosk-refresh-sec" type="number" min="15" max="300" placeholder="Opdatering sek (30)">
-                <label class="sr-only" for="kiosk-night-start">Nattilstand start-time</label>
-                <input id="kiosk-night-start" type="number" min="0" max="23" placeholder="Nat start-time (22)">
-                <label class="sr-only" for="kiosk-night-end">Nattilstand slut-time</label>
-                <input id="kiosk-night-end" type="number" min="0" max="23" placeholder="Nat slut-time (7)">
-                <label class="sr-only" for="kiosk-night-bright">Nat-lysstyrke procent</label>
-                <input id="kiosk-night-bright" type="number" min="5" max="60" placeholder="Nat-lysstyrke % (15)">
+            <div class="kiosk-topbar stack-sm">
+              <div class="stack-xs">
+                <span class="kiosk-field-label">Aktiv skærm</span>
+                <div id="kiosk-target-row" class="row-actions" role="group" aria-label="Vælg fysisk skærm eller standardlayout"></div>
               </div>
-              <div class="row-actions">
-                <label class="checkbox-row"><input id="kiosk-night-enabled" type="checkbox" checked> Automatisk natdæmpning</label>
-                <label class="checkbox-row"><input id="kiosk-media-focus" type="checkbox"> Automatisk musikfokus ved afspilning</label>
-              </div>
-            </div>
-
-            <div class="stack-sm">
-              <div id="kiosk-pages-bar" class="row-actions"></div>
-              <div class="fields-grid">
-                <label class="sr-only" for="kiosk-page-title-input">Sidenavn</label>
-                <input id="kiosk-page-title-input" type="text" maxlength="20" placeholder="Sidenavn (fx Overblik)">
-              </div>
-              <div id="kiosk-tiles-editor" class="stack-sm"></div>
-              <div id="kiosk-widget-palette" class="row-actions"></div>
-              <div id="kiosk-boards-row" class="row-actions"></div>
-              <div class="row-actions">
-                <button id="kiosk-layout-save-btn" type="button" class="primary compact-btn">Gem display-layout</button>
-                <button id="kiosk-esphome-btn" type="button" class="secondary compact-btn">Vis ESPHome YAML</button>
-              </div>
-            </div>
-
-            <div id="kiosk-sonos-panel" class="stack-sm">
-              <div class="card-head">
-                <h3>Sonos-zoner (Home Assistant)</h3>
+              <div id="kiosk-firmware-banner" class="kiosk-firmware-banner small-text" role="status" aria-live="polite"></div>
+              <div id="kiosk-draft-bar" class="kiosk-draft-bar row-actions">
+                <span id="kiosk-draft-status" class="pill pill-neutral" role="status" aria-live="polite">Gemt</span>
                 <div class="row-actions">
-                  <span id="kiosk-sonos-pill" class="pill pill-neutral">Ikke forbundet</span>
-                  <button id="kiosk-sonos-refresh-btn" type="button" class="secondary compact-btn">Opdatér zoner</button>
+                  <button id="kiosk-layout-save-btn" type="button" class="primary compact-btn">Gem layout</button>
+                  <button id="kiosk-layout-cancel-btn" type="button" class="ghost compact-btn" disabled>Annullér</button>
                 </div>
               </div>
-              <div id="kiosk-sonos-status" class="muted small-text" role="status" aria-live="polite"></div>
-              <div id="kiosk-sonos-zones-list" class="kiosk-sonos-grid"></div>
             </div>
 
-            <div class="stack-sm">
-              <h3>Forhåndsvisning (480×320 / 480×480)</h3>
-              <div id="kiosk-preview-mode-row" class="row-actions" role="group" aria-label="Visningstilstand i forhåndsvisning"></div>
-              <div id="kiosk-preview-res-row" class="row-actions" role="group" aria-label="Skærmopløsning i forhåndsvisning"></div>
-              <div id="kiosk-preview-scenarios-row" class="row-actions" role="group" aria-label="Afspil testscenarier i forhåndsvisning"></div>
-              <div id="kiosk-preview-sim-banner" class="kiosk-sim-banner small-text hidden" role="status" aria-live="polite"></div>
-              <div id="kiosk-preview-frame" class="kiosk-preview-frame kiosk-theme-dark" role="region" aria-label="Entrédisplay forhåndsvisning"></div>
-              <div id="kiosk-preview-a11y-status" class="kiosk-a11y-status small-text" role="status" aria-live="polite"></div>
+            <div id="kiosk-section-tabs" class="segmented-tabs" role="tablist" aria-label="Kiosk-områder">
+              <button type="button" role="tab" class="seg-tab active" data-kiosk-section="design" aria-selected="true" aria-controls="kiosk-section-design">Design</button>
+              <button type="button" role="tab" class="seg-tab" data-kiosk-section="components" aria-selected="false" aria-controls="kiosk-section-components">Felter</button>
+              <button type="button" role="tab" class="seg-tab" data-kiosk-section="screens" aria-selected="false" aria-controls="kiosk-section-screens">Skærme &amp; rettigheder</button>
+              <button type="button" role="tab" class="seg-tab" data-kiosk-section="advanced" aria-selected="false" aria-controls="kiosk-section-advanced">Avanceret</button>
             </div>
 
-            <div id="kiosk-esphome-box" class="stack-sm" hidden>
-              <div class="row-actions">
-                <strong id="kiosk-esphome-filename">astinus-kiosk.yaml</strong>
-                <button id="kiosk-esphome-copy-btn" type="button" class="secondary compact-btn">Kopiér YAML</button>
-                <button id="kiosk-esphome-close-btn" type="button" class="ghost compact-btn">Skjul</button>
+            <!-- Area A: Design (Desktop side-by-side preview & inspector; Mobile toggle) -->
+            <div id="kiosk-section-design" class="kiosk-section-panel stack-md" data-kiosk-section-panel="design">
+              <div id="kiosk-mobile-pane-switch" class="kiosk-mobile-pane-switch row-actions" role="group" aria-label="Skift mellem forhåndsvisning og redigering på mobil">
+                <button type="button" class="primary compact-btn" data-kiosk-mobile-pane="preview" aria-pressed="true">Forhåndsvisning</button>
+                <button type="button" class="secondary compact-btn" data-kiosk-mobile-pane="edit" aria-pressed="false">Redigér felt</button>
               </div>
-              <p>Kontrollér HTTPS-adressen i YAML. Læg det offentlige CA-certifikat i ubuntu-ca.pem ved siden af YAML-filen, og gem kun enhedens token i secrets.yaml. Eksisterende skærme skal flashes igen.</p>
-              <pre id="kiosk-esphome-pre" class="kiosk-yaml-pre"></pre>
+
+              <div class="kiosk-designer-grid">
+                <div id="kiosk-design-preview-col" class="kiosk-designer-col stack-sm">
+                  <div id="kiosk-preview-scope-bar" class="kiosk-scope-bar small-text"></div>
+                  <div id="kiosk-preview-mode-row" class="row-actions" role="group" aria-label="Visningstilstand i forhåndsvisning"></div>
+                  <div id="kiosk-preview-sim-banner" class="kiosk-sim-banner small-text hidden" role="status" aria-live="polite"></div>
+                  <div id="kiosk-preview-frame" class="kiosk-preview-frame kiosk-theme-dark" role="region" aria-label="Entrédisplay forhåndsvisning"></div>
+                  <div id="kiosk-preview-a11y-status" class="kiosk-a11y-status small-text" role="status" aria-live="polite"></div>
+                  <div class="stack-xs">
+                    <span class="kiosk-field-label">Skærmstørrelse &amp; testscenarier (kun forhåndsvisning)</span>
+                    <div id="kiosk-preview-res-row" class="row-actions" role="group" aria-label="Skærmopløsning i forhåndsvisning"></div>
+                    <div id="kiosk-preview-scenarios-row" class="row-actions" role="group" aria-label="Afspil testscenarier i forhåndsvisning"></div>
+                  </div>
+                </div>
+
+                <div id="kiosk-design-editor-col" class="kiosk-designer-col stack-md">
+                  <div class="kiosk-editor-card stack-sm">
+                    <div class="card-head">
+                      <h3>Sider på skærmen</h3>
+                      <button id="kiosk-open-components-btn" type="button" class="secondary compact-btn">+ Tilføj felt</button>
+                    </div>
+                    <div id="kiosk-pages-bar" class="row-actions"></div>
+                    <label class="field">
+                      <span>Sidenavn</span>
+                      <input id="kiosk-page-title-input" type="text" maxlength="20" placeholder="Fx Overblik">
+                    </label>
+                  </div>
+
+                  <div id="kiosk-tile-inspector" class="kiosk-editor-card stack-sm" aria-live="polite"></div>
+
+                  <div class="kiosk-editor-card stack-sm">
+                    <span class="kiosk-field-label">Felter på denne side (tryk for at redigere)</span>
+                    <div id="kiosk-tiles-editor" class="stack-xs"></div>
+                  </div>
+
+                  <div class="kiosk-editor-card stack-sm">
+                    <span class="kiosk-field-label">Startskabeloner (åbner som kladde)</span>
+                    <div id="kiosk-presets-row" class="row-actions"></div>
+                    <span class="kiosk-field-label">Udseende &amp; fokus</span>
+                    <div id="kiosk-style-row" class="row-actions"></div>
+                    <div id="kiosk-header-row" class="row-actions"></div>
+                    <label class="checkbox-row"><input id="kiosk-media-focus" type="checkbox"> Automatisk musikfokus når Sonos spiller</label>
+                  </div>
+                </div>
+              </div>
+
+              <div id="kiosk-owner-live-card" class="kiosk-owner-live-card stack-md">
+                <div class="card-head">
+                  <h3>Ejerens live-betjening (fysisk styring)</h3>
+                  <span class="pill pill-neutral">Adskilt fra design</span>
+                </div>
+                <span class="muted small-text">Design og forhåndsvisning udfører aldrig fysiske handlinger. Brug kontrollerne herunder til direkte styring fra din egen ejer-session.</span>
+
+                <div id="kiosk-sonos-panel" class="stack-sm">
+                  <div class="card-head">
+                    <h4>Sonos-zoner (Home Assistant)</h4>
+                    <div class="row-actions">
+                      <span id="kiosk-sonos-pill" class="pill pill-neutral">Ikke forbundet</span>
+                      <button id="kiosk-sonos-refresh-btn" type="button" class="secondary compact-btn">Opdatér zoner</button>
+                    </div>
+                  </div>
+                  <div id="kiosk-sonos-status" class="muted small-text" role="status" aria-live="polite"></div>
+                  <div id="kiosk-sonos-zones-list" class="kiosk-sonos-grid"></div>
+                </div>
+
+                <div id="kiosk-owner-home-panel" class="stack-sm">
+                  <div class="card-head">
+                    <h4>Lys, dæmpning &amp; scener (Home Assistant)</h4>
+                    <span id="kiosk-owner-home-pill" class="pill pill-neutral">Ikke forbundet</span>
+                  </div>
+                  <div id="kiosk-owner-home-status" class="muted small-text" role="status" aria-live="polite"></div>
+                  <div id="kiosk-owner-home-list" class="kiosk-sonos-grid"></div>
+                </div>
+              </div>
             </div>
 
-            <form id="kiosk-device-form" class="stack-sm">
-              <h3>Tilsluttede 4&quot; ESP32-skærme (krypterede device-tokens)</h3>
-              <div class="fields-grid">
-                <label class="sr-only" for="kiosk-device-name">Skærmnavn</label>
-                <input id="kiosk-device-name" type="text" maxlength="48" placeholder="Navn (fx Køkken-skærm eller Entré)" required>
+            <!-- Area B: Categorized Component Library -->
+            <div id="kiosk-section-components" class="kiosk-section-panel stack-md hidden" data-kiosk-section-panel="components">
+              <div class="card-head">
+                <h3>Komponentbibliotek · Tilføj felt</h3>
+                <button id="kiosk-components-back-btn" type="button" class="ghost compact-btn">← Tilbage til Design</button>
               </div>
-              <div class="row-actions">
-                <label class="checkbox-row"><input id="kiosk-scope-smarthome" type="checkbox" checked> Smart Home</label>
-                <label class="checkbox-row"><input id="kiosk-scope-tasks" type="checkbox" checked> Opgaver</label>
-                <label class="checkbox-row"><input id="kiosk-scope-playbooks" type="checkbox"> Playbooks</label>
-                <label class="checkbox-row"><input id="kiosk-scope-media" type="checkbox"> Vis aktiv musik (read:media)</label>
-                <button id="kiosk-device-submit" type="submit" class="primary compact-btn">+ Tilføj 4&quot; skærm</button>
+              <span class="muted small-text">Viser kun komponenter som backend understøtter. Nye felter tilføjes som kladde på den aktive side.</span>
+              <div id="kiosk-widget-palette" class="kiosk-component-library stack-md"></div>
+            </div>
+
+            <!-- Area C: Registered Screens & Permissions -->
+            <div id="kiosk-section-screens" class="kiosk-section-panel stack-md hidden" data-kiosk-section-panel="screens">
+              <div id="kiosk-runtime-status" class="kiosk-editor-card stack-xs"></div>
+              <form id="kiosk-device-form" class="kiosk-editor-card stack-sm">
+                <h3>Tilføj ny 4&quot; skærm</h3>
+                <label class="field">
+                  <span>Skærmnavn</span>
+                  <input id="kiosk-device-name" type="text" maxlength="48" placeholder="Fx Entré eller Køkken" required>
+                </label>
+                <div class="row-actions">
+                  <label class="checkbox-row"><input id="kiosk-scope-smarthome" type="checkbox"> Smart Home (lys &amp; Sonos)</label>
+                  <label class="checkbox-row"><input id="kiosk-scope-tasks" type="checkbox"> Opgaver</label>
+                  <label class="checkbox-row"><input id="kiosk-scope-playbooks" type="checkbox"> Playbooks</label>
+                  <label class="checkbox-row"><input id="kiosk-scope-approvals" type="checkbox"> Godkendelser</label>
+                  <label class="checkbox-row"><input id="kiosk-scope-media" type="checkbox"> Vis musikmetadata (read:media)</label>
+                </div>
+                <span class="muted small-text">Alle rettigheder er fravalgt som standard og tildeles kun aktivt. read:media viser kun kunstner og titel på konfigurerede Sonos-felter.</span>
+                <div class="row-actions">
+                  <button id="kiosk-device-submit" type="submit" class="primary compact-btn">+ Opret skærm</button>
+                </div>
+              </form>
+              <div id="kiosk-token-notice" class="stack-sm"></div>
+              <div id="kiosk-devices-list" class="stack-sm"></div>
+            </div>
+
+            <!-- Area D: Advanced Hardware, Timing, Night Mode & ESPHome YAML -->
+            <div id="kiosk-section-advanced" class="kiosk-section-panel stack-md hidden" data-kiosk-section-panel="advanced">
+              <div class="kiosk-editor-card stack-sm">
+                <h3>Skærmhardware &amp; firmware-profil</h3>
+                <span class="muted small-text">Adskilt fra visuelt layout. Skift hardwareprofil ved eksport af ESPHome YAML.</span>
+                <div id="kiosk-boards-row" class="row-actions"></div>
               </div>
-              <span class="muted small-text">Tilvalg: read:media viser kun kunstner og titel på konfigurerede Sonos-felter på den delte husstandsskærm — aldrig fuld medieoversigt, kilde eller album.</span>
-            </form>
-            <div id="kiosk-token-notice" class="stack-sm"></div>
-            <div id="kiosk-devices-list" class="stack-sm"></div>
+
+              <div class="kiosk-editor-card stack-sm">
+                <h3>Opdateringsinterval &amp; nattilstand</h3>
+                <div class="fields-grid">
+                  <label class="field">
+                    <span>Opdateringsinterval (sek.)</span>
+                    <input id="kiosk-refresh-sec" type="number" min="15" max="300" placeholder="30">
+                  </label>
+                  <label class="field">
+                    <span>Nat start (kl. 0–23)</span>
+                    <input id="kiosk-night-start" type="number" min="0" max="23" placeholder="22">
+                  </label>
+                  <label class="field">
+                    <span>Nat slut (kl. 0–23)</span>
+                    <input id="kiosk-night-end" type="number" min="0" max="23" placeholder="7">
+                  </label>
+                  <label class="field">
+                    <span>Nat-lysstyrke (%)</span>
+                    <input id="kiosk-night-bright" type="number" min="5" max="60" placeholder="15">
+                  </label>
+                </div>
+                <label class="checkbox-row"><input id="kiosk-night-enabled" type="checkbox" checked> Automatisk natdæmpning</label>
+              </div>
+
+              <div class="kiosk-editor-card stack-sm">
+                <h3>ESPHome YAML &amp; teknisk eksport</h3>
+                <span class="muted small-text">Kræver aktiv genflashing af ESP32-hardware for at tage ny firmware i brug.</span>
+                <div class="row-actions">
+                  <button id="kiosk-esphome-btn" type="button" class="secondary compact-btn">Vis ESPHome YAML</button>
+                </div>
+                <div id="kiosk-esphome-box" class="stack-sm" hidden>
+                  <div class="row-actions">
+                    <strong id="kiosk-esphome-filename">astinus-kiosk.yaml</strong>
+                    <button id="kiosk-esphome-copy-btn" type="button" class="secondary compact-btn">Kopiér YAML</button>
+                    <button id="kiosk-esphome-close-btn" type="button" class="ghost compact-btn">Skjul</button>
+                  </div>
+                  <p>Kontrollér HTTPS-adressen i YAML. Læg det offentlige CA-certifikat i ubuntu-ca.pem ved siden af YAML-filen, og gem kun enhedens token i secrets.yaml. Eksisterende skærme skal flashes igen.</p>
+                  <pre id="kiosk-esphome-pre" class="kiosk-yaml-pre"></pre>
+                </div>
+              </div>
+            </div>
           </section>
         </div>
 

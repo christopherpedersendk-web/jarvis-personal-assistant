@@ -1857,25 +1857,30 @@ try {
       await sonosPage.locator('[data-sonos-toggle="media_player.kokken"]').filter({ hasText: 'Afspil' }).waitFor({ timeout: 5000 });
       assert.deepEqual(seenKioskActions[0], { type: 'ha_action', domain: 'media_player', service: 'media_pause', entityId: 'media_player.kokken' });
 
-      // 3) Press interactive live Sonos tile in 480x320/480x480 preview -> sends media_play + reads back Spiller
-      await sonosPage.locator('#kiosk-preview-frame button[data-sonos-entity="media_player.kokken"]').click();
+      // 3) Clicking Sonos tile in Design preview selects tile for editing with ZERO physical writes (KUX-04)
+      await sonosPage.locator('#kiosk-preview-frame [data-preview-tile-id="w-sonos-kokken"]').click();
+      await sonosPage.locator('#kiosk-tile-inspector').filter({ hasText: 'Redigér felt' }).waitFor({ timeout: 5000 });
+      assert.equal(seenKioskActions.length, 1, `${name}-${width}: clicking preview tile in Design mode must never execute physical action`);
+
+      // 4) Explicit owner live Play button on Køkken -> sends media_play + reads back Pause
+      await sonosPage.locator('[data-sonos-toggle="media_player.kokken"]').click();
       await sonosPage.locator('[data-sonos-toggle="media_player.kokken"]').filter({ hasText: 'Pause' }).waitFor({ timeout: 5000 });
       assert.deepEqual(seenKioskActions[1], { type: 'ha_action', domain: 'media_player', service: 'media_play', entityId: 'media_player.kokken' });
 
-      // 4) Press Afspil on Stue -> sends media_play + reads back Pause
+      // 5) Press Afspil on Stue -> sends media_play + reads back Pause
       await sonosPage.locator('[data-sonos-toggle="media_player.stue"]').click();
       await sonosPage.locator('[data-sonos-toggle="media_player.stue"]').filter({ hasText: 'Pause' }).waitFor({ timeout: 5000 });
 
-      // 5) Pin Stue to screen via + På skærm
+      // 6) Pin Stue to screen via + På skærm
       await sonosPage.locator('[data-sonos-pin="media_player.stue"]').click();
       await sonosPage.locator('[data-sonos-pin="media_player.stue"]').filter({ hasText: 'På skærm' }).waitFor({ timeout: 5000 });
 
-      // 6) Simulated Sonos scenario shows banner & never makes preview tile clickable
+      // 7) Simulated Sonos scenario shows banner & never exposes live actions
       await sonosPage.locator('#kiosk-preview-scenarios-row [data-preview-scenario="sonos_playing"]').click();
       await sonosPage.locator('#kiosk-preview-sim-banner').filter({ hasText: 'SIMULERET' }).waitFor({ timeout: 5000 });
       assert.equal(await sonosPage.locator('#kiosk-preview-frame button[data-sonos-entity]').count(), 0, `${name}-${width}: simulated Sonos scenario must never expose live actions`);
 
-      // 7) Logout clears Sonos zones cleanly
+      // 8) Logout clears Sonos zones cleanly
       await sonosPage.locator('button[data-agents-tab="security"]').click();
       await sonosPage.locator('#logout-settings').click();
       await sonosPage.locator('#login').waitFor({ state: 'visible', timeout: 5000 });
@@ -1886,9 +1891,9 @@ try {
       await sonosCtx.close();
     }
 
-    // Isolated v10.5.1 regression: iPhone Safari mobile nav, Sonos overview, volume 0-85%,
-    // existing device read:media scope grant/revoke, dynamic 3-mode kiosk (480x320 & 480x480),
-    // Hue room controls, and /api/updates deployment visibility.
+    // Isolated v10.5.1 KUX-01–06 acceptance regression across 320px, 390px, and 1280px (Chromium + WebKit):
+    // Safari mobile nav, visual 4-area designer, Sonos/HA dropdowns, draft-only templates,
+    // manual music-focus dismissal, Hue brightness dimming, device scopes & legacy 2x2 disclosure.
     for (const width of [320, 390, 1280]) {
       const v1051Height = width <= 390 ? 844 : 900;
       const v1051Ctx = await browser.newContext({
@@ -1906,81 +1911,143 @@ try {
         kokkenPlaying: true,
         kokkenVol: 40,
         stueLightOn: true,
+        stueBrightness: 70,
+        savedLayouts: [],
         devices: [
-          { id: 'dev-hallway', name: 'Entré 4"', tokenHint: '…a1b2', scopes: ['read:snapshot', 'act:smarthome'] },
+          { id: 'dev-hallway', name: 'Entré 4"', tokenHint: '…a1b2', scopes: ['read:snapshot', 'act:smarthome'], hasLayoutOverride: false },
         ],
         kioskActions: [],
         haActions: [],
         scopeUpdates: [],
       };
       const sha40 = 'b'.repeat(40);
-      const buildV1051Snap = () => ({
-        v: 1,
-        ts: '2026-12-30T09:00:00Z',
-        status: { stopped: false, refreshSec: 30 },
-        media: {
-          configured: true,
-          available: true,
-          observedAt: '2026-12-30T09:00:00Z',
-          stale: false,
-          canControl: true,
-          zones: [
-            {
-              entityId: 'media_player.kokken',
-              name: 'Køkken',
-              state: vState.kokkenPlaying ? 'playing' : 'paused',
-              stateLabel: vState.kokkenPlaying ? 'Spiller' : 'På pause',
-              isPlaying: vState.kokkenPlaying,
-              mediaArtist: 'DR P3',
-              mediaTitle: 'Eftermiddag',
-              nowPlaying: 'DR P3 – Eftermiddag',
-              groupCount: 2,
-              volumePct: vState.kokkenVol,
-              canControl: true,
-              desiredService: vState.kokkenPlaying ? 'media_pause' : 'media_play',
-            },
-            {
-              entityId: 'media_player.kontor',
-              name: 'Kontor',
-              state: 'paused',
-              stateLabel: 'På pause',
-              isPlaying: false,
-              mediaArtist: 'Coldplay',
-              mediaTitle: 'Clocks',
-              nowPlaying: 'Coldplay – Clocks',
-              groupCount: 0,
-              volumePct: 25,
-              canControl: false,
-              desiredService: 'media_play',
-            },
-          ],
-        },
-        layout: {
-          preset: 'custom',
-          theme: 'dark',
-          columns: 2,
-          mediaFocus: true,
-          ...(vState.kokkenPlaying ? { focus: { mode: 'media', pageId: 'home', tileId: 'w-sonos-1' } } : {}),
-          header: [{ type: 'clock', text: '09:15' }, { type: 'alerts', text: '1 godk.' }],
-          pages: [{
-            id: 'home',
-            title: 'Overblik',
-            tiles: [
-              { id: 'w-transit', type: 'transit_next', title: 'Emdrup St.', value: '5C 09:20', sub: 'Planlagt', level: 'green' },
+      const buildV1051Snap = (reqDeviceId = '') => {
+        const dev = reqDeviceId ? vState.devices.find(d => d.id === reqDeviceId) : null;
+        const devScopes = dev ? dev.scopes : ['read:snapshot', 'read:media', 'act:smarthome', 'act:tasks', 'act:playbooks'];
+        const allowMediaMeta = !dev || devScopes.includes('read:media');
+        return {
+          v: 1,
+          ts: '2026-12-30T09:00:00Z',
+          device: dev ? { id: dev.id, name: dev.name, scopes: devScopes } : { id: 'owner-preview', name: 'Standard', scopes: devScopes },
+          status: { stopped: false, refreshSec: 30 },
+          media: {
+            configured: true,
+            available: true,
+            observedAt: '2026-12-30T09:00:00Z',
+            stale: false,
+            canControl: true,
+            agentVersion: '1.2.0',
+            homeControlRevision: 4,
+            mediaTrackControl: true,
+            controlStatus: 'ready',
+            zones: [
               {
-                id: 'w-sonos-1',
-                type: 'sonos_zone',
-                title: 'Køkken (+1)',
-                value: vState.kokkenPlaying ? 'Spiller · Pause' : 'På pause · Afspil',
-                sub: 'DR P3 – Eftermiddag',
-                level: vState.kokkenPlaying ? 'green' : 'amber',
-                action: { type: 'ha_action', domain: 'media_player', service: vState.kokkenPlaying ? 'media_pause' : 'media_play', entityId: 'media_player.kokken' },
+                entityId: 'media_player.kokken',
+                name: 'Køkken',
+                state: vState.kokkenPlaying ? 'playing' : 'paused',
+                stateLabel: vState.kokkenPlaying ? 'Spiller' : 'På pause',
+                isPlaying: vState.kokkenPlaying,
+                mediaArtist: 'DR P3',
+                mediaTitle: 'Eftermiddag',
+                nowPlaying: 'DR P3 – Eftermiddag',
+                groupCount: 2,
+                volumePct: vState.kokkenVol,
+                canControl: true,
+                desiredService: vState.kokkenPlaying ? 'media_pause' : 'media_play',
               },
-              { id: 'w-hue-1', type: 'hue_scene', title: 'Aftenlys', value: 'Scene klar', sub: 'Stue Hygge', level: 'neutral' },
+              {
+                entityId: 'media_player.kontor',
+                name: 'Kontor',
+                state: 'paused',
+                stateLabel: 'På pause',
+                isPlaying: false,
+                mediaArtist: 'Coldplay',
+                mediaTitle: 'Clocks',
+                nowPlaying: 'Coldplay – Clocks',
+                groupCount: 0,
+                volumePct: 25,
+                canControl: false,
+                desiredService: 'media_play',
+              },
             ],
-          }],
-        },
-      });
+          },
+          home: {
+            configured: true,
+            available: true,
+            stale: false,
+            observedAt: '2026-12-30T09:00:00Z',
+            agentVersion: '1.2.0',
+            homeControlRevision: 4,
+            lightBrightnessControl: true,
+            controlStatus: 'ready',
+            targets: [
+              {
+                entityId: 'light.stue_sofa',
+                domain: 'light',
+                name: 'Sofalampe',
+                state: vState.stueLightOn ? 'on' : 'off',
+                label: vState.stueLightOn ? 'Tændt' : 'Slukket',
+                brightnessPct: vState.stueLightOn ? vState.stueBrightness : null,
+                supportsBrightness: true,
+                desiredService: vState.stueLightOn ? 'turn_off' : 'turn_on',
+                canControl: true,
+                ...(vState.stueLightOn
+                  ? {
+                      controls: {
+                        brightnessDown: { type: 'ha_action', domain: 'light', service: 'turn_on', entityId: 'light.stue_sofa', brightnessPct: Math.max(1, vState.stueBrightness - 10), expectedBrightnessPct: vState.stueBrightness },
+                        brightnessUp: { type: 'ha_action', domain: 'light', service: 'turn_on', entityId: 'light.stue_sofa', brightnessPct: Math.min(100, vState.stueBrightness + 10), expectedBrightnessPct: vState.stueBrightness },
+                      },
+                    }
+                  : {}),
+              },
+              {
+                entityId: 'scene.stue_hygge',
+                domain: 'scene',
+                name: 'Stue Hygge',
+                state: 'ready',
+                label: 'Klar',
+                desiredService: 'turn_on',
+                canControl: true,
+              },
+            ],
+          },
+          layout: {
+            preset: 'custom',
+            theme: 'dark',
+            columns: 2,
+            mediaFocus: true,
+            ...(vState.kokkenPlaying && allowMediaMeta ? { focus: { mode: 'media', pageId: 'home', tileId: 'w-sonos-1' } } : {}),
+            header: [{ type: 'clock', text: '09:15' }, { type: 'alerts', text: '1 godk.' }],
+            pages: [{
+              id: 'home',
+              title: 'Overblik',
+              tiles: [
+                { id: 'w-transit', type: 'transit_next', title: 'Emdrup St.', value: '5C 09:20', sub: 'Planlagt', level: 'green' },
+                {
+                  id: 'w-sonos-1',
+                  type: 'sonos_zone',
+                  title: 'Køkken (+1)',
+                  value: vState.kokkenPlaying ? 'Spiller · Pause' : 'På pause · Afspil',
+                  sub: allowMediaMeta ? 'DR P3 – Eftermiddag' : '',
+                  level: vState.kokkenPlaying ? 'green' : 'amber',
+                  media: { state: vState.kokkenPlaying ? 'playing' : 'paused', volumePct: vState.kokkenVol },
+                  action: { type: 'ha_action', domain: 'media_player', service: vState.kokkenPlaying ? 'media_pause' : 'media_play', entityId: 'media_player.kokken' },
+                },
+                {
+                  id: 'w-ha-1',
+                  type: 'ha_action',
+                  title: 'Sofalampe',
+                  value: vState.stueLightOn ? 'Tændt' : 'Slukket',
+                  sub: 'Tryk for at slukke',
+                  level: vState.stueLightOn ? 'green' : 'neutral',
+                  light: vState.stueLightOn ? { brightnessPct: vState.stueBrightness, controls: { brightnessUp: { type: 'ha_action' } } } : null,
+                  action: { type: 'ha_action', domain: 'light', service: vState.stueLightOn ? 'turn_off' : 'turn_on', entityId: 'light.stue_sofa' },
+                },
+              ],
+            }],
+          },
+        };
+      };
 
       await v1051Ctx.route('**/*', async route => {
         const parsed = new URL(route.request().url());
@@ -1996,13 +2063,27 @@ try {
             data.kiosk.layout.pages[0].widgets = [
               { id: 'w-transit', type: 'transit_next', title: 'Emdrup St.', config: { stopQuery: 'Emdrup St.' } },
               { id: 'w-sonos-1', type: 'sonos_zone', title: 'Køkken', config: { entityId: 'media_player.kokken' } },
-              { id: 'w-hue-1', type: 'hue_scene', title: 'Aftenlys', config: { sceneId: 'scene.stue_hygge' } },
+              { id: 'w-ha-1', type: 'ha_action', title: 'Sofalampe', config: { domain: 'light', service: 'toggle', entityId: 'light.stue_sofa' } },
             ];
           }
           return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(data) });
         }
+        if (parsed.pathname === '/api/config/center/kiosk/layout' && method === 'POST') {
+          const body = JSON.parse(route.request().postData() || '{}');
+          vState.savedLayouts.push(body);
+          return route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({
+              ok: true,
+              kiosk: { layout: body.layout, devices: vState.devices, widgetCatalog: [] },
+              preview: buildV1051Snap(body.deviceId || ''),
+            }),
+          });
+        }
         if (parsed.pathname === '/api/kiosk/snapshot' && method === 'GET') {
-          return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(buildV1051Snap()) });
+          const devId = parsed.searchParams.get('deviceId') || '';
+          return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(buildV1051Snap(devId)) });
         }
         if (parsed.pathname === '/api/kiosk/action' && method === 'POST') {
           const body = JSON.parse(route.request().postData() || '{}');
@@ -2010,6 +2091,7 @@ try {
           if (body.service === 'media_pause') vState.kokkenPlaying = false;
           if (body.service === 'media_play') vState.kokkenPlaying = true;
           if (body.service === 'volume_set') vState.kokkenVol = Math.round(Number(body.volumeLevel || 0) * 100);
+          if (body.domain === 'light' && Number.isInteger(body.brightnessPct)) vState.stueBrightness = body.brightnessPct;
           return route.fulfill({
             status: 200,
             contentType: 'application/json',
@@ -2098,7 +2180,7 @@ try {
         await v1051Page.locator('#view-home-network').waitFor({ state: 'visible' });
       }
 
-      // 2) P0 Home Sonos overview & P1 Philips Hue rooms
+      // 2) P0 Home Sonos overview & P1 Philips Hue rooms + dimming
       await v1051Page.locator('#home-sonos-list [data-home-sonos-zone="media_player.kokken"]').filter({ hasText: 'Eftermiddag' }).waitFor({ timeout: 5000 });
       assert.equal(await v1051Page.locator('[data-home-sonos-toggle="media_player.kontor"]').isDisabled(), true, `${name}-${width}: read-only Kontor Sonos zone must be disabled`);
       await v1051Page.locator('#home-hue-rooms-list [data-hue-room="Stue"]').waitFor({ timeout: 5000 });
@@ -2106,9 +2188,12 @@ try {
       await v1051Page.locator('[data-hue-action-entity="light.stue_sofa"]').click();
       await v1051Page.locator('[data-hue-action-entity="light.stue_sofa"]').filter({ hasText: 'Tænd' }).waitFor({ timeout: 5000 });
       assert.deepEqual(vState.haActions[0], { domain: 'light', service: 'turn_off', entityId: 'light.stue_sofa' });
+      // Turn back on so dimming controls are exercised in Kiosk owner live panel
+      await v1051Page.locator('[data-hue-action-entity="light.stue_sofa"]').click();
+      await v1051Page.locator('[data-hue-action-entity="light.stue_sofa"]').filter({ hasText: 'Sluk' }).waitFor({ timeout: 5000 });
       await checkLayout(v1051Page, `${name}-${width}-v1051-home`);
 
-      // 3) P0 Dynamic ESP32 Kiosk (480x480 & 480x320), Volume 0-85%, & existing device read:media grant/revoke
+      // 3) P0 Redesigned Kiosk Designer (KUX-01–06): legacy 2x2 banner, auto music focus + manual dismissal, 480x320, dropdowns, draft-only templates, dimming & device scopes
       if (width <= 390) {
         await v1051Page.locator('.mobile-nav [data-view="agents"]').click();
       } else {
@@ -2116,23 +2201,44 @@ try {
       }
       await v1051Page.locator('#view-agents').waitFor({ state: 'visible' });
       await v1051Page.locator('button[data-agents-tab="kiosk"]').click();
+      await v1051Page.locator('#kiosk-firmware-banner[data-firmware-mode="legacy-2x2"]').waitFor({ timeout: 5000 });
       await v1051Page.locator('#kiosk-preview-frame[data-mode="music"][data-auto-focus="true"]').waitFor({ timeout: 5000 });
       await v1051Page.locator('#kiosk-preview-frame [data-quick-kind="transport"]').filter({ hasText: '5C 09:20' }).waitFor({ timeout: 5000 });
       await v1051Page.locator('#kiosk-preview-res-row [data-preview-res="480x320"]').click();
       await v1051Page.locator('#kiosk-preview-frame[data-resolution="480×320"]').waitFor({ timeout: 5000 });
       await checkLayout(v1051Page, `${name}-${width}-v1051-kiosk-music-480x320`);
 
-      // Volume + sends volume_set capped <= 0.85
-      await v1051Page.locator('[data-sonos-vol-step="up"][data-sonos-entity="media_player.kokken"]').click();
-      await v1051Page.locator('#kiosk-sonos-zones-list [data-sonos-zone="media_player.kokken"]').filter({ hasText: '45%' }).waitFor({ timeout: 5000 });
-      assert.equal(vState.kioskActions[0]?.service, 'volume_set');
-      assert.equal(vState.kioskActions[0]?.volumeLevel, 0.45);
-
-      // Pause returns automatic preview back to overview
-      await v1051Page.locator('[data-sonos-toggle="media_player.kokken"]').click();
+      // Manual dismissal returns to overview and stays in overview
+      await v1051Page.locator('#kiosk-preview-frame [data-preview-back-overview="true"]').click();
       await v1051Page.locator('#kiosk-preview-frame[data-mode="overview"]').waitFor({ timeout: 5000 });
 
-      // Existing device read:media scope grant + revoke
+      // On mobile, switch to Redigér felt; select Sonos tile -> verify real dropdown with Auto + Køkken
+      await v1051Page.locator('#kiosk-preview-frame [data-preview-tile-id="w-sonos-1"]').click();
+      if (width <= 390) {
+        await v1051Page.locator('#kiosk-mobile-pane-switch [data-kiosk-mobile-pane="edit"]').click();
+      }
+      const sonosSelect = v1051Page.locator('select[data-inspector-sonos-select="w-sonos-1"]');
+      await sonosSelect.waitFor({ state: 'visible', timeout: 5000 });
+      await sonosSelect.selectOption('');
+      await v1051Page.locator('#kiosk-draft-status').filter({ hasText: 'Ikke-gemte ændringer' }).waitFor({ timeout: 5000 });
+      assert.equal(vState.savedLayouts.length, 0, `${name}-${width}: changing dropdown must keep draft without auto-POST`);
+      await v1051Page.locator('#kiosk-layout-save-btn').click();
+      await v1051Page.locator('#kiosk-draft-status').filter({ hasText: 'Layout gemt' }).waitFor({ timeout: 5000 });
+      assert.equal(vState.savedLayouts[0]?.layout?.pages?.[0]?.widgets?.find(w => w.id === 'w-sonos-1')?.config?.entityId, '');
+
+      // Owner live controls: Volume + (0.45) and Hue brightness + (80%)
+      await v1051Page.locator('[data-sonos-vol-step="up"][data-sonos-entity="media_player.kokken"]').click();
+      await v1051Page.locator('#kiosk-sonos-zones-list [data-sonos-zone="media_player.kokken"]').filter({ hasText: '45%' }).waitFor({ timeout: 5000 });
+      await v1051Page.locator('[data-owner-home-dim="up"][data-owner-home-entity="light.stue_sofa"]').click();
+      await v1051Page.locator('#kiosk-owner-home-list [data-owner-home-entity="light.stue_sofa"]').filter({ hasText: '80%' }).waitFor({ timeout: 5000 });
+
+      // Area B: Categorized Component Library
+      await v1051Page.locator('#kiosk-section-tabs [data-kiosk-section="components"]').click();
+      await v1051Page.locator('[data-component-group="music"]').waitFor({ state: 'visible', timeout: 5000 });
+      await v1051Page.locator('[data-component-group="smarthome"]').waitFor({ state: 'visible', timeout: 5000 });
+
+      // Area C: Screens & Permissions — grant read:media on existing registered screen
+      await v1051Page.locator('#kiosk-section-tabs [data-kiosk-section="screens"]').click();
       await v1051Page.locator('[data-kiosk-edit-scopes="dev-hallway"]').click();
       const mediaChk = v1051Page.locator('input[data-kiosk-device-scope="read:media"][data-kiosk-device-id="dev-hallway"]');
       assert.equal(await mediaChk.isChecked(), false);

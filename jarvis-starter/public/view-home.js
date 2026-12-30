@@ -875,6 +875,13 @@
         if (!rooms.length) {
           hueList.replaceChildren();
         } else {
+          const homeTargetMap = new Map(
+            (Array.isArray(homeSonosState.snapshot?.home?.targets) ? homeSonosState.snapshot.home.targets : [])
+              .filter(t => t && typeof t.entityId === 'string')
+              .map(t => [t.entityId.toLowerCase(), t]),
+          );
+          const homeStale = homeSonosState.snapshot?.home?.stale === true || homeSonosState.snapshot?.status?.stopped === true;
+
           hueList.replaceChildren(...rooms.map(room => {
             const items = [...room.lights, ...room.scenes];
             return el('article', {
@@ -885,13 +892,45 @@
               el('strong', { text: room.room }),
               pill(room.activeCount > 0 ? 'green' : 'neutral', `${room.activeCount}/${room.lights.length} tændt`),
             ),
-            ...items.map(item => el('div', {
-              className: 'home-hue-entity-row',
-              dataset: { hueEntity: item.entityId, hueControllable: String(item.canControl) },
-            },
+            ...items.map(item => {
+              const targetMeta = homeTargetMap.get(item.entityId) || null;
+              const brightPct = Number.isInteger(targetMeta?.brightnessPct) ? targetMeta.brightnessPct : null;
+              const dimDown = !homeStale && targetMeta?.controls?.brightnessDown ? targetMeta.controls.brightnessDown : null;
+              const dimUp = !homeStale && targetMeta?.controls?.brightnessUp ? targetMeta.controls.brightnessUp : null;
+              const hasDim = Boolean(dimDown || dimUp);
+              const sendDim = async (btn, actionObj) => {
+                if (btn.disabled || !actionObj) return;
+                btn.disabled = true;
+                try {
+                  const res = await api('/api/kiosk/action', {
+                    method: 'POST',
+                    body: JSON.stringify({ ...actionObj }),
+                  });
+                  toast(res?.message || `${item.name} · Lysstyrke (${actionObj.brightnessPct}%) accepteret — opdaterer status.`);
+                  await Promise.all([refreshHomeSonos({ silent: true }), refreshLanBridge()]);
+                } catch (error) {
+                  const code = error?.code || error?.data?.code || '';
+                  if (code === 'KIOSK_ACTION_UNKNOWN' || error?.status === 502) {
+                    toast('Handlingsresultat ukendt — opdatér status før nyt forsøg.');
+                  } else if (error?.status === 409) {
+                    toast(error.message || 'Lysstyrken har ændret sig — henter seneste status.');
+                    await Promise.all([refreshHomeSonos({ silent: true }), refreshLanBridge()]);
+                  } else {
+                    toast(error.message || `Kunne ikke justere lysstyrken på ${item.name}.`);
+                  }
+                } finally {
+                  btn.disabled = false;
+                }
+              };
+
+              return el('div', {
+                className: 'home-hue-entity-row',
+                dataset: { hueEntity: item.entityId, hueControllable: String(item.canControl) },
+              },
               el('div', { className: 'stack-xs' },
                 el('div', { className: 'row-actions' },
                   el('strong', { className: 'small-text', text: item.name }),
+                  brightPct !== null ? pill('neutral', `${brightPct}%`) : null,
                   pill(item.isOn ? 'green' : (item.state === 'unavailable' ? 'red' : 'neutral'), item.stateLabel),
                 ),
                 el('span', {
@@ -899,37 +938,61 @@
                   text: item.disabledReason ? `${item.entityId} · ${item.disabledReason}` : item.entityId,
                 }),
               ),
-              el('button', {
-                type: 'button',
-                className: `${item.isOn ? 'secondary' : 'primary'} compact-btn`,
-                disabled: !item.canControl,
-                title: item.disabledReason || `${item.actionLabel} ${item.name}`,
-                dataset: {
-                  hueActionEntity: item.entityId,
-                  hueActionDomain: item.domain,
-                  hueActionService: item.service,
-                },
-                text: item.canControl ? item.actionLabel : 'Kun visning',
-                onClick: async event => {
-                  const button = event.currentTarget;
-                  if (button.disabled || !item.canControl) return;
-                  button.disabled = true;
-                  try {
-                    const result = await api('/api/home-network/action', {
-                      method: 'POST',
-                      body: JSON.stringify({ domain: item.domain, service: item.service, entityId: item.entityId }),
-                    });
-                    toast(result?.ok === false
-                      ? `Home Assistant afviste ${item.actionLabel.toLowerCase()} for ${item.name}.`
-                      : `${item.name} · Anmodning sendt — opdaterer status.`);
-                  } catch (error) {
-                    toast(error.message || `Kunne ikke styre ${item.name}.`);
-                  } finally {
-                    await refreshLanBridge();
-                  }
-                },
-              }),
-            )));
+              el('div', { className: 'row-actions' },
+                hasDim
+                  ? el('button', {
+                      type: 'button',
+                      className: 'ghost compact-btn',
+                      disabled: !dimDown,
+                      'aria-label': `Dæmp ${item.name}`,
+                      dataset: { hueDim: 'down', hueEntity: item.entityId },
+                      text: 'Lys −',
+                      onClick: ev => void sendDim(ev.currentTarget, dimDown),
+                    })
+                  : null,
+                hasDim
+                  ? el('button', {
+                      type: 'button',
+                      className: 'ghost compact-btn',
+                      disabled: !dimUp,
+                      'aria-label': `Øg lysstyrke på ${item.name}`,
+                      dataset: { hueDim: 'up', hueEntity: item.entityId },
+                      text: 'Lys +',
+                      onClick: ev => void sendDim(ev.currentTarget, dimUp),
+                    })
+                  : null,
+                el('button', {
+                  type: 'button',
+                  className: `${item.isOn ? 'secondary' : 'primary'} compact-btn`,
+                  disabled: !item.canControl,
+                  title: item.disabledReason || `${item.actionLabel} ${item.name}`,
+                  dataset: {
+                    hueActionEntity: item.entityId,
+                    hueActionDomain: item.domain,
+                    hueActionService: item.service,
+                  },
+                  text: item.canControl ? item.actionLabel : 'Kun visning',
+                  onClick: async event => {
+                    const button = event.currentTarget;
+                    if (button.disabled || !item.canControl) return;
+                    button.disabled = true;
+                    try {
+                      const result = await api('/api/home-network/action', {
+                        method: 'POST',
+                        body: JSON.stringify({ domain: item.domain, service: item.service, entityId: item.entityId }),
+                      });
+                      toast(result?.ok === false
+                        ? `Home Assistant afviste ${item.actionLabel.toLowerCase()} for ${item.name}.`
+                        : `${item.name} · Anmodning sendt — opdaterer status.`);
+                    } catch (error) {
+                      toast(error.message || `Kunne ikke styre ${item.name}.`);
+                    } finally {
+                      await Promise.all([refreshHomeSonos({ silent: true }), refreshLanBridge()]);
+                    }
+                  },
+                }),
+              ));
+            }));
           }));
         }
       }

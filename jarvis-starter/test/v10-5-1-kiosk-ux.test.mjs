@@ -837,6 +837,261 @@ test('v10.5.1 PR #191 99e419e contract: guarded previousTrack/nextTrack with exp
   assert.deepEqual(posted[1], volUpAction, 'must submit supplied volumeUp action verbatim with expectedVolumePct');
 });
 
+test('v10.5.1 KUX-01–06: Sonos/HA dropdowns, stale ID preservation, draft-only templates, device switch guard, projected scope isolation, manual focus dismissal, owner dimming, and legacy 2x2 disclosure', async () => {
+  const { document, register } = createMiniDom();
+  for (const id of [
+    'kiosk-target-row', 'kiosk-firmware-banner', 'kiosk-draft-bar', 'kiosk-draft-status',
+    'kiosk-section-tabs', 'kiosk-mobile-pane-switch', 'kiosk-design-preview-col', 'kiosk-design-editor-col',
+    'kiosk-preview-scope-bar', 'kiosk-preview-mode-row', 'kiosk-preview-res-row', 'kiosk-preview-scenarios-row',
+    'kiosk-preview-sim-banner', 'kiosk-preview-frame', 'kiosk-preview-a11y-status',
+    'kiosk-pages-bar', 'kiosk-tile-inspector', 'kiosk-tiles-editor', 'kiosk-presets-row',
+    'kiosk-style-row', 'kiosk-header-row', 'kiosk-widget-palette', 'kiosk-runtime-status',
+    'kiosk-sonos-pill', 'kiosk-sonos-status', 'kiosk-sonos-zones-list',
+    'kiosk-owner-home-pill', 'kiosk-owner-home-status', 'kiosk-owner-home-list',
+    'kiosk-devices-pill', 'kiosk-devices-list', 'kiosk-token-notice',
+    'kiosk-section-design', 'kiosk-section-components', 'kiosk-section-screens', 'kiosk-section-advanced',
+  ]) register(id, 'div');
+  register('kiosk-layout-save-btn', 'button');
+  register('kiosk-layout-cancel-btn', 'button');
+  register('kiosk-sonos-refresh-btn', 'button');
+  register('kiosk-page-title-input', 'input');
+  register('kiosk-media-focus', 'input');
+
+  const confirmCalls = [];
+  let confirmResult = true;
+  const sandbox = {
+    URL, URLSearchParams, Intl, Date, Math, Number, String, Array, Object, Map, Set, Boolean, JSON, console,
+    structuredClone,
+    confirm: msg => { confirmCalls.push(msg); return confirmResult; },
+    Event: class { constructor(type) { this.type = type; } },
+    document,
+    navigator: {},
+  };
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(apiJs, sandbox);
+  vm.runInNewContext(kioskJs, sandbox);
+
+  const kp = sandbox.JarvisKioskPreview;
+
+  // KUX-01 pure dropdown helpers: Sonos auto + live zones + stale removed ID preserved (never silently retargeted)
+  const sonosDD = kp.buildSonosDropdownOptions([
+    { entityId: 'media_player.kokken', name: 'Køkken', state: 'playing', stateLabel: 'Spiller' },
+    { entityId: 'media_player.stue', name: 'Stue', state: 'unavailable', stateLabel: 'Utilgængelig' },
+  ], 'media_player.fjernet_zone');
+  assert.equal(sonosDD.options[0].value, '');
+  assert.match(sonosDD.options[0].label, /Automatisk/);
+  assert.equal(sonosDD.isStaleSelection, true);
+  assert.equal(sonosDD.options.at(-1).value, 'media_player.fjernet_zone');
+  assert.match(sonosDD.options.at(-1).label, /Utilgængelig \/ fjernet/);
+
+  // KUX-01 HA dropdown: category -> entity -> supported action + stale ID preserved
+  const haDD = kp.buildHomeTargetDropdown({
+    targets: [
+      { entityId: 'light.stue', domain: 'light', name: 'Stue Loft', state: 'on', label: 'Tændt', brightnessPct: 70, canControl: true },
+      { entityId: 'scene.hygge', domain: 'scene', name: 'Hygge', state: 'ready', label: 'Klar', canControl: true },
+    ],
+  }, { domain: 'light', service: 'toggle', entityId: 'light.fjernet' });
+  assert.equal(haDD.isStaleEntity, true);
+  assert.equal(haDD.actionOptions[0].value, 'toggle');
+  assert.equal(haDD.entityOptions.some(o => o.value === 'light.stue' && /70%/.test(o.label)), true);
+
+  // KUX-04 strict projected device preview: device WITHOUT read:media must NOT leak owner media metadata or auto-focus
+  const devNoMediaSnap = {
+    device: { id: 'dev-no-media', name: 'Gang', scopes: ['read:snapshot', 'act:smarthome'] },
+    status: { stopped: false },
+    media: {
+      configured: true,
+      available: true,
+      stale: false,
+      canControl: true,
+      zones: [{ entityId: 'media_player.kokken', name: 'Køkken', state: 'playing', mediaArtist: 'Secret Artist', mediaTitle: 'Secret Track', volumePct: 40, canControl: true }],
+    },
+    layout: {
+      pages: [{
+        id: 'home',
+        title: 'Overblik',
+        tiles: [{ id: 'w-s1', type: 'sonos_zone', title: 'Køkken', value: 'Spiller', sub: '', level: 'green', media: { state: 'playing' }, action: null }],
+      }],
+    },
+  };
+  const projNoMedia = kp.resolveDynamicPreview({
+    layout: { mediaFocus: true, pages: [{ id: 'home', title: 'Overblik', widgets: [{ id: 'w-s1', type: 'sonos_zone', title: 'Køkken', config: { entityId: 'media_player.kokken' } }] }] },
+    preview: devNoMediaSnap,
+    requestedMode: 'auto',
+  });
+  assert.equal(projNoMedia.effectiveMode, 'overview', 'device lacking read:media must not auto-focus music');
+  assert.equal(projNoMedia.focusMusic.metadataHiddenByScope, true);
+  assert.equal(projNoMedia.focusMusic.nowPlaying, '', 'owner artist/title must never leak into device preview without read:media');
+
+  // KUX-04 manual dismissal prevents repeated auto-focus until playback changes
+  const playingDevSnap = {
+    device: { id: 'dev-media', name: 'Køkken 4"', scopes: ['read:snapshot', 'read:media', 'act:smarthome'] },
+    status: { stopped: false },
+    media: { configured: true, available: true, stale: false, zones: [] },
+    layout: {
+      focus: { mode: 'media', pageId: 'home', tileId: 'w-s1' },
+      pages: [{
+        id: 'home',
+        title: 'Overblik',
+        tiles: [{ id: 'w-s1', type: 'sonos_zone', title: 'Køkken', value: 'Spiller · Pause', sub: 'DR P3 – Morgen', level: 'green', media: { state: 'playing', volumePct: 35 } }],
+      }],
+    },
+  };
+  const focused = kp.resolveDynamicPreview({
+    layout: { mediaFocus: true, pages: [{ id: 'home', title: 'Overblik', widgets: [{ id: 'w-s1', type: 'sonos_zone', title: 'Køkken', config: { entityId: 'media_player.kokken' } }] }] },
+    preview: playingDevSnap,
+    requestedMode: 'auto',
+  });
+  assert.equal(focused.effectiveMode, 'music');
+  const afterDismiss = kp.resolveDynamicPreview({
+    layout: { mediaFocus: true, pages: [{ id: 'home', title: 'Overblik', widgets: [{ id: 'w-s1', type: 'sonos_zone', title: 'Køkken', config: { entityId: 'media_player.kokken' } }] }] },
+    preview: playingDevSnap,
+    requestedMode: 'auto',
+    dismissedFocusKey: focused.focusSessionKey,
+  });
+  assert.equal(afterDismiss.effectiveMode, 'overview', 'dismissed focus session must stay in overview until playback changes');
+
+  // KUX-06 legacy 2x2 firmware compatibility warning
+  const compat5 = kp.assessFirmwareCompatibility({
+    mediaFocus: true,
+    pages: [{ id: 'p1', title: 'Overblik', widgets: Array.from({ length: 5 }, (_, i) => ({ id: `w${i}`, type: 'clock_weather', title: `F${i}`, config: {} })) }],
+  }, devNoMediaSnap);
+  assert.equal(compat5.mode, 'legacy-2x2');
+  assert.equal(compat5.hasOverflowTiles, true);
+  assert.match(compat5.message, /Felt 5–6/);
+
+  // Mounted Designer DOM: draft-only starter template, cancel, design click = 0 physical writes, out-of-order device switch, owner dimming action
+  const apiCalls = [];
+  let resolveSlowDeviceA;
+  const dimUpAction = { type: 'ha_action', domain: 'light', service: 'turn_on', entityId: 'light.stue', brightnessPct: 80, expectedBrightnessPct: 70 };
+  const makeSnap = (devId, title) => ({
+    device: { id: devId, name: title, scopes: ['read:snapshot', 'read:media', 'act:smarthome'] },
+    status: { stopped: false },
+    media: {
+      configured: true,
+      available: true,
+      stale: false,
+      canControl: true,
+      zones: [{ entityId: 'media_player.kokken', name: 'Køkken', state: 'playing', stateLabel: 'Spiller', isPlaying: true, canControl: true }],
+    },
+    home: {
+      configured: true,
+      available: true,
+      stale: false,
+      agentVersion: '1.2.0',
+      homeControlRevision: 4,
+      lightBrightnessControl: true,
+      controlStatus: 'ready',
+      targets: [{
+        entityId: 'light.stue',
+        domain: 'light',
+        name: 'Stue Loft',
+        state: 'on',
+        label: 'Tændt',
+        brightnessPct: 70,
+        desiredService: 'turn_off',
+        canControl: true,
+        controls: { brightnessUp: dimUpAction, brightnessDown: { ...dimUpAction, brightnessPct: 60 } },
+      }],
+    },
+    layout: {
+      header: [{ type: 'clock', text: '10:00' }],
+      pages: [{
+        id: 'home',
+        title,
+        tiles: [{ id: 'w-s1', type: 'sonos_zone', title: 'Køkken', value: 'Spiller · Pause', sub: 'DR P3', level: 'green', media: { state: 'playing' }, action: { type: 'ha_action', domain: 'media_player', service: 'media_pause', entityId: 'media_player.kokken' } }],
+      }],
+    },
+  });
+
+  const controller = sandbox.JarvisAgentsKiosk.create({
+    getToken: () => 'owner-tok',
+    api: async (url, opts = {}) => {
+      const body = opts.body ? JSON.parse(opts.body) : null;
+      apiCalls.push({ url, method: opts.method || 'GET', body });
+      if (url === '/api/kiosk/snapshot?deviceId=dev-a') {
+        return await new Promise(r => { resolveSlowDeviceA = () => r(makeSnap('dev-a', 'Sen A')); });
+      }
+      if (url === '/api/kiosk/snapshot?deviceId=dev-b') return makeSnap('dev-b', 'Hurtig B');
+      if (url.startsWith('/api/kiosk/snapshot')) return makeSnap('owner-preview', 'Standard');
+      if (url === '/api/kiosk/action' && opts.method === 'POST') return { ok: true, status: 'accepted' };
+      return {};
+    },
+    toast: () => {},
+    el: sandbox.JarvisApi.el,
+    pill: sandbox.JarvisApi.pill,
+    byId: id => document.getElementById(id),
+  });
+
+  const baseLayout = {
+    preset: 'custom',
+    theme: 'dark',
+    columns: 2,
+    mediaFocus: false,
+    refreshSeconds: 30,
+    nightMode: { enabled: true, startHour: 22, endHour: 7, brightness: 15 },
+    headerWidgets: ['clock'],
+    pages: [{ id: 'home', title: 'Overblik', widgets: [{ id: 'w-s1', type: 'sonos_zone', title: 'Køkken', config: { entityId: 'media_player.kokken' } }] }],
+  };
+  controller.renderKioskController({
+    widgetCatalog: [
+      { type: 'sonos_zone', label: 'Sonos', defaultTitle: 'Sonos' },
+      { type: 'ha_action', label: 'Hjem-knap', defaultTitle: 'Lys' },
+      { type: 'clock_weather', label: 'Ur & Vejr', defaultTitle: 'Ur & Vejr' },
+    ],
+    layout: baseLayout,
+    devices: [
+      { id: 'dev-a', name: 'Entré', scopes: ['read:snapshot', 'read:media'], hasLayoutOverride: false },
+      { id: 'dev-b', name: 'Køkken', scopes: ['read:snapshot', 'act:smarthome'], hasLayoutOverride: false },
+    ],
+  }, makeSnap('owner-preview', 'Standard'));
+
+  const flush = () => new Promise(r => setTimeout(r, 15));
+
+  // Design preview tile click selects tile and fires ZERO physical POSTs (KUX-04)
+  const previewTile = document.getElementById('kiosk-preview-frame').findAll(n => n.dataset.previewTileId === 'w-s1')[0];
+  assert.ok(previewTile);
+  previewTile.dispatchEvent(new sandbox.Event('click'));
+  await flush();
+  assert.equal(apiCalls.filter(c => c.url === '/api/kiosk/action').length, 0, 'clicking preview tile in Designer must never execute physical action');
+
+  // Starter template opens as draft ONLY (zero POST) and Cancel restores prior layout (KUX-03)
+  const tplBtn = document.getElementById('kiosk-presets-row').findAll(n => n.dataset.starterTemplate === 'minimal')[0];
+  tplBtn.dispatchEvent(new sandbox.Event('click'));
+  await flush();
+  assert.equal(apiCalls.filter(c => c.url === '/api/config/center/kiosk/layout').length, 0, 'starter template must never auto-POST');
+  assert.match(document.getElementById('kiosk-draft-status').textContent, /Ikke-gemte ændringer/);
+
+  // Switching device while dirty prompts confirm; canceling preserves draft
+  confirmResult = false;
+  const devABtn = document.getElementById('kiosk-target-row').findAll(n => n.dataset.kioskTarget === 'dev-a')[0];
+  devABtn.dispatchEvent(new sandbox.Event('click'));
+  await flush();
+  assert.equal(confirmCalls.length, 1);
+  assert.match(document.getElementById('kiosk-draft-status').textContent, /Ikke-gemte ændringer/);
+
+  // Cancel button restores saved layout cleanly
+  document.getElementById('kiosk-layout-cancel-btn').dispatchEvent(new sandbox.Event('click'));
+  await flush();
+  assert.equal(document.getElementById('kiosk-draft-status').textContent, 'Layout gemt');
+
+  // Out-of-order response guard when rapidly switching dev-a -> dev-b (KUX-03)
+  confirmResult = true;
+  document.getElementById('kiosk-target-row').findAll(n => n.dataset.kioskTarget === 'dev-a')[0].dispatchEvent(new sandbox.Event('click'));
+  document.getElementById('kiosk-target-row').findAll(n => n.dataset.kioskTarget === 'dev-b')[0].dispatchEvent(new sandbox.Event('click'));
+  await flush();
+  resolveSlowDeviceA?.();
+  await flush();
+  assert.match(document.getElementById('kiosk-preview-scope-bar').allText(), /Køkken/, 'late response from dev-a must not overwrite dev-b');
+
+  // Owner live dimming button sends full supplied brightnessUp action verbatim with expectedBrightnessPct (KUX-05)
+  const dimUpBtn = document.getElementById('kiosk-owner-home-list').findAll(n => n.dataset.ownerHomeDim === 'up')[0];
+  assert.ok(dimUpBtn);
+  dimUpBtn.dispatchEvent(new sandbox.Event('click'));
+  await flush();
+  assert.deepEqual(apiCalls.find(c => c.url === '/api/kiosk/action').body, dimUpAction);
+});
+
 test('v10.5.1 iPhone Safari mobile navigation CSS & app.js scroll/history invariants', () => {
   const bodyRule = stylesCss.match(/body\s*\{[^}]*\}/)?.[0] || '';
   assert.doesNotMatch(bodyRule, /overflow-x\s*:\s*clip/, 'body must not clip position:fixed mobile-nav on iOS Safari');
