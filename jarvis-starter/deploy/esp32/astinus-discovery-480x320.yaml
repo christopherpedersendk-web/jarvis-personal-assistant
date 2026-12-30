@@ -154,6 +154,8 @@ lvgl:
     # =========================================================================
     - id: overview_page
       bg_color: 0x0B0F17
+      pad_all: 0
+      scrollable: false
       widgets:
         - obj:
             id: ov_header_bar
@@ -176,10 +178,10 @@ lvgl:
             id: tile_grid
             y: 36
             width: ${display_width}
-            height: 224
+            height: 208
             bg_opa: TRANSP
             border_width: 0
-            pad_all: 6
+            pad_all: 4
             layout:
               type: GRID
               grid_columns: [FR(1), FR(1)]
@@ -197,7 +199,7 @@ lvgl:
                   border_width: 1
                   border_color: 0x2A364B
                   radius: 12
-                  pad_all: 6
+                  pad_all: 4
                   widgets:
                     - label: { id: tile_0_title, text: "--", align: TOP_LEFT, width: 210, long_mode: DOT, text_font: kiosk_font_sm, text_color: 0x94A3B8 }
                     - label: { id: tile_0_val, text: "--", align: CENTER, width: 210, long_mode: DOT, text_align: CENTER, text_color: 0xD4AF37 }
@@ -214,7 +216,7 @@ lvgl:
                   border_width: 1
                   border_color: 0x2A364B
                   radius: 12
-                  pad_all: 6
+                  pad_all: 4
                   widgets:
                     - label: { id: tile_1_title, text: "--", align: TOP_LEFT, width: 210, long_mode: DOT, text_font: kiosk_font_sm, text_color: 0x94A3B8 }
                     - label: { id: tile_1_val, text: "--", align: CENTER, width: 210, long_mode: DOT, text_align: CENTER, text_color: 0xD4AF37 }
@@ -231,7 +233,7 @@ lvgl:
                   border_width: 1
                   border_color: 0x2A364B
                   radius: 12
-                  pad_all: 6
+                  pad_all: 4
                   widgets:
                     - label: { id: tile_2_title, text: "--", align: TOP_LEFT, width: 210, long_mode: DOT, text_font: kiosk_font_sm, text_color: 0x94A3B8 }
                     - label: { id: tile_2_val, text: "--", align: CENTER, width: 210, long_mode: DOT, text_align: CENTER, text_color: 0xD4AF37 }
@@ -248,7 +250,7 @@ lvgl:
                   border_width: 1
                   border_color: 0x2A364B
                   radius: 12
-                  pad_all: 6
+                  pad_all: 4
                   widgets:
                     - label: { id: tile_3_title, text: "--", align: TOP_LEFT, width: 210, long_mode: DOT, text_font: kiosk_font_sm, text_color: 0x94A3B8 }
                     - label: { id: tile_3_val, text: "--", align: CENTER, width: 210, long_mode: DOT, text_align: CENTER, text_color: 0xD4AF37 }
@@ -265,7 +267,7 @@ lvgl:
                   border_width: 1
                   border_color: 0x2A364B
                   radius: 12
-                  pad_all: 6
+                  pad_all: 4
                   hidden: true
                   widgets:
                     - label: { id: tile_4_title, text: "", align: TOP_LEFT, width: 210, long_mode: DOT, text_font: kiosk_font_sm, text_color: 0x94A3B8 }
@@ -283,7 +285,7 @@ lvgl:
                   border_width: 1
                   border_color: 0x2A364B
                   radius: 12
-                  pad_all: 6
+                  pad_all: 4
                   hidden: true
                   widgets:
                     - label: { id: tile_5_title, text: "", align: TOP_LEFT, width: 210, long_mode: DOT, text_font: kiosk_font_sm, text_color: 0x94A3B8 }
@@ -294,8 +296,9 @@ lvgl:
         - label:
             id: ov_status_line
             align: TOP_MID
-            y: 262
+            y: 246
             width: 460
+            height: 18
             long_mode: DOT
             text_align: CENTER
             text_font: kiosk_font_sm
@@ -303,13 +306,17 @@ lvgl:
             text: "Forbinder til Wi-Fi..."
         - obj:
             id: ov_footer_nav
-            y: 282
-            width: ${display_width}
-            height: 38
+            x: 6
+            y: 266
+            width: 468
+            height: 44
             bg_color: 0x161E2E
             border_width: 0
+            pad_top: 0
+            pad_bottom: 0
             pad_left: 6
             pad_right: 6
+            scrollable: false
             layout:
               type: FLEX
               flex_flow: ROW
@@ -319,7 +326,7 @@ lvgl:
               - button:
                   id: prev_page_btn
                   width: 56
-                  height: 32
+                  height: 40
                   bg_color: 0x1F2937
                   radius: 8
                   widgets: [{ label: { text: "<", align: CENTER } }]
@@ -330,7 +337,7 @@ lvgl:
               - button:
                   id: nav_ov_overview
                   width: 112
-                  height: 32
+                  height: 40
                   bg_color: 0xD4AF37
                   radius: 8
                   widgets: [{ label: { id: page_title_lbl, text: "Overblik", width: 100, long_mode: DOT, text_align: CENTER, text_color: 0x0B0F17, text_font: kiosk_font_sm, align: CENTER } }]
@@ -339,7 +346,7 @@ lvgl:
               - button:
                   id: nav_ov_music
                   width: 96
-                  height: 32
+                  height: 40
                   bg_color: 0x1F2937
                   radius: 8
                   widgets: [{ label: { text: "Musik", text_font: kiosk_font_sm, align: CENTER } }]
@@ -348,7 +355,7 @@ lvgl:
               - button:
                   id: nav_ov_home
                   width: 96
-                  height: 32
+                  height: 40
                   bg_color: 0x1F2937
                   radius: 8
                   widgets: [{ label: { text: "Hjem", text_font: kiosk_font_sm, align: CENTER } }]
@@ -357,7 +364,7 @@ lvgl:
               - button:
                   id: next_page_btn
                   width: 56
-                  height: 32
+                  height: 40
                   bg_color: 0x1F2937
                   radius: 8
                   widgets: [{ label: { text: ">", align: CENTER } }]
@@ -371,6 +378,8 @@ lvgl:
     # =========================================================================
     - id: music_page
       bg_color: 0x0B0F17
+      pad_all: 0
+      scrollable: false
       widgets:
         - obj:
             id: mu_header_bar
@@ -420,7 +429,7 @@ lvgl:
             x: 8
             y: 74
             width: 464
-            height: 112
+            height: 104
             bg_color: 0x161E2E
             border_width: 2
             border_color: 0xD4AF37
@@ -434,11 +443,12 @@ lvgl:
         - obj:
             id: mu_controls_row
             x: 8
-            y: 192
+            y: 184
             width: 464
-            height: 64
+            height: 58
             bg_opa: TRANSP
             border_width: 0
+            pad_all: 0
             layout:
               type: FLEX
               flex_flow: ROW
@@ -493,8 +503,9 @@ lvgl:
         - label:
             id: mu_status_line
             align: TOP_MID
-            y: 262
+            y: 246
             width: 460
+            height: 18
             long_mode: DOT
             text_align: CENTER
             text_font: kiosk_font_sm
@@ -502,11 +513,17 @@ lvgl:
             text: "Afventer snapshot..."
         - obj:
             id: mu_footer_nav
-            y: 282
-            width: ${display_width}
-            height: 38
+            x: 6
+            y: 266
+            width: 468
+            height: 44
             bg_color: 0x161E2E
             border_width: 0
+            pad_top: 0
+            pad_bottom: 0
+            pad_left: 6
+            pad_right: 6
+            scrollable: false
             layout:
               type: FLEX
               flex_flow: ROW
@@ -516,7 +533,7 @@ lvgl:
               - button:
                   id: nav_mu_overview
                   width: 130
-                  height: 32
+                  height: 40
                   bg_color: 0x1F2937
                   radius: 8
                   widgets: [{ label: { text: "Overblik", text_font: kiosk_font_sm, align: CENTER } }]
@@ -525,14 +542,14 @@ lvgl:
               - button:
                   id: nav_mu_music
                   width: 130
-                  height: 32
+                  height: 40
                   bg_color: 0xD4AF37
                   radius: 8
                   widgets: [{ label: { text: "Musik", text_color: 0x0B0F17, text_font: kiosk_font_sm, align: CENTER } }]
               - button:
                   id: nav_mu_home
                   width: 130
-                  height: 32
+                  height: 40
                   bg_color: 0x1F2937
                   radius: 8
                   widgets: [{ label: { text: "Hjem", text_font: kiosk_font_sm, align: CENTER } }]
@@ -544,6 +561,8 @@ lvgl:
     # =========================================================================
     - id: home_page
       bg_color: 0x0B0F17
+      pad_all: 0
+      scrollable: false
       widgets:
         - obj:
             id: hm_header_bar
@@ -566,7 +585,7 @@ lvgl:
             id: home_list
             y: 36
             width: ${display_width}
-            height: 224
+            height: 208
             bg_opa: TRANSP
             border_width: 0
             pad_all: 6
@@ -580,13 +599,15 @@ lvgl:
               - obj:
                   id: home_row_0
                   width: 468
-                  height: 48
+                  height: 44
                   bg_color: 0x161E2E
                   border_width: 1
                   border_color: 0x2A364B
                   radius: 10
                   pad_left: 8
                   pad_right: 8
+                  pad_top: 0
+                  pad_bottom: 0
                   layout: { type: FLEX, flex_flow: ROW, flex_align_main: SPACE_BETWEEN, flex_align_cross: CENTER }
                   widgets:
                     - label: { id: home_0_lbl, text: "Ingen godkendte lys eller scener", width: 236, long_mode: DOT, text_font: kiosk_font_sm }
@@ -595,6 +616,7 @@ lvgl:
                         height: 38
                         bg_opa: TRANSP
                         border_width: 0
+                        pad_all: 0
                         layout: { type: FLEX, flex_flow: ROW, flex_align_main: END, flex_align_cross: CENTER, pad_column: 4 }
                         widgets:
                           - button:
@@ -627,13 +649,15 @@ lvgl:
               - obj:
                   id: home_row_1
                   width: 468
-                  height: 48
+                  height: 44
                   bg_color: 0x161E2E
                   border_width: 1
                   border_color: 0x2A364B
                   radius: 10
                   pad_left: 8
                   pad_right: 8
+                  pad_top: 0
+                  pad_bottom: 0
                   hidden: true
                   layout: { type: FLEX, flex_flow: ROW, flex_align_main: SPACE_BETWEEN, flex_align_cross: CENTER }
                   widgets:
@@ -643,6 +667,7 @@ lvgl:
                         height: 38
                         bg_opa: TRANSP
                         border_width: 0
+                        pad_all: 0
                         layout: { type: FLEX, flex_flow: ROW, flex_align_main: END, flex_align_cross: CENTER, pad_column: 4 }
                         widgets:
                           - button:
@@ -675,13 +700,15 @@ lvgl:
               - obj:
                   id: home_row_2
                   width: 468
-                  height: 48
+                  height: 44
                   bg_color: 0x161E2E
                   border_width: 1
                   border_color: 0x2A364B
                   radius: 10
                   pad_left: 8
                   pad_right: 8
+                  pad_top: 0
+                  pad_bottom: 0
                   hidden: true
                   layout: { type: FLEX, flex_flow: ROW, flex_align_main: SPACE_BETWEEN, flex_align_cross: CENTER }
                   widgets:
@@ -691,6 +718,7 @@ lvgl:
                         height: 38
                         bg_opa: TRANSP
                         border_width: 0
+                        pad_all: 0
                         layout: { type: FLEX, flex_flow: ROW, flex_align_main: END, flex_align_cross: CENTER, pad_column: 4 }
                         widgets:
                           - button:
@@ -723,13 +751,15 @@ lvgl:
               - obj:
                   id: home_row_3
                   width: 468
-                  height: 48
+                  height: 44
                   bg_color: 0x161E2E
                   border_width: 1
                   border_color: 0x2A364B
                   radius: 10
                   pad_left: 8
                   pad_right: 8
+                  pad_top: 0
+                  pad_bottom: 0
                   hidden: true
                   layout: { type: FLEX, flex_flow: ROW, flex_align_main: SPACE_BETWEEN, flex_align_cross: CENTER }
                   widgets:
@@ -739,6 +769,7 @@ lvgl:
                         height: 38
                         bg_opa: TRANSP
                         border_width: 0
+                        pad_all: 0
                         layout: { type: FLEX, flex_flow: ROW, flex_align_main: END, flex_align_cross: CENTER, pad_column: 4 }
                         widgets:
                           - button:
@@ -771,8 +802,9 @@ lvgl:
         - label:
             id: hm_status_line
             align: TOP_MID
-            y: 262
+            y: 246
             width: 460
+            height: 18
             long_mode: DOT
             text_align: CENTER
             text_font: kiosk_font_sm
@@ -780,11 +812,17 @@ lvgl:
             text: "Afventer snapshot..."
         - obj:
             id: hm_footer_nav
-            y: 282
-            width: ${display_width}
-            height: 38
+            x: 6
+            y: 266
+            width: 468
+            height: 44
             bg_color: 0x161E2E
             border_width: 0
+            pad_top: 0
+            pad_bottom: 0
+            pad_left: 6
+            pad_right: 6
+            scrollable: false
             layout:
               type: FLEX
               flex_flow: ROW
@@ -794,7 +832,7 @@ lvgl:
               - button:
                   id: nav_hm_overview
                   width: 130
-                  height: 32
+                  height: 40
                   bg_color: 0x1F2937
                   radius: 8
                   widgets: [{ label: { text: "Overblik", text_font: kiosk_font_sm, align: CENTER } }]
@@ -803,7 +841,7 @@ lvgl:
               - button:
                   id: nav_hm_music
                   width: 130
-                  height: 32
+                  height: 40
                   bg_color: 0x1F2937
                   radius: 8
                   widgets: [{ label: { text: "Musik", text_font: kiosk_font_sm, align: CENTER } }]
@@ -812,7 +850,7 @@ lvgl:
               - button:
                   id: nav_hm_home
                   width: 130
-                  height: 32
+                  height: 40
                   bg_color: 0xD4AF37
                   radius: 8
                   widgets: [{ label: { text: "Hjem", text_color: 0x0B0F17, text_font: kiosk_font_sm, align: CENTER } }]
