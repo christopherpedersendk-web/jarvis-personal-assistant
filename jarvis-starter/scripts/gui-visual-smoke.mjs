@@ -73,7 +73,7 @@ async function checkLayout(page, label) {
       return { view: el.dataset.view, width: r.width, height: r.height, left: r.left, right: r.right };
     });
     const hiddenButtonsVisible = [...document.querySelectorAll('button[hidden]')].filter(isVisible).map(el => el.id || el.textContent.trim());
-    const selectCount = document.querySelectorAll('select:not(.kiosk-select)').length;
+    const selectCount = document.querySelectorAll('select').length;
     const detailsCount = document.querySelectorAll('details').length;
     return { width, scrollWidth, primary, hiddenButtonsVisible, selectCount, detailsCount };
   });
@@ -2220,9 +2220,10 @@ try {
       if (width <= 390) {
         await v1051Page.locator('#kiosk-mobile-pane-switch [data-kiosk-mobile-pane="edit"]').click();
       }
-      const sonosSelect = v1051Page.locator('select[data-inspector-sonos-select="w-sonos-1"]');
-      await sonosSelect.waitFor({ state: 'visible', timeout: 5000 });
-      await sonosSelect.selectOption('');
+      const sonosDropdown = v1051Page.locator('[data-inspector-sonos-select="w-sonos-1"]');
+      await sonosDropdown.waitFor({ state: 'visible', timeout: 5000 });
+      await sonosDropdown.locator('.kiosk-dropdown-trigger').click();
+      await sonosDropdown.locator('[data-option-value=""]').click();
       await v1051Page.locator('#kiosk-draft-status').filter({ hasText: 'Ikke-gemte ændringer' }).waitFor({ timeout: 5000 });
       assert.equal(vState.savedLayouts.length, 0, `${name}-${width}: changing dropdown must keep draft without auto-POST`);
       await v1051Page.locator('#kiosk-layout-save-btn').click();

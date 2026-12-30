@@ -2139,37 +2139,97 @@
         renderCompactTilesList();
       });
 
+      function createKioskDropdown({ ariaLabel, dataset = {}, options = [], value = '', onChange }) {
+        let currentValue = String(value ?? '');
+        const currentOpt = options.find(o => String(o.value ?? '') === currentValue) || options[0] || { value: '', label: 'Vælg…' };
+        const labelSpan = el('span', { className: 'kiosk-dropdown-label', text: currentOpt.label });
+        const menu = el('div', {
+          className: 'kiosk-dropdown-menu hidden',
+          role: 'listbox',
+          'aria-label': ariaLabel,
+        });
+        const trigger = el('button', {
+          type: 'button',
+          className: 'kiosk-dropdown-trigger',
+          'aria-haspopup': 'listbox',
+          'aria-expanded': 'false',
+          'aria-label': ariaLabel,
+          onClick: () => {
+            const willOpen = menu.classList.contains('hidden');
+            for (const other of document.querySelectorAll?.('.kiosk-dropdown-menu:not(.hidden)') || []) {
+              if (other !== menu) {
+                other.classList.add('hidden');
+                other.previousElementSibling?.setAttribute?.('aria-expanded', 'false');
+              }
+            }
+            menu.classList.toggle('hidden', !willOpen);
+            trigger.setAttribute('aria-expanded', String(willOpen));
+          },
+        },
+          labelSpan,
+          el('span', { className: 'kiosk-dropdown-chevron', 'aria-hidden': 'true', text: '▾' }),
+        );
+        const wrap = el('div', {
+          className: 'kiosk-dropdown',
+          dataset: { kioskDropdown: 'true', value: currentValue, ...dataset },
+        }, trigger, menu);
+
+        for (const opt of options) {
+          const optVal = String(opt.value ?? '');
+          const selected = optVal === currentValue;
+          menu.append(el('button', {
+            type: 'button',
+            className: `kiosk-dropdown-option${selected ? ' is-selected' : ''}`,
+            role: 'option',
+            'aria-selected': String(selected),
+            dataset: { optionValue: optVal },
+            text: opt.label,
+            onClick: () => {
+              currentValue = optVal;
+              wrap.dataset.value = optVal;
+              labelSpan.textContent = opt.label;
+              menu.classList.add('hidden');
+              trigger.setAttribute('aria-expanded', 'false');
+              if (typeof onChange === 'function') onChange(optVal);
+            },
+          }));
+        }
+
+        wrap.addEventListener('keydown', event => {
+          if (event.key === 'Escape' && !menu.classList.contains('hidden')) {
+            menu.classList.add('hidden');
+            trigger.setAttribute('aria-expanded', 'false');
+            trigger.focus?.();
+          }
+        });
+        return wrap;
+      }
+
       const specificNodes = [];
 
       if (w.type === 'sonos_zone') {
         const zones = kioskState.preview?.media?.zones || [];
         const { options, selectedValue, isStaleSelection } = buildSonosDropdownOptions(zones, w.config?.entityId || '');
-        const sel = el('select', {
-          className: 'kiosk-select',
-          'aria-label': 'Vælg Sonos-højttaler',
+        const sel = createKioskDropdown({
+          ariaLabel: 'Vælg Sonos-højttaler',
           dataset: { inspectorSonosSelect: w.id },
-        });
-        for (const opt of options) {
-          const optNode = el('option', { value: opt.value, text: opt.label });
-          if (opt.value === selectedValue) optNode.selected = true;
-          sel.append(optNode);
-        }
-        sel.value = selectedValue;
-        sel.addEventListener('change', () => {
-          const chosen = sel.value;
-          w.config = { entityId: chosen };
-          const matchedZone = zones.find(z => String(z.entityId || '').toLowerCase() === chosen);
-          if (matchedZone && (!w.title || w.title === 'Sonos' || w.title === 'Aktiv musik')) {
-            w.title = String(matchedZone.name || 'Sonos').slice(0, 28);
-          } else if (!chosen && (!w.title || zones.some(z => z.name === w.title))) {
-            w.title = 'Sonos';
-          }
-          markDirty();
-          renderKioskLayoutEditor();
+          options,
+          value: selectedValue,
+          onChange: chosen => {
+            w.config = { entityId: chosen };
+            const matchedZone = zones.find(z => String(z.entityId || '').toLowerCase() === chosen);
+            if (matchedZone && (!w.title || w.title === 'Sonos' || w.title === 'Aktiv musik')) {
+              w.title = String(matchedZone.name || 'Sonos').slice(0, 28);
+            } else if (!chosen && (!w.title || zones.some(z => z.name === w.title))) {
+              w.title = 'Sonos';
+            }
+            markDirty();
+            renderKioskLayoutEditor();
+          },
         });
         specificNodes.push(
-          el('label', { className: 'field' },
-            el('span', { text: 'Sonos-højttaler / rum' }),
+          el('div', { className: 'field' },
+            el('span', { className: 'kiosk-field-label', text: 'Sonos-højttaler / rum' }),
             sel,
           ),
         );
@@ -2224,69 +2284,52 @@
         }
       } else if (w.type === 'ha_action') {
         const dd = buildHomeTargetDropdown(kioskState.preview?.home, w.config || {});
-        const domainSel = el('select', {
-          className: 'kiosk-select',
-          'aria-label': 'Vælg enhedstype',
+        const domainSel = createKioskDropdown({
+          ariaLabel: 'Vælg enhedstype',
           dataset: { inspectorHaDomain: w.id },
-        });
-        for (const d of dd.domains) {
-          const o = el('option', { value: d.value, text: d.label });
-          if (d.value === dd.domain) o.selected = true;
-          domainSel.append(o);
-        }
-        domainSel.value = dd.domain;
-        domainSel.addEventListener('change', () => {
-          const nextDomain = domainSel.value;
-          w.config = {
-            domain: nextDomain,
-            service: nextDomain === 'scene' ? 'turn_on' : 'toggle',
-            entityId: '',
-          };
-          markDirty();
-          renderKioskLayoutEditor();
+          options: dd.domains,
+          value: dd.domain,
+          onChange: nextDomain => {
+            w.config = {
+              domain: nextDomain,
+              service: nextDomain === 'scene' ? 'turn_on' : 'toggle',
+              entityId: '',
+            };
+            markDirty();
+            renderKioskLayoutEditor();
+          },
         });
 
-        const entitySel = el('select', {
-          className: 'kiosk-select',
-          'aria-label': 'Vælg enhed eller scene',
+        const entitySel = createKioskDropdown({
+          ariaLabel: 'Vælg enhed eller scene',
           dataset: { inspectorHaEntity: w.id },
-        });
-        for (const opt of dd.entityOptions) {
-          const o = el('option', { value: opt.value, text: opt.label });
-          if (opt.value === dd.entityId) o.selected = true;
-          entitySel.append(o);
-        }
-        entitySel.value = dd.entityId;
-        entitySel.addEventListener('change', () => {
-          const nextEntity = entitySel.value;
-          w.config = { domain: dd.domain, service: dd.service, entityId: nextEntity };
-          const targetObj = (kioskState.preview?.home?.targets || []).find(t => String(t.entityId || '').toLowerCase() === nextEntity);
-          if (targetObj?.name) w.title = String(targetObj.name).slice(0, 28);
-          markDirty();
-          renderKioskLayoutEditor();
+          options: dd.entityOptions,
+          value: dd.entityId,
+          onChange: nextEntity => {
+            w.config = { domain: dd.domain, service: dd.service, entityId: nextEntity };
+            const targetObj = (kioskState.preview?.home?.targets || []).find(t => String(t.entityId || '').toLowerCase() === nextEntity);
+            if (targetObj?.name) w.title = String(targetObj.name).slice(0, 28);
+            markDirty();
+            renderKioskLayoutEditor();
+          },
         });
 
-        const actionSel = el('select', {
-          className: 'kiosk-select',
-          'aria-label': 'Vælg understøttet handling',
+        const actionSel = createKioskDropdown({
+          ariaLabel: 'Vælg understøttet handling',
           dataset: { inspectorHaService: w.id },
-        });
-        for (const act of dd.actionOptions) {
-          const o = el('option', { value: act.value, text: act.label });
-          if (act.value === dd.service) o.selected = true;
-          actionSel.append(o);
-        }
-        actionSel.value = dd.service;
-        actionSel.addEventListener('change', () => {
-          w.config = { domain: dd.domain, service: actionSel.value, entityId: dd.entityId };
-          markDirty();
-          renderKioskLayoutEditor();
+          options: dd.actionOptions,
+          value: dd.service,
+          onChange: nextService => {
+            w.config = { domain: dd.domain, service: nextService, entityId: dd.entityId };
+            markDirty();
+            renderKioskLayoutEditor();
+          },
         });
 
         specificNodes.push(
-          el('label', { className: 'field' }, el('span', { text: '1. Enhedstype' }), domainSel),
-          el('label', { className: 'field' }, el('span', { text: '2. Enhed eller scene' }), entitySel),
-          el('label', { className: 'field' }, el('span', { text: '3. Handling ved tryk' }), actionSel),
+          el('div', { className: 'field' }, el('span', { className: 'kiosk-field-label', text: '1. Enhedstype' }), domainSel),
+          el('div', { className: 'field' }, el('span', { className: 'kiosk-field-label', text: '2. Enhed eller scene' }), entitySel),
+          el('div', { className: 'field' }, el('span', { className: 'kiosk-field-label', text: '3. Handling ved tryk' }), actionSel),
         );
         if (dd.isStaleEntity) {
           specificNodes.push(el('span', {
@@ -2333,35 +2376,31 @@
       } else if (w.type === 'hue_scene') {
         const scenes = (kioskState.preview?.home?.targets || []).filter(t => t.domain === 'scene');
         const savedScene = String(w.config?.sceneId || '').trim();
-        const sel = el('select', {
-          className: 'kiosk-select',
-          'aria-label': 'Vælg lysscene',
-          dataset: { inspectorHueSceneSelect: w.id },
-        });
-        sel.append(el('option', { value: '', text: 'Vælg lysscene…' }));
+        const sceneOptions = [{ value: '', label: 'Vælg lysscene…' }];
         let matched = savedScene === '';
         for (const sc of scenes) {
           const val = sc.entityId;
           if (val === savedScene) matched = true;
-          const o = el('option', { value: val, text: `${sc.name || val} (${sc.label || 'Klar'})` });
-          if (val === savedScene) o.selected = true;
-          sel.append(o);
+          sceneOptions.push({ value: val, label: `${sc.name || val} (${sc.label || 'Klar'})` });
         }
         if (savedScene && !matched) {
-          const o = el('option', { value: savedScene, text: `Gemt scene-ID: ${savedScene}` });
-          o.selected = true;
-          sel.append(o);
+          sceneOptions.push({ value: savedScene, label: `Gemt scene-ID: ${savedScene}` });
         }
-        sel.value = savedScene;
-        sel.addEventListener('change', () => {
-          w.config = { sceneId: sel.value };
-          const sc = scenes.find(s => s.entityId === sel.value);
-          if (sc?.name) w.title = String(sc.name).slice(0, 28);
-          markDirty();
-          renderKioskLayoutEditor();
+        const sel = createKioskDropdown({
+          ariaLabel: 'Vælg lysscene',
+          dataset: { inspectorHueSceneSelect: w.id },
+          options: sceneOptions,
+          value: savedScene,
+          onChange: nextScene => {
+            w.config = { sceneId: nextScene };
+            const sc = scenes.find(s => s.entityId === nextScene);
+            if (sc?.name) w.title = String(sc.name).slice(0, 28);
+            markDirty();
+            renderKioskLayoutEditor();
+          },
         });
         specificNodes.push(
-          el('label', { className: 'field' }, el('span', { text: 'Philips Hue / HA-scene' }), sel),
+          el('div', { className: 'field' }, el('span', { className: 'kiosk-field-label', text: 'Philips Hue / HA-scene' }), sel),
           el('button', {
             type: 'button',
             className: 'ghost compact-btn',
