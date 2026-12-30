@@ -3,8 +3,10 @@
 // SQLite vaults) with gzip compression, per-file SHA-256 checksums, and atomic 0600 writes.
 
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID, scryptSync } from 'node:crypto';
-import { chmod, link, lstat, mkdir, mkdtemp, rm, readdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import { chmod, link, lstat, mkdir, mkdtemp, open, rm, rmdir, readdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
+import { constants } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 import { gunzipSync, gzipSync } from 'node:zlib';
 
 const BACKUP_AAD = Buffer.from('astinus-encrypted-backup-v1', 'utf8');
@@ -17,12 +19,46 @@ const BACKUP_TARGETS = Object.freeze([
   'agent-hub.json',
   'conversation-archive.sqlite',
   'document-vault.sqlite',
+  'high-churn.sqlite',
   'password-vault.enc.json',
   'password-vault-index.json',
   'password-sentinel-state.json',
 ]);
 const ALLOWED_RESTORE_NAMES = new Set(BACKUP_TARGETS);
 const MAX_SINGLE_FILE_BYTES = 25 * 1024 * 1024; // 25 MB safety cap
+const MAX_TOTAL_BYTES = 100 * 1024 * 1024;
+const DOCUMENT_ENTRY = /^document-vault\/[0-9a-f-]{36}\.(?:pdf|txt|md|csv|json)$/;
+
+function allowedRestoreName(name) {
+  return typeof name === 'string' && (ALLOWED_RESTORE_NAMES.has(name) || DOCUMENT_ENTRY.test(name));
+}
+
+async function readBoundedRegular(path) {
+  const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    const stat = await handle.stat();
+    if (!stat.isFile() || stat.size > MAX_SINGLE_FILE_BYTES) throw new Error('Backupfil er ugyldig eller for stor.');
+    const buf = await handle.readFile();
+    if (buf.length > MAX_SINGLE_FILE_BYTES) throw new Error('Backupfil er for stor.');
+    return buf;
+  } finally { await handle.close(); }
+}
+
+function snapshotSqlite(source, copy) {
+  const db = new DatabaseSync(source, { readOnly: true });
+  try {
+    db.exec('PRAGMA busy_timeout = 1500');
+    // SQLite itself reads a consistent snapshot including committed WAL pages.
+    db.prepare('VACUUM INTO ?').run(copy);
+  } finally { db.close(); }
+  const check = new DatabaseSync(copy, { readOnly: true });
+  try {
+    if (check.prepare('PRAGMA quick_check').get()?.quick_check !== 'ok') throw new Error('SQLite backup-integritet fejlede.');
+    return basename(source) === 'document-vault.sqlite'
+      ? check.prepare('SELECT stored_file, size_bytes FROM documents WHERE stored_file IS NOT NULL').all()
+      : [];
+  } finally { check.close(); }
+}
 
 function sha256Hex(buf) {
   return createHash('sha256').update(buf).digest('hex');
@@ -164,33 +200,50 @@ export class EncryptedBackupService {
 
       const files = [];
       let totalSourceBytes = 0;
-      for (const name of BACKUP_TARGETS) {
-        const fullPath = join(this.dataDir, name);
-        let st;
-        try {
-          st = await lstat(fullPath);
-        } catch (err) {
-          if (err?.code === 'ENOENT') continue;
-          throw err;
-        }
-        if (!st.isFile() || st.isSymbolicLink()) continue;
-        if (st.size > MAX_SINGLE_FILE_BYTES) continue;
-        const buf = await readFile(fullPath);
+      const addFile = (name, buf) => {
+        if (totalSourceBytes + buf.length > MAX_TOTAL_BYTES) throw new Error('Samlet backup overstiger sikkerhedsgrænsen.');
         totalSourceBytes += buf.length;
-        files.push({
-          name,
-          bytes: buf.length,
-          sha256: sha256Hex(buf),
-          dataBase64: buf.toString('base64'),
-        });
-      }
+        files.push({ name, bytes: buf.length, sha256: sha256Hex(buf), dataBase64: buf.toString('base64') });
+      };
+      // Private temporary directory; no SQLite plaintext is published or retained.
+      const work = await mkdtemp(join(this.dataDir, '.backup-snapshot-'));
+      try {
+        for (const name of BACKUP_TARGETS) {
+          const fullPath = join(this.dataDir, name);
+          let st;
+          try { st = await lstat(fullPath); }
+          catch (err) { if (err?.code === 'ENOENT') continue; throw err; }
+          // Preserve legacy symlink exclusion for optional JSON, fail closed for DBs.
+          if (!st.isFile() || st.isSymbolicLink()) {
+            if (name.endsWith('.sqlite')) throw new Error('Ugyldig SQLite-kilde til backup.');
+            continue;
+          }
+          if (st.size > MAX_SINGLE_FILE_BYTES) throw new Error('Backupfil er for stor: ' + name);
+          if (!name.endsWith('.sqlite')) {
+            addFile(name, await readBoundedRegular(fullPath));
+            continue;
+          }
+          const copy = join(work, name);
+          const documents = snapshotSqlite(fullPath, copy);
+          addFile(name, await readBoundedRegular(copy));
+          for (const row of documents) {
+            const entry = 'document-vault/' + row.stored_file;
+            if (!DOCUMENT_ENTRY.test(entry)) throw new Error('Ugyldig dokumentreference i backup.');
+            const dir = join(this.dataDir, 'document-vault');
+            if (!(await lstat(dir)).isDirectory()) throw new Error('Ugyldig dokumentmappe i backup.');
+            const buf = await readBoundedRegular(join(this.dataDir, entry));
+            if (buf.length !== Number(row.size_bytes)) throw new Error('Dokumentfilens størrelse er ændret under backup.');
+            addFile(entry, buf);
+          }
+        }
+      } finally { await rm(work, { recursive: true, force: true }); }
 
       const nowDate = this.now();
       const createdAt = nowDate.toISOString();
       const safeLabel = String(label || 'manual').replace(/[^a-zA-Z0-9_-]+/g, '-').slice(0, 24) || 'manual';
       const payload = {
         format: 'astinus-backup-payload',
-        version: 1,
+        version: 2,
         createdAt,
         label: safeLabel,
         files,
@@ -285,7 +338,7 @@ export class EncryptedBackupService {
     const verifiedFiles = [];
     let totalBytes = 0;
     for (const file of payload.files) {
-      if (!ALLOWED_RESTORE_NAMES.has(file?.name) || seen.has(file.name)) {
+      if (!allowedRestoreName(file?.name) || seen.has(file.name)) {
         throw new Error('Uventet filnavn i backup: ugyldigt eller gentaget navn.');
       }
       seen.add(file.name);
@@ -295,6 +348,7 @@ export class EncryptedBackupService {
         throw new Error(`SHA-256 kontrolsum fejlede for ${file.name}.`);
       }
       totalBytes += buf.length;
+      if (buf.length > MAX_SINGLE_FILE_BYTES || totalBytes > MAX_TOTAL_BYTES) throw new Error('Backup overstiger sikkerhedsgrænsen.');
       verifiedFiles.push({ name: file.name, bytes: buf.length, sha256: actualHash });
     }
     return { base, payload, verifiedFiles, totalBytes };
@@ -308,6 +362,7 @@ export class EncryptedBackupService {
       filename: base,
       createdAt: payload.createdAt,
       label: payload.label || 'manual',
+      coverage: payload.version === 2 ? 'sqlite-snapshot' : 'legacy-unverified-wal',
       fileCount: verifiedFiles.length,
       totalBytes,
       files: verifiedFiles,
@@ -323,9 +378,26 @@ export class EncryptedBackupService {
     const work = await mkdtemp(join(targetDir, '.restore-'));
     const staged = [];
     const published = [];
+    let madeDocumentDir = false;
     let retain = false;
     try {
       for (const file of payload.files) {
+        if (file.name.endsWith('.sqlite')) {
+          for (const suffix of ['-wal', '-shm', '-journal']) {
+            const sidecar = await lstat(join(targetDir, file.name + suffix)).catch(error => {
+              if (error.code !== 'ENOENT') throw error;
+              return null;
+            });
+            if (sidecar) throw new Error('Stop ASTINUS og afklar SQLite-sidefiler før gendannelse.');
+          }
+        }
+        if (DOCUMENT_ENTRY.test(file.name)) {
+          const destDir = join(targetDir, 'document-vault');
+          try { await mkdir(destDir, { mode: 0o700 }); madeDocumentDir = true; }
+          catch (error) { if (error.code !== 'EEXIST') throw error; }
+          if (!(await lstat(destDir)).isDirectory()) throw new Error('Ugyldig dokumentmappe ved gendannelse.');
+          await mkdir(join(work, 'document-vault'), { recursive: true, mode: 0o700 });
+        }
         const dest = join(targetDir, file.name);
         const temp = join(work, file.name);
         const prior = join(work, file.name + '.old');
@@ -349,6 +421,7 @@ export class EncryptedBackupService {
           else await unlink(dest);
         } catch { retain = true; }
       }
+      if (madeDocumentDir && !retain) await rmdir(join(targetDir, 'document-vault')).catch(() => {});
       if (retain) throw new Error('Ufuldstændig tilbagerulning. Bevar gendannelsesmappen ' + work, { cause: error });
       throw error;
     } finally {
