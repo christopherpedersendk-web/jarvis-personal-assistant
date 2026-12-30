@@ -1027,7 +1027,7 @@
     search_no_sources: 'Seneste søgetest returnerede ingen kilder (ikke bekræftet).',
     search_failed: 'Seneste offentlige søgning fejlede — tjek søgeudbyder og gateway.',
     search_evidence_stale: 'Søgebekræftelse er forældet (>15 min) — ny søgning er tilladt.',
-    gateway_verified: 'OpenClaw-gateway bekræftet (kun handshake — bekræfter ikke søgning eller sidelæsning).',
+    gateway_verified: 'OpenClaw-gateway bekræftet (kun handshake — bekræfter ikke særskilt sidelæsning eller søgning).',
     gateway_unverified: 'OpenClaw-gateway er konfigureret, men afventer bekræftet kontrol.',
     review_required: 'Webarbejde (chat-browser) kræver eksplicit godkendelse pr. offentlig URL.',
     chat_browser_disabled: 'Chat-browser (Webarbejde) er slået fra på serveren.',

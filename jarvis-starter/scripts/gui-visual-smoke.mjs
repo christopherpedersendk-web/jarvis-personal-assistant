@@ -73,7 +73,7 @@ async function checkLayout(page, label) {
       return { view: el.dataset.view, width: r.width, height: r.height, left: r.left, right: r.right };
     });
     const hiddenButtonsVisible = [...document.querySelectorAll('button[hidden]')].filter(isVisible).map(el => el.id || el.textContent.trim());
-    const selectCount = document.querySelectorAll('select').length;
+    const selectCount = document.querySelectorAll('select:not(.kiosk-select)').length;
     const detailsCount = document.querySelectorAll('details').length;
     return { width, scrollWidth, primary, hiddenButtonsVisible, selectCount, detailsCount };
   });
