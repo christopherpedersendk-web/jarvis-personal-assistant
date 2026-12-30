@@ -676,3 +676,47 @@ test('v10.5.1 ESP32 480x480 profile uses GUITION-4848S040, PWM backlight, and bo
   assert.match(yaml, /ignore_strapping_warning:\s*true/);
   assert.match(yaml, /id\(screen_backlight\)\.turn_on\(\)/);
 });
+
+test('v10.5.1 ESP32 480x320 keeps all three bottom navigation rows inside the visible panel', () => {
+  const yaml = readFileSync(resolve(esp32Dir, 'astinus-discovery-480x320.yaml'), 'utf8');
+  // Inspect the actual fixed-layout YAML geometry without introducing a YAML dependency.
+  const lines = yaml.split('\n');
+  function block(id) {
+    const index = lines.findIndex(line => line.trim() === 'id: ' + id || line.trim() === '- id: ' + id);
+    assert.ok(index >= 0, 'missing ' + id);
+    const indent = lines[index].search(/\S/);
+    const isPage = lines[index].trimStart().startsWith('- id:');
+    const end = lines.findIndex((line, i) => i > index && line.trim() &&
+      !line.trimStart().startsWith('#') && (isPage ? line.search(/\S/) <= indent : line.search(/\S/) < indent));
+    return { lines: lines.slice(index + 1, end === -1 ? lines.length : end), indent: indent + (isPage ? 2 : 0) };
+  }
+  function prop(id, key, nested = 0) {
+    const children = block(id);
+    const found = children.lines.find(line => line.search(/\S/) === children.indent + nested && line.trimStart().startsWith(key + ':'));
+    assert.ok(found, id + ' missing ' + key);
+    return found.trim().slice(key.length + 1).trim();
+  }
+  const n = (id, name) => Number(prop(id, name));
+  const bottom = id => n(id, 'y') + n(id, 'height');
+  for (const [prefix, page, content, nav] of [
+    ['ov', 'overview_page', 'tile_grid', ['prev_page_btn', 'nav_ov_overview', 'nav_ov_music', 'nav_ov_home', 'next_page_btn']],
+    ['mu', 'music_page', 'mu_controls_row', ['nav_mu_overview', 'nav_mu_music', 'nav_mu_home']],
+    ['hm', 'home_page', 'home_list', ['nav_hm_overview', 'nav_hm_music', 'nav_hm_home']],
+  ]) {
+    const footer = prefix + '_footer_nav';
+    const status = prefix + '_status_line';
+    assert.ok(bottom(content) <= n(status, 'y'), page + ' content overlaps status');
+    assert.ok(bottom(status) + 2 <= n(footer, 'y'), page + ' status overlaps nav');
+    assert.ok(bottom(footer) <= 310, page + ' must reserve at least 10px at bottom');
+    assert.equal(prop(page, 'pad_all'), '0');
+    assert.equal(prop(page, 'scrollable'), 'false');
+    assert.equal(prop(footer, 'scrollable'), 'false');
+    assert.ok(n(footer, 'x') >= 6 && n(footer, 'x') + n(footer, 'width') <= 474);
+    const innerHeight = n(footer, 'height') - n(footer, 'pad_top') - n(footer, 'pad_bottom');
+    const innerWidth = n(footer, 'width') - n(footer, 'pad_left') - n(footer, 'pad_right');
+    assert.ok(nav.every(id => n(id, 'height') >= 40 && n(id, 'height') <= innerHeight));
+    assert.ok(nav.reduce((sum, id) => sum + n(id, 'width'), 0) <= innerWidth);
+  }
+  const homeRows = [0, 1, 2, 3].reduce((sum, i) => sum + n('home_row_' + i, 'height'), 0);
+  assert.ok(homeRows + 3 * Number(prop('home_list', 'pad_row', 2)) + 2 * n('home_list', 'pad_all') <= n('home_list', 'height'));
+});
