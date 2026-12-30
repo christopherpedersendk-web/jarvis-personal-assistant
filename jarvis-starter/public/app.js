@@ -101,6 +101,10 @@
     if (moreSheet?.classList.contains('hidden')) openMoreSheet();
     else closeMoreSheet({ restoreFocus: true });
   });
+  byId('mobile-header-menu')?.addEventListener('click', () => {
+    if (moreSheet?.classList.contains('hidden')) openMoreSheet();
+    else closeMoreSheet({ restoreFocus: false });
+  });
   byId('mobile-more-close')?.addEventListener('click', () => closeMoreSheet({ restoreFocus: true }));
   moreSheet?.addEventListener('click', event => {
     if (event.target === moreSheet) closeMoreSheet({ restoreFocus: true });

@@ -1,6 +1,6 @@
 {
   "name": "jarvis-personal-assistant-starter",
-  "version": "10.6.1",
+  "version": "10.6.2",
   "astinusTestRuntime": "node22-python3",
   "jarvisSchemaVersion": 1,
   "jarvisReadableSchemaFrom": 0,
