@@ -2094,7 +2094,7 @@ try {
         await v1051Page.goBack();
         await v1051Page.locator('#view-home-network').waitFor({ state: 'visible' });
       } else {
-        await v1051Page.locator('.sidebar [data-view="home-network"]').click();
+        await v1051Page.locator('.conversation-header [data-view="home-network"]').click();
         await v1051Page.locator('#view-home-network').waitFor({ state: 'visible' });
       }
 
@@ -2112,7 +2112,7 @@ try {
       if (width <= 390) {
         await v1051Page.locator('.mobile-nav [data-view="agents"]').click();
       } else {
-        await v1051Page.locator('.sidebar [data-view="agents"]').click();
+        await v1051Page.locator('.conversation-header [data-view="agents"]').click();
       }
       await v1051Page.locator('#view-agents').waitFor({ state: 'visible' });
       await v1051Page.locator('button[data-agents-tab="kiosk"]').click();
