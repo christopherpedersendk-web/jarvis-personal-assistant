@@ -2,6 +2,105 @@
 // Exports window.JarvisHome (pure connection helpers) and window.JarvisHomeView.
 // Never auto-calls 409 CAPABILITY_DEFERRED Hue/Sonos HTTP control endpoints.
 (() => {
+  const ROOM_PATTERNS = Object.freeze([
+    { room: 'Stue', re: /\b(stue|stuen|living|sofa|tv)\b/i },
+    { room: 'Køkken', re: /\b(k[øo]kken|kokken|kitchen|spisebord)\b/i },
+    { room: 'Alrum', re: /\b(alrum|spisestue|dining)\b/i },
+    { room: 'Entré', re: /\b(entr[eé]|gang|hall|hallway|bryggers)\b/i },
+    { room: 'Soveværelse', re: /\b(sovev[æa]relse|sovevaerelse|bedroom|seng)\b/i },
+    { room: 'Børneværelse', re: /\b(b[øo]rnev[æa]relse|boernevaerelse|kids|v[æa]relse)\b/i },
+    { room: 'Badeværelse', re: /\b(bad|badev[æa]relse|bathroom)\b/i },
+    { room: 'Kontor', re: /\b(kontor|office|arbejdsv[æa]relse)\b/i },
+    { room: 'Have & Terrasse', re: /\b(have|terrasse|altan|ude|garden|patio)\b/i },
+  ]);
+
+  function inferHueRoom(ent) {
+    const explicit = String(ent?.areaName || ent?.room || '').trim();
+    if (explicit) return explicit;
+    const text = `${ent?.friendlyName || ''} ${String(ent?.entityId || '').replace(/[._-]+/g, ' ')}`;
+    for (const entry of ROOM_PATTERNS) {
+      if (entry.re.test(text)) return entry.room;
+    }
+    return 'Øvrige rum';
+  }
+
+  function groupHueRooms(entities, {
+    configured = false,
+    writeConfigured = false,
+    allowHomeWrites = true,
+    allowedEntityIds = [],
+    unavailableConfig = false,
+  } = {}) {
+    const list = Array.isArray(entities) ? entities : [];
+    const allowSet = new Set(
+      (Array.isArray(allowedEntityIds) ? allowedEntityIds : [])
+        .map(id => String(id || '').trim().toLowerCase())
+        .filter(Boolean),
+    );
+    const hasAllowlist = allowSet.size > 0;
+    const roomsMap = new Map();
+
+    for (const raw of list) {
+      if (!raw || typeof raw.entityId !== 'string') continue;
+      const entityId = raw.entityId.trim().toLowerCase();
+      const domain = String(raw.domain || entityId.split('.')[0] || '').toLowerCase();
+      if (domain !== 'light' && domain !== 'scene' && domain !== 'switch') continue;
+      const state = String(raw.state || 'unknown').toLowerCase();
+      const isScene = domain === 'scene';
+      const isUnavailable = state === 'unavailable' || (!isScene && state === 'unknown');
+      const isOn = !isScene && state === 'on';
+      const inAllowlist = !hasAllowlist || allowSet.has(entityId);
+
+      let disabledReason = '';
+      if (!configured) disabledReason = 'Home Assistant ikke forbundet';
+      else if (unavailableConfig) disabledReason = 'Opsætning utilgængelig';
+      else if (!writeConfigured) disabledReason = 'Kun læsning (LAN-agent)';
+      else if (allowHomeWrites === false) disabledReason = 'Skriveadgang slået fra';
+      else if (!inAllowlist) disabledReason = 'Ikke på allowlist';
+      else if (isUnavailable) disabledReason = 'Utilgængelig';
+
+      const canControl = disabledReason === '';
+      const service = isScene ? 'turn_on' : (isOn ? 'turn_off' : 'turn_on');
+      const actionLabel = isScene ? 'Aktivér' : (isOn ? 'Sluk' : 'Tænd');
+      const stateLabel = isScene
+        ? (isUnavailable ? 'Utilgængelig' : 'Scene')
+        : isUnavailable
+          ? 'Utilgængelig'
+          : isOn
+            ? 'Tændt'
+            : 'Slukket';
+
+      const roomName = inferHueRoom(raw);
+      if (!roomsMap.has(roomName)) {
+        roomsMap.set(roomName, { room: roomName, lights: [], scenes: [], activeCount: 0, controllableCount: 0 });
+      }
+      const bucket = roomsMap.get(roomName);
+      const item = {
+        entityId,
+        domain,
+        name: String(raw.friendlyName || entityId).trim(),
+        state,
+        stateLabel,
+        isOn,
+        isScene,
+        service,
+        actionLabel,
+        canControl,
+        disabledReason,
+      };
+      if (isScene) bucket.scenes.push(item);
+      else bucket.lights.push(item);
+      if (isOn) bucket.activeCount += 1;
+      if (canControl) bucket.controllableCount += 1;
+    }
+
+    return [...roomsMap.values()].sort((a, b) => {
+      if (a.room === 'Øvrige rum') return 1;
+      if (b.room === 'Øvrige rum') return -1;
+      return a.room.localeCompare(b.room, 'da');
+    });
+  }
+
   globalThis.JarvisHome = Object.freeze({
     connection(status = {}) {
       const labels = {
@@ -23,6 +122,7 @@
       return (result?.ok === true && (!result.outcome || result.outcome === 'completed') && (!result.status || result.status === 'completed'))
         || (result?.alreadyRecorded === true && result?.status === 'completed');
     },
+    groupHueRooms,
   });
 
   if (typeof document === 'undefined') return;
@@ -186,8 +286,291 @@
       const haConnected = Boolean(report?.homeResponded);
       renderQuickControls(smartHome, haConnected);
       renderEvents(smartHome?.events || []);
-      await Promise.all([refreshLanBridge(), refreshDocuments(), refreshHouseholdAutomation()]);
+      await Promise.all([refreshHomeSonos({ silent: true }), refreshLanBridge(), refreshDocuments(), refreshHouseholdAutomation()]);
     }
+
+    const homeSonosState = {
+      snapshot: null,
+      refreshId: 0,
+      pendingIds: new Set(),
+    };
+
+    function getSonosHelpers() {
+      const kp = globalThis.JarvisKioskPreview;
+      if (kp?.normalizeSonosMedia && kp?.clampVolumeLevel) {
+        return { normalizeSonosMedia: kp.normalizeSonosMedia, clampVolumeLevel: kp.clampVolumeLevel, maxVol: kp.MAX_VOLUME_PCT || 85 };
+      }
+      const maxVol = 85;
+      const clampVolumeLevel = raw => {
+        const pct = Number.isFinite(Number(raw)) ? Math.max(0, Math.min(maxVol, Math.round(Number(raw)))) : 0;
+        return { pct, volumeLevel: Number((pct / 100).toFixed(2)) };
+      };
+      const normalizeSonosMedia = (rawMedia, { stopped = false } = {}) => {
+        if (!rawMedia || rawMedia.configured === false) {
+          return { status: 'not_configured', configured: false, available: false, stale: false, canControl: false, observedText: '', zones: [] };
+        }
+        if (rawMedia.available === false) {
+          return { status: 'unavailable', configured: true, available: false, stale: false, canControl: false, observedText: '', zones: [] };
+        }
+        const stale = rawMedia.stale === true;
+        const globalCan = !stopped && !stale && rawMedia.canControl !== false;
+        const zones = (Array.isArray(rawMedia.zones) ? rawMedia.zones : []).map(z => {
+          const state = String(z.state || 'unknown').toLowerCase();
+          const isPlaying = z.isPlaying === true || state === 'playing' || state === 'buffering';
+          const desiredService = z.desiredService || (isPlaying ? 'media_pause' : (state === 'paused' ? 'media_play' : null));
+          const zoneCan = globalCan && (typeof z.canControl === 'boolean' ? z.canControl : true);
+          const volumePct = z.volumePct !== null && z.volumePct !== undefined && Number.isFinite(Number(z.volumePct))
+            ? Math.max(0, Math.min(100, Math.round(Number(z.volumePct))))
+            : null;
+          const controlStatus = state === 'unavailable' ? 'unavailable' : stopped ? 'stopped' : stale ? 'stale' : !zoneCan ? 'read_only' : !desiredService ? 'empty_queue' : 'controllable';
+          return {
+            entityId: String(z.entityId || '').toLowerCase(),
+            name: String(z.name || z.entityId || 'Sonos'),
+            state,
+            stateLabel: String(z.stateLabel || state),
+            isPlaying,
+            mediaTitle: String(z.mediaTitle || ''),
+            mediaArtist: String(z.mediaArtist || ''),
+            nowPlaying: String(z.nowPlaying || ''),
+            groupCount: Number(z.groupCount) > 1 ? Number(z.groupCount) : 0,
+            volumePct,
+            canControl: zoneCan,
+            desiredService,
+            actionLabel: desiredService === 'media_pause' ? 'Pause' : desiredService === 'media_play' ? 'Afspil' : '',
+            canToggle: Boolean(zoneCan && desiredService),
+            canSetVolume: Boolean(zoneCan && volumePct !== null && ['playing', 'paused', 'buffering'].includes(state)),
+            controlStatus,
+            controlLabel: controlStatus === 'controllable' ? 'Kan styres' : controlStatus === 'read_only' ? 'Kun visning' : controlStatus === 'stale' ? 'Forældet' : controlStatus === 'stopped' ? 'Stoppet' : controlStatus === 'unavailable' ? 'Utilgængelig' : 'Ingen aktiv kø',
+          };
+        });
+        return {
+          status: stopped ? 'stopped' : stale ? 'stale' : zones.length ? 'ready' : 'empty',
+          configured: true,
+          available: true,
+          stale,
+          canControl: globalCan && (!zones.length || zones.some(z => z.canControl)),
+          observedText: '',
+          zones,
+        };
+      };
+      return { normalizeSonosMedia, clampVolumeLevel, maxVol };
+    }
+
+    function renderHomeSonos() {
+      const pillEl = byId('home-sonos-pill');
+      const statusEl = byId('home-sonos-status');
+      const listEl = byId('home-sonos-list');
+      if (!listEl) return;
+
+      const { normalizeSonosMedia, clampVolumeLevel, maxVol } = getSonosHelpers();
+      const stopped = homeSonosState.snapshot?.status?.stopped === true;
+      const media = normalizeSonosMedia(homeSonosState.snapshot?.media, { stopped });
+      const playingCount = media.zones.filter(z => z.isPlaying).length;
+
+      if (pillEl) {
+        let level = 'neutral';
+        let label = 'Ikke forbundet';
+        if (media.status === 'unavailable') { level = 'red'; label = 'Utilgængelig'; }
+        else if (media.status === 'stopped') { level = 'red'; label = 'Stoppet'; }
+        else if (media.status === 'stale') { level = 'yellow'; label = 'Forældet'; }
+        else if (media.status === 'empty') { level = 'neutral'; label = '0 højttalere'; }
+        else if (media.status === 'ready') {
+          level = playingCount > 0 ? 'green' : 'neutral';
+          label = playingCount > 0 ? `${playingCount} spiller · ${media.zones.length} zoner` : `${media.zones.length} zoner`;
+        }
+        pillEl.className = `pill pill-${level}`;
+        pillEl.textContent = label;
+      }
+
+      if (statusEl) {
+        const timeSuffix = media.observedText ? ` (kl. ${media.observedText})` : '';
+        if (media.status === 'not_configured') {
+          statusEl.textContent = 'Home Assistant er ikke forbundet endnu. Opsæt Home Assistant nedenfor under Lokal LAN-agent for at styre Sonos.';
+        } else if (media.status === 'unavailable') {
+          statusEl.textContent = 'Sonos-status kunne ikke hentes fra Home Assistant lige nu.';
+        } else if (media.status === 'stopped') {
+          statusEl.textContent = `ASTINUS er stoppet — Sonos-styring er sat på pause${timeSuffix}.`;
+        } else if (media.status === 'stale') {
+          statusEl.textContent = `Sonos-data er forældede${timeSuffix}. Klik Opdatér zoner før styring.`;
+        } else if (media.status === 'empty') {
+          statusEl.textContent = `Ingen Sonos / media_player-højttalere fundet${timeSuffix}.`;
+        } else {
+          statusEl.textContent = media.canControl
+            ? `Live Sonos-overblik${timeSuffix} — styr afspilning og lydstyrke (maks ${maxVol}%) pr. rum.`
+            : `Live Sonos-overblik${timeSuffix} — kun visning (tjek Smart Home-tilladelse og allowlist).`;
+        }
+      }
+
+      if (!media.zones.length) {
+        listEl.replaceChildren();
+        return;
+      }
+
+      listEl.replaceChildren(...media.zones.map(zone => {
+        const pending = homeSonosState.pendingIds.has(zone.entityId);
+        const cardClass = zone.state === 'unavailable' ? 'is-unavailable' : zone.isPlaying ? 'is-playing' : zone.state === 'paused' ? 'is-paused' : '';
+        const stateLevel = zone.state === 'unavailable' ? 'red' : zone.isPlaying ? 'green' : (zone.state === 'paused' || zone.state === 'buffering') ? 'yellow' : 'neutral';
+        const ctrlLevel = zone.controlStatus === 'controllable' ? 'green' : (zone.controlStatus === 'unavailable' || zone.controlStatus === 'stopped') ? 'red' : zone.controlStatus === 'stale' ? 'yellow' : 'neutral';
+        const trackText = zone.mediaTitle || zone.nowPlaying || (zone.state === 'unavailable' ? 'Højttaler utilgængelig' : zone.desiredService ? 'Klar til afspilning' : 'Vælg musik på telefonen');
+        const artistText = zone.mediaArtist || '';
+        const btnLabel = pending ? 'Sender…' : (!zone.canControl && zone.desiredService) ? 'Kun visning' : (zone.actionLabel || 'Ingen kø');
+        const btnDisabled = pending || !zone.canToggle;
+
+        let volNode = null;
+        if (zone.volumePct !== null) {
+          const initial = Math.min(maxVol, zone.volumePct);
+          const volVal = el('span', { className: 'muted small-text mono-data kiosk-sonos-vol-val', text: `${zone.volumePct}%` });
+          const slider = el('input', {
+            type: 'range',
+            min: '0',
+            max: String(maxVol),
+            step: '5',
+            value: String(initial),
+            disabled: pending || !zone.canSetVolume,
+            'aria-label': `Lydstyrke for ${zone.name} (maks ${maxVol}%)`,
+            dataset: { homeSonosVolSlider: zone.entityId },
+          });
+          slider.addEventListener('input', () => {
+            volVal.textContent = `${clampVolumeLevel(slider.value).pct}%`;
+          });
+          slider.addEventListener('change', () => {
+            if (pending || !zone.canSetVolume) return;
+            const next = clampVolumeLevel(slider.value);
+            void triggerHomeSonosAction(zone.entityId, 'volume_set', zone.name, { volumeLevel: next.volumeLevel, pct: next.pct });
+          });
+          volNode = el('div', { className: 'kiosk-sonos-volume' },
+            el('button', {
+              type: 'button',
+              className: 'ghost compact-btn kiosk-sonos-vol-btn',
+              disabled: pending || !zone.canSetVolume || initial <= 0,
+              'aria-label': `Sænk lydstyrke på ${zone.name}`,
+              dataset: { homeSonosVolStep: 'down', homeSonosEntity: zone.entityId },
+              text: '−',
+              onClick: () => {
+                if (pending || !zone.canSetVolume) return;
+                const next = clampVolumeLevel(initial - 5);
+                void triggerHomeSonosAction(zone.entityId, 'volume_set', zone.name, { volumeLevel: next.volumeLevel, pct: next.pct });
+              },
+            }),
+            slider,
+            volVal,
+            el('button', {
+              type: 'button',
+              className: 'ghost compact-btn kiosk-sonos-vol-btn',
+              disabled: pending || !zone.canSetVolume || initial >= maxVol,
+              'aria-label': `Øg lydstyrke på ${zone.name}`,
+              dataset: { homeSonosVolStep: 'up', homeSonosEntity: zone.entityId },
+              text: '+',
+              onClick: () => {
+                if (pending || !zone.canSetVolume) return;
+                const next = clampVolumeLevel(initial + 5);
+                void triggerHomeSonosAction(zone.entityId, 'volume_set', zone.name, { volumeLevel: next.volumeLevel, pct: next.pct });
+              },
+            }),
+          );
+        }
+
+        return el('article', {
+          className: `kiosk-sonos-card ${cardClass}`.trim(),
+          dataset: { homeSonosZone: zone.entityId, homeSonosControl: zone.controlStatus },
+        },
+        el('div', { className: 'card-head' },
+          el('strong', { text: zone.name }),
+          el('div', { className: 'row-actions' },
+            zone.groupCount > 1 ? pill('neutral', `Gruppe: ${zone.groupCount}`) : null,
+            pill(ctrlLevel, zone.controlLabel),
+            pill(stateLevel, zone.stateLabel),
+          ),
+        ),
+        el('div', { className: 'kiosk-sonos-now-playing', text: trackText }),
+        artistText ? el('span', { className: 'muted small-text', text: artistText }) : null,
+        el('span', { className: 'muted small-text mono-data', text: zone.entityId }),
+        volNode,
+        el('div', { className: 'row-actions' },
+          el('button', {
+            type: 'button',
+            className: `${zone.isPlaying ? 'secondary' : 'primary'} compact-btn kiosk-sonos-play-btn`,
+            disabled: btnDisabled,
+            'aria-busy': String(pending),
+            dataset: { homeSonosToggle: zone.entityId, homeSonosService: zone.desiredService || '' },
+            text: btnLabel,
+            onClick: () => {
+              if (!zone.desiredService || btnDisabled) return;
+              void triggerHomeSonosAction(zone.entityId, zone.desiredService, zone.name);
+            },
+          }),
+        ));
+      }));
+    }
+
+    async function refreshHomeSonos({ silent = false } = {}) {
+      const token = getToken();
+      if (!token) return;
+      const reqId = ++homeSonosState.refreshId;
+      const btn = byId('home-sonos-refresh-btn');
+      if (btn) btn.disabled = true;
+      try {
+        const snap = await api('/api/kiosk/snapshot');
+        if (reqId !== homeSonosState.refreshId || token !== getToken()) return;
+        homeSonosState.snapshot = snap;
+        renderHomeSonos();
+      } catch (error) {
+        if (reqId !== homeSonosState.refreshId || token !== getToken()) return;
+        homeSonosState.snapshot = { media: { configured: true, available: false } };
+        renderHomeSonos();
+        if (!silent) toast(error.message || 'Kunne ikke opdatere Sonos-zoner.');
+      } finally {
+        if (btn && reqId === homeSonosState.refreshId) btn.disabled = false;
+      }
+    }
+
+    async function triggerHomeSonosAction(entityId, service, zoneName = '', options = {}) {
+      const token = getToken();
+      const valid = service === 'media_play' || service === 'media_pause' || service === 'volume_set';
+      if (!token || !entityId || !valid || homeSonosState.pendingIds.has(entityId)) return;
+      const payload = { type: 'ha_action', domain: 'media_player', service, entityId };
+      if (service === 'volume_set') {
+        const vol = Number(options.volumeLevel);
+        if (!Number.isFinite(vol) || vol < 0 || vol > 0.85) return;
+        payload.volumeLevel = Number(vol.toFixed(2));
+      }
+      homeSonosState.pendingIds.add(entityId);
+      renderHomeSonos();
+      try {
+        const res = await api('/api/kiosk/action', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+        if (token !== getToken()) return;
+        const defaultMsg = res?.status === 'accepted'
+          ? `Anmodning accepteret for ${zoneName || entityId} — opdaterer status…`
+          : (service === 'volume_set'
+            ? `Lydstyrke (${options.pct ?? Math.round((payload.volumeLevel || 0) * 100)}%) sendt til ${zoneName || entityId}.`
+            : service === 'media_pause' ? `Pause sendt til ${zoneName || entityId}.` : `Afspilning sendt til ${zoneName || entityId}.`);
+        toast(res?.message || defaultMsg);
+        await refreshHomeSonos({ silent: true });
+      } catch (error) {
+        if (token !== getToken()) return;
+        const code = error?.code || error?.data?.code || '';
+        if (code === 'KIOSK_ACTION_UNKNOWN' || error?.status === 502) {
+          toast('Handlingsresultat ukendt — opdatér status før nyt forsøg.');
+        } else if (error?.status === 409) {
+          toast(error.message || 'Sonos-status har ændret sig — henter seneste status.');
+          await refreshHomeSonos({ silent: true });
+        } else {
+          toast(error.message || 'Kunne ikke styre Sonos-zonen.');
+        }
+      } finally {
+        if (token === getToken()) {
+          homeSonosState.pendingIds.delete(entityId);
+          renderHomeSonos();
+        }
+      }
+    }
+
+    byId('home-sonos-refresh-btn')?.addEventListener('click', () => {
+      void refreshHomeSonos();
+    });
 
     function renderDocuments(documents) {
       const host = byId('doc-vault-list');
@@ -440,6 +823,177 @@
               },
             }),
           ));
+        }
+      }
+
+      // Room-based Philips Hue lights & scenes (via Home Assistant)
+      const huePill = byId('home-hue-pill');
+      const hueStatus = byId('home-hue-status');
+      const hueList = byId('home-hue-rooms-list');
+      if (hueList) {
+        const haEntities = Array.isArray(data?.homeState?.entities) ? data.homeState.entities : [];
+        const haConfigured = Boolean(data?.homeState?.configured) && !missing.has('home');
+        const rooms = groupHueRooms(haEntities, {
+          configured: haConfigured,
+          writeConfigured: Boolean(status.writeConfigured),
+          allowHomeWrites: cfg?.allowHomeWrites !== false,
+          allowedEntityIds: Array.isArray(cfg?.allowedEntityIds) ? cfg.allowedEntityIds : [],
+          unavailableConfig: missing.has('config'),
+        });
+        const totalLights = rooms.reduce((acc, r) => acc + r.lights.length, 0);
+        const totalScenes = rooms.reduce((acc, r) => acc + r.scenes.length, 0);
+        const totalOn = rooms.reduce((acc, r) => acc + r.activeCount, 0);
+        const totalControllable = rooms.reduce((acc, r) => acc + r.controllableCount, 0);
+
+        if (huePill) {
+          let level = 'neutral';
+          let text = 'Ikke forbundet';
+          if (missing.has('home')) { level = 'red'; text = 'Utilgængelig'; }
+          else if (!haConfigured) { level = 'neutral'; text = 'Ikke opsat'; }
+          else if (!rooms.length) { level = 'neutral'; text = '0 lys/scener'; }
+          else {
+            level = totalOn > 0 ? 'green' : 'neutral';
+            text = `${totalOn}/${totalLights} tændt · ${totalScenes} scener`;
+          }
+          huePill.className = `pill pill-${level}`;
+          huePill.textContent = text;
+        }
+        if (hueStatus) {
+          if (missing.has('home')) {
+            hueStatus.textContent = 'Home Assistant svarer ikke lige nu — belysning og scener kan ikke hentes.';
+          } else if (!haConfigured) {
+            hueStatus.textContent = 'Tilslut Home Assistant nedenfor under Lokal LAN-agent for rum-opdelt styring af Philips Hue lys og scener.';
+          } else if (!rooms.length) {
+            hueStatus.textContent = 'Ingen lys (light.*), kontakter eller scener (scene.*) fundet i Home Assistant endnu.';
+          } else if (totalControllable === 0) {
+            hueStatus.textContent = `${rooms.length} rum fundet — kun visning (kontrollér Skriveadgang og Tilladte HA-enheder nedenfor).`;
+          } else {
+            hueStatus.textContent = `${rooms.length} rum via Home Assistant — eksplicit Tænd/Sluk og Scene-aktivering (ikke-tilladte kontroller er slået fra).`;
+          }
+        }
+
+        if (!rooms.length) {
+          hueList.replaceChildren();
+        } else {
+          const homeTargetMap = new Map(
+            (Array.isArray(homeSonosState.snapshot?.home?.targets) ? homeSonosState.snapshot.home.targets : [])
+              .filter(t => t && typeof t.entityId === 'string')
+              .map(t => [t.entityId.toLowerCase(), t]),
+          );
+          const homeStale = homeSonosState.snapshot?.home?.stale === true || homeSonosState.snapshot?.status?.stopped === true;
+
+          hueList.replaceChildren(...rooms.map(room => {
+            const items = [...room.lights, ...room.scenes];
+            return el('article', {
+              className: 'home-hue-room-card',
+              dataset: { hueRoom: room.room },
+            },
+            el('div', { className: 'card-head' },
+              el('strong', { text: room.room }),
+              pill(room.activeCount > 0 ? 'green' : 'neutral', `${room.activeCount}/${room.lights.length} tændt`),
+            ),
+            ...items.map(item => {
+              const targetMeta = homeTargetMap.get(item.entityId) || null;
+              const brightPct = Number.isInteger(targetMeta?.brightnessPct) ? targetMeta.brightnessPct : null;
+              const dimDown = !homeStale && targetMeta?.controls?.brightnessDown ? targetMeta.controls.brightnessDown : null;
+              const dimUp = !homeStale && targetMeta?.controls?.brightnessUp ? targetMeta.controls.brightnessUp : null;
+              const hasDim = Boolean(dimDown || dimUp);
+              const sendDim = async (btn, actionObj) => {
+                if (btn.disabled || !actionObj) return;
+                btn.disabled = true;
+                try {
+                  const res = await api('/api/kiosk/action', {
+                    method: 'POST',
+                    body: JSON.stringify({ ...actionObj }),
+                  });
+                  toast(res?.message || `${item.name} · Lysstyrke (${actionObj.brightnessPct}%) accepteret — opdaterer status.`);
+                  await Promise.all([refreshHomeSonos({ silent: true }), refreshLanBridge()]);
+                } catch (error) {
+                  const code = error?.code || error?.data?.code || '';
+                  if (code === 'KIOSK_ACTION_UNKNOWN' || error?.status === 502) {
+                    toast('Handlingsresultat ukendt — opdatér status før nyt forsøg.');
+                  } else if (error?.status === 409) {
+                    toast(error.message || 'Lysstyrken har ændret sig — henter seneste status.');
+                    await Promise.all([refreshHomeSonos({ silent: true }), refreshLanBridge()]);
+                  } else {
+                    toast(error.message || `Kunne ikke justere lysstyrken på ${item.name}.`);
+                  }
+                } finally {
+                  btn.disabled = false;
+                }
+              };
+
+              return el('div', {
+                className: 'home-hue-entity-row',
+                dataset: { hueEntity: item.entityId, hueControllable: String(item.canControl) },
+              },
+              el('div', { className: 'stack-xs' },
+                el('div', { className: 'row-actions' },
+                  el('strong', { className: 'small-text', text: item.name }),
+                  brightPct !== null ? pill('neutral', `${brightPct}%`) : null,
+                  pill(item.isOn ? 'green' : (item.state === 'unavailable' ? 'red' : 'neutral'), item.stateLabel),
+                ),
+                el('span', {
+                  className: 'muted small-text mono-data',
+                  text: item.disabledReason ? `${item.entityId} · ${item.disabledReason}` : item.entityId,
+                }),
+              ),
+              el('div', { className: 'row-actions' },
+                hasDim
+                  ? el('button', {
+                      type: 'button',
+                      className: 'ghost compact-btn',
+                      disabled: !dimDown,
+                      'aria-label': `Dæmp ${item.name}`,
+                      dataset: { hueDim: 'down', hueEntity: item.entityId },
+                      text: 'Lys −',
+                      onClick: ev => void sendDim(ev.currentTarget, dimDown),
+                    })
+                  : null,
+                hasDim
+                  ? el('button', {
+                      type: 'button',
+                      className: 'ghost compact-btn',
+                      disabled: !dimUp,
+                      'aria-label': `Øg lysstyrke på ${item.name}`,
+                      dataset: { hueDim: 'up', hueEntity: item.entityId },
+                      text: 'Lys +',
+                      onClick: ev => void sendDim(ev.currentTarget, dimUp),
+                    })
+                  : null,
+                el('button', {
+                  type: 'button',
+                  className: `${item.isOn ? 'secondary' : 'primary'} compact-btn`,
+                  disabled: !item.canControl,
+                  title: item.disabledReason || `${item.actionLabel} ${item.name}`,
+                  dataset: {
+                    hueActionEntity: item.entityId,
+                    hueActionDomain: item.domain,
+                    hueActionService: item.service,
+                  },
+                  text: item.canControl ? item.actionLabel : 'Kun visning',
+                  onClick: async event => {
+                    const button = event.currentTarget;
+                    if (button.disabled || !item.canControl) return;
+                    button.disabled = true;
+                    try {
+                      const result = await api('/api/home-network/action', {
+                        method: 'POST',
+                        body: JSON.stringify({ domain: item.domain, service: item.service, entityId: item.entityId }),
+                      });
+                      toast(result?.ok === false
+                        ? `Home Assistant afviste ${item.actionLabel.toLowerCase()} for ${item.name}.`
+                        : `${item.name} · Anmodning sendt — opdaterer status.`);
+                    } catch (error) {
+                      toast(error.message || `Kunne ikke styre ${item.name}.`);
+                    } finally {
+                      await Promise.all([refreshHomeSonos({ silent: true }), refreshLanBridge()]);
+                    }
+                  },
+                }),
+              ));
+            }));
+          }));
         }
       }
 
@@ -994,10 +1548,38 @@
       refreshCrossModuleIntelligence().catch(() => {});
     });
 
+    function clearState() {
+      homeSonosState.refreshId++;
+      homeSonosState.pendingIds.clear();
+      homeSonosState.snapshot = null;
+      byId('home-sonos-list')?.replaceChildren();
+      const sonosStatus = byId('home-sonos-status');
+      if (sonosStatus) sonosStatus.textContent = '';
+      const sonosPill = byId('home-sonos-pill');
+      if (sonosPill) {
+        sonosPill.className = 'pill pill-neutral';
+        sonosPill.textContent = 'Ikke forbundet';
+      }
+      const sonosBtn = byId('home-sonos-refresh-btn');
+      if (sonosBtn) sonosBtn.disabled = false;
+      byId('home-hue-rooms-list')?.replaceChildren();
+      const hueStatus = byId('home-hue-status');
+      if (hueStatus) hueStatus.textContent = '';
+      const huePill = byId('home-hue-pill');
+      if (huePill) {
+        huePill.className = 'pill pill-neutral';
+        huePill.textContent = 'Ikke forbundet';
+      }
+      byId('home-ha-entities-list')?.replaceChildren();
+      byId('home-lan-pushed-list')?.replaceChildren();
+      byId('home-lan-devices-list')?.replaceChildren();
+    }
+
     return Object.freeze({
       refresh: async () => {
         await Promise.allSettled([refresh(), refreshCrossModuleIntelligence()]);
       },
+      clearState,
     });
   }
 

@@ -129,6 +129,140 @@
     updates(snapshot) {
       return JarvisHealth.updatePresentation(snapshot);
     },
+    deploymentPresentation(updates) {
+      if (!updates || typeof updates !== 'object') return null;
+      const base = JarvisHealth.updatePresentation(updates);
+      const dep = updates.deployment && typeof updates.deployment === 'object' ? updates.deployment : null;
+      const runningVersion = updates.currentVersion || 'ukendt';
+      const formatDaTime = iso => {
+        if (typeof iso !== 'string' || !Number.isFinite(Date.parse(iso))) return '';
+        try {
+          return new Intl.DateTimeFormat('da-DK', {
+            timeZone: 'Europe/Copenhagen',
+            dateStyle: 'short',
+            timeStyle: 'short',
+            hourCycle: 'h23',
+          }).format(new Date(iso)) + ' (dansk tid)';
+        } catch {
+          return '';
+        }
+      };
+      const receiptLabels = {
+        matched: 'Kvittering verificeret',
+        missing: 'Ingen installationskvittering endnu',
+        unavailable: 'Installationskvittering utilgængelig',
+        invalid: 'Installationskvittering ugyldig',
+        'different-release': 'Kvittering tilhører en anden udgivelse',
+      };
+      const reasonLabels = {
+        BACKUP_FAILED: 'Backup før aktivering fejlede',
+        ACTIVATION_FAILED: 'Aktivering af ny version fejlede',
+        HEALTH_FAILED: 'Sundhedstjek efter genstart fejlede',
+        ROLLBACK_FAILED: 'Automatisk tilbagerulning fejlede',
+        INTERRUPTED: 'Installationen blev afbrudt',
+        UNKNOWN: 'Ukendt fejlårsag',
+      };
+
+      if (!dep) {
+        return {
+          available: false,
+          status: base.alreadyApproved ? 'awaiting-receipt' : (base.tested ? 'tested' : 'running-version'),
+          level: base.alreadyApproved ? 'yellow' : (base.tested ? 'neutral' : 'green'),
+          badge: base.alreadyApproved ? 'Godkendt · Afventer installation' : (base.tested ? 'Testet · Afventer godkendelse' : `Kørende version ${runningVersion}`),
+          headline: base.alreadyApproved
+            ? `Godkendt ${base.approvedVersion} — afventer værtsinstallation`
+            : base.tested
+              ? `Testet ${base.testedVersion} — klar til godkendelse`
+              : `Kørende version: ${runningVersion}`,
+          detail: base.alreadyApproved
+            ? 'Godkendelse er ikke installation. Serveren rapporterer ikke installationskvittering på denne version.'
+            : `Aktiv kørende version er ${runningVersion}.`,
+          receiptText: '',
+          reasonText: '',
+          atText: '',
+          stageLine: `Kørende: ${runningVersion} · Testet: ${base.testedVersion || 'ingen'} · Godkendt: ${base.approvedVersion || 'ingen'}`,
+        };
+      }
+
+      const status = String(dep.status || 'unapproved');
+      const targetVersion = dep.version ? `${dep.version}${dep.sha ? ` (${String(dep.sha).slice(0, 7)})` : ''}` : '';
+      const receiptText = dep.receipt ? (receiptLabels[dep.receipt] || `Kvittering: ${dep.receipt}`) : '';
+      const reasonText = dep.reasonCode ? (reasonLabels[dep.reasonCode] || `Årsag: ${dep.reasonCode}`) : '';
+      const atText = formatDaTime(dep.at);
+      const stageLine = `Kørende: ${runningVersion} · Testet: ${base.testedVersion || 'ingen'} · Godkendt: ${dep.version || base.approvedVersion || 'ingen'}`;
+
+      let level = 'neutral';
+      let badge = 'Kørende version';
+      let headline = `Kørende version: ${runningVersion}`;
+      let detail = `Aktiv kørende version er ${runningVersion}.`;
+
+      if (status === 'unapproved') {
+        if (base.tested) {
+          level = 'neutral';
+          badge = 'Testet · Ikke godkendt';
+          headline = `Testet ${base.testedVersion} — afventer din godkendelse`;
+          detail = `Kørende version er stadig ${runningVersion}. Testet version installeres ikke uden godkendelse.`;
+        } else {
+          level = 'green';
+          badge = 'Kørende version';
+          headline = `Kørende version: ${runningVersion}`;
+          detail = 'Ingen godkendt udrulning afventer installation.';
+        }
+      } else if (status === 'awaiting-receipt') {
+        level = 'yellow';
+        badge = 'Godkendt · Afventer installation';
+        headline = `Godkendt ${targetVersion || ''} — afventer installation på serveren`.trim();
+        detail = 'Godkendelse er ikke installation. Den privilegerede opdateringstjeneste på Ubuntu-værten har endnu ikke bekræftet installation.';
+      } else if (status === 'pending') {
+        level = 'yellow';
+        badge = 'Afventer installation';
+        headline = `Installation i gang for ${targetVersion || 'godkendt udgivelse'}`;
+        detail = 'Godkendelse er ikke installation — afventer afsluttet installationskvittering fra værten.';
+      } else if (status === 'running-version') {
+        level = 'green';
+        badge = 'Kørende version';
+        headline = `Kørende version: ${dep.version || runningVersion}`;
+        detail = 'Den godkendte version kører aktivt på serveren.';
+      } else if (status === 'installed') {
+        level = 'green';
+        badge = 'Installeret';
+        headline = `Installeret: ${targetVersion || runningVersion}`;
+        detail = 'Installationskvittering er bekræftet for den godkendte version.';
+      } else if (status === 'version-mismatch') {
+        level = 'yellow';
+        badge = 'Versionsafvigelse';
+        headline = `Kvittering for ${dep.version || 'godkendt version'}, men kører ${runningVersion}`;
+        detail = 'Installationskvittering matcher ikke den aktuelt kørende version. Kontrollér systemd-tjenesten på værten.';
+      } else if (status === 'failed') {
+        level = 'red';
+        badge = 'Fejlet installation';
+        headline = `Installation fejlede for ${targetVersion || 'godkendt version'}`;
+        detail = `${reasonText ? `${reasonText}. ` : ''}Kørende version er fortsat ${runningVersion}. Inspicér værtsloggen — frontend starter ikke privilegerede genforsøg.`;
+      } else if (status === 'rolled-back') {
+        level = 'yellow';
+        badge = 'Rullet tilbage (Rollback)';
+        headline = `Rullet tilbage efter forsøg på ${targetVersion || 'ny version'}`;
+        detail = `${reasonText ? `${reasonText}. ` : ''}Serveren er rullet tilbage til forrige version (${runningVersion}). Inspicér værtsloggen før ny udrulning.`;
+      } else if (status === 'rollback-blocked') {
+        level = 'red';
+        badge = 'Tilbagerulning blokeret';
+        headline = `Tilbagerulning fejlede for ${targetVersion || 'udgivelse'}`;
+        detail = `${reasonText ? `${reasonText}. ` : ''}Kræver manuel kontrol på Ubuntu-værten — frontend udfører ikke privilegeret tilbagerulning.`;
+      }
+
+      return {
+        available: true,
+        status,
+        level,
+        badge,
+        headline,
+        detail,
+        receiptText,
+        reasonText,
+        atText,
+        stageLine,
+      };
+    },
   });
 
   const JarvisSettings = (() => {
@@ -889,7 +1023,11 @@
     adapter_configured: 'HandleMCP-adapter er konfigureret (ikke live-kontrolleret; aldrig automatisk betaling).',
     adapter_disabled: 'HandleMCP-adapter er slået fra på serveren.',
     search_not_tested: 'OpenAI-søgning valgt — ikke live-testet.',
-    gateway_verified: 'OpenClaw-gateway bekræftet (bekræfter ikke særskilt sidelæsning).',
+    search_sources_verified: 'Offentlig søgning bekræftet med kilder inden for de seneste 15 min.',
+    search_no_sources: 'Seneste søgetest returnerede ingen kilder (ikke bekræftet).',
+    search_failed: 'Seneste offentlige søgning fejlede — tjek søgeudbyder og gateway.',
+    search_evidence_stale: 'Søgebekræftelse er forældet (>15 min) — ny søgning er tilladt.',
+    gateway_verified: 'OpenClaw-gateway bekræftet (kun handshake — bekræfter ikke særskilt sidelæsning eller søgning).',
     gateway_unverified: 'OpenClaw-gateway er konfigureret, men afventer bekræftet kontrol.',
     review_required: 'Webarbejde (chat-browser) kræver eksplicit godkendelse pr. offentlig URL.',
     chat_browser_disabled: 'Chat-browser (Webarbejde) er slået fra på serveren.',
@@ -2329,6 +2467,28 @@
         approveBtn.disabled = updateBusy || !p.canApprove;
         approveBtn.hidden = !p.canApprove;
         approveBtn.textContent = p.testedVersion ? `Godkend testet ${p.testedVersion}` : 'Godkend testet version';
+      }
+      const depPanel = byId('update-deployment-panel');
+      if (depPanel) {
+        const dep = JarvisHealth.deploymentPresentation(updates);
+        if (!dep) {
+          depPanel.classList.add('hidden');
+          depPanel.replaceChildren();
+        } else {
+          const stateClass = dep.level === 'green' ? 'is-ok' : dep.level === 'red' ? 'is-error' : dep.level === 'yellow' ? 'is-warn' : '';
+          depPanel.className = `deployment-status-box stack-xs ${stateClass}`.trim();
+          depPanel.dataset.deploymentStatus = dep.status;
+          const metaParts = [dep.receiptText, dep.atText].filter(Boolean).join(' · ');
+          depPanel.replaceChildren(
+            el('div', { className: 'card-head' },
+              el('strong', { className: 'small-text', text: dep.headline }),
+              pill(dep.level, dep.badge),
+            ),
+            el('span', { className: 'small-text', text: dep.detail }),
+            el('span', { className: 'muted small-text mono-data', text: dep.stageLine }),
+            metaParts ? el('span', { className: 'muted small-text', text: metaParts }) : null,
+          );
+        }
       }
     }
 
@@ -4429,6 +4589,13 @@
       resetWatchlist();
       resetProfessionalBriefing({ clearRevision: true });
       clearKioskState?.();
+      latestUpdates = null;
+      const depPanel = byId('update-deployment-panel');
+      if (depPanel) {
+        depPanel.classList.add('hidden');
+        depPanel.replaceChildren();
+        delete depPanel.dataset.deploymentStatus;
+      }
     }
     byId('logout-settings')?.addEventListener('click', clearPrivateState);
 

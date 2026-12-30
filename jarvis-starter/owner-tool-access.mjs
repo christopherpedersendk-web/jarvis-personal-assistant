@@ -20,8 +20,11 @@ export function toolAccess(name, context) {
     : row('disabled','adapter_disabled','handlemcp');
   if (name === 'search_web') {
     if (!gateway.enabled) return row('unverified','search_not_tested','openai');
-    return gateway.verified ? row('verified','gateway_verified','openclaw',gateway.checkedAt)
-      : row('unverified','gateway_unverified','openclaw',gateway.checkedAt);
+    if (!gateway.verified) return row('unverified','gateway_unverified','openclaw',gateway.checkedAt);
+    // A gateway handshake is not evidence that a public lookup succeeds.
+    if (gateway.searchState === 'verified') return row('verified','search_sources_verified','openclaw',gateway.searchCheckedAt);
+    const reason = {empty:'search_no_sources',failed:'search_failed',stale:'search_evidence_stale'}[gateway.searchState] || 'gateway_verified';
+    return row('unverified',reason,'openclaw',gateway.searchCheckedAt || gateway.checkedAt);
   }
   if (name === 'propose_browser_read') return chatBrowser
     ? row('configured','review_required','webworkspace')

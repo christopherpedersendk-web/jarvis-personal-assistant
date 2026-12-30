@@ -109,3 +109,9 @@ Resume when the necessary environment is available. The coding queues do not dep
 - Recheck Ubuntu /health and /ready, the staged build, restore coverage, Docker test image, active timer and actual rollback. Keep the tested candidate separate from ongoing changes.
 - Import the current authorized dataset 242 archive. Confirm a physical quay, direction and service day. Check the actual dataset 788 transport and subscription. Verify a fresh dated prediction against the planned stop call before enabling live status. Check skips, cancellations, outage and reconnect.
 - Verify ESP32 cold boot and outage recovery, private Discord review and reminders, and independent local-only traffic capture. Record evidence separately in the [acceptance register](acceptance-register.md). A failed check blocks its rollout, while independent development continues.
+
+## Owner-approved direction · 30 December 2026
+
+[Shared design, SQLite and kiosk decision](../decisions/2026-12-30-design-data-kiosk.md)
+governs the 10.5.1–10.8.0 sequence. Both agents should read it before starting
+new work; keep this release focused on P0 rather than the larger redesign.

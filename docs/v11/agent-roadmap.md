@@ -120,3 +120,22 @@ Carry #172's Pulse, kiosk and client-watchlist plans as forward-looking document
   and compatible snapshot widgets. Shared device snapshots strip playback
   metadata; media action dispatch checks explicit allowlist and current state.
   No firmware changes. Verify physical devices only after staging.
+
+## 2026-12-30 · v10.5.1 independent backend and UX workstreams
+
+Build from released 3227635 (v10.5.0). Codex draft #191 and Antigravity draft
+#192 own separate backend and frontend files. #166/#167 are historical
+ancestors; do not merge again. [Kiosk contract and live gates](../v10.5.1/kiosk-home.md).
+
+- Smart Home: scoped Sonos display/focus and safe play/pause, volume,
+  next/previous, state-aware HA light/scene and guarded dimming with
+  LAN runtime capability revision 4. Physical Sonos/Hue and ESP32 acceptance
+  pending; no firmware change. Group mutation, favorites, Nest later.
+- P0 C29: gateway status and recent actual source evidence are separate.
+  An empty manual OpenClaw search test fails. CI live research remains a
+  gate; no silent provider switch. No live search verified by fixture tests.
+- Next: combined candidate and exact-tree CI; real device status/readback and
+  kiosk touch tests when owner authorizes; Movia actual stop/date matching and
+  private Pulse evaluation remain independent P0 gates. Continue C31 bounded
+  read routing and C30 private evaluation; never assume a configured adapter
+  actually works.
