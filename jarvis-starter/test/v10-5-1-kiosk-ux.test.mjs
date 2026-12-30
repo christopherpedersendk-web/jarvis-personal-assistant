@@ -1094,10 +1094,13 @@ test('v10.5.1 KUX-01–06: Sonos/HA dropdowns, stale ID preservation, draft-only
 
 test('v10.5.1 iPhone Safari mobile navigation CSS & app.js scroll/history invariants', () => {
   const bodyRule = stylesCss.match(/body\s*\{[^}]*\}/)?.[0] || '';
-  assert.doesNotMatch(bodyRule, /overflow-x\s*:\s*clip/, 'body must not clip position:fixed mobile-nav on iOS Safari');
-  assert.match(layoutCss, /\.mobile-nav\s*\{[^}]*position:\s*fixed[^}]*env\(safe-area-inset-bottom/s);
-  assert.match(layoutCss, /\.mobile-nav\s*\{[^}]*translate3d\(0,\s*0,\s*0\)/s);
+  assert.doesNotMatch(bodyRule, /overflow-x\s*:\s*clip/, 'body must not clip mobile shell on iOS Safari');
+  assert.match(layoutCss, /@media\s*\(max-width:\s*767px\)\s*\{[\s\S]*?\.app-shell\s*\{[^}]*position:\s*fixed[^}]*height:\s*100dvh[^}]*display:\s*flex[^}]*flex-direction:\s*column/s);
+  assert.match(layoutCss, /@media\s*\(max-width:\s*767px\)\s*\{[\s\S]*?\.main-content\s*\{[^}]*overflow-y:\s*auto[^}]*-webkit-overflow-scrolling:\s*touch/s);
+  assert.match(layoutCss, /\.mobile-nav\s*\{[^}]*flex:\s*0 0 auto[^}]*env\(safe-area-inset-bottom/s);
+  assert.doesNotMatch(layoutCss, /\.mobile-nav\s*\{[^}]*will-change:\s*transform/s, 'will-change: transform on mobile-nav causes iOS Safari disappearances');
   assert.match(appJs, /viewScrollPositions/);
+  assert.match(appJs, /mainEl\.scrollTop/);
 });
 
 test('KUX-04: projection is matched by page, field and type; missing scope fails closed', () => {

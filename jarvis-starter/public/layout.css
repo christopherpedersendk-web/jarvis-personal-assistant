@@ -243,10 +243,17 @@
   }
 }
 
-/* Mobile (390px & 320px) */
+/* Mobile (390px & 320px) — viewport-locked flex shell so iOS Safari never detaches or hides header/bottom nav */
 @media (max-width: 767px) {
   .app-shell {
-    display: block;
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100vh;
+    height: 100dvh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
   }
 
   .sidebar {
@@ -254,16 +261,17 @@
   }
 
   .mobile-header {
-    position: sticky;
-    top: 0;
-    z-index: 40;
-    height: 48px;
-    padding: 0 var(--space-4);
+    flex: 0 0 auto;
+    position: relative;
+    z-index: 55;
+    min-height: calc(52px + env(safe-area-inset-top, 0px));
+    padding: env(safe-area-inset-top, 0px) var(--space-4) 0;
     background: var(--surface);
     border-bottom: 1px solid var(--border);
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: var(--space-2);
   }
 
   .mobile-header-actions {
@@ -273,8 +281,14 @@
   }
 
   .main-content {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: clip;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-y: contain;
     padding: var(--space-4);
-    padding-bottom: calc(var(--mobile-nav-h) + var(--space-6) + env(safe-area-inset-bottom, 0px));
+    padding-bottom: var(--space-6);
   }
 
   .glance-grid,
@@ -296,10 +310,8 @@
   }
 
   .mobile-nav {
-    position: fixed;
-    left: 0;
-    right: 0;
-    bottom: 0;
+    flex: 0 0 auto;
+    position: relative;
     width: 100%;
     z-index: 60;
     min-height: calc(var(--mobile-nav-h) + env(safe-area-inset-bottom, 0px));
@@ -308,11 +320,6 @@
     border-top: 1px solid var(--border);
     display: grid;
     grid-template-columns: repeat(5, minmax(0, 1fr));
-    transform: translate3d(0, 0, 0);
-    -webkit-transform: translate3d(0, 0, 0);
-    backface-visibility: hidden;
-    -webkit-backface-visibility: hidden;
-    will-change: transform;
   }
 
   .mobile-nav-link {
@@ -353,7 +360,7 @@
 @media (max-width: 360px) {
   .main-content {
     padding: var(--space-3);
-    padding-bottom: calc(var(--mobile-nav-h) + var(--space-6) + env(safe-area-inset-bottom, 0px));
+    padding-bottom: var(--space-6);
   }
 
   .mobile-header {
@@ -663,18 +670,6 @@ summary {
 }
 
 @media (max-width: 767px) {
-  .mobile-header {
-    position: sticky;
-    top: 0;
-    z-index: 55;
-    padding: env(safe-area-inset-top, 0px) var(--space-4) 0;
-    min-height: calc(52px + env(safe-area-inset-top, 0px));
-    height: auto;
-    gap: var(--space-2);
-    transform: translate3d(0, 0, 0);
-    -webkit-transform: translate3d(0, 0, 0);
-  }
-
   .brand-wordmark {
     font-size: var(--text-sm);
     letter-spacing: 0.08em;
@@ -682,7 +677,7 @@ summary {
 
   .main-content {
     padding: var(--space-4);
-    padding-bottom: calc(var(--mobile-nav-h) + var(--space-8) + env(safe-area-inset-bottom, 0px));
+    padding-bottom: var(--space-6);
   }
 
   .mobile-sheet-backdrop {
@@ -696,7 +691,7 @@ summary {
   }
 
   .attention {
-    top: calc(52px + var(--space-2) + env(safe-area-inset-top, 0px));
+    top: var(--space-2);
   }
 }
 
