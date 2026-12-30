@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { resolve, join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -282,6 +282,15 @@ int main() {
 }
 `;
 
+// The compiled-C++ harness needs a host g++. Slim CI containers (e.g. the Playwright image used by
+// visual-smoke) do not ship one, so skip there; the dedicated ESP32 workflow sets
+// ASTINUS_REQUIRE_CPP=1 to make a missing compiler a hard failure instead of a silent skip.
+const HAS_GPP = spawnSync('g++', ['--version'], { stdio: 'ignore' }).status === 0;
+if (!HAS_GPP && process.env.ASTINUS_REQUIRE_CPP === '1') {
+  throw new Error('ASTINUS_REQUIRE_CPP=1 but g++ is not available');
+}
+const CPP_SKIP = HAS_GPP ? false : 'g++ not available in this environment (covered by unit-regression / esp32-firmware workflows)';
+
 function buildCompiledHarness(t) {
   const dir = mkdtempSync(join(tmpdir(), 'astinus-esp32-logic-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -355,7 +364,7 @@ function makeHomeFixtures(now, { playing = true, lightOn = true, brightnessPct =
   return { homeState, homeControl };
 }
 
-test('v10.5.1 ESP32 C++ firmware state machine executes real v10.5.1 buildKioskSnapshot payloads end-to-end', async t => {
+test('v10.5.1 ESP32 C++ firmware state machine executes real v10.5.1 buildKioskSnapshot payloads end-to-end', { skip: CPP_SKIP }, async t => {
   const runHarness = buildCompiledHarness(t);
   const now = new Date('2026-12-30T12:15:00.000Z');
   const fullLayout = {
@@ -464,7 +473,7 @@ test('v10.5.1 ESP32 C++ firmware state machine executes real v10.5.1 buildKioskS
   assert.equal(s7.actionsAllowed, false, 'stale >45s locks all actions');
 });
 
-test('v10.5.1 ESP32 C++ firmware clears sensitive media on 401/403 & disconnect, enforces post-action freshness lock, and handles reminder fallbacks + read-only/legacy snapshots', async t => {
+test('v10.5.1 ESP32 C++ firmware clears sensitive media on 401/403 & disconnect, enforces post-action freshness lock, and handles reminder fallbacks + read-only/legacy snapshots', { skip: CPP_SKIP }, async t => {
   const runHarness = buildCompiledHarness(t);
   const now = new Date('2026-12-30T12:15:00.000Z');
   const { homeState, homeControl } = makeHomeFixtures(now, { playing: true, lightOn: true, brightnessPct: 70 });

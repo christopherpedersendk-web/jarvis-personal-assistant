@@ -34,6 +34,8 @@ jobs:
           node-version: '24'
 
       - name: Run compiled C++ real-snapshot firmware regression tests
+        env:
+          ASTINUS_REQUIRE_CPP: '1'
         run: node --test jarvis-starter/test/v10-5-1-esp32-firmware.test.mjs
 
       - name: Install ESPHome 2026.12.3
