@@ -4119,11 +4119,12 @@
       expiryTimer = setTimeout(() => {
         expiryTimer = null;
         if (!getToken()) return;
+        if (latestPayload) {
+          // Synchronously hide expired cards before awaiting any network refresh.
+          renderFocusSection(latestPayload);
+        }
         if (document.visibilityState === 'visible' && isActive?.()) {
           refresh();
-        } else if (latestPayload) {
-          // Never retain expired cards as current even if tab is hidden or refresh skipped.
-          renderFocusSection(latestPayload);
         }
       }, delay);
     }
@@ -4137,8 +4138,9 @@
       scheduleExpiryCheck(payload);
     }
 
-    async function refresh() {
-      if (!getToken()) return null;
+    function refresh() {
+      const sessionToken = getToken();
+      if (!sessionToken) return Promise.resolve(null);
       if (inFlight) return inFlight;
 
       const reqGen = ++generation;
@@ -4148,12 +4150,12 @@
       const refreshBtn = byId('start-refresh-btn');
       if (refreshBtn) refreshBtn.disabled = true;
 
-      inFlight = (async () => {
+      let myPromise = null;
+      myPromise = (async () => {
         try {
           const authHeaders = {};
-          const tok = getToken();
-          if (tok && !globalThis.JarvisApi.isCookieSession(tok)) {
-            authHeaders.Authorization = `Bearer ${tok}`;
+          if (sessionToken && !globalThis.JarvisApi.isCookieSession(sessionToken)) {
+            authHeaders.Authorization = `Bearer ${sessionToken}`;
           }
           const resp = await fetch('/api/assistant/start', {
             method: 'GET',
@@ -4162,9 +4164,10 @@
             headers: authHeaders,
             signal: controller.signal,
           });
-          if (reqGen !== generation || !getToken()) return null;
+          if (reqGen !== generation || sessionToken !== getToken()) return null;
           if (resp.status === 401) {
             clearState();
+            globalThis.JarvisApi.notifyUnauthorized?.(sessionToken);
             return null;
           }
           if (!resp.ok) {
@@ -4176,29 +4179,28 @@
             return null;
           }
           const data = await resp.json();
-          if (reqGen !== generation || !getToken()) return null;
+          if (reqGen !== generation || sessionToken !== getToken()) return null;
           lastErrorState = null;
           latestPayload = data;
           renderAll(data);
           return data;
         } catch (error) {
-          if (error?.name === 'AbortError' || reqGen !== generation) return null;
+          if (error?.name === 'AbortError' || reqGen !== generation || sessionToken !== getToken()) return null;
           lastErrorState = 'Forbindelsesfejl ved hentning af lokal oversigt.';
-          if (latestPayload) {
-            // Re-evaluate expiry so expired cards are hidden even when offline.
-            renderFocusSection(latestPayload);
-          } else {
-            renderAll(null);
-          }
+          // Hide any expired cards synchronously and never present stale approval counts or stop status as current.
+          renderFocusSection(latestPayload);
+          renderApprovalsCard({ state: 'unavailable', pending: null, href: '?view=home&attention=1' });
+          renderStopBanner({ state: 'unknown' });
           return null;
         } finally {
           if (abortController === controller) abortController = null;
-          inFlight = null;
-          if (refreshBtn) refreshBtn.disabled = false;
+          if (inFlight === myPromise) inFlight = null;
+          if (reqGen === generation && refreshBtn) refreshBtn.disabled = false;
         }
       })();
 
-      return inFlight;
+      inFlight = myPromise;
+      return myPromise;
     }
 
     function leave() {
@@ -4207,6 +4209,8 @@
       abortController = null;
       inFlight = null;
       clearExpiryTimer();
+      const refreshBtn = byId('start-refresh-btn');
+      if (refreshBtn) refreshBtn.disabled = false;
     }
 
     function clearState() {
@@ -4255,6 +4259,7 @@
       }
       const rawCount = Array.isArray(latestPayload.focus?.cards) ? latestPayload.focus.cards.length : 0;
       if (activeCards(latestPayload).length < rawCount) {
+        renderFocusSection(latestPayload);
         refresh();
       }
     });
