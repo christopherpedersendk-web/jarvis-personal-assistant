@@ -393,11 +393,16 @@
   function applyRoute(route, { fromHistory = false, replace = false } = {}) {
     const previousView = currentRoute?.view || '';
     const changedView = Boolean(previousView && previousView !== route.view);
+    const mainEl = byId('main-content');
     if (previousView === 'start' && route.view !== 'start') {
       startView.leave?.();
     }
-    if (changedView && typeof window.scrollY === 'number') {
-      viewScrollPositions.set(previousView, Math.max(0, Math.round(window.scrollY)));
+    if (changedView) {
+      const currentScroll = Math.max(
+        typeof mainEl?.scrollTop === 'number' ? Math.round(mainEl.scrollTop) : 0,
+        typeof window.scrollY === 'number' ? Math.round(window.scrollY) : 0,
+      );
+      viewScrollPositions.set(previousView, Math.max(0, currentScroll));
     }
     currentRoute = route;
     document.title = `ASTINUS · ${route.title}`;
@@ -457,9 +462,12 @@
         if (hashId === 'approvals-panel') targetEl.open = true;
         setTimeout(() => targetEl.scrollIntoView?.({ behavior: 'smooth', block: 'start' }), 120);
       }
-    } else if (changedView && typeof window.scrollTo === 'function') {
+    } else if (changedView) {
       const restoreY = fromHistory ? (viewScrollPositions.get(route.view) || 0) : 0;
-      const runScroll = () => window.scrollTo({ top: restoreY, left: 0, behavior: 'auto' });
+      const runScroll = () => {
+        if (mainEl && typeof mainEl.scrollTop === 'number') mainEl.scrollTop = restoreY;
+        if (typeof window.scrollTo === 'function') window.scrollTo({ top: restoreY, left: 0, behavior: 'auto' });
+      };
       if (fromHistory && typeof window.requestAnimationFrame === 'function') {
         window.requestAnimationFrame(runScroll);
       } else {

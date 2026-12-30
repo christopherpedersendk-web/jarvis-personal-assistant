@@ -2185,14 +2185,20 @@ try {
       if (width <= 390) {
         await openNavView(v1051Page, 'agents');
         await v1051Page.locator('#view-agents').waitFor({ state: 'visible' });
-        await v1051Page.evaluate(() => window.scrollTo(0, 1400));
+        await v1051Page.evaluate(() => {
+          const main = document.getElementById('main-content');
+          if (main) main.scrollTop = 1400;
+          window.scrollTo(0, 1400);
+        });
         await v1051Page.setViewportSize({ width, height: 660 });
+        const headerBoxResized = await v1051Page.locator('.mobile-header').boundingBox();
+        assert.ok(headerBoxResized && headerBoxResized.height >= 44 && headerBoxResized.y >= -1 && headerBoxResized.y <= 2, `${name}-${width}: mobile-header must stay pinned at top after scroll + Safari height resize`);
         const navBoxResized = await v1051Page.locator('.mobile-nav').boundingBox();
         assert.ok(navBoxResized && navBoxResized.height >= 48 && navBoxResized.y >= 0 && navBoxResized.y + navBoxResized.height <= 664, `${name}-${width}: mobile-nav must stay visible after scroll + Safari height resize`);
         await v1051Page.setViewportSize({ width, height: v1051Height });
         await v1051Page.locator('.mobile-nav [data-view="home-network"]').click();
         await v1051Page.locator('#view-home-network').waitFor({ state: 'visible' });
-        const scrollAfterSwitch = await v1051Page.evaluate(() => window.scrollY || 0);
+        const scrollAfterSwitch = await v1051Page.evaluate(() => Math.max(window.scrollY || 0, document.getElementById('main-content')?.scrollTop || 0));
         assert.equal(scrollAfterSwitch, 0, `${name}-${width}: switching views must reset scroll position`);
         await v1051Page.locator('.mobile-nav [data-view="food"]').click();
         await v1051Page.locator('#view-food').waitFor({ state: 'visible' });
