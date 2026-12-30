@@ -1314,7 +1314,7 @@ try {
       capMode = 'v10_4';
       await a13Page.locator('#tools-cap-refresh').click();
       await a13Page.locator('#tools-cap-grocery-offers [data-grocery-store="nemlig"]').waitFor({ timeout: 5000 });
-      await a13Page.locator('a[data-view="home"]:visible').first().click();
+      await openNavView(a13Page, 'home');
       await a13Page.locator('#view-home').waitFor({ state: 'visible' });
       const q1 = 'Hvilke værktøjer har du adgang til, hvilke virker, og hvilke kræver yderligere opsætning?';
       await a13Page.locator('#message').fill(q1);
@@ -1606,6 +1606,8 @@ try {
       await a12Page.locator('#token').fill(token);
       await a12Page.locator('#login-submit').click();
       await a12Page.locator('#workspace').waitFor({ state: 'visible', timeout: 8000 });
+      await openNavView(a12Page, 'home');
+      await a12Page.locator('#view-home').waitFor({ state: 'visible', timeout: 5000 });
       await a12Page.locator('#pulse-panel').waitFor({ state: 'visible', timeout: 5000 });
 
       // 1) Rain before school (observation + Hvorfor nu? + layout check)
