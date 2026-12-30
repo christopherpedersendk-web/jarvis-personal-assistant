@@ -364,9 +364,26 @@ export function normalizeKioskScopes(rawScopes) {
   return [...set];
 }
 
+// The kiosk uses Danish local civil time even when the server/container runs in UTC.
+// Keep ISO snapshot timestamps absolute, but format display dates and night hours in
+// the same IANA timezone as the ESPHome clock (including CET/CEST transitions).
+const kioskDateTime = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Europe/Copenhagen',
+  weekday: 'short',
+  day: 'numeric',
+  month: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+});
+
+function kioskLocalParts(now) {
+  return Object.fromEntries(kioskDateTime.formatToParts(now).map(({ type, value }) => [type, value]));
+}
+
 export function isNightModeActive(nightMode, now = new Date()) {
   if (!nightMode?.enabled) return false;
-  const hour = now.getHours();
+  const hour = Number(kioskLocalParts(now).hour);
   const start = clampInt(nightMode.startHour, 0, 23, 22);
   const end = clampInt(nightMode.endHour, 0, 23, 7);
   if (start === end) return false;
@@ -375,15 +392,16 @@ export function isNightModeActive(nightMode, now = new Date()) {
 }
 
 function formatClock(now) {
-  const hh = String(now.getHours()).padStart(2, '0');
-  const mm = String(now.getMinutes()).padStart(2, '0');
-  return `${hh}:${mm}`;
+  const { hour, minute } = kioskLocalParts(now);
+  return `${hour}:${minute}`;
 }
 
 function formatDanishDate(now) {
   const days = ['søn', 'man', 'tir', 'ons', 'tor', 'fre', 'lør'];
   const months = ['jan', 'feb', 'mar', 'apr', 'maj', 'jun', 'jul', 'aug', 'sep', 'okt', 'nov', 'dec'];
-  return `${days[now.getDay()]} ${now.getDate()}. ${months[now.getMonth()]}`;
+  const { weekday, day, month } = kioskLocalParts(now);
+  const weekdayIndex = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(weekday);
+  return `${days[weekdayIndex]} ${Number(day)}. ${months[Number(month) - 1]}`;
 }
 
 function formatDkkPrice(price) {
