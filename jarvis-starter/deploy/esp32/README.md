@@ -1,73 +1,84 @@
-# Astinus 480×320 kiosk over HTTPS
+# Astinus ESP32 Dynamic Kiosk Firmware (v10.5.1)
 
-Use [astinus-discovery-480x320.yaml](astinus-discovery-480x320.yaml) for a direct Wi-Fi connection to Ubuntu. The ESP32 resolves `astinus.local` with mDNS and verifies the server certificate before sending a bearer token. No Windows relay is required. The older [480×320 profile](astinus-kiosk-480x320.yaml) remains available for existing deployments.
+ASTINUS v10.5.1 opgraderer ESP32-kioskfirmwaren fra en fast 2×2-visning til en **dynamisk 3-tilstands LVGL-skærm** over CA-pinned HTTPS (`astinus.local:8767`):
 
-## Web-generated ESPHome profiles
+- [astinus-discovery-480x320.yaml](astinus-discovery-480x320.yaml) — **480×320 landskab** (ESP32-S3 N16R8, ST7796 SPI2, XPT2046 SPI3, bevaret hardware- og kalibreringsprofil).
+- [astinus-discovery-480x480.yaml](astinus-discovery-480x480.yaml) — **480×480 kvadratisk** (Guition ESP32-S3-4848S040, ST7701S RGB, GT911 I2C-touch, `GPIO38` PWM-baggrundslys med nattilstand).
+- Den ældre [astinus-kiosk-480x320.yaml](astinus-kiosk-480x320.yaml) forbliver tilgængelig for eksisterende installationer, men er begrænset til fast 2×2.
 
-The web exporter defaults to `https://astinus.local:8767`. To use another endpoint, set `ASTINUS_KIOSK_HTTPS_ORIGIN` in the Astinus server environment and restart before exporting. Use an HTTPS hostname with an optional port and no path, query, credentials or fragment. Request headers and URL overrides cannot select a destination.
+## Dynamisk visning i v10.5.1
 
-Copy the trusted public `ubuntu-ca.pem` next to the exported YAML. Keep the CA private key off the device. Check the hostname against the certificate and put the device bearer in `secrets.yaml`. Validate and compile the actual export for your board before flashing. The web layout and the standalone discovery profile have separate hardware settings.
+1. **Overblik (`overview_page`)**: Understøtter 1–6 felter pr. side (`tile_0`..`tile_5`). Ved ≤4 felter skjules de ekstra pladser automatisk (fuld bagudkompatibilitet med eksisterende 2×2-snapshots). Understøtter side-skift (`<` / `>`) og ASTINUS mørk + gylden kontrast.
+2. **Musik (`music_page`)**: Skifter automatisk til fuld Sonos-visning når `layout.mediaFocus` er aktiv og serveren sender en gyldig `layout.focus` for en spillende `sonos_zone` på skærmen. Viser højttaler/rum, aktuelt nummer/kunstner (eller `—` uden `read:media`), Afspil/Pause, Forrige/Næste nummer (`tile.media.controls.previousTrack`/`nextTrack`), Lydstyrke −/+ (`volumeDown`/`volumeUp`) samt fast topbjælke med næste transportafgang og påmindelser.
+   - **Manuel afvisning**: Tryk på `<- Overblik` låser `dismissed_focus_key` for den aktuelle afspilningssession, så automatisk fokus ikke straks overtager skærmen igen før afspilningen skifter eller genstartes.
+   - **Automatisk retur**: Når musikken stoppes eller sættes på pause, vender skærmen automatisk tilbage til `Overblik`.
+3. **Hjem (`home_page`)**: Viser op til 4 konfigurerede og godkendte `ha_action` / `hue_scene` / `hue_light`-felter fra skærmens projicerede snapshot med aktuel status, lysstyrke i `%`, Tænd/Sluk/Aktivér-knap samt `−` / `+` dæmpningsknapper når `tile.light.controls.brightnessDown`/`brightnessUp` leveres af backend.
+4. **Sikkerhed & fejlsikring**:
+   - Bevarer `astinus.local` mDNS + valgfri `${fallback_host}` på port `8767`, `verify_ssl: true`, `follow_redirects: false`, `ca_certificate_path: ubuntu-ca.pem` og `!secret astinus_kiosk_bearer`.
+   - Sender udelukkende de fulde action-objekter, backend leverer (`expectedVolumePct`, `expectedTrackRef`, `expectedBrightnessPct`). Opfinder aldrig nye handlinger.
+   - Deaktiverer alle handlingsknapper (`LV_STATE_DISABLED`) ved manglende Wi-Fi, forældede data (`>45 s`) eller mens en handling afvikles (`action_busy`). Gentager aldrig en fejlet fysisk handling automatisk — genindlæser i stedet aktuelt snapshot.
+   - Rapporterer `User-Agent: ASTINUS-ESP32-Kiosk/10.5.1-dynamic` til fremtidig firmware-kapacitetsgenkendelse.
 
-Existing installations require a separate flash. Back up the display, test with a new read-only token, confirm a successful refresh after a cold boot and revoke the old token. Verify that an untrusted CA, a hostname mismatch and an HTTP redirect all prevent delivery. Keep the upstream listener private. Avoid the older HTTP profile for new deployments.
+## Web-generated ESPHome profiles (Codex-koordinering)
+
+`jarvis-starter/kiosk-controller.mjs` (`renderEspHomeYaml`) genererer fortsat eksport-YAML fra backend. Når denne firmware-PR er godkendt, bør Codex opdatere `renderEspHomeYaml` og device-telemetri til at:
+- Understøtte `ASTINUS-ESP32-Kiosk/10.5.1-dynamic` i device capability-metadata (så ASTINUS Web UI automatisk kan genkende opgraderede skærme og fjerne legacy 2×2-advarslen).
+- Tilbyde eksport af de nye 3-tilstands `480×320` og `480×480` dynamiske skabeloner uden indlejrede hemmeligheder.
+
+Eksisterende web-eksport bruger fortsat `https://astinus.local:8767` (kan overstyres via `ASTINUS_KIOSK_HTTPS_ORIGIN` på serveren). Kopiér altid kun den offentlige `ubuntu-ca.pem` til byggemappen, og hold CA-privatnøglen offline.
 
 ## Hardware
 
-ESP32-S3 N16R8 with 16 MB flash, 8 MB octal PSRAM and a 4-inch ST7796 SPI panel. Leave the panel SDO disconnected. Both VCC and LED use 3.3 V on the tested board. Connect GND to GND.
+### 480×320 (verificeret eksisterende board)
+ESP32-S3 N16R8 med 16 MB flash, 8 MB octal PSRAM og 4" ST7796 SPI-panel (SDO ikke forbundet; VCC og LED på 3,3 V).
 
 | Interface | ESP32-S3 GPIO |
 | --- | --- |
 | Display SPI2, 10 MHz | CS 10, RESET 4, DC 9, MOSI 11, SCK 12 |
 | XPT2046 SPI3 | CLK 18, CS 17, DIN 16, DO 15, IRQ 8 |
 
-The profile includes the measured touch limits and landscape transforms for one panel. Verify all four corners and the centre on a new unit. Use the [PlatformIO diagnostic](platformio-diagnostic/README.md) for initial calibration and a full flash backup.
+### 480×480 (Guition ESP32-S3-4848S040 profil)
+ESP32-S3 med 16 MB flash, 8 MB octal PSRAM, 4" 480×480 IPS RGB (`mipi_rgb` / `GUITION_4848S040`), GT911 touch (`SDA GPIO19`, `SCL GPIO45`) og PWM-baggrundslys (`GPIO38`). Verificér board-revision før flashing.
 
 ## Ubuntu setup
 
-Connect Ubuntu and the ESP32 to the same multicast-capable LAN. Reserve both IPv4 leases. The services bind to the selected address, so rerun setup after an address change and remove obsolete firewall rules. Ensure no other device advertises `astinus.local`.
-
-Start Astinus with the protected kiosk API on port 8788. An anonymous GET of `/api/kiosk/snapshot` should return 401 or 403. Keep this upstream port private. The Python service terminates HTTPS on 8767 and forwards only snapshot GET and action POST to this machine. It forwards the bearer to Astinus and logs request metadata only.
-
-For a **new deployment**, run these commands from this directory on Ubuntu. For an existing installation, reuse the existing keys and trust anchor. Never replace a live CA without updating the devices that trust it.
-
-```bash
-(
-  set -eu
-  umask 077
-  for f in ca.key ubuntu-ca.pem ubuntu-key.pem ubuntu.pem server.csr; do
-    test ! -e "$f" || exit 1
-  done
-  openssl req -x509 -newkey rsa:3072 -nodes -days 3650 -subj '/CN=Astinus Kiosk CA' \
-    -addext 'basicConstraints=critical,CA:TRUE' -keyout ca.key -out ubuntu-ca.pem
-  openssl req -new -newkey rsa:2048 -nodes -subj '/CN=astinus.local' \
-    -keyout ubuntu-key.pem -out server.csr
-  openssl x509 -req -in server.csr -CA ubuntu-ca.pem -CAkey ca.key -set_serial "0x$(openssl rand -hex 16)" \
-    -days 730 -out ubuntu.pem -extfile <(printf '%s\n' 'subjectAltName=DNS:astinus.local' 'extendedKeyUsage=serverAuth' 'basicConstraints=CA:FALSE')
-)
-```
-
-Store the CA signing key offline. Keep the server private key on Ubuntu. Renew the server certificate before expiry. Copy only the public `ubuntu-ca.pem` securely to the ESPHome build directory beside the YAML.
-
-Set the two shell variables to the reserved addresses before running the installer. If the API listens on a different local address, pass that IP as the optional third argument.
+Forbind Ubuntu og ESP32 til samme LAN med faste IPv4-reservationer. Start ASTINUS med beskyttet kiosk-API på `8788` og HTTPS-proxyen på `8767`:
 
 ```bash
 sudo bash ubuntu-kiosk.sh "$UBUNTU_LAN_IP" "$ESP32_IP" 127.0.0.1
 sudo journalctl -fu astinus-kiosk-https
 ```
 
-The installer sets up Avahi and enables the systemd units `astinus-kiosk-mdns` and `astinus-kiosk-https`. It allows the ESP32 through active UFW on TCP 8767. With another firewall, restrict access to the board and allow local mDNS. Check the printed mDNS answer against the Ubuntu LAN IP.
+For en ny deployment genereres CA + servercertifikat som dokumenteret i git-historikken (bevar eksisterende `ubuntu-ca.pem` ved eksisterende installationer).
 
-## Build and verify
+## Build, validering og fysisk accepttest
 
-1. Copy [secrets.yaml.example](secrets.yaml.example) to `secrets.yaml` on the build machine. Set Wi-Fi credentials and a scoped kiosk token with the `Bearer ` prefix. Grant snapshot read access and only the action scopes required. Keep secrets, private keys, logs and compiled firmware out of Git.
-2. Use ESPHome 2026.11.3 or a compatible version. The bundled Atkinson Hyperlegible font includes æ, ø and å. Set `PORT` to the board's USB serial port. Validate before flashing.
+> **Vigtigt**: Ingen fysisk flashing uden Christophers eksplicitte godkendelse. Tag fuld flash-backup først (se `platformio-diagnostic/README.md`).
+
+1. Kopiér [secrets.yaml.example](secrets.yaml.example) til `secrets.yaml` på byggemaskinen med Wi-Fi-oplysninger og et scoped kiosk-token (`Bearer ...`).
+2. Validér og kompilér begge profiler med ESPHome 2026.x før flashing:
 
 ```bash
+# 480x320 landskab (ST7796 + XPT2046)
 esphome config astinus-discovery-480x320.yaml
 esphome compile astinus-discovery-480x320.yaml
+
+# 480x480 kvadratisk (Guition ESP32-S3-4848S040 + GT911)
+esphome config astinus-discovery-480x480.yaml
+esphome compile astinus-discovery-480x480.yaml
+```
+
+3. Først når Christopher har godkendt flashing på mål-hardwaren:
+
+```bash
 esphome upload astinus-discovery-480x320.yaml --device "$PORT"
 ```
 
-3. Stop any Windows relay. Confirm the Ubuntu journal shows the ESP32 address and `GET /api/kiosk/snapshot 200`. Watch for another refresh after 30 seconds. Confirm the Danish update time and page navigation on the TFT, then cold-start on independent USB power.
-4. During an outage, the last tiles stay in RAM and stale actions are blocked. A reset clears the cache. If time sync stalls, check NTP and DNS. For access denied, check token scope and expiry. For TLS failures, check the clock, CA and hostname. Keep verification enabled.
-
-The deployed prototype returned an authenticated HTTP 200 directly from Ubuntu with the Windows relay stopped. This portable profile starts with the working hostname and omits the prototype's private IP addresses. Set `fallback_host` only for another trusted endpoint on port 8767 with a matching certificate and the same API. Leave it empty for a single server.
+### Fysisk accepttjekliste (på rigtig hardware)
+- [ ] Koldstart uden Windows-relay returnerer HTTP 200 mod `https://astinus.local:8767/api/kiosk/snapshot` med `verify_ssl: true`.
+- [ ] Ugyldig CA, forkert værtsnavn eller HTTP-redirect afvises (ingen token-læk).
+- [ ] Overblik viser op til 6 felter og falder pænt tilbage til 2×2 ved ≤4 felter.
+- [ ] Start af Sonos-afspilning skifter automatisk til `Musik` (kun når skærmen har `read:media` og `layout.mediaFocus` er aktiv), viser transport/påmindelser i topbjælken og vender tilbage til `Overblik` ved pause/stop.
+- [ ] Tryk på `<- Overblik` under afspilning forlader `Musik` uden at skærmen straks hopper tilbage.
+- [ ] `Hjem`-visningen viser kun godkendte enheder og aktiverer kun `−`/`+` lysstyrke når backend sender `tile.light.controls`.
+- [ ] Ved Wi-Fi-afbrydelse eller >45 s uden svar låses alle handlingsknapper (`LV_STATE_DISABLED`), og fejlede handlinger genforsøges aldrig automatisk.

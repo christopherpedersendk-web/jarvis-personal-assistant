@@ -1,0 +1,1263 @@
+# ASTINUS v10.5.1 — Dynamic 3-Mode ESP32-S3 Kiosk Firmware (480x480 square)
+# Target hardware: Guition ESP32-S3-4848S040 / 4" 480x480 IPS RGB (ST7701S + GT911)
+# Security: mDNS discovery (astinus.local:8767) over TLS with CA pinning (ubuntu-ca.pem)
+#           and scoped bearer token from secrets.yaml. Never flash before verifying
+#           board-specific RGB pinout and running `esphome config` + `esphome compile`.
+
+substitutions:
+  device_name: "astinus-kiosk-480x480"
+  friendly_name: "ASTINUS 4-inch 480x480 Dynamic Display"
+  fallback_host: ""  # Optional additional hostname covered by the trusted CA
+  poll_interval: "30s"
+  display_width: "480"
+
+esphome:
+  name: ${device_name}
+  friendly_name: ${friendly_name}
+  platformio_options:
+    board_build.flash_mode: dio
+
+esp32:
+  board: esp32-s3-devkitc-1
+  flash_size: 16MB
+  flash_mode: dio
+  framework:
+    type: esp-idf
+
+psram:
+  mode: octal
+  speed: 80MHz
+
+logger:
+  level: INFO
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  reboot_timeout: 0s
+  power_save_mode: none
+  on_disconnect:
+    - lambda: |-
+        id(fresh) = false;
+        id(action_busy) = false;
+        if (id(ov_status_line)) lv_label_set_text(id(ov_status_line), "Forbinder til Wi-Fi...");
+        if (id(mu_status_line)) lv_label_set_text(id(mu_status_line), "Forbinder til Wi-Fi...");
+        if (id(hm_status_line)) lv_label_set_text(id(hm_status_line), "Forbinder til Wi-Fi...");
+    - script.execute: sync_stale_button_states
+  on_connect:
+    then:
+      - delay: 1s
+      - script.execute: poll_astinus_snapshot
+
+http_request:
+  useragent: "ASTINUS-ESP32-Kiosk/10.5.1-dynamic"
+  timeout: 5s
+  follow_redirects: false
+  verify_ssl: true
+  ca_certificate_path: ubuntu-ca.pem
+
+time:
+  - platform: sntp
+    id: kiosk_clock
+    timezone: Europe/Copenhagen
+    on_time_sync:
+      then:
+        - script.execute: poll_astinus_snapshot
+
+output:
+  - platform: ledc
+    pin: GPIO38
+    id: backlight_pwm
+
+light:
+  - platform: monochromatic
+    output: backlight_pwm
+    name: "Skærm lysstyrke"
+    id: screen_backlight
+    restore_mode: ALWAYS_ON
+
+i2c:
+  sda: GPIO19
+  scl: GPIO45
+  scan: false
+
+touchscreen:
+  - platform: gt911
+    id: main_touchscreen
+    display: main_display
+    transform:
+      mirror_x: false
+      mirror_y: false
+
+# Guition ESP32-S3-4848S040 4" 480x480 ST7701S RGB display pinout.
+# Verify against your board revision before flashing.
+spi:
+  - id: lcd_init_spi
+    clk_pin: GPIO48
+    mosi_pin: GPIO47
+
+display:
+  - platform: mipi_rgb
+    id: main_display
+    model: GUITION_4848S040
+    dimensions:
+      width: 480
+      height: 480
+    update_interval: never
+    auto_clear_enabled: false
+
+font:
+  - file: fonts/AtkinsonHyperlegible-Regular.ttf
+    id: kiosk_font_sm
+    size: 16
+    bpp: 4
+    glyphsets: [GF_Latin_Kernel]
+    glyphs: ["æøåÆØÅ·—–°"]
+  - file: fonts/AtkinsonHyperlegible-Regular.ttf
+    id: kiosk_font
+    size: 20
+    bpp: 4
+    glyphsets: [GF_Latin_Kernel]
+    glyphs: ["æøåÆØÅ·—–°"]
+  - file: fonts/AtkinsonHyperlegible-Regular.ttf
+    id: kiosk_font_lg
+    size: 26
+    bpp: 4
+    glyphsets: [GF_Latin_Kernel]
+    glyphs: ["æøåÆØÅ·—–°"]
+
+lvgl:
+  displays: [main_display]
+  touchscreens: [main_touchscreen]
+  default_font: kiosk_font
+  buffer_size: 25%
+  theme:
+    obj:
+      bg_color: 0x0B0F17
+      text_color: 0xF8FAFC
+  pages:
+    # =========================================================================
+    # MODE 1: OVERBLIK (480x480 adaptive grid: 1-4 tiles as 2x2, 5-6 as 2x3)
+    # =========================================================================
+    - id: overview_page
+      bg_color: 0x0B0F17
+      widgets:
+        - obj:
+            id: ov_header_bar
+            width: ${display_width}
+            height: 44
+            bg_color: 0x161E2E
+            border_width: 0
+            pad_hor: 12
+            layout:
+              type: FLEX
+              flex_flow: ROW
+              flex_align_main: SPACE_BETWEEN
+              flex_align_cross: CENTER
+            widgets:
+              - label: { id: hdr_left, text: "ASTINUS", text_color: 0xD4AF37 }
+              - label: { id: hdr_mid, text: "--:--", text_color: 0xF8FAFC }
+              - label: { id: hdr_right, text: "--", text_color: 0x94A3B8, text_font: kiosk_font_sm }
+        - obj:
+            id: tile_grid
+            y: 48
+            width: ${display_width}
+            height: 356
+            bg_opa: TRANSP
+            border_width: 0
+            pad_all: 8
+            pad_column: 8
+            pad_row: 8
+            layout:
+              type: GRID
+              grid_columns: [FR(1), FR(1)]
+              grid_rows: [FR(1), FR(1), FR(1)]
+            widgets:
+              - button:
+                  id: tile_0
+                  grid_cell_column_pos: 0
+                  grid_cell_row_pos: 0
+                  grid_cell_x_align: STRETCH
+                  grid_cell_y_align: STRETCH
+                  bg_color: 0x161E2E
+                  border_width: 1
+                  border_color: 0x2A364B
+                  radius: 14
+                  pad_all: 10
+                  widgets:
+                    - label: { id: tile_0_title, text: "--", align: TOP_LEFT, text_font: kiosk_font_sm, text_color: 0x94A3B8 }
+                    - label: { id: tile_0_val, text: "--", align: CENTER, text_color: 0xD4AF37 }
+                    - label: { id: tile_0_sub, text: "", align: BOTTOM_LEFT, text_font: kiosk_font_sm, text_color: 0xCBD5E1 }
+                  on_click:
+                    - script.execute: { id: trigger_tile_action, tile_index: 0 }
+              - button:
+                  id: tile_1
+                  grid_cell_column_pos: 1
+                  grid_cell_row_pos: 0
+                  grid_cell_x_align: STRETCH
+                  grid_cell_y_align: STRETCH
+                  bg_color: 0x161E2E
+                  border_width: 1
+                  border_color: 0x2A364B
+                  radius: 14
+                  pad_all: 10
+                  widgets:
+                    - label: { id: tile_1_title, text: "--", align: TOP_LEFT, text_font: kiosk_font_sm, text_color: 0x94A3B8 }
+                    - label: { id: tile_1_val, text: "--", align: CENTER, text_color: 0xD4AF37 }
+                    - label: { id: tile_1_sub, text: "", align: BOTTOM_LEFT, text_font: kiosk_font_sm, text_color: 0xCBD5E1 }
+                  on_click:
+                    - script.execute: { id: trigger_tile_action, tile_index: 1 }
+              - button:
+                  id: tile_2
+                  grid_cell_column_pos: 0
+                  grid_cell_row_pos: 1
+                  grid_cell_x_align: STRETCH
+                  grid_cell_y_align: STRETCH
+                  bg_color: 0x161E2E
+                  border_width: 1
+                  border_color: 0x2A364B
+                  radius: 14
+                  pad_all: 10
+                  widgets:
+                    - label: { id: tile_2_title, text: "--", align: TOP_LEFT, text_font: kiosk_font_sm, text_color: 0x94A3B8 }
+                    - label: { id: tile_2_val, text: "--", align: CENTER, text_color: 0xD4AF37 }
+                    - label: { id: tile_2_sub, text: "", align: BOTTOM_LEFT, text_font: kiosk_font_sm, text_color: 0xCBD5E1 }
+                  on_click:
+                    - script.execute: { id: trigger_tile_action, tile_index: 2 }
+              - button:
+                  id: tile_3
+                  grid_cell_column_pos: 1
+                  grid_cell_row_pos: 1
+                  grid_cell_x_align: STRETCH
+                  grid_cell_y_align: STRETCH
+                  bg_color: 0x161E2E
+                  border_width: 1
+                  border_color: 0x2A364B
+                  radius: 14
+                  pad_all: 10
+                  widgets:
+                    - label: { id: tile_3_title, text: "--", align: TOP_LEFT, text_font: kiosk_font_sm, text_color: 0x94A3B8 }
+                    - label: { id: tile_3_val, text: "--", align: CENTER, text_color: 0xD4AF37 }
+                    - label: { id: tile_3_sub, text: "", align: BOTTOM_LEFT, text_font: kiosk_font_sm, text_color: 0xCBD5E1 }
+                  on_click:
+                    - script.execute: { id: trigger_tile_action, tile_index: 3 }
+              - button:
+                  id: tile_4
+                  grid_cell_column_pos: 0
+                  grid_cell_row_pos: 2
+                  grid_cell_x_align: STRETCH
+                  grid_cell_y_align: STRETCH
+                  bg_color: 0x161E2E
+                  border_width: 1
+                  border_color: 0x2A364B
+                  radius: 14
+                  pad_all: 10
+                  hidden: true
+                  widgets:
+                    - label: { id: tile_4_title, text: "", align: TOP_LEFT, text_font: kiosk_font_sm, text_color: 0x94A3B8 }
+                    - label: { id: tile_4_val, text: "", align: CENTER, text_color: 0xD4AF37 }
+                    - label: { id: tile_4_sub, text: "", align: BOTTOM_LEFT, text_font: kiosk_font_sm, text_color: 0xCBD5E1 }
+                  on_click:
+                    - script.execute: { id: trigger_tile_action, tile_index: 4 }
+              - button:
+                  id: tile_5
+                  grid_cell_column_pos: 1
+                  grid_cell_row_pos: 2
+                  grid_cell_x_align: STRETCH
+                  grid_cell_y_align: STRETCH
+                  bg_color: 0x161E2E
+                  border_width: 1
+                  border_color: 0x2A364B
+                  radius: 14
+                  pad_all: 10
+                  hidden: true
+                  widgets:
+                    - label: { id: tile_5_title, text: "", align: TOP_LEFT, text_font: kiosk_font_sm, text_color: 0x94A3B8 }
+                    - label: { id: tile_5_val, text: "", align: CENTER, text_color: 0xD4AF37 }
+                    - label: { id: tile_5_sub, text: "", align: BOTTOM_LEFT, text_font: kiosk_font_sm, text_color: 0xCBD5E1 }
+                  on_click:
+                    - script.execute: { id: trigger_tile_action, tile_index: 5 }
+        - label:
+            id: ov_status_line
+            align: TOP_MID
+            y: 408
+            text_font: kiosk_font_sm
+            text_color: 0x94A3B8
+            text: "Forbinder til Wi-Fi..."
+        - obj:
+            id: ov_footer_nav
+            y: 434
+            width: ${display_width}
+            height: 46
+            bg_color: 0x161E2E
+            border_width: 0
+            pad_hor: 8
+            layout:
+              type: FLEX
+              flex_flow: ROW
+              flex_align_main: SPACE_BETWEEN
+              flex_align_cross: CENTER
+            widgets:
+              - button:
+                  id: prev_page_btn
+                  width: 58
+                  height: 36
+                  bg_color: 0x1F2937
+                  radius: 10
+                  widgets: [{ label: { text: "<", align: CENTER } }]
+                  on_click:
+                    - lambda: |-
+                        if (id(active_page) > 0) id(active_page) -= 1;
+                    - script.execute: poll_astinus_snapshot
+              - button:
+                  id: nav_ov_overview
+                  width: 112
+                  height: 36
+                  bg_color: 0xD4AF37
+                  radius: 10
+                  widgets: [{ label: { id: page_title_lbl, text: "Overblik", text_color: 0x0B0F17, text_font: kiosk_font_sm, align: CENTER } }]
+                  on_click:
+                    - script.execute: open_overview_manual
+              - button:
+                  id: nav_ov_music
+                  width: 104
+                  height: 36
+                  bg_color: 0x1F2937
+                  radius: 10
+                  widgets: [{ label: { text: "Musik", text_font: kiosk_font_sm, align: CENTER } }]
+                  on_click:
+                    - script.execute: open_music_manual
+              - button:
+                  id: nav_ov_home
+                  width: 104
+                  height: 36
+                  bg_color: 0x1F2937
+                  radius: 10
+                  widgets: [{ label: { text: "Hjem", text_font: kiosk_font_sm, align: CENTER } }]
+                  on_click:
+                    - script.execute: open_home_manual
+              - button:
+                  id: next_page_btn
+                  width: 58
+                  height: 36
+                  bg_color: 0x1F2937
+                  radius: 10
+                  widgets: [{ label: { text: ">", align: CENTER } }]
+                  on_click:
+                    - lambda: |-
+                        id(active_page) = (id(active_page) + 1) % std::max(1, id(total_pages));
+                    - script.execute: poll_astinus_snapshot
+
+    # =========================================================================
+    # MODE 2: MUSIK (480x480 spacious Sonos hero + transport & volume rows)
+    # =========================================================================
+    - id: music_page
+      bg_color: 0x0B0F17
+      widgets:
+        - obj:
+            id: mu_header_bar
+            width: ${display_width}
+            height: 44
+            bg_color: 0x161E2E
+            border_width: 0
+            pad_hor: 12
+            layout:
+              type: FLEX
+              flex_flow: ROW
+              flex_align_main: SPACE_BETWEEN
+              flex_align_cross: CENTER
+            widgets:
+              - label: { id: mu_hdr_left, text: "MUSIK", text_color: 0xD4AF37 }
+              - label: { id: mu_hdr_mid, text: "--:--", text_color: 0xF8FAFC }
+              - button:
+                  id: music_exit_btn
+                  height: 32
+                  bg_color: 0x1F2937
+                  border_width: 1
+                  border_color: 0xD4AF37
+                  radius: 8
+                  widgets: [{ label: { text: "<- Overblik", text_font: kiosk_font_sm, text_color: 0xD4AF37, align: CENTER } }]
+                  on_click:
+                    - script.execute: dismiss_music_focus
+        - obj:
+            id: mu_quick_strip
+            y: 48
+            width: ${display_width}
+            height: 44
+            bg_color: 0x111827
+            border_width: 0
+            pad_hor: 12
+            layout:
+              type: FLEX
+              flex_flow: ROW
+              flex_align_main: SPACE_BETWEEN
+              flex_align_cross: CENTER
+            widgets:
+              - label: { id: mu_transport_lbl, text: "Transport: —", text_font: kiosk_font_sm, text_color: 0xCBD5E1 }
+              - label: { id: mu_notice_lbl, text: "Påmindelser: —", text_font: kiosk_font_sm, text_color: 0xD4AF37 }
+        - obj:
+            id: mu_hero_card
+            x: 12
+            y: 100
+            width: 456
+            height: 152
+            bg_color: 0x161E2E
+            border_width: 2
+            border_color: 0xD4AF37
+            radius: 16
+            pad_all: 14
+            widgets:
+              - label: { id: music_zone_lbl, text: "Sonos", align: TOP_LEFT, text_font: kiosk_font_sm, text_color: 0xD4AF37 }
+              - label: { id: music_state_lbl, text: "—", align: TOP_RIGHT, text_font: kiosk_font_sm, text_color: 0xCBD5E1 }
+              - label: { id: music_track_lbl, text: "Ingen aktiv afspilning", align: CENTER, text_font: kiosk_font_lg, text_color: 0xF8FAFC }
+              - label: { id: music_meta_lbl, text: "", align: BOTTOM_LEFT, text_font: kiosk_font_sm, text_color: 0x94A3B8 }
+        - obj:
+            id: mu_transport_row
+            x: 12
+            y: 262
+            width: 456
+            height: 68
+            bg_opa: TRANSP
+            border_width: 0
+            layout:
+              type: FLEX
+              flex_flow: ROW
+              flex_align_main: SPACE_BETWEEN
+              flex_align_cross: CENTER
+            widgets:
+              - button:
+                  id: music_prev_btn
+                  width: 120
+                  height: 60
+                  bg_color: 0x1F2937
+                  radius: 14
+                  widgets: [{ label: { text: "<< Forrige", text_font: kiosk_font_sm, align: CENTER } }]
+                  on_click:
+                    - script.execute: { id: send_kiosk_action, payload: !lambda 'return id(music_prev_action);' }
+              - button:
+                  id: music_play_btn
+                  width: 188
+                  height: 60
+                  bg_color: 0xD4AF37
+                  radius: 14
+                  widgets: [{ label: { id: music_play_lbl, text: "Spil / Pause", text_color: 0x0B0F17, align: CENTER } }]
+                  on_click:
+                    - script.execute: { id: send_kiosk_action, payload: !lambda 'return id(music_play_action);' }
+              - button:
+                  id: music_next_btn
+                  width: 120
+                  height: 60
+                  bg_color: 0x1F2937
+                  radius: 14
+                  widgets: [{ label: { text: "Næste >>", text_font: kiosk_font_sm, align: CENTER } }]
+                  on_click:
+                    - script.execute: { id: send_kiosk_action, payload: !lambda 'return id(music_next_action);' }
+        - obj:
+            id: mu_volume_row
+            x: 12
+            y: 338
+            width: 456
+            height: 60
+            bg_opa: TRANSP
+            border_width: 0
+            layout:
+              type: FLEX
+              flex_flow: ROW
+              flex_align_main: SPACE_BETWEEN
+              flex_align_cross: CENTER
+            widgets:
+              - button:
+                  id: music_vol_down_btn
+                  width: 218
+                  height: 54
+                  bg_color: 0x1F2937
+                  radius: 12
+                  widgets: [{ label: { text: "Lydstyrke −", align: CENTER } }]
+                  on_click:
+                    - script.execute: { id: send_kiosk_action, payload: !lambda 'return id(music_vol_down_action);' }
+              - button:
+                  id: music_vol_up_btn
+                  width: 218
+                  height: 54
+                  bg_color: 0x1F2937
+                  radius: 12
+                  widgets: [{ label: { text: "Lydstyrke +", align: CENTER } }]
+                  on_click:
+                    - script.execute: { id: send_kiosk_action, payload: !lambda 'return id(music_vol_up_action);' }
+        - label:
+            id: mu_status_line
+            align: TOP_MID
+            y: 408
+            text_font: kiosk_font_sm
+            text_color: 0x94A3B8
+            text: "Afventer snapshot..."
+        - obj:
+            id: mu_footer_nav
+            y: 434
+            width: ${display_width}
+            height: 46
+            bg_color: 0x161E2E
+            border_width: 0
+            layout:
+              type: FLEX
+              flex_flow: ROW
+              flex_align_main: SPACE_EVENLY
+              flex_align_cross: CENTER
+            widgets:
+              - button:
+                  id: nav_mu_overview
+                  width: 140
+                  height: 36
+                  bg_color: 0x1F2937
+                  radius: 10
+                  widgets: [{ label: { text: "Overblik", text_font: kiosk_font_sm, align: CENTER } }]
+                  on_click:
+                    - script.execute: dismiss_music_focus
+              - button:
+                  id: nav_mu_music
+                  width: 140
+                  height: 36
+                  bg_color: 0xD4AF37
+                  radius: 10
+                  widgets: [{ label: { text: "Musik", text_color: 0x0B0F17, text_font: kiosk_font_sm, align: CENTER } }]
+              - button:
+                  id: nav_mu_home
+                  width: 140
+                  height: 36
+                  bg_color: 0x1F2937
+                  radius: 10
+                  widgets: [{ label: { text: "Hjem", text_font: kiosk_font_sm, align: CENTER } }]
+                  on_click:
+                    - script.execute: open_home_manual
+
+    # =========================================================================
+    # MODE 3: HJEM (480x480 Smart Home lights, scenes & brightness controls)
+    # =========================================================================
+    - id: home_page
+      bg_color: 0x0B0F17
+      widgets:
+        - obj:
+            id: hm_header_bar
+            width: ${display_width}
+            height: 44
+            bg_color: 0x161E2E
+            border_width: 0
+            pad_hor: 12
+            layout:
+              type: FLEX
+              flex_flow: ROW
+              flex_align_main: SPACE_BETWEEN
+              flex_align_cross: CENTER
+            widgets:
+              - label: { id: hm_hdr_left, text: "HJEM & LYS", text_color: 0xD4AF37 }
+              - label: { id: hm_hdr_mid, text: "--:--", text_color: 0xF8FAFC }
+              - label: { id: hm_hdr_right, text: "Godkendte enheder", text_font: kiosk_font_sm, text_color: 0x94A3B8 }
+        - obj:
+            id: home_list
+            y: 48
+            width: ${display_width}
+            height: 356
+            bg_opa: TRANSP
+            border_width: 0
+            pad_all: 10
+            pad_row: 10
+            layout:
+              type: FLEX
+              flex_flow: COLUMN
+              flex_align_main: START
+              flex_align_cross: CENTER
+            widgets:
+              - obj:
+                  id: home_row_0
+                  width: 460
+                  height: 76
+                  bg_color: 0x161E2E
+                  border_width: 1
+                  border_color: 0x2A364B
+                  radius: 14
+                  pad_hor: 12
+                  layout: { type: FLEX, flex_flow: ROW, flex_align_main: SPACE_BETWEEN, flex_align_cross: CENTER }
+                  widgets:
+                    - label: { id: home_0_lbl, text: "Ingen godkendte lys eller scener", text_font: kiosk_font_sm }
+                    - obj:
+                        width: 224
+                        height: 54
+                        bg_opa: TRANSP
+                        border_width: 0
+                        layout: { type: FLEX, flex_flow: ROW, flex_align_main: END, flex_align_cross: CENTER }
+                        widgets:
+                          - button:
+                              id: home_0_dim_down
+                              width: 52
+                              height: 48
+                              bg_color: 0x1F2937
+                              radius: 10
+                              widgets: [{ label: { text: "-", align: CENTER } }]
+                              on_click:
+                                - script.execute: { id: send_kiosk_action, payload: !lambda 'return id(home_dim_down_actions)[0];' }
+                          - button:
+                              id: home_0_dim_up
+                              width: 52
+                              height: 48
+                              bg_color: 0x1F2937
+                              radius: 10
+                              widgets: [{ label: { text: "+", align: CENTER } }]
+                              on_click:
+                                - script.execute: { id: send_kiosk_action, payload: !lambda 'return id(home_dim_up_actions)[0];' }
+                          - button:
+                              id: home_0_act
+                              width: 108
+                              height: 48
+                              bg_color: 0xD4AF37
+                              radius: 10
+                              widgets: [{ label: { id: home_0_act_lbl, text: "Skift", text_color: 0x0B0F17, text_font: kiosk_font_sm, align: CENTER } }]
+                              on_click:
+                                - script.execute: { id: send_kiosk_action, payload: !lambda 'return id(home_main_actions)[0];' }
+              - obj:
+                  id: home_row_1
+                  width: 460
+                  height: 76
+                  bg_color: 0x161E2E
+                  border_width: 1
+                  border_color: 0x2A364B
+                  radius: 14
+                  pad_hor: 12
+                  hidden: true
+                  layout: { type: FLEX, flex_flow: ROW, flex_align_main: SPACE_BETWEEN, flex_align_cross: CENTER }
+                  widgets:
+                    - label: { id: home_1_lbl, text: "", text_font: kiosk_font_sm }
+                    - obj:
+                        width: 224
+                        height: 54
+                        bg_opa: TRANSP
+                        border_width: 0
+                        layout: { type: FLEX, flex_flow: ROW, flex_align_main: END, flex_align_cross: CENTER }
+                        widgets:
+                          - button:
+                              id: home_1_dim_down
+                              width: 52
+                              height: 48
+                              bg_color: 0x1F2937
+                              radius: 10
+                              widgets: [{ label: { text: "-", align: CENTER } }]
+                              on_click:
+                                - script.execute: { id: send_kiosk_action, payload: !lambda 'return id(home_dim_down_actions)[1];' }
+                          - button:
+                              id: home_1_dim_up
+                              width: 52
+                              height: 48
+                              bg_color: 0x1F2937
+                              radius: 10
+                              widgets: [{ label: { text: "+", align: CENTER } }]
+                              on_click:
+                                - script.execute: { id: send_kiosk_action, payload: !lambda 'return id(home_dim_up_actions)[1];' }
+                          - button:
+                              id: home_1_act
+                              width: 108
+                              height: 48
+                              bg_color: 0xD4AF37
+                              radius: 10
+                              widgets: [{ label: { id: home_1_act_lbl, text: "Skift", text_color: 0x0B0F17, text_font: kiosk_font_sm, align: CENTER } }]
+                              on_click:
+                                - script.execute: { id: send_kiosk_action, payload: !lambda 'return id(home_main_actions)[1];' }
+              - obj:
+                  id: home_row_2
+                  width: 460
+                  height: 76
+                  bg_color: 0x161E2E
+                  border_width: 1
+                  border_color: 0x2A364B
+                  radius: 14
+                  pad_hor: 12
+                  hidden: true
+                  layout: { type: FLEX, flex_flow: ROW, flex_align_main: SPACE_BETWEEN, flex_align_cross: CENTER }
+                  widgets:
+                    - label: { id: home_2_lbl, text: "", text_font: kiosk_font_sm }
+                    - obj:
+                        width: 224
+                        height: 54
+                        bg_opa: TRANSP
+                        border_width: 0
+                        layout: { type: FLEX, flex_flow: ROW, flex_align_main: END, flex_align_cross: CENTER }
+                        widgets:
+                          - button:
+                              id: home_2_dim_down
+                              width: 52
+                              height: 48
+                              bg_color: 0x1F2937
+                              radius: 10
+                              widgets: [{ label: { text: "-", align: CENTER } }]
+                              on_click:
+                                - script.execute: { id: send_kiosk_action, payload: !lambda 'return id(home_dim_down_actions)[2];' }
+                          - button:
+                              id: home_2_dim_up
+                              width: 52
+                              height: 48
+                              bg_color: 0x1F2937
+                              radius: 10
+                              widgets: [{ label: { text: "+", align: CENTER } }]
+                              on_click:
+                                - script.execute: { id: send_kiosk_action, payload: !lambda 'return id(home_dim_up_actions)[2];' }
+                          - button:
+                              id: home_2_act
+                              width: 108
+                              height: 48
+                              bg_color: 0xD4AF37
+                              radius: 10
+                              widgets: [{ label: { id: home_2_act_lbl, text: "Skift", text_color: 0x0B0F17, text_font: kiosk_font_sm, align: CENTER } }]
+                              on_click:
+                                - script.execute: { id: send_kiosk_action, payload: !lambda 'return id(home_main_actions)[2];' }
+              - obj:
+                  id: home_row_3
+                  width: 460
+                  height: 76
+                  bg_color: 0x161E2E
+                  border_width: 1
+                  border_color: 0x2A364B
+                  radius: 14
+                  pad_hor: 12
+                  hidden: true
+                  layout: { type: FLEX, flex_flow: ROW, flex_align_main: SPACE_BETWEEN, flex_align_cross: CENTER }
+                  widgets:
+                    - label: { id: home_3_lbl, text: "", text_font: kiosk_font_sm }
+                    - obj:
+                        width: 224
+                        height: 54
+                        bg_opa: TRANSP
+                        border_width: 0
+                        layout: { type: FLEX, flex_flow: ROW, flex_align_main: END, flex_align_cross: CENTER }
+                        widgets:
+                          - button:
+                              id: home_3_dim_down
+                              width: 52
+                              height: 48
+                              bg_color: 0x1F2937
+                              radius: 10
+                              widgets: [{ label: { text: "-", align: CENTER } }]
+                              on_click:
+                                - script.execute: { id: send_kiosk_action, payload: !lambda 'return id(home_dim_down_actions)[3];' }
+                          - button:
+                              id: home_3_dim_up
+                              width: 52
+                              height: 48
+                              bg_color: 0x1F2937
+                              radius: 10
+                              widgets: [{ label: { text: "+", align: CENTER } }]
+                              on_click:
+                                - script.execute: { id: send_kiosk_action, payload: !lambda 'return id(home_dim_up_actions)[3];' }
+                          - button:
+                              id: home_3_act
+                              width: 108
+                              height: 48
+                              bg_color: 0xD4AF37
+                              radius: 10
+                              widgets: [{ label: { id: home_3_act_lbl, text: "Skift", text_color: 0x0B0F17, text_font: kiosk_font_sm, align: CENTER } }]
+                              on_click:
+                                - script.execute: { id: send_kiosk_action, payload: !lambda 'return id(home_main_actions)[3];' }
+        - label:
+            id: hm_status_line
+            align: TOP_MID
+            y: 408
+            text_font: kiosk_font_sm
+            text_color: 0x94A3B8
+            text: "Afventer snapshot..."
+        - obj:
+            id: hm_footer_nav
+            y: 434
+            width: ${display_width}
+            height: 46
+            bg_color: 0x161E2E
+            border_width: 0
+            layout:
+              type: FLEX
+              flex_flow: ROW
+              flex_align_main: SPACE_EVENLY
+              flex_align_cross: CENTER
+            widgets:
+              - button:
+                  id: nav_hm_overview
+                  width: 140
+                  height: 36
+                  bg_color: 0x1F2937
+                  radius: 10
+                  widgets: [{ label: { text: "Overblik", text_font: kiosk_font_sm, align: CENTER } }]
+                  on_click:
+                    - script.execute: open_overview_manual
+              - button:
+                  id: nav_hm_music
+                  width: 140
+                  height: 36
+                  bg_color: 0x1F2937
+                  radius: 10
+                  widgets: [{ label: { text: "Musik", text_font: kiosk_font_sm, align: CENTER } }]
+                  on_click:
+                    - script.execute: open_music_manual
+              - button:
+                  id: nav_hm_home
+                  width: 140
+                  height: 36
+                  bg_color: 0xD4AF37
+                  radius: 10
+                  widgets: [{ label: { text: "Hjem", text_color: 0x0B0F17, text_font: kiosk_font_sm, align: CENTER } }]
+
+globals:
+  - { id: route, type: int, initial_value: '0' }
+  - { id: fresh, type: bool, initial_value: 'false' }
+  - { id: action_busy, type: bool, initial_value: 'false' }
+  - { id: last_ok, type: uint32_t, initial_value: '0' }
+  - { id: updated, type: std::string }
+  - { id: endpoint, type: std::string }
+  - { id: active_page, type: int, initial_value: '0' }
+  - { id: total_pages, type: int, initial_value: '1' }
+  - { id: active_mode, type: int, initial_value: '0' }
+  - { id: manual_mode_override, type: bool, initial_value: 'false' }
+  - { id: auto_music_active, type: bool, initial_value: 'false' }
+  - { id: current_focus_key, type: std::string }
+  - { id: dismissed_focus_key, type: std::string }
+  - id: tile_actions
+    type: std::vector<std::string>
+    initial_value: '{"", "", "", "", "", ""}'
+  - { id: music_play_action, type: std::string }
+  - { id: music_prev_action, type: std::string }
+  - { id: music_next_action, type: std::string }
+  - { id: music_vol_down_action, type: std::string }
+  - { id: music_vol_up_action, type: std::string }
+  - id: home_main_actions
+    type: std::vector<std::string>
+    initial_value: '{"", "", "", ""}'
+  - id: home_dim_down_actions
+    type: std::vector<std::string>
+    initial_value: '{"", "", "", ""}'
+  - id: home_dim_up_actions
+    type: std::vector<std::string>
+    initial_value: '{"", "", "", ""}'
+
+interval:
+  - interval: 5s
+    then:
+      - lambda: |-
+          if (!id(fresh) && !id(updated).empty()) {
+            lv_label_set_text_fmt(id(hdr_mid), "%u min siden", unsigned((millis() - id(last_ok)) / 60000));
+            lv_label_set_text_fmt(id(mu_hdr_mid), "%u min siden", unsigned((millis() - id(last_ok)) / 60000));
+            lv_label_set_text_fmt(id(hm_hdr_mid), "%u min siden", unsigned((millis() - id(last_ok)) / 60000));
+          }
+  - interval: 9s
+    then:
+      - if:
+          condition:
+            lambda: 'return !id(fresh) && id(last_ok) == 0 && id(route) != 0;'
+          then:
+            - script.execute: poll_astinus_snapshot
+  - interval: 2s
+    then:
+      - lambda: |-
+          bool changed = false;
+          if (!wifi::global_wifi_component->is_connected()) {
+            if (id(fresh)) changed = true;
+            id(fresh) = false;
+            lv_label_set_text(id(ov_status_line), "Forbinder til Wi-Fi...");
+            lv_label_set_text(id(mu_status_line), "Forbinder til Wi-Fi...");
+            lv_label_set_text(id(hm_status_line), "Forbinder til Wi-Fi...");
+          } else if (id(fresh) && millis() - id(last_ok) > 45000U) {
+            id(fresh) = false;
+            changed = true;
+            lv_label_set_text_fmt(id(ov_status_line), "Forældede data — handlinger låst | Sidst %s", id(updated).c_str());
+            lv_label_set_text_fmt(id(mu_status_line), "Forældede data — handlinger låst | Sidst %s", id(updated).c_str());
+            lv_label_set_text_fmt(id(hm_status_line), "Forældede data — handlinger låst | Sidst %s", id(updated).c_str());
+          }
+          if (changed) id(sync_stale_button_states).execute();
+  - interval: ${poll_interval}
+    then:
+      - script.execute: poll_astinus_snapshot
+
+script:
+  - id: show_mode_overview
+    then:
+      - lambda: 'id(active_mode) = 0;'
+      - lvgl.page.show: overview_page
+
+  - id: show_mode_music
+    then:
+      - lambda: 'id(active_mode) = 1;'
+      - lvgl.page.show: music_page
+
+  - id: show_mode_home
+    then:
+      - lambda: 'id(active_mode) = 2;'
+      - lvgl.page.show: home_page
+
+  - id: open_overview_manual
+    then:
+      - lambda: |-
+          id(manual_mode_override) = false;
+          id(auto_music_active) = false;
+      - script.execute: show_mode_overview
+
+  - id: open_music_manual
+    then:
+      - lambda: |-
+          id(manual_mode_override) = true;
+          id(auto_music_active) = false;
+      - script.execute: show_mode_music
+
+  - id: open_home_manual
+    then:
+      - lambda: |-
+          id(manual_mode_override) = true;
+          id(auto_music_active) = false;
+      - script.execute: show_mode_home
+
+  - id: dismiss_music_focus
+    then:
+      - lambda: |-
+          if (!id(current_focus_key).empty()) {
+            id(dismissed_focus_key) = id(current_focus_key);
+          }
+          id(manual_mode_override) = false;
+          id(auto_music_active) = false;
+      - script.execute: show_mode_overview
+
+  - id: sync_stale_button_states
+    then:
+      - lambda: |-
+          bool allow = id(fresh) && !id(action_busy) && (millis() - id(last_ok) < 45000U)
+            && wifi::global_wifi_component->is_connected();
+          auto set_btn = [&](lv_obj_t* btn, const std::string& act) {
+            if (!btn) return;
+            if (allow && !act.empty()) lv_obj_clear_state(btn, LV_STATE_DISABLED);
+            else lv_obj_add_state(btn, LV_STATE_DISABLED);
+          };
+          lv_obj_t* tiles[6] = {id(tile_0), id(tile_1), id(tile_2), id(tile_3), id(tile_4), id(tile_5)};
+          for (int i = 0; i < 6; i++) set_btn(tiles[i], id(tile_actions)[i]);
+          set_btn(id(music_play_btn), id(music_play_action));
+          set_btn(id(music_prev_btn), id(music_prev_action));
+          set_btn(id(music_next_btn), id(music_next_action));
+          set_btn(id(music_vol_down_btn), id(music_vol_down_action));
+          set_btn(id(music_vol_up_btn), id(music_vol_up_action));
+          lv_obj_t* hm_act[4] = {id(home_0_act), id(home_1_act), id(home_2_act), id(home_3_act)};
+          lv_obj_t* hm_dn[4]  = {id(home_0_dim_down), id(home_1_dim_down), id(home_2_dim_down), id(home_3_dim_down)};
+          lv_obj_t* hm_up[4]  = {id(home_0_dim_up), id(home_1_dim_up), id(home_2_dim_up), id(home_3_dim_up)};
+          for (int i = 0; i < 4; i++) {
+            set_btn(hm_act[i], id(home_main_actions)[i]);
+            set_btn(hm_dn[i], id(home_dim_down_actions)[i]);
+            set_btn(hm_up[i], id(home_dim_up_actions)[i]);
+          }
+
+  - id: poll_astinus_snapshot
+    mode: single
+    then:
+      - if:
+          condition:
+            wifi.connected:
+          else:
+            - script.stop: poll_astinus_snapshot
+      - lambda: |-
+          if (!id(fresh)) {
+            const char* msg = id(route) == 0 ? "Finder astinus.local..." : "Forbinder til Astinus...";
+            lv_label_set_text(id(ov_status_line), msg);
+            lv_label_set_text(id(mu_status_line), msg);
+            lv_label_set_text(id(hm_status_line), msg);
+          }
+      - if:
+          condition:
+            not:
+              time.has_time:
+          then:
+            - lvgl.label.update: { id: ov_status_line, text: "Synkroniserer tid..." }
+            - script.stop: poll_astinus_snapshot
+      - lambda: |-
+          const char *host = id(route) == 0 ? "astinus.local" : "${fallback_host}";
+          id(endpoint) = std::string("https://") + host + ":8767";
+          ESP_LOGI("kiosk", "Discovery route %d", id(route));
+      - http_request.get:
+          url: !lambda 'return id(endpoint) + "/api/kiosk/snapshot";'
+          request_headers:
+            Authorization: !secret astinus_kiosk_bearer
+            Accept: "application/json"
+          capture_response: true
+          max_response_buffer_size: 32kB
+          on_response:
+            then:
+              - lambda: |-
+                  ESP_LOGI("kiosk", "Snapshot HTTP %d", response->status_code);
+                  if (response->status_code != 200) {
+                    id(fresh) = false;
+                    id(last_ok) = id(last_ok) ? id(last_ok) : 1;
+                    if (response->status_code == 401 || response->status_code == 403) {
+                      lv_label_set_text(id(ov_status_line), "Adgang afvist — kontroller device scope");
+                      lv_label_set_text(id(mu_status_line), "Adgang afvist — kontroller device scope");
+                      lv_label_set_text(id(hm_status_line), "Adgang afvist — kontroller device scope");
+                    } else {
+                      lv_label_set_text_fmt(id(ov_status_line), "Astinus HTTP %d | Sidst %s", response->status_code, id(updated).c_str());
+                      lv_label_set_text_fmt(id(mu_status_line), "Astinus HTTP %d | Sidst %s", response->status_code, id(updated).c_str());
+                      lv_label_set_text_fmt(id(hm_status_line), "Astinus HTTP %d | Sidst %s", response->status_code, id(updated).c_str());
+                      id(route) = sizeof("${fallback_host}") > 1 ? 1 - id(route) : 0;
+                    }
+                    id(sync_stale_button_states).execute();
+                    return;
+                  }
+                  bool should_auto_music = false;
+                  bool should_return_overview = false;
+                  bool valid = json::parse_json(body, [&](JsonObject root) -> bool {
+                    if (!root["layout"]["pages"][0]["tiles"].is<JsonArray>()) return false;
+                    bool stopped = root["status"]["stopped"] | false;
+
+                    // Night-mode PWM backlight dimming (safe 10-100% clamp)
+                    int bright = std::max(10, std::min(100, root["status"]["brightness"] | 100));
+                    auto call = id(screen_backlight).turn_on();
+                    call.set_brightness(bright / 100.0f);
+                    call.perform();
+
+                    JsonArray hdr = root["layout"]["header"].as<JsonArray>();
+                    const char* h0 = hdr.size() > 0 ? (hdr[0]["text"] | "ASTINUS") : "ASTINUS";
+                    const char* h1 = hdr.size() > 1 ? (hdr[1]["text"] | "--:--") : "--:--";
+                    const char* h2 = hdr.size() > 2 ? (hdr[2]["text"] | "") : "";
+                    lv_label_set_text(id(hdr_left), h0);
+                    lv_label_set_text(id(hdr_mid), h1);
+                    lv_label_set_text(id(hdr_right), h2);
+                    lv_label_set_text(id(mu_hdr_mid), h1);
+                    lv_label_set_text(id(hm_hdr_mid), h1);
+
+                    JsonArray pages = root["layout"]["pages"].as<JsonArray>();
+                    if (pages.size() == 0) return false;
+                    id(total_pages) = std::max(1, (int)pages.size());
+                    int p = id(active_page) % id(total_pages);
+                    if (!pages[p]["tiles"].is<JsonArray>()) return false;
+                    JsonObject page = pages[p];
+                    lv_label_set_text(id(page_title_lbl), page["title"] | "Overblik");
+
+                    JsonArray tiles = page["tiles"].as<JsonArray>();
+                    lv_obj_t* boxes[6]  = {id(tile_0), id(tile_1), id(tile_2), id(tile_3), id(tile_4), id(tile_5)};
+                    lv_obj_t* titles[6] = {id(tile_0_title), id(tile_1_title), id(tile_2_title), id(tile_3_title), id(tile_4_title), id(tile_5_title)};
+                    lv_obj_t* vals[6]   = {id(tile_0_val), id(tile_1_val), id(tile_2_val), id(tile_3_val), id(tile_4_val), id(tile_5_val)};
+                    lv_obj_t* subs[6]   = {id(tile_0_sub), id(tile_1_sub), id(tile_2_sub), id(tile_3_sub), id(tile_4_sub), id(tile_5_sub)};
+                    int visible_count = std::min(6, (int)tiles.size());
+                    for (int i = 0; i < 6; i++) {
+                      if (i < visible_count) {
+                        lv_obj_clear_flag(boxes[i], LV_OBJ_FLAG_HIDDEN);
+                        lv_label_set_text(titles[i], tiles[i]["title"] | "");
+                        lv_label_set_text(vals[i], tiles[i]["value"] | "—");
+                        lv_label_set_text(subs[i], tiles[i]["sub"] | "");
+                        std::string act;
+                        if (!stopped && !tiles[i]["action"].isNull()) serializeJson(tiles[i]["action"], act);
+                        id(tile_actions)[i] = act;
+                      } else {
+                        lv_obj_add_flag(boxes[i], LV_OBJ_FLAG_HIDDEN);
+                        lv_label_set_text(titles[i], "");
+                        lv_label_set_text(vals[i], "");
+                        lv_label_set_text(subs[i], "");
+                        id(tile_actions)[i] = "";
+                      }
+                    }
+
+                    std::string transport_txt = "Transport: —";
+                    std::string notice_txt = "Påmindelser: —";
+                    JsonObject focus_tile;
+                    bool has_focus_tile = false;
+                    JsonObject first_sonos;
+                    bool has_sonos = false;
+
+                    std::string focus_mode = root["layout"]["focus"]["mode"] | "";
+                    std::string focus_page_id = root["layout"]["focus"]["pageId"] | "";
+                    std::string focus_tile_id = root["layout"]["focus"]["tileId"] | "";
+
+                    int home_idx = 0;
+                    lv_obj_t* hm_rows[4] = {id(home_row_0), id(home_row_1), id(home_row_2), id(home_row_3)};
+                    lv_obj_t* hm_lbls[4] = {id(home_0_lbl), id(home_1_lbl), id(home_2_lbl), id(home_3_lbl)};
+                    lv_obj_t* hm_act_lbls[4] = {id(home_0_act_lbl), id(home_1_act_lbl), id(home_2_act_lbl), id(home_3_act_lbl)};
+                    for (int i = 0; i < 4; i++) {
+                      id(home_main_actions)[i] = "";
+                      id(home_dim_down_actions)[i] = "";
+                      id(home_dim_up_actions)[i] = "";
+                    }
+
+                    for (JsonObject pg : pages) {
+                      std::string pg_id = pg["id"] | "";
+                      JsonArray pg_tiles = pg["tiles"].as<JsonArray>();
+                      for (JsonObject t : pg_tiles) {
+                        std::string t_type = t["type"] | "";
+                        std::string t_id = t["id"] | "";
+                        if ((t_type == "transit_next" || t_type == "transport_bus" || t_type == "transport_train") && transport_txt == "Transport: —") {
+                          transport_txt = std::string(t["title"] | "Afgang") + ": " + std::string(t["value"] | "—");
+                        }
+                        if ((t_type == "approvals" || t_type == "reminders" || t_type == "pulse") && notice_txt == "Påmindelser: —") {
+                          notice_txt = std::string(t["title"] | "Besked") + ": " + std::string(t["value"] | "—");
+                        }
+                        if (t_type == "sonos_zone") {
+                          if (!has_sonos) { first_sonos = t; has_sonos = true; }
+                          if (focus_mode == "media" && pg_id == focus_page_id && t_id == focus_tile_id) {
+                            focus_tile = t;
+                            has_focus_tile = true;
+                          }
+                        }
+                        if ((t_type == "ha_action" || t_type == "hue_scene" || t_type == "hue_light") && home_idx < 4) {
+                          lv_obj_clear_flag(hm_rows[home_idx], LV_OBJ_FLAG_HIDDEN);
+                          std::string title = t["title"] | "Enhed";
+                          std::string val = t["value"] | "—";
+                          if (!t["light"]["brightnessPct"].isNull()) {
+                            int pct = t["light"]["brightnessPct"] | 0;
+                            val += " (" + std::to_string(pct) + "%)";
+                          }
+                          lv_label_set_text_fmt(hm_lbls[home_idx], "%s · %s", title.c_str(), val.c_str());
+                          lv_label_set_text(hm_act_lbls[home_idx], (t_type == "hue_scene") ? "Aktivér" : "Skift");
+                          if (!stopped && !t["action"].isNull()) serializeJson(t["action"], id(home_main_actions)[home_idx]);
+                          if (!stopped && !t["light"]["controls"]["brightnessDown"].isNull())
+                            serializeJson(t["light"]["controls"]["brightnessDown"], id(home_dim_down_actions)[home_idx]);
+                          if (!stopped && !t["light"]["controls"]["brightnessUp"].isNull())
+                            serializeJson(t["light"]["controls"]["brightnessUp"], id(home_dim_up_actions)[home_idx]);
+                          home_idx++;
+                        }
+                      }
+                    }
+                    if (home_idx == 0) {
+                      lv_obj_clear_flag(hm_rows[0], LV_OBJ_FLAG_HIDDEN);
+                      lv_label_set_text(hm_lbls[0], "Ingen godkendte Smart Home-felter på denne skærm");
+                      for (int i = 1; i < 4; i++) lv_obj_add_flag(hm_rows[i], LV_OBJ_FLAG_HIDDEN);
+                    } else {
+                      for (int i = home_idx; i < 4; i++) lv_obj_add_flag(hm_rows[i], LV_OBJ_FLAG_HIDDEN);
+                    }
+
+                    lv_label_set_text(id(mu_transport_lbl), transport_txt.c_str());
+                    lv_label_set_text(id(mu_notice_lbl), notice_txt.c_str());
+
+                    id(music_play_action) = "";
+                    id(music_prev_action) = "";
+                    id(music_next_action) = "";
+                    id(music_vol_down_action) = "";
+                    id(music_vol_up_action) = "";
+
+                    JsonObject active_sonos = has_focus_tile ? focus_tile : first_sonos;
+                    bool sonos_playing = false;
+                    if (has_focus_tile || has_sonos) {
+                      const char* zname = active_sonos["media"]["name"] | (active_sonos["title"] | "Sonos");
+                      const char* track = active_sonos["media"]["nowPlaying"] | (active_sonos["sub"] | "—");
+                      const char* st_lbl = active_sonos["media"]["stateLabel"] | (active_sonos["value"] | "—");
+                      std::string state = active_sonos["media"]["state"] | "";
+                      sonos_playing = (state == "playing");
+                      int vol = active_sonos["media"]["volumePct"] | -1;
+                      lv_label_set_text(id(music_zone_lbl), zname);
+                      lv_label_set_text(id(music_track_lbl), (track && track[0]) ? track : "—");
+                      if (vol >= 0) lv_label_set_text_fmt(id(music_state_lbl), "%s · %d%%", st_lbl, vol);
+                      else lv_label_set_text(id(music_state_lbl), st_lbl);
+                      lv_label_set_text(id(music_play_lbl), sonos_playing ? "Pause" : "Afspil");
+                      lv_label_set_text(id(music_meta_lbl), has_focus_tile ? "Automatisk musikfokus" : "Sonos-zone");
+
+                      if (!stopped && !active_sonos["action"].isNull()) serializeJson(active_sonos["action"], id(music_play_action));
+                      if (!stopped && !active_sonos["media"]["controls"]["previousTrack"].isNull())
+                        serializeJson(active_sonos["media"]["controls"]["previousTrack"], id(music_prev_action));
+                      if (!stopped && !active_sonos["media"]["controls"]["nextTrack"].isNull())
+                        serializeJson(active_sonos["media"]["controls"]["nextTrack"], id(music_next_action));
+                      if (!stopped && !active_sonos["media"]["controls"]["volumeDown"].isNull())
+                        serializeJson(active_sonos["media"]["controls"]["volumeDown"], id(music_vol_down_action));
+                      if (!stopped && !active_sonos["media"]["controls"]["volumeUp"].isNull())
+                        serializeJson(active_sonos["media"]["controls"]["volumeUp"], id(music_vol_up_action));
+                    } else {
+                      lv_label_set_text(id(music_zone_lbl), "Sonos");
+                      lv_label_set_text(id(music_track_lbl), "Ingen aktiv musikzone");
+                      lv_label_set_text(id(music_state_lbl), "—");
+                      lv_label_set_text(id(music_meta_lbl), "Tilføj en Sonos-zone i ASTINUS");
+                    }
+
+                    bool media_focus_enabled = root["layout"]["mediaFocus"] | false;
+                    if (!stopped && media_focus_enabled && has_focus_tile && sonos_playing) {
+                      std::string new_key = focus_page_id + ":" + focus_tile_id + ":" +
+                        std::string(active_sonos["media"]["nowPlaying"] | "");
+                      id(current_focus_key) = new_key;
+                      if (!id(manual_mode_override) && new_key != id(dismissed_focus_key)) {
+                        should_auto_music = true;
+                        id(auto_music_active) = true;
+                      }
+                    } else {
+                      id(current_focus_key) = "";
+                      id(dismissed_focus_key) = "";
+                      if (id(auto_music_active) && !id(manual_mode_override)) {
+                        id(auto_music_active) = false;
+                        should_return_overview = true;
+                      }
+                    }
+                    return true;
+                  });
+                  id(fresh) = valid;
+                  if (valid) {
+                    id(last_ok) = millis();
+                    id(updated) = id(kiosk_clock).now().strftime("%H:%M");
+                    lv_label_set_text_fmt(id(ov_status_line), "Opdateret kl. %s", id(updated).c_str());
+                    lv_label_set_text_fmt(id(mu_status_line), "Opdateret kl. %s", id(updated).c_str());
+                    lv_label_set_text_fmt(id(hm_status_line), "Opdateret kl. %s", id(updated).c_str());
+                    if (should_auto_music && id(active_mode) != 1) id(show_mode_music).execute();
+                    else if (should_return_overview && id(active_mode) != 0) id(show_mode_overview).execute();
+                  } else {
+                    lv_label_set_text(id(ov_status_line), "Ugyldigt svar fra Astinus");
+                  }
+                  id(sync_stale_button_states).execute();
+          on_error:
+            then:
+              - lambda: |-
+                  id(fresh) = false;
+                  ESP_LOGW("kiosk", "Route %d unavailable", id(route));
+                  id(route) = sizeof("${fallback_host}") > 1 ? 1 - id(route) : 0;
+                  const char* last = id(updated).empty() ? "--:--" : id(updated).c_str();
+                  lv_label_set_text_fmt(id(ov_status_line), "Astinus svarer ikke | Sidst %s", last);
+                  lv_label_set_text_fmt(id(mu_status_line), "Astinus svarer ikke | Sidst %s", last);
+                  lv_label_set_text_fmt(id(hm_status_line), "Astinus svarer ikke | Sidst %s", last);
+              - script.execute: sync_stale_button_states
+
+  - id: trigger_tile_action
+    parameters:
+      tile_index: int
+    then:
+      - if:
+          condition:
+            lambda: |-
+              return tile_index >= 0 && tile_index < (int)id(tile_actions).size()
+                  && !id(tile_actions)[tile_index].empty();
+          then:
+            - script.execute:
+                id: send_kiosk_action
+                payload: !lambda 'return id(tile_actions)[tile_index];'
+
+  - id: send_kiosk_action
+    mode: single
+    parameters:
+      payload: string
+    then:
+      - if:
+          condition:
+            lambda: |-
+              return id(fresh) && !id(action_busy) && millis() - id(last_ok) < 45000U
+                  && wifi::global_wifi_component->is_connected() && !payload.empty();
+          then:
+            - lambda: |-
+                id(action_busy) = true;
+                lv_label_set_text(id(ov_status_line), "Udfører handling...");
+                lv_label_set_text(id(mu_status_line), "Udfører handling...");
+                lv_label_set_text(id(hm_status_line), "Udfører handling...");
+            - script.execute: sync_stale_button_states
+            - http_request.post:
+                url: !lambda 'return id(endpoint) + "/api/kiosk/action";'
+                request_headers:
+                  Authorization: !secret astinus_kiosk_bearer
+                  Content-Type: "application/json"
+                body: !lambda 'return payload;'
+                on_response:
+                  then:
+                    - lambda: |-
+                        id(action_busy) = false;
+                        if (response->status_code == 409) {
+                          lv_label_set_text(id(mu_status_line), "Status ændret — genindlæser...");
+                          lv_label_set_text(id(hm_status_line), "Status ændret — genindlæser...");
+                        } else if (response->status_code == 403) {
+                          lv_label_set_text(id(mu_status_line), "Handling ikke tilladt på denne skærm");
+                          lv_label_set_text(id(hm_status_line), "Handling ikke tilladt på denne skærm");
+                        }
+                    - script.execute: poll_astinus_snapshot
+                on_error:
+                  then:
+                    - lambda: |-
+                        id(action_busy) = false;
+                        id(fresh) = false;
+                        lv_label_set_text(id(ov_status_line), "Ukendt resultat — genindlæser status...");
+                        lv_label_set_text(id(mu_status_line), "Ukendt resultat — genindlæser status...");
+                        lv_label_set_text(id(hm_status_line), "Ukendt resultat — genindlæser status...");
+                    - script.execute: sync_stale_button_states
+                    - script.execute: poll_astinus_snapshot
