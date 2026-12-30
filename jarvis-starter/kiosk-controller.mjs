@@ -1071,14 +1071,17 @@ export async function buildKioskSnapshot({
   ]);
   const home = wantHomeTargets ? extractKioskHomeTargets(rawHomeState, now) : null;
   const media = wantMedia ? extractKioskMediaZones(rawHomeState, now) : null;
-  // A registered device may opt into track/artist on its configured tiles only.
-  // Never send the full owner inventory, album or source to a device.
-  if (media && !includeMedia) media.zones=media.zones.map(zone=>({
+  // Owner inventory is separate from the projected tiles of a selected registered
+  // device. An authenticated designer can pick zones, but the preview must show
+  // exactly what the shared screen may see, not the owner's private metadata.
+  const ownerMedia = includeMedia ? media : null;
+  const deviceProjection = !includeMedia || Boolean(device?.id && device.id !== 'owner-preview');
+  const tileMedia = media && deviceProjection ? {...media, zones:media.zones.map(zone=>({
     ...zone, mediaTitle:'',mediaArtist:'',mediaAlbum:'',source:'',
     nowPlaying: scopes.includes('read:media') && !media.stale && !stopped
       && ['playing','paused','buffering'].includes(zone.state)
       ? formatNowPlaying({mediaTitle:zone.mediaTitle,mediaArtist:zone.mediaArtist,source:''}) : ''
-  }));
+  }))} : media;
 
   const ctx = {
     now,
@@ -1092,7 +1095,7 @@ export async function buildKioskSnapshot({
     transit,
     openDeadlines: Array.isArray(openDeadlines) ? openDeadlines : [],
     elspotWindow,
-    media,
+    media: tileMedia,
     homeControl,
     home,
   };
@@ -1144,7 +1147,8 @@ export async function buildKioskSnapshot({
       })),
     },
   };
-  if (effectiveLayout.mediaFocus && !stopped && media && !media.stale) {
+  if (effectiveLayout.mediaFocus && !stopped && tileMedia && !tileMedia.stale
+      && (!deviceProjection || scopes.includes('read:media'))) {
     for (const page of snapshot.layout.pages) {
       const tile = page.tiles.find(t => t.type === 'sonos_zone' && t.media?.state === 'playing');
       if (tile) {
@@ -1158,18 +1162,18 @@ export async function buildKioskSnapshot({
       canControl: Boolean(!stopped && !home.stale && t.desiredService && scopes.includes('act:smarthome') && kioskHomeControlAllowed(homeControl, t.entityId)),
       ...(!stopped && !home.stale && scopes.includes('act:smarthome') && kioskBrightnessControlAvailable(homeControl,t) ? { controls:kioskBrightnessControls(homeControl,t) } : {}) })) };
   }
-  if (media && includeMedia) {
+  if (ownerMedia) {
     snapshot.media = {
       ...kioskAgentInfo(homeControl),
-      configured: media.configured,
-      available: media.available,
-      observedAt: media.observedAt,
-      stale: media.stale,
+      configured: ownerMedia.configured,
+      available: ownerMedia.available,
+      observedAt: ownerMedia.observedAt,
+      stale: ownerMedia.stale,
       controlStatus: kioskControlStatus(homeControl,scopes,stopped),
-      canControl: !stopped && !media.stale && scopes.includes('act:smarthome') && media.zones.some(z => kioskMediaControlAllowed(homeControl, z)),
-      zones: media.zones.map(({ groupMembers, groupMembersComplete, trackRef, ...z }) => ({
-        ...z, ...(!stopped && !media.stale && scopes.includes('act:smarthome') ? { controls: kioskTrackControls(homeControl,{...z,groupMembers,groupMembersComplete,trackRef}) } : {}), groupControlBlocked: (groupMembers.length > 1 || !groupMembersComplete) && !kioskMediaControlAllowed(homeControl,{...z,groupMembers,groupMembersComplete}),
-        canControl: !stopped && !media.stale && scopes.includes('act:smarthome') && kioskMediaControlAllowed(homeControl,{...z,groupMembers,groupMembersComplete}) })),
+      canControl: !stopped && !ownerMedia.stale && scopes.includes('act:smarthome') && ownerMedia.zones.some(z => kioskMediaControlAllowed(homeControl, z)),
+      zones: ownerMedia.zones.map(({ groupMembers, groupMembersComplete, trackRef, ...z }) => ({
+        ...z, ...(!stopped && !ownerMedia.stale && scopes.includes('act:smarthome') ? { controls: kioskTrackControls(homeControl,{...z,groupMembers,groupMembersComplete,trackRef}) } : {}), groupControlBlocked: (groupMembers.length > 1 || !groupMembersComplete) && !kioskMediaControlAllowed(homeControl,{...z,groupMembers,groupMembersComplete}),
+        canControl: !stopped && !ownerMedia.stale && scopes.includes('act:smarthome') && kioskMediaControlAllowed(homeControl,{...z,groupMembers,groupMembersComplete}) })),
     };
   }
   return snapshot;

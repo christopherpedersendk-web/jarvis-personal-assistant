@@ -291,7 +291,7 @@ test('kiosk-controller sonos_zone snapshot projection, compact byte budget, empt
   const snap = await buildKioskSnapshot({
     getHomeControl,
     layout,
-    device: { id: 'dev-1', name: 'Køkken 4"', scopes: ['read:snapshot', 'act:smarthome'] },
+    device: { id: 'dev-1', name: 'Køkken 4"', scopes: ['read:snapshot', 'read:media', 'act:smarthome'] },
     getHomeState: async () => homeState,
     includeMedia: true,
     now,
@@ -312,7 +312,7 @@ test('kiosk-controller sonos_zone snapshot projection, compact byte budget, empt
   assert.equal(idleTile.sub, 'Vælg musik på telefonen');
   assert.equal(idleTile.action, null);
 
-  // Read-only device sees Now Playing but gets action: null
+  // Selected read-only device preview has no private title, but owner inventory stays available.
   const roSnap = await buildKioskSnapshot({
     layout,
     device: { id: 'dev-ro', name: 'Entré', scopes: ['read:snapshot'] },
@@ -322,6 +322,12 @@ test('kiosk-controller sonos_zone snapshot projection, compact byte budget, empt
   });
   assert.equal(roSnap.layout.pages[0].tiles[0].action, null);
   assert.equal(roSnap.media.canControl, false);
+  assert.doesNotMatch(JSON.stringify(roSnap.layout),/Coldplay|Eftermiddag|Clocks/);
+  assert.match(JSON.stringify(roSnap.media),/Eftermiddag/);
+  const noOptInFocus = await buildKioskSnapshot({layout:{...layout,mediaFocus:true},
+    device:{id:'shared',scopes:['read:snapshot']}, getHomeState:async()=>homeState,includeMedia:true,now});
+  assert.equal(noOptInFocus.layout.focus,undefined);
+  assert.doesNotMatch(JSON.stringify(noOptInFocus.layout),/Eftermiddag/);
 
   const sharedSnap=await buildKioskSnapshot({layout,device:{id:'shared',name:'Entré',scopes:['read:snapshot']},
     getHomeState:async()=>homeState,includeMedia:false,now});
