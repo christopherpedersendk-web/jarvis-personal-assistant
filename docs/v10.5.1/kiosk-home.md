@@ -195,3 +195,46 @@ Antigravity: incorporate these actions into the wide Now Playing renderer;
 disable immediately during request, refresh after receipt, and leave controls
 absent when unsupported. Do not treat 409 or unknown as confirmed playback.
 The existing ESP32 renderer still needs separate touch/layout work.
+
+## Backend follow-up — dimmable lights (LAN 1.2.0)
+
+The running LAN agent advertises homeControlRevision=4 and
+lightBrightnessControl=true, retaining track control revision 3 compatibility.
+HA light brightness is converted from its 1–255 state attribute to an integer
+1–100 percent (see https://developers.home-assistant.io/docs/core/entity/light/).
+Controls require a currently on dimmable light with a known brightness,
+explicit entity allowlist, write token, fresh read and non-stopped assistant.
+A reported HA group member list disables brightness control for now; a Hue
+room exposed as a single HA light entity still needs explicit owner allowlist
+review. We do not infer rooms or invent a group inventory.
+
+A device `ha_action` widget configured as light.toggle may receive
+`tile.light = {brightnessPct,controls:{brightnessDown,brightnessUp}}`
+with whole action objects: `{type:"ha_action",domain:"light",service:"turn_on",
+entityId,brightnessPct,expectedBrightnessPct}`. Step ±10 percentage points,
+clamped 1–100. 0% is deliberately not a dimming action; use the explicit
+off action. No dimming when off or unavailable, no implicit power-on. Owner
+inventory `snapshot.home.targets[]` can expose the same actions under controls.
+Use only supplied actions on touch; old snapshots or old LAN agents omit
+controls. Backend and LAN recheck state; LAN claims one in-flight write per
+target and sends only the bounded HA brightness_pct parameter. A successful
+response confirms acceptance, not physical state. No continuous drag calls,
+automatic retries, group changes or firmware changes. Recheck real lights
+after staging, including Hue room entities.
+
+## P0 — OpenClaw search evidence
+
+GitHub check contract on 99e419e failed on live public search: policy passed
+(forbidden tools 404 and wrong credential 401), sourceCount=0, SEARCH_FAILED.
+The npm audit step passed its high threshold but reported a moderate dependency
+advisory. Do not waive the live gate or automatically switch providers.
+A working gateway connection is not proof of working search. Owner capability
+projection now marks search verified only when a current gateway is verified
+AND a successful search returned sources within 15 minutes. A manual test
+with zero sources fails instead of reporting success. Connection snapshot adds
+searchState (not_configured, unchecked, verified, empty, failed, stale) and
+searchCheckedAt. Only bounded state/time, no query, URL or raw error.
+Search remains allowed when unverified so an explicit new request can recover;
+no extra network probe or retry. New tool-access reason codes:
+search_sources_verified, search_no_sources, search_failed, search_evidence_stale.
+Antigravity can map those labels; gateway_verified remains a handshake only.

@@ -23,7 +23,7 @@ function fixture() {
     configVault:{authenticateKioskToken:t=>t==='device'?device:null,kioskLayout:()=>layout},
     providerControl:{isStopped:()=>stopped,current:()=>({}),assertAllowed:()=>{if(stopped)throw new Error('stopped');}},
     lanAgentClient:{status:()=>({writeConfigured:true}),getConfig:async()=>({config}),homeState:async()=>{beforeRead();return home;},
-      homeAction:async a=>{calls.push(a);return resultOverride || {ok:true,domain:a.domain,entityId:a.entityId,service:a.service};}},
+      homeAction:async a=>{calls.push(a);return resultOverride || {ok:true,domain:a.domain,entityId:a.entityId,service:a.service,...(a.brightnessPct !== undefined ? {brightnessPct:a.brightnessPct} : {})};}},
     logError:()=>{},
   });
   return {calls,setDevice:d=>device=d,setConfig:c=>config=c,setHome:v=>home=v,setStopped:v=>stopped=v,
@@ -136,5 +136,22 @@ test('device track action requires advertised running capability and fresh selec
   assert.equal((await f.action(action)).status,200);
   assert.equal(f.calls[0].expectedTrackRef,ref);
   assert.equal(f.calls[0].service,'media_next_track');
+  assert.equal(f.calls.length,1);
+});
+
+test('brightness route denies stale and unconfigured actions, accepts a current authorized toggle tile',async()=>{
+  const f=fixture();
+  const target={entityId:'light.stue',state:'on',brightnessPct:50,supportsBrightness:true,lightGroup:false};
+  f.setHome({configured:true,observedAt:new Date().toISOString(),entities:[target]});
+  f.setConfig({explicitHomeWriteAllowlist:true,allowHomeWrites:true,allowedEntityIds:['light.stue'],homeControlRevision:4,lightBrightnessControl:true});
+  const action={type:'ha_action',domain:'light',service:'turn_on',entityId:'light.stue',brightnessPct:60,expectedBrightnessPct:50};
+  assert.equal((await f.action(action)).status,403); // default widget is off-only
+  f.setDevice({id:'entry',name:'Entré',scopes:['read:snapshot','act:smarthome'],layoutOverride:{pages:[{widgets:[{type:'ha_action',config:{domain:'light',entityId:'light.stue',service:'toggle'}}]}]}});
+  assert.equal((await f.action({...action,expectedBrightnessPct:40})).status,409);
+  assert.equal((await f.action({...action,brightnessPct:0})).status,400);
+  assert.equal((await f.action({...action,expectedBrightnessPct:undefined})).status,400);
+  assert.equal((await f.action(action)).status,200);
+  assert.equal(f.calls[0].brightnessPct,60);
+  assert.equal(f.calls[0].expectedBrightnessPct,50);
   assert.equal(f.calls.length,1);
 });

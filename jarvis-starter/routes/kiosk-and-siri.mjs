@@ -5,7 +5,7 @@
 
 import http from 'node:http';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
-import { executeKioskAction, extractKioskMediaZones, kioskHomeControlAllowed, kioskMediaControlAllowed, kioskTrackControlAvailable, kioskLayoutAllowsHomeAction, extractKioskHomeTargets, selectKioskHomeService, normalizeKioskLayout } from '../kiosk-controller.mjs';
+import { executeKioskAction, extractKioskMediaZones, kioskHomeControlAllowed, kioskMediaControlAllowed, kioskTrackControlAvailable, kioskBrightnessControlAvailable, kioskLayoutAllowsHomeAction, extractKioskHomeTargets, selectKioskHomeService, normalizeKioskLayout } from '../kiosk-controller.mjs';
 
 export function createKioskAndSiriHandler({
   json,
@@ -156,7 +156,14 @@ export function createKioskAndSiriHandler({
               throw Object.assign(new Error('Handlingen er ikke tilladt fra kiosk.'), { status: 403 });
             } else {
               home = extractKioskHomeTargets(await lanAgentClient.homeState());
-              if (selectKioskHomeService(home, entityId, args.service) !== args.service)
+              if (args.brightnessPct !== undefined) {
+                const target = home.targets.find(t=>t.entityId===entityId);
+                if (!home.available || home.stale || !kioskBrightnessControlAvailable(controlConfig,target)
+                    || target.brightnessPct !== args.expectedBrightnessPct)
+                  throw Object.assign(new Error('Lysstyrken er ændret eller kan ikke styres. Opdatér visningen.'), { status: 409 });
+                action.brightnessPct = args.brightnessPct;
+                action.expectedBrightnessPct = args.expectedBrightnessPct;
+              } else if (selectKioskHomeService(home, entityId, args.service) !== args.service)
                 throw Object.assign(new Error('Enhedens status er ændret eller ukendt. Opdatér visningen.'), { status: 409 });
             }
             // Reauthenticate after async reads. Revoked device tokens/scopes and
@@ -172,7 +179,7 @@ export function createKioskAndSiriHandler({
             let result;
             try { result = await lanAgentClient.homeAction(action); }
             catch { throw Object.assign(new Error('Handlingsresultat ukendt. Opdatér status før nyt forsøg.'), { status: 502, code: 'KIOSK_ACTION_UNKNOWN' }); }
-            if (result?.ok !== true || result.entityId !== entityId || result.service !== args.service || result.domain !== args.domain)
+            if (result?.ok !== true || result.entityId !== entityId || result.service !== args.service || result.domain !== args.domain || (args.brightnessPct !== undefined && result.brightnessPct !== args.brightnessPct))
               throw Object.assign(new Error('Handlingsresultat ukendt. Opdatér status før nyt forsøg.'), { status: 502, code: 'KIOSK_ACTION_UNKNOWN' });
             return result;
           },

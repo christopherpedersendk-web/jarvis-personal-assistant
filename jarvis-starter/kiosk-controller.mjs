@@ -506,7 +506,10 @@ export function extractKioskHomeTargets(homeState, now = new Date()) {
         : raw;
       const label = {on:'Tændt',off:'Slukket',ready:'Klar',unavailable:'Utilgængelig'}[state] || 'Ukendt';
       return {entityId:e.entityId, domain, name:cleanStr(e.friendlyName || e.entityId,48),
-        state,label,desiredService:domain==='scene' && state==='ready' ? 'turn_on'
+        state,label,
+        ...(domain === 'light' ? {brightnessPct: Number.isInteger(e.brightnessPct) && e.brightnessPct >= 1 && e.brightnessPct <= 100 && state === 'on' ? e.brightnessPct : null,
+          supportsBrightness: e.supportsBrightness === true, lightGroup: e.lightGroup !== false} : {}),
+        desiredService:domain==='scene' && state==='ready' ? 'turn_on'
           : state==='on' ? 'turn_off' : state==='off' ? 'turn_on' : null};
     }) : [];
   return {configured,available,stale,observedAt:Number.isFinite(observed)?new Date(observed).toISOString():null,targets};
@@ -563,6 +566,25 @@ function kioskAgentInfo(config) {
     agentVersion: typeof config?.agentVersion === 'string' && /^\d+\.\d+\.\d+$/.test(config.agentVersion) ? config.agentVersion : null,
     homeControlRevision: Number.isSafeInteger(config?.homeControlRevision) ? config.homeControlRevision : null,
     mediaTrackControl: config?.mediaTrackControl === true && config?.homeControlRevision >= 3,
+    lightBrightnessControl: config?.lightBrightnessControl === true && config?.homeControlRevision >= 4,
+  };
+}
+
+export function kioskBrightnessControlAvailable(config, target) {
+  return config?.lightBrightnessControl === true && Number.isInteger(config.homeControlRevision)
+    && config.homeControlRevision >= 4 && target?.domain === 'light'
+    && target.state === 'on' && target.supportsBrightness === true && target.lightGroup === false
+    && Number.isInteger(target.brightnessPct) && kioskHomeControlAllowed(config,target.entityId);
+}
+
+function kioskBrightnessControls(config, target) {
+  if (!kioskBrightnessControlAvailable(config,target)) return {};
+  const pct = target.brightnessPct;
+  const action = brightnessPct => ({type:'ha_action',domain:'light',service:'turn_on',entityId:target.entityId,
+    brightnessPct,expectedBrightnessPct:pct});
+  return {
+    ...(pct > 1 ? {brightnessDown:action(Math.max(1,pct-10))} : {}),
+    ...(pct < 100 ? {brightnessUp:action(Math.min(100,pct+10))} : {}),
   };
 }
 
@@ -584,6 +606,8 @@ export function kioskLayoutAllowsHomeAction(layout, action, media = null, home =
       const zone = selectKioskMediaZone(media, w.config.entityId);
       return zone?.entityId === action.entityId && ['media_play', 'media_pause', 'volume_set', ...TRACK_SERVICES].includes(action.service);
     }
+    if (action.brightnessPct !== undefined) return w.type === 'ha_action' && w.config.domain === 'light'
+      && w.config.entityId === action.entityId && w.config.service === 'toggle' && action.service === 'turn_on';
     return !TRACK_SERVICES.has(action.service) && w.type === 'ha_action' && w.config.domain === action.domain
       && w.config.entityId === action.entityId
       && (action.domain === 'media_player' ? w.config.service === action.service
@@ -810,6 +834,11 @@ function resolveTile(widget, ctx, scopes) {
         id: widget.id, type: widget.type, title: widget.title,
         value, sub, level: allowed || target?.state === 'on' ? 'green' : 'neutral',
         action: allowed ? { type: 'ha_action', domain, service: desired, entityId } : null,
+        ...(domain === 'light' && !ctx.home?.stale && target ? { light: {
+          brightnessPct: target.brightnessPct,
+          ...(allowed && service === 'toggle' && kioskBrightnessControlAvailable(ctx.homeControl,target)
+            ? { controls:kioskBrightnessControls(ctx.homeControl,target) } : {}),
+        } } : {}),
       };
     }
     case 'sonos_zone': {
@@ -1126,7 +1155,8 @@ export async function buildKioskSnapshot({
   }
   if (home && includeMedia) {
     snapshot.home = { ...home, ...kioskAgentInfo(homeControl), controlStatus: kioskControlStatus(homeControl,scopes,stopped), targets: home.targets.map(t => ({...t,
-      canControl: Boolean(!stopped && !home.stale && t.desiredService && scopes.includes('act:smarthome') && kioskHomeControlAllowed(homeControl, t.entityId)) })) };
+      canControl: Boolean(!stopped && !home.stale && t.desiredService && scopes.includes('act:smarthome') && kioskHomeControlAllowed(homeControl, t.entityId)),
+      ...(!stopped && !home.stale && scopes.includes('act:smarthome') && kioskBrightnessControlAvailable(homeControl,t) ? { controls:kioskBrightnessControls(homeControl,t) } : {}) })) };
   }
   if (media && includeMedia) {
     snapshot.media = {
@@ -1226,7 +1256,14 @@ export async function executeKioskAction({
       const expectedTrackRef = action.expectedTrackRef;
       if (TRACK_SERVICES.has(service) ? domain !== 'media_player' || typeof expectedTrackRef !== 'string' || !TRACK_REF_RE.test(expectedTrackRef) : expectedTrackRef !== undefined)
         throw Object.assign(new Error('Ugyldig afspilningsreference.'), { status: 400 });
+      const { brightnessPct, expectedBrightnessPct } = action;
+      const isBrightness = brightnessPct !== undefined || expectedBrightnessPct !== undefined;
+      if (isBrightness && (domain !== 'light' || service !== 'turn_on'
+        || ![brightnessPct, expectedBrightnessPct].every(v => Number.isInteger(v) && v >= 1 && v <= 100)
+        || brightnessPct === expectedBrightnessPct))
+        throw Object.assign(new Error('Ugyldig lysstyrke.'), { status: 400 });
       const result = await handlers.homeAssistantAction({ domain, service, entity_id: entityId,
+        ...(isBrightness ? {brightnessPct,expectedBrightnessPct} : {}),
         ...(expectedTrackRef !== undefined ? { expectedTrackRef } : {}), ...(volumeLevel !== undefined ? { volumeLevel } : {}),
         ...(expectedVolumePct !== undefined ? { expectedVolumePct } : {}) });
       const msg = domain === 'media_player' && service === 'media_pause'

@@ -18,10 +18,13 @@ import {
 
 const execFileAsync = promisify(execFile);
 
-const LAN_AGENT_VERSION = '1.1.0';
-const HOME_CONTROL_REVISION = 3;
+const LAN_AGENT_VERSION = '1.2.0';
+const HOME_CONTROL_REVISION = 4;
 const TRACK_SERVICES = new Set(['media_next_track', 'media_previous_track']);
 const TRACK_REF_RE = /^[a-f0-9]{64}$/;
+const DIMMABLE_COLOR_MODES = new Set(['brightness','color_temp','hs','xy','rgb','rgbw','rgbww','white']);
+const brightnessPercent = value => Number.isInteger(value) && value >= 1 && value <= 255 ? Math.max(1, Math.round(value * 100 / 255)) : null;
+const validBrightness = value => Number.isInteger(value) && value >= 1 && value <= 100;
 const ALLOWED_HA_READ_DOMAINS = new Set(['sensor', 'binary_sensor', 'light', 'climate', 'media_player', 'switch', 'scene']);
 const ALLOWED_HA_WRITE_SERVICES = Object.freeze({
   light: new Set(['turn_on', 'turn_off']),
@@ -251,6 +254,7 @@ export function createLanAgentServer({
   const trackSecret = randomBytes(32);
   const claimedTrackRefs = new Map();
   const recentTrackGroups = new Map();
+  const pendingBrightness = new Set();
 
   function publicConfig() {
     return {
@@ -265,6 +269,7 @@ export function createLanAgentServer({
       agentVersion: LAN_AGENT_VERSION,
       homeControlRevision: HOME_CONTROL_REVISION,
       mediaTrackControl: true,
+      lightBrightnessControl: true,
       allowPiholeWrites: liveCfg.allowPiholeWrites,
       allowedEntityIds: [...liveCfg.allowedEntityIds],
     };
@@ -394,6 +399,14 @@ export function createLanAgentServer({
           deviceClass: attrs.device_class || null,
           lastChanged: item.last_changed || null,
         };
+        if (domain === 'light') {
+          base.brightnessPct = item.state === 'on' ? brightnessPercent(attrs.brightness) : null;
+          base.supportsBrightness = Array.isArray(attrs.supported_color_modes)
+            && attrs.supported_color_modes.some(mode => DIMMABLE_COLOR_MODES.has(mode));
+          // HA groups can change multiple lights. This increment supports only targets
+          // without a reported member list; never expose member IDs to kiosks.
+          base.lightGroup = attrs.entity_id != null && (!Array.isArray(attrs.entity_id) || attrs.entity_id.length > 0);
+        }
         if (domain === 'media_player') {
           const vol = Number(attrs.volume_level);
           const groupMembers = Array.isArray(attrs.group_members)
@@ -465,6 +478,7 @@ export function createLanAgentServer({
             homeAssistantConfigured: Boolean(liveCfg.homeAssistantUrl && liveCfg.homeAssistantToken),
             homeWritesEnabled: Boolean(liveCfg.allowHomeWrites && writeToken),
             mediaTrackControl: true,
+            lightBrightnessControl: true,
             piholeWritesEnabled: Boolean(liveCfg.allowPiholeWrites && writeToken),
             pushQueueEnabled: Boolean(writeToken),
           },
@@ -772,6 +786,35 @@ export function createLanAgentServer({
             return sendJson(res, 400, { error: 'TTS-besked skal være 1–240 tegn.' });
           }
           payload.message = msg;
+        }
+        const isBrightness = input.brightnessPct !== undefined || input.expectedBrightnessPct !== undefined;
+        if (isBrightness) {
+          if (domain !== 'light' || service !== 'turn_on' || !validBrightness(input.brightnessPct)
+              || !validBrightness(input.expectedBrightnessPct) || input.brightnessPct === input.expectedBrightnessPct)
+            return sendJson(res, 400, { error: 'Ugyldig lysstyrke. Angiv to forskellige hele procenter mellem 1 og 100.' });
+          if (!allowlist.has(entityId))
+            return sendJson(res, 403, { error: 'Lyskilden er ikke eksplicit godkendt.' });
+          if (pendingBrightness.has(entityId))
+            return sendJson(res, 409, { error: 'Lysstyrken er allerede under ændring.' });
+          const origin = liveCfg.homeAssistantUrl;
+          const token = liveCfg.homeAssistantToken;
+          // Hold a per-target claim across preflight and dispatch.
+          pendingBrightness.add(entityId);
+          try {
+            const observed = await fetchHomeAssistantStates();
+            const target = observed.entities.find(e => e.entityId === entityId);
+            if (!liveCfg.allowHomeWrites || liveCfg.homeAssistantUrl !== origin || liveCfg.homeAssistantToken !== token
+                || !liveCfg.allowedEntityIds.includes(entityId) || !target || target.lightGroup)
+              return sendJson(res, 403, { error: 'Lyskilden eller gruppen er ikke godkendt.' });
+            if (target.state !== 'on' || target.supportsBrightness !== true || target.brightnessPct !== input.expectedBrightnessPct)
+              return sendJson(res, 409, { error: 'Lysstatus er ændret eller lysstyrke understøttes ikke.' });
+            const response = await fetcher(new URL('/api/services/light/turn_on', origin), {
+              method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+              body: JSON.stringify({entity_id:entityId, brightness_pct:input.brightnessPct}), redirect:'error', signal:AbortSignal.timeout(8000)
+            });
+            if (!response.ok) return sendJson(res, 502, {error:'Home Assistant afviste lysstyrken.'});
+            return sendJson(res, 200, {ok:true,domain,service,entityId,brightnessPct:input.brightnessPct});
+          } finally { pendingBrightness.delete(entityId); }
         }
         if (TRACK_SERVICES.has(service)) {
           if (!TRACK_REF_RE.test(typeof input.expectedTrackRef === 'string' ? input.expectedTrackRef : ''))
