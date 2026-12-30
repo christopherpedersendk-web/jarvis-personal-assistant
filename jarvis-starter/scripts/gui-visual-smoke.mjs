@@ -2291,13 +2291,14 @@ try {
 
       // v10.6 A11–A14: AI-first Start overview, shared composer docking, desktop compact left sidebar,
       // mobile bottom nav + More sheet, request coalescing, stop banner, unknown count, and logout scrub.
-      const v106Ctx = await browser.newContext({ viewport: { width, height: width <= 390 ? 780 : 900 } });
+      const v106Ctx = await browser.newContext({ viewport: { width, height: width <= 390 ? 780 : 900 }, serviceWorkers: 'block' });
       const v106Page = await v106Ctx.newPage();
       const v106PageErrors = [];
       v106Page.on('pageerror', err => v106PageErrors.push(String(err)));
       let startCalls = 0;
       let startMode = 'normal';
-      await v106Page.route('**/api/assistant/start', async route => {
+      await v106Page.route('**/*', async route => {
+        if (new URL(route.request().url()).pathname !== '/api/assistant/start') return route.continue();
         startCalls += 1;
         const nowIso = new Date().toISOString();
         const futureIso = new Date(Date.now() + 20 * 60_000).toISOString();
