@@ -1568,6 +1568,7 @@
               },
               onClick: () => {
                 kioskState.selectedWidgetId = tile.id;
+                setMobilePane('edit');
                 renderKioskLayoutEditor();
               },
             },

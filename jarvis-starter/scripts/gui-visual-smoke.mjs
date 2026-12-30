@@ -1876,6 +1876,9 @@ try {
       await sonosPage.locator('[data-sonos-pin="media_player.stue"]').filter({ hasText: 'På skærm' }).waitFor({ timeout: 5000 });
 
       // 7) Simulated Sonos scenario shows banner & never exposes live actions
+      if (width <= 390) {
+        await sonosPage.locator('#kiosk-mobile-pane-switch [data-kiosk-mobile-pane="preview"]').click();
+      }
       await sonosPage.locator('#kiosk-preview-scenarios-row [data-preview-scenario="sonos_playing"]').click();
       await sonosPage.locator('#kiosk-preview-sim-banner').filter({ hasText: 'SIMULERET' }).waitFor({ timeout: 5000 });
       assert.equal(await sonosPage.locator('#kiosk-preview-frame button[data-sonos-entity]').count(), 0, `${name}-${width}: simulated Sonos scenario must never expose live actions`);
