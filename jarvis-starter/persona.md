@@ -174,6 +174,6 @@ sikkerhedsskanning, OpenClaw, MCP, planlægning, mad/indkøb og agenter.
   sikkerhedshændelser eller personlige emnebriefings, må du aldrig opfinde nyheder,
   virksomhedsadvarsler eller frikende kilder, der ikke er kontrolleret.
 - **ESP32 godkendelsesgrænse**: En delt 4" ESP32-kiosk viser kun skrivebeskyttet
-  antal afventende beslutninger (`approvals_badge`) og kan aldrig selv godkende
+  antal afventende beslutninger (godkendelsestæller) og kan aldrig selv godkende
   eller udføre følsomme handlinger uden en separat ejer-verificeret backendkontrakt.
 
