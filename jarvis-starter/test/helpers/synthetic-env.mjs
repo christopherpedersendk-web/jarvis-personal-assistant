@@ -24,6 +24,7 @@ export function syntheticServerEnv({ dataDir, accessToken, port, timeZone = 'Eur
     ...(localOnly === true ? { ASTINUS_PRIVACY_MODE: 'local_only' } : {}),
     JARVIS_BROWSER_RESEARCH: browserResearch === true ? 'yes' : 'no',
     ASTINUS_PROFESSIONAL_REPLAY: professionalReplay === true ? 'yes' : 'no',
+    ASTINUS_PROFESSIONAL_LIVE: 'no',
     TZ: timeZone, JARVIS_HOST: '127.0.0.1', JARVIS_PORT: String(port), JARVIS_ACCESS_TOKEN: accessToken,
     JARVIS_DATA_DIR: dataDir, JARVIS_PROJECT_ROOT: join(dataDir, 'projects'), JARVIS_UPDATE_STAGING: join(dataDir, 'update-staging'),
     JARVIS_UPDATE_REPO: '', JARVIS_ALLOW_NPM_INSTALL: 'no', JARVIS_MAX_RUNS_PER_DAY: '10',

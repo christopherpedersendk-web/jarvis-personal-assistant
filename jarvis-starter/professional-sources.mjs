@@ -55,7 +55,7 @@ function swedish(raw) {
 }
 export const publicSources=[
   {id:'github',section:'incidents',name:'GitHub Status',url:'https://www.githubstatus.com/api/v2/incidents.json',parse:github},
-  {id:'se-fi',section:'nordic',name:'Finansinspektionen · Sverige',url:'https://www.fi.se/sv/publicerat/allt-publicerat/rss',parse:swedish},
+  {id:'se-fi',section:'nordic',jurisdiction:'SE',name:'Finansinspektionen · Sverige',url:'https://www.fi.se/sv/publicerat/allt-publicerat/rss',parse:swedish},
 ];
 
 const minute=60000;

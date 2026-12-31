@@ -139,7 +139,7 @@ import { redactSecrets, rejectSecrets, requireCloudProvider, localProvidersOnly,
 import { pricePreview } from './price-preview.mjs';
 import {createPortfolioStorage} from './portfolio-storage.mjs';
 import {professionalBriefing} from './professional-briefing.mjs';
-import {professionalReplay} from './professional-replay.mjs';
+import {professionalReplay, professionalLive} from './professional-replay.mjs';
 import { preferences as ownerPreferences, previewPulse, decidePreview } from './private-pulse.mjs';
 import { evaluationView, changeEvaluation, sampleDue, recordSample, recordFeedback, expiredEvaluation } from './pulse-evaluation.mjs';
 import { PersonalClaims, ownerChoice } from './personal-claims.mjs';
@@ -345,7 +345,11 @@ const privatePortfolio = createPortfolioStorage({
   previous:[process.env.ASTINUS_SECRETS_PREVIOUS_KEY,accessToken].filter(Boolean),
 });
 privatePortfolio.initialize(state);
-const replayEnabled = process.env.ASTINUS_PROFESSIONAL_REPLAY === 'yes';
+const replayRequested = process.env.ASTINUS_PROFESSIONAL_REPLAY === 'yes';
+const liveRequested = process.env.ASTINUS_PROFESSIONAL_LIVE === 'yes';
+const replayEnabled = replayRequested && !liveRequested;
+const professionalLiveEnabled = liveRequested && !replayRequested;
+const professionalLiveAllowed = () => !localProvidersOnly() && !webChatLocalOnly();
 const stateStore = new DurableState({ initial: state,
   write: (snapshot, files) => writeStateBundle(dirname(dataPath), snapshot, files),
   normalize: snapshot => {
@@ -3809,7 +3813,9 @@ async function route(req, res) {
       if (req.url.includes('?')) return json(res,400,{error:'Ingen søgeparametre.'});
       try {
         const view=professionalBriefing({portfolio:privatePortfolio.read(state),
-          cache:state.professionalEvidence,enabled:replayEnabled && !providerControl.isStopped()});
+          cache:professionalLiveEnabled?state.professionalLiveEvidence:state.professionalEvidence,
+          live:professionalLiveEnabled,enabled:!providerControl.isStopped() &&
+            (replayEnabled || (professionalLiveEnabled && professionalLiveAllowed()))});
         return json(res,200,view);
       } catch {
         return json(res,503,{error:'Faglig briefing er midlertidigt utilgængelig.'});
@@ -4186,7 +4192,10 @@ reminders.tick().catch(error => logError('Påmindelsesfejl:', error));
 }
 const refreshProfessional = professionalReplay({enabled:replayEnabled,directory:dirname(dataPath),
   state,control:providerControl,transact:mutateV5,save});
+const refreshProfessionalLive = professionalLive({enabled:professionalLiveEnabled,allowed:professionalLiveAllowed,
+  state,control:providerControl,transact:mutateV5,save});
 function refreshPrivatePreview() {
+  refreshProfessionalLive().catch(()=>logError('Faglig briefing:',new Error('Live-opdatering mislykkedes.')));
   refreshProfessional().catch(()=>logError('Faglig briefing:',new Error('Opdatering mislykkedes.')));
 }
 const proactiveTimer = setInterval(() => {
