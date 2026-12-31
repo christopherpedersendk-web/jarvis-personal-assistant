@@ -1694,9 +1694,32 @@
                   <span class="pill pill-red">Ukendt resultat</span>
                 </div>
                 <div class="muted small-text"><strong>Påmindelser (Husk):</strong> Kvittering af husstandspåmindelse på kiosk er adskilt fra opgaveafslutning og godkendelse. Sonos-svar og Hue-tilstand skelnes fra fysisk aflæsning.</div>
-                <div class="row-actions">
-                  <a href="?view=home&amp;attention=1" data-view="home" data-attention="1" class="secondary compact-btn start-link-btn">Fortsæt på telefonen (Web UI)</a>
-                </div>
+                <form id="kiosk-owner-review-form" class="stack-xs" aria-label="C32-K telefonbekræftelse til 4-tommer skærm">
+                  <div class="fields-grid">
+                    <label class="field">
+                      <span>Skærm-ID (kræver act:approvals)</span>
+                      <input id="kiosk-review-device-id" type="text" maxlength="80" autocomplete="off" placeholder="fx kiosk-entre">
+                    </label>
+                    <label class="field">
+                      <span>Måltidsforslag-ID (kun meal-review)</span>
+                      <input id="kiosk-review-proposal-id" type="text" maxlength="80" autocomplete="off" placeholder="fx meal:123">
+                    </label>
+                    <label class="field">
+                      <span>Engangskode fra skærm (aldrig i URL)</span>
+                      <input id="kiosk-review-code" type="text" maxlength="32" autocomplete="off" placeholder="Indtast engangskode">
+                    </label>
+                  </div>
+                  <label class="checkbox-row">
+                    <input id="kiosk-review-consent" type="checkbox">
+                    <span>Jeg bekræfter skærm, forslag og at godkendelse kun registrerer <code>approved_not_executed</code> (ingen udførelse).</span>
+                  </label>
+                  <div id="kiosk-review-status" class="muted small-text" role="status" aria-live="polite"></div>
+                  <div class="row-actions">
+                    <button id="kiosk-review-authorize-btn" type="submit" class="primary compact-btn">Godkend visning på skærm</button>
+                    <button id="kiosk-review-clear-btn" type="button" class="ghost compact-btn">Annullér / Ryd</button>
+                    <a href="?view=home&amp;attention=1" data-view="home" data-attention="1" class="secondary compact-btn start-link-btn">Fortsæt på telefonen (Web UI)</a>
+                  </div>
+                </form>
               </section>
             </div>
 
