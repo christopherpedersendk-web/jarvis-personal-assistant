@@ -32,7 +32,7 @@ export function matchDependencies(event,portfolio,facts=[]) {
   }
   return [...matches.values()];
 }
-const section=()=>({coverage:{fresh:0,delayed:0,unavailable:0,unconfigured:0,issues:[]},items:[]});
+const section=()=>({coverage:{fresh:0,delayed:0,unavailable:0,unconfigured:0,issues:[],sources:[]},items:[]});
 function issue(coverage,name,state,record) {
   coverage[state]++;
   coverage.issues.push({name,state,lastAttemptAt:record?.attempt??null,lastSuccessAt:record?.success??null});
@@ -42,25 +42,27 @@ function safeSources(entry,source) {
     try {
       const u=new URL(s.url);
       return u.protocol==='https:' && !u.username && !u.password && !u.search && !u.hash &&
-        (source.id==='github' ? u.origin==='https://www.githubstatus.com' && /^\/incidents\/[a-z0-9]+$/i.test(u.pathname)
-         : source.id==='se-fi' && ['www.fi.se','fi.se'].includes(u.host) && u.pathname.startsWith('/sv/'));
+        source.linkAllowed(u);
     } catch {return false;}
   });
 }
 
-export function professionalBriefing({portfolio,cache={},enabled=false,now=Date.now()}) {
-  const result={version:1,mode:'private_preview',dataMode:enabled?'offline_replay':'unconfigured',generatedAt:new Date(now).toISOString(),
+export function professionalBriefing({portfolio,cache={},enabled=false,live=false,now=Date.now(),sources=publicSources}) {
+  const result={version:1,mode:'private_preview',dataMode:enabled?(live?'live':'offline_replay'):'unconfigured',generatedAt:new Date(now).toISOString(),
     watchlistRevision:portfolio.revision,incidents:section(),nordic:section()};
   const priority=new Set(portfolio.items.filter(r=>r.active && r.priority==='high').map(r=>r.id));
-  for(const source of publicSources) {
+  for(const source of sources) {
     const {coverage,items}=result[source.section];
     const record=enabled ? cache[source.id] : null;
     const age=now-Date.parse(record?.success);
     const fresh=source.section==='incidents'?hour:24*hour;
-    if(!enabled) issue(coverage,source.name,'unconfigured');
-    else if(!record || record.failures || !Number.isFinite(age) || age<0) issue(coverage,source.name,'unavailable',record);
-    else if(age>=fresh) issue(coverage,source.name,'delayed',record);
-    else coverage.fresh++;
+    const state=!enabled?'unconfigured':!record || record.failures || !Number.isFinite(age) || age<0?'unavailable':
+      age>=fresh?'delayed':'fresh';
+    if(state==='fresh') coverage.fresh++;
+    else issue(coverage,source.name,state,record);
+    const validTime=value=>Number.isFinite(Date.parse(value)) && Date.parse(value)<=now?new Date(value).toISOString():null;
+    coverage.sources.push({id:source.id,name:source.name,jurisdiction:source.jurisdiction??null,state,
+      lastAttemptAt:validTime(record?.attempt),lastSuccessAt:validTime(record?.success)});
     if(!record || !Number.isFinite(age) || age<0 || age>=fresh || record.failures) continue;
     for(const row of record.rows) {
       if(!safeSources(row,source) || row.verifiedAt!==record.success) continue;
@@ -80,11 +82,24 @@ export function professionalBriefing({portfolio,cache={},enabled=false,now=Date.
       }
     }
   }
-  // An incident feed for GitHub cannot give an all-clear for other services.
+  // Registered sources cannot cover unrelated services.
+  const tracked=new Set(sources.flatMap(s=>s.subjects||[]));
   const untracked=portfolio.items.filter(r=>r.active && r.kind!=='topic' &&
-    !same(r,new Set(['github'])) && !portfolio.items.some(d=>d.active && d.clientIds.includes(r.id) && same(d,new Set(['github']))));
+    !same(r,tracked) && !portfolio.items.some(d=>d.active && d.clientIds.includes(r.id) && same(d,tracked)));
   if(untracked.length) issue(result.incidents.coverage,'Øvrige overvågningspunkter','unconfigured');
   issue(result.nordic.coverage,'Øvrige nordiske og internationale kilder','unconfigured');
+  for(const {coverage} of [result.incidents,result.nordic]) {
+    const newest=key=>coverage.sources.map(row=>row[key]).filter(Boolean).sort().at(-1)??null;
+    coverage.checkedSources=coverage.fresh;
+    coverage.totalSources=coverage.sources.length; // registered sources, not unconfigured coverage categories
+    coverage.lastCheckedAt=newest('lastSuccessAt');
+    coverage.lastAttemptAt=newest('lastAttemptAt');
+    coverage.status=!enabled?'unconfigured':coverage.fresh>0
+      ?(coverage.delayed||coverage.unavailable||coverage.unconfigured?'partial':'fresh')
+      :coverage.delayed?'stale':'unavailable';
+    // Even fresh feeds are not a guarantee of no relevant incident or broader coverage.
+    coverage.canAllClear=false;
+  }
   const rank=i=>Number(i.matches.some(m=>priority.has(m.id)));
   result.incidents.items.sort((a,b)=>rank(b)-rank(a));
   return result;

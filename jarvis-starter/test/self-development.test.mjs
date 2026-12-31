@@ -59,3 +59,4 @@ test('draft criteria reject secrets, excessive size and protected files without 
 });
 
 
+test('RC base refuses automatic patch generation before model or publication',async()=>{const f=await fixture();const pkg=f.files.find(x=>x.path==='jarvis-starter/package.json');pkg.content=JSON.stringify({...JSON.parse(pkg.content),version:'11.0.0-rc.1'});await assert.rejects(f.work.prepare({...input,version:'11.0.1'}),/kunne ikke færdiggøres/);assert.deepEqual(f.counts(),{publications:0,model:0});});

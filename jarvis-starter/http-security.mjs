@@ -137,6 +137,10 @@ export function createHttpSecurity({
     return out;
   }
 
+  function isSessionEpochActive(epoch) {
+    return typeof epoch === 'string' && [...browserSessions.values()].some(s => s.sessionEpoch === epoch && s.expiresAt > Date.now());
+  }
+
   function revokeAllSessions() {
     const count = browserSessions.size;
     browserSessions.clear();
@@ -253,6 +257,7 @@ export function createHttpSecurity({
     createBrowserSession,
     deleteBrowserSession,
     listActiveSessions,
+    isSessionEpochActive,
     revokeAllSessions,
     isLoopbackPeer,
     isSecureRequest,

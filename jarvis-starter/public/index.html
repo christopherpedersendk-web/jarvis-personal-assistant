@@ -133,6 +133,71 @@
               <div id="start-focus-list" class="stack-sm" aria-live="polite"></div>
             </section>
 
+            <section id="start-pulse-card" class="card stack-sm" aria-labelledby="heading-start-pulse">
+              <div class="card-head">
+                <h2 id="heading-start-pulse">Proaktivt fra Pulse</h2>
+                <div class="row-actions">
+                  <span id="start-pulse-pill" class="pill pill-neutral">Henter …</span>
+                  <button id="start-pulse-check-btn" type="button" class="secondary compact-btn">Tjek nu</button>
+                  <a href="?view=home" data-view="home" class="ghost compact-btn start-link-btn">Åbn Pulse</a>
+                </div>
+              </div>
+              <div id="start-pulse-note" class="muted small-text" role="status" aria-live="polite"></div>
+              <div id="start-pulse-eval-panel" class="v11-eval-bar stack-xs" aria-label="7-dages privat Pulse-evaluering">
+                <div class="card-head">
+                  <strong>7-dages privat evaluering</strong>
+                  <span id="start-pulse-eval-pill" class="pill pill-neutral">Henter …</span>
+                </div>
+                <div id="start-pulse-eval-bar" class="muted small-text" role="status" aria-live="polite"></div>
+                <div id="start-pulse-eval-review" class="v11-activity-meta muted small-text" aria-live="polite"></div>
+                <div id="start-pulse-eval-topics" class="row-actions" role="group" aria-label="Vælg emner til evaluering"></div>
+                <div id="start-pulse-eval-actions" class="row-actions"></div>
+              </div>
+              <div id="start-pulse-undo" class="row-actions hidden" role="status" aria-live="polite"></div>
+              <div id="start-pulse-list" class="stack-sm" aria-live="polite"></div>
+            </section>
+
+            <section id="start-intelligence-card" class="card stack-sm" aria-labelledby="heading-start-intelligence">
+              <div class="card-head">
+                <h2 id="heading-start-intelligence">Overvågning &amp; indsigt</h2>
+                <span id="start-intel-pill" class="pill pill-neutral">v11.0</span>
+              </div>
+              <div id="start-intel-grid" class="v11-intel-grid" aria-live="polite">
+                <article id="start-intel-company" class="v11-intel-tile stack-xs">
+                  <div class="card-head">
+                    <strong>Virksomheder</strong>
+                    <span id="start-intel-company-pill" class="pill pill-neutral">Henter …</span>
+                  </div>
+                  <div id="start-intel-company-body" class="muted small-text"></div>
+                  <a href="?view=agents&amp;tab=settings" data-view="agents" data-tab="settings" class="ghost compact-btn start-link-btn">Åbn overvågning</a>
+                </article>
+                <article id="start-intel-security" class="v11-intel-tile stack-xs">
+                  <div class="card-head">
+                    <strong>Sikkerhed</strong>
+                    <span id="start-intel-security-pill" class="pill pill-neutral">Henter …</span>
+                  </div>
+                  <div id="start-intel-security-body" class="muted small-text"></div>
+                  <a href="?view=agents&amp;tab=security" data-view="agents" data-tab="security" class="ghost compact-btn start-link-btn">Åbn sikkerhed</a>
+                </article>
+                <article id="start-intel-nordic" class="v11-intel-tile stack-xs">
+                  <div class="card-head">
+                    <strong>Nordisk revision</strong>
+                    <span id="start-intel-nordic-pill" class="pill pill-neutral">Henter …</span>
+                  </div>
+                  <div id="start-intel-nordic-body" class="muted small-text"></div>
+                  <a href="?view=agents&amp;tab=settings" data-view="agents" data-tab="settings" class="ghost compact-btn start-link-btn">Åbn faglig briefing</a>
+                </article>
+                <article id="start-intel-news" class="v11-intel-tile stack-xs">
+                  <div class="card-head">
+                    <strong>Nyheder &amp; emner</strong>
+                    <span id="start-intel-news-pill" class="pill pill-neutral">Henter …</span>
+                  </div>
+                  <div id="start-intel-news-body" class="muted small-text"></div>
+                  <a href="?view=agents&amp;tab=integrations" data-view="agents" data-tab="integrations" class="ghost compact-btn start-link-btn">Åbn emnebriefings</a>
+                </article>
+              </div>
+            </section>
+
             <section id="start-ask-section" class="card stack-sm" aria-labelledby="heading-start-ask">
               <div class="card-head">
                 <h2 id="heading-start-ask">Spørg Astinus</h2>
@@ -150,6 +215,18 @@
                 <span id="start-approvals-pill" class="pill pill-neutral mono-data">Henter …</span>
               </div>
               <div id="start-approvals-body" class="stack-sm"></div>
+            </section>
+
+            <section id="start-activity-card" class="card stack-sm" aria-labelledby="heading-start-activity">
+              <div class="card-head">
+                <h2 id="heading-start-activity">Agentaktivitet</h2>
+                <span id="start-activity-pill" class="pill pill-neutral mono-data">Henter …</span>
+              </div>
+              <div id="start-activity-list" class="stack-xs" aria-live="polite"></div>
+              <div class="row-actions">
+                <a href="?view=agents" data-view="agents" class="ghost compact-btn start-link-btn">Alle opgaver &amp; værktøjer</a>
+                <a href="?view=home&amp;attention=1" data-view="home" data-attention="1" class="ghost compact-btn start-link-btn">Kvitteringer</a>
+              </div>
             </section>
 
             <section id="start-shortcuts-card" class="card stack-sm" aria-labelledby="heading-start-shortcuts">
@@ -858,6 +935,31 @@
 
         <!-- Agents Sub-screen 1: Overview, Skills, Playbooks, Subagents, Automations & Archive -->
         <div id="agents-tab-overview" class="agents-tab-panel stack-lg" data-agents-tab-panel="overview" role="tabpanel" aria-labelledby="tab-btn-agents-overview">
+          <section id="agents-activity-card" class="card stack-md" aria-labelledby="heading-agents-activity">
+            <div class="card-head">
+              <h2 id="heading-agents-activity">Aktive opgaver, værktøjsbrug &amp; resultater</h2>
+              <div class="row-actions">
+                <span id="agents-activity-pill" class="pill pill-neutral mono-data">Henter …</span>
+                <button id="agents-activity-refresh" type="button" class="secondary compact-btn">Opdater aktivitet</button>
+              </div>
+            </div>
+            <div id="agents-activity-summary" class="muted small-text" role="status" aria-live="polite"></div>
+            <div class="row-actions">
+              <label class="sr-only" for="agents-activity-search">Søg i agentaktivitet eller kvitterings-ID</label>
+              <input id="agents-activity-search" type="search" maxlength="100" autocomplete="off" placeholder="Filtrér på opgave, agent eller ID (fx calendar:one) …">
+              <div id="agents-activity-filters" class="row-actions" role="group" aria-label="Filtrér agentaktivitet">
+                <button type="button" class="secondary compact-btn active" data-activity-filter="all" aria-pressed="true">Alle</button>
+                <button type="button" class="secondary compact-btn" data-activity-filter="active" aria-pressed="false">Aktive</button>
+                <button type="button" class="secondary compact-btn" data-activity-filter="hub" aria-pressed="false">Opgaver</button>
+                <button type="button" class="secondary compact-btn" data-activity-filter="receipts" aria-pressed="false">Kvitteringer</button>
+              </div>
+            </div>
+            <div id="agents-activity-list" class="stack-sm" aria-live="polite"></div>
+            <div class="row-actions">
+              <a href="?view=home&amp;attention=1" data-view="home" data-attention="1" class="secondary compact-btn start-link-btn">Åbn beslutninger &amp; kvitteringer</a>
+            </div>
+          </section>
+
           <section class="stack-md">
             <h2 class="section-title">Agenter &amp; Funktioner</h2>
             <div id="agents-overview-grid" class="agents-grid"></div>
@@ -1576,6 +1678,49 @@
               </form>
               <div id="kiosk-token-notice" class="stack-sm"></div>
               <div id="kiosk-devices-list" class="stack-sm"></div>
+
+              <section id="kiosk-esp32-approval-card" class="v11-esp32-boundary stack-xs" aria-labelledby="heading-kiosk-esp32-approval">
+                <div class="card-head">
+                  <h3 id="heading-kiosk-esp32-approval">ESP32 godkendelsesflow &amp; påmindelser (v11.0)</h3>
+                  <span id="kiosk-esp32-approval-pill" class="pill pill-neutral">Kun visning · afventer backend</span>
+                </div>
+                <div class="muted small-text"><strong>Låst delt skærm:</strong> <code>approvals_badge</code> viser kun antal afventende beslutninger (skrivebeskyttet). Interaktiv godkendelse/afvisning og lokal PIN er bevidst deaktiveret, indtil Codex leverer revideret kortlivet enheds- og forslags-challenge.</div>
+                <div id="kiosk-esp32-approval-states" class="v11-activity-meta" aria-label="Forberedte ESP32 godkendelsestilstande (skrivebeskyttet forhåndsvisning)">
+                  <span class="pill pill-neutral">Låst</span>
+                  <span class="pill pill-yellow">Afventer ejerbekræftelse</span>
+                  <span class="pill pill-green">Godkendt</span>
+                  <span class="pill pill-neutral">Afvist</span>
+                  <span class="pill pill-neutral">Udløbet</span>
+                  <span class="pill pill-red">Ukendt resultat</span>
+                </div>
+                <div class="muted small-text"><strong>Påmindelser (Husk):</strong> Kvittering af husstandspåmindelse på kiosk er adskilt fra opgaveafslutning og godkendelse. Sonos-svar og Hue-tilstand skelnes fra fysisk aflæsning.</div>
+                <form id="kiosk-owner-review-form" class="stack-xs" aria-label="C32-K telefonbekræftelse til 4-tommer skærm">
+                  <div class="fields-grid">
+                    <label class="field">
+                      <span>Skærm-ID (kræver act:approvals)</span>
+                      <input id="kiosk-review-device-id" type="text" maxlength="80" autocomplete="off" placeholder="fx kiosk-entre">
+                    </label>
+                    <label class="field">
+                      <span>Måltidsforslag-ID (kun meal-review)</span>
+                      <input id="kiosk-review-proposal-id" type="text" maxlength="80" autocomplete="off" placeholder="fx meal:123">
+                    </label>
+                    <label class="field">
+                      <span>Engangskode fra skærm (aldrig i URL)</span>
+                      <input id="kiosk-review-code" type="text" maxlength="32" autocomplete="off" placeholder="Indtast engangskode">
+                    </label>
+                  </div>
+                  <label class="checkbox-row">
+                    <input id="kiosk-review-consent" type="checkbox">
+                    <span>Jeg bekræfter skærm, forslag og at godkendelse kun registrerer <code>approved_not_executed</code> (ingen udførelse).</span>
+                  </label>
+                  <div id="kiosk-review-status" class="muted small-text" role="status" aria-live="polite"></div>
+                  <div class="row-actions">
+                    <button id="kiosk-review-authorize-btn" type="submit" class="primary compact-btn">Godkend visning på skærm</button>
+                    <button id="kiosk-review-clear-btn" type="button" class="ghost compact-btn">Annullér / Ryd</button>
+                    <a href="?view=home&amp;attention=1" data-view="home" data-attention="1" class="secondary compact-btn start-link-btn">Fortsæt på telefonen (Web UI)</a>
+                  </div>
+                </form>
+              </section>
             </div>
 
             <!-- Area D: Advanced Hardware, Timing, Night Mode & ESPHome YAML -->

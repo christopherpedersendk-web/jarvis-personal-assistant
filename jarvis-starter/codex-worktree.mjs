@@ -77,7 +77,7 @@ export class CodexWorktrees{
   for(const entry of stdout.split('\0').filter(Boolean)){const status=entry.slice(0,2),path=entry.slice(3);if(![' M','M ','??','AM','A '].includes(status)||!codexWritable(row.id,path))throw Error('Ændringer uden for det godkendte filscope blokerer publicering.');paths.push(path);}
   if(paths.length>20)throw Error('For mange ændrede filer.');
   const files=[];for(const path of paths.sort())files.push(await this.read(row,path));
-  const packageJson=JSON.parse((await this.run(['show',row.baseSha+':jarvis-starter/package.json'])).stdout);const v=packageJson.version.split('.').map(Number);packageJson.version=`${v[0]}.${v[1]}.${v[2]+1}`;
+  const packageJson=JSON.parse((await this.run(['show',row.baseSha+':jarvis-starter/package.json'])).stdout);if(!/^\d+\.\d+\.\d+$/.test(packageJson.version))throw Error('Automatisk næste patch kræver en stabil grundversion.');const v=packageJson.version.split('.').map(Number);packageJson.version=`${v[0]}.${v[1]}.${v[2]+1}`;
   return {files,hash:digest(files.map(f=>[f.path,f.sha256])),summary:files.map(f=>f.path).join('\n')||'Ingen kodeændringer.',packageJson};
  }
  async test(row){

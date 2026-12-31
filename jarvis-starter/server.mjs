@@ -45,6 +45,7 @@ import { createV820HouseholdAutomationRoutes } from './routes/v820-household-aut
 import { MetricsRegistry, createStructuredLogger, runWithRequestContext } from './observability.mjs';
 import { HighChurnStore } from './high-churn-store.mjs';
 import { runDoctor } from './scripts/doctor.mjs';
+import { createKioskOwnerReview, createKioskOwnerReviewRoutes, kioskDeviceIdentity } from './kiosk-owner-review.mjs';
 import { createKioskAndSiriHandler } from './routes/kiosk-and-siri.mjs';
 import { AgentHubService, handleAgentCommand } from './agent-hub.mjs';
 import { AgentLearningBridge } from './agent-learning.mjs';
@@ -138,9 +139,11 @@ import { IncrementalSemanticIndex } from './semantic-index.mjs';
 import { redactSecrets, rejectSecrets, requireCloudProvider, localProvidersOnly, webChatLocalOnly } from './privacy.mjs';
 import { pricePreview } from './price-preview.mjs';
 import {createPortfolioStorage} from './portfolio-storage.mjs';
+import {publicSources,expandedPublicSources} from './professional-sources.mjs';
 import {professionalBriefing} from './professional-briefing.mjs';
-import {professionalReplay} from './professional-replay.mjs';
+import {professionalReplay, professionalLive} from './professional-replay.mjs';
 import { preferences as ownerPreferences, previewPulse, decidePreview } from './private-pulse.mjs';
+import { evaluationView, changeEvaluation, sampleDue, recordSample, recordFeedback, expiredEvaluation } from './pulse-evaluation.mjs';
 import { PersonalClaims, ownerChoice } from './personal-claims.mjs';
 import { FollowUpCases } from './follow-up-cases.mjs';
 import { PersonalTasks } from './personal-tasks.mjs';
@@ -344,13 +347,19 @@ const privatePortfolio = createPortfolioStorage({
   previous:[process.env.ASTINUS_SECRETS_PREVIOUS_KEY,accessToken].filter(Boolean),
 });
 privatePortfolio.initialize(state);
-const replayEnabled = process.env.ASTINUS_PROFESSIONAL_REPLAY === 'yes';
+const replayRequested = process.env.ASTINUS_PROFESSIONAL_REPLAY === 'yes';
+const liveRequested = process.env.ASTINUS_PROFESSIONAL_LIVE === 'yes';
+const replayEnabled = replayRequested && !liveRequested;
+const professionalLiveEnabled = liveRequested && !replayRequested;
+const professionalSources = professionalLiveEnabled && process.env.ASTINUS_PROFESSIONAL_EXPANDED === 'yes' ? expandedPublicSources : publicSources;
+const professionalLiveAllowed = () => !localProvidersOnly() && !webChatLocalOnly();
 const stateStore = new DurableState({ initial: state,
   write: (snapshot, files) => writeStateBundle(dirname(dataPath), snapshot, files),
   normalize: snapshot => {
     snapshot.history = snapshot.history.slice(-200);
     snapshot.actionJournal = retainActionJournal(snapshot.actionJournal);
     snapshot.schemaVersion = STATE_SCHEMA_VERSION;
+    if (expiredEvaluation(snapshot.pulseEvaluation)) delete snapshot.pulseEvaluation;
   },
 });
 state = stateStore.state;
@@ -436,6 +445,7 @@ const {
   createBrowserSession,
   deleteBrowserSession,
   listActiveSessions,
+  isSessionEpochActive,
   revokeAllSessions,
   isSecureRequest,
   sessionCookieHeader,
@@ -3601,6 +3611,25 @@ async function buildLiveKioskSnapshot({ device = null, layout = null, includeMed
   });
 }
 
+const kioskReview = createKioskOwnerReview({
+  enabled: () => process.env.ASTINUS_KIOSK_OWNER_REVIEW === 'yes',
+  allowed: () => !localProvidersOnly() && !webChatLocalOnly(),
+  control: providerControl,
+  deviceCurrent: device => {
+    const current = configVault.getKioskDeviceInternal(device.id);
+    return current?.scopes.includes('act:approvals') && kioskDeviceIdentity(current,current.token)?.fingerprint === device.fingerprint;
+  },
+  ownerCurrent: isSessionEpochActive,
+  findProposal: id => state.approvals.find(item => item.id === id),
+  preview: id => secretary.mealPreview(id),
+  decide: (...args) => secretary.decideAction(...args),
+  transact: fn => mutateV5(['approvals'],fn),
+});
+const kioskOwnerReviewRoute = createKioskOwnerReviewRoutes({
+  review:kioskReview,vault:configVault,secure:isSecureRequest,session:activeBrowserSession,
+  sameOrigin:sameOriginMutationAllowed,rate:checkRateLimit,ip:clientIpKey,json,bodyJson,
+});
+
 const kioskAndSiri = createKioskAndSiriHandler({
   json,
   headers,
@@ -3693,6 +3722,7 @@ async function route(req, res) {
     }
   }
 
+  if (await kioskOwnerReviewRoute(req,res,path)) return;
   if (await kioskAndSiri.handleMainEdgeRoutes(req, res, path)) return;
   if (await agentHubRoutes.handlePublicPeerRoutes(req, res, path)) return;
 
@@ -3807,10 +3837,34 @@ async function route(req, res) {
       if (req.url.includes('?')) return json(res,400,{error:'Ingen søgeparametre.'});
       try {
         const view=professionalBriefing({portfolio:privatePortfolio.read(state),
-          cache:state.professionalEvidence,enabled:replayEnabled && !providerControl.isStopped()});
+          cache:professionalLiveEnabled?state.professionalLiveEvidence:state.professionalEvidence,
+          live:professionalLiveEnabled,sources:professionalSources,enabled:!providerControl.isStopped() &&
+            (replayEnabled || (professionalLiveEnabled && professionalLiveAllowed()))});
         return json(res,200,view);
       } catch {
         return json(res,503,{error:'Faglig briefing er midlertidigt utilgængelig.'});
+      }
+    }
+    if (path === '/api/assistant/pulse-evaluation') {
+      res.setHeader('Cache-Control','private, no-store');
+      if (req.url.includes('?')) return json(res,400,{error:'Ingen søgeparametre.'});
+      if (req.method === 'GET') return json(res,200,evaluationView(state.pulseEvaluation));
+      if (req.method !== 'POST') return json(res,405,{error:'Ugyldig metode.'});
+      let input;
+      try { input=await bodyJson(req,2048); } catch { return json(res,400,{error:'Ugyldig anmodning.'}); }
+      try {
+        const view=await mutateV5(['pulseEvaluation'],async()=>{
+          const now=Date.now();
+          const next=changeEvaluation(state.pulseEvaluation,input,now,providerControl.isStopped());
+          if (next===null) delete state.pulseEvaluation;
+          else state.pulseEvaluation=next;
+          await save();
+          return evaluationView(state.pulseEvaluation,now);
+        });
+        return json(res,200,view);
+      } catch (error) {
+        const status=[400,409].includes(error.status)?error.status:503;
+        return json(res,status,{error:'Kunne ikke ændre privat Pulse-evaluering.'});
       }
     }
     if (['/api/assistant/preferences','/api/assistant/watchlist','/api/assistant/pulse-preview'].includes(path)) {
@@ -3824,7 +3878,14 @@ async function route(req, res) {
         if (watch && input?.confirm !== true) return json(res,200,privatePortfolio.change(state,input));
         const result = await mutateV5([watch ? 'ownerWatchlist' : 'previewDecisions'],async()=>{
           if (watch) privatePortfolio.change(state,input);
-          else state.previewDecisions = decidePreview(state,shadowCheck(),input);
+          else {
+            const view=shadowCheck();
+            state.previewDecisions = decidePreview(state,view,input);
+            const item=(input.action==='undo'?view.hidden:view.items).find(r=>r.id===input.id);
+            const current=state.pulseEvaluation;
+            const updated=recordFeedback(current,item,input.action,Date.parse(view.checkedAt));
+            if (updated!==current) state.pulseEvaluation=updated;
+          }
           await save();
           return watch ? privatePortfolio.read(state) : shadowCheck();
         });
@@ -4155,7 +4216,10 @@ reminders.tick().catch(error => logError('Påmindelsesfejl:', error));
 }
 const refreshProfessional = professionalReplay({enabled:replayEnabled,directory:dirname(dataPath),
   state,control:providerControl,transact:mutateV5,save});
+const refreshProfessionalLive = professionalLive({enabled:professionalLiveEnabled,allowed:professionalLiveAllowed,sources:professionalSources,
+  state,control:providerControl,transact:mutateV5,save});
 function refreshPrivatePreview() {
+  refreshProfessionalLive().catch(()=>logError('Faglig briefing:',new Error('Live-opdatering mislykkedes.')));
   refreshProfessional().catch(()=>logError('Faglig briefing:',new Error('Opdatering mislykkedes.')));
 }
 const proactiveTimer = setInterval(() => {
@@ -4235,7 +4299,22 @@ const passwordSentinelTimer = setInterval(() => {
 }, 15 * 60_000);
 passwordSentinelTimer.unref?.();
 
+async function recordPrivatePulseEvaluation() {
+  const now=Date.now();
+  if (!expiredEvaluation(state.pulseEvaluation,now) && (providerControl.isStopped() || !sampleDue(state.pulseEvaluation,now))) return;
+  await mutateV5(['pulseEvaluation'],async()=>{
+    const now=Date.now(),record=state.pulseEvaluation;
+    if (expiredEvaluation(record,now)) { delete state.pulseEvaluation; await save(); return; }
+    if (providerControl.isStopped() || !sampleDue(record,now)) return;
+    let view;
+    try { view=shadowCheck(); } catch { view=null; }
+    state.pulseEvaluation=recordSample(record,view,now);
+    await save();
+  });
+}
+
 async function runPulseCheckIn() {
+  try { await recordPrivatePulseEvaluation(); } catch (error) { logError('Privat Pulse-evaluering:',error); }
   if (!providerControl.isStopped() && (!lastShadowCheck?.nextCheckAt ||
       Date.now() >= Date.parse(lastShadowCheck.nextCheckAt) || Date.now() < Date.parse(lastShadowCheck.checkedAt))) {
     try { shadowCheck(); } catch { lastShadowCheck = null; }

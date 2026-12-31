@@ -34,7 +34,7 @@ export function decisionFeed(state, now = Date.now(), withTimes = false) {
       const missingReceipt = kind === 'calendar' && item.status === 'created' && !item.eventId;
       const status = expired ? 'expired' : open ? 'pending' : missingReceipt ? 'unknown' : item.status;
       if (status !== 'pending' && !Object.hasOwn(outcomes, status)) continue;
-      const channel = ['web', 'discord', 'automatic'].includes(item.decisionChannel) ? item.decisionChannel : null;
+      const channel = ['web', 'discord', 'automatic', 'kiosk'].includes(item.decisionChannel) ? item.decisionChannel : null;
       const at = status === 'expired' ? item.expiresAt : item.decidedAt || item.approvedAt || item.declinedAt || item.executedAt;
       const title = kind === 'approval' || kind === 'playbook' ? item.title : kind === 'grocery' ? item.storeLabel : '';
       const result = status === 'pending' ? 'Afventer' : kind === 'grocery' && status === 'completed'
