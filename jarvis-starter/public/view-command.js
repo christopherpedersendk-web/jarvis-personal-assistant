@@ -4388,7 +4388,8 @@
 
   function mount({ isStartActive, isAgentsActive } = {}) {
     let generation = 0;
-    let pulseActionSeq = 0;
+    let pulseReqSeq = 0;
+    let pulseCheckOwner = 0;
     let pulseActionBusy = false;
     let pulseUndoState = null;
     let latestPulsePayload = null;
@@ -4657,8 +4658,11 @@
         if (latestPulsePayload) renderStartPulse(latestPulsePayload, null);
         return;
       }
-      const reqSeq = ++pulseActionSeq;
+      const reqSeq = ++pulseReqSeq;
       const reqGen = generation;
+      pulseCheckOwner = 0;
+      const checkBtn = byId('start-pulse-check-btn');
+      if (checkBtn) checkBtn.disabled = false;
       pulseActionBusy = true;
       if (latestPulsePayload) renderStartPulse(latestPulsePayload, null);
       try {
@@ -4666,7 +4670,7 @@
           method: 'POST',
           body: JSON.stringify({ id, action: actionName }),
         });
-        if (reqSeq !== pulseActionSeq || reqGen !== generation || sessionToken !== getToken() || !getToken()) return;
+        if (reqSeq !== pulseReqSeq || reqGen !== generation || sessionToken !== getToken() || !getToken()) return;
         pulseActionBusy = false;
         if (actionName === 'undo') {
           pulseUndoState = null;
@@ -4683,7 +4687,7 @@
         renderStartPulse(res, null);
         document.dispatchEvent(new CustomEvent('jarvis:pulse-preview-updated', { detail: { payload: res, source: 'start' } }));
       } catch (err) {
-        if (reqSeq !== pulseActionSeq || reqGen !== generation || sessionToken !== getToken() || !getToken()) return;
+        if (reqSeq !== pulseReqSeq || reqGen !== generation || sessionToken !== getToken() || !getToken()) return;
         pulseActionBusy = false;
         if (Number(err?.status) === 401 || Number(err?.status) === 403) {
           renderStartPulse(null, err);
@@ -4944,6 +4948,10 @@
       const sessionToken = getToken();
       if (!sessionToken) return;
       const reqGen = ++generation;
+      const pulseSeq = ++pulseReqSeq;
+      pulseCheckOwner = 0;
+      const checkBtn = byId('start-pulse-check-btn');
+      if (checkBtn) checkBtn.disabled = false;
       const [pulseRes, actionsRes, hubRes, watchlistRes, securityRes, topicsRes] = await Promise.allSettled([
         api('/api/assistant/pulse-preview'),
         api('/api/actions/history'),
@@ -4954,8 +4962,10 @@
       ]);
       if (reqGen !== generation || sessionToken !== getToken() || !getToken()) return;
 
-      if (pulseRes.status === 'fulfilled') renderStartPulse(pulseRes.value, null);
-      else renderStartPulse(null, pulseRes.reason || new Error('Pulse utilgængelig'));
+      if (pulseSeq === pulseReqSeq) {
+        if (pulseRes.status === 'fulfilled') renderStartPulse(pulseRes.value, null);
+        else renderStartPulse(null, pulseRes.reason || new Error('Pulse utilgængelig'));
+      }
 
       renderActivityTargets({
         actionsData: actionsRes.status === 'fulfilled' ? actionsRes.value : null,
@@ -4990,7 +5000,8 @@
 
     function clearState() {
       generation += 1;
-      pulseActionSeq += 1;
+      pulseReqSeq += 1;
+      pulseCheckOwner = 0;
       pulseActionBusy = false;
       pulseUndoState = null;
       latestPulsePayload = null;
@@ -4998,6 +5009,9 @@
       latestActivityState = { actionsData: null, hubData: null, actionsError: null, hubError: null };
       activityFilter = 'all';
       activityQuery = '';
+
+      const checkBtn = byId('start-pulse-check-btn');
+      if (checkBtn) checkBtn.disabled = false;
 
       byId('start-pulse-list')?.replaceChildren();
       const pNote = byId('start-pulse-note');
@@ -5031,19 +5045,24 @@
     });
     byId('start-pulse-check-btn')?.addEventListener('click', async () => {
       const sessionToken = getToken();
-      if (!sessionToken || !isStartActive?.()) return;
+      if (!sessionToken || !isStartActive?.() || pulseCheckOwner !== 0 || pulseActionBusy) return;
       const reqGen = generation;
+      const reqSeq = ++pulseReqSeq;
+      pulseCheckOwner = reqSeq;
       const btn = byId('start-pulse-check-btn');
       if (btn) btn.disabled = true;
       try {
         const res = await api('/api/assistant/pulse-preview');
-        if (reqGen !== generation || sessionToken !== getToken() || !getToken()) return;
+        if (reqSeq !== pulseReqSeq || reqGen !== generation || sessionToken !== getToken() || !getToken()) return;
         renderStartPulse(res, null);
       } catch (err) {
-        if (reqGen !== generation || sessionToken !== getToken() || !getToken()) return;
+        if (reqSeq !== pulseReqSeq || reqGen !== generation || sessionToken !== getToken() || !getToken()) return;
         renderStartPulse(null, err);
       } finally {
-        if (btn && reqGen === generation) btn.disabled = false;
+        if (pulseCheckOwner === reqSeq) {
+          pulseCheckOwner = 0;
+          if (btn) btn.disabled = false;
+        }
       }
     });
     byId('agents-activity-refresh')?.addEventListener('click', () => {

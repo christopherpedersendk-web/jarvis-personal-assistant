@@ -78,7 +78,7 @@ function makeNode(tag = 'div', id = '') {
 
 function mountV11Harness({ apiImpl, token = 'cookie-session:v11', startActive = true, agentsActive = false } = {}) {
   const ids = [
-    'start-pulse-pill', 'start-pulse-note', 'start-pulse-undo', 'start-pulse-list',
+    'start-pulse-pill', 'start-pulse-note', 'start-pulse-eval-bar', 'start-pulse-check-btn', 'start-pulse-undo', 'start-pulse-list',
     'start-activity-pill', 'start-activity-list',
     'start-intel-pill',
     'start-intel-company-pill', 'start-intel-company-body',
@@ -418,4 +418,102 @@ test('V11-CONTRACT-02 (2): Pulse suggestion with short expiresAt hides synchrono
   hub.clearState();
   assert.equal(nodes.get('start-pulse-pill').textContent, 'Henter …');
 });
+
+test('V11-CONTRACT-03 (1): Tjek nu button unlocks cleanly after logout/relogin/refreshStart even when old GET resolves late', async () => {
+  let resolveOldGet;
+  let getCount = 0;
+  const apiImpl = async (url) => {
+    if (url === '/api/assistant/pulse-preview') {
+      getCount += 1;
+      if (getCount === 1) {
+        return new Promise(resolve => { resolveOldGet = resolve; });
+      }
+      return { shadow: true, selection: { status: 'no_suggestion' }, items: [] };
+    }
+    if (url === '/api/actions/history') return { total: 0, actions: [] };
+    if (url === '/api/agent-hub') return { ok: true, hub: { tasks: [] } };
+    if (url === '/api/assistant/watchlist') return { items: [] };
+    if (url === '/api/security/audit?limit=5') return { ok: true, events: [] };
+    if (url === '/api/topics') return { topics: [] };
+    throw new Error(`Unexpected URL: ${url}`);
+  };
+  const { hub, nodes, setToken } = mountV11Harness({ apiImpl, token: 'cookie-session:s1' });
+  const checkBtn = nodes.get('start-pulse-check-btn');
+
+  // Click Tjek nu -> pending GET disables button
+  checkBtn.click();
+  assert.equal(checkBtn.disabled, true);
+  assert.ok(typeof resolveOldGet === 'function');
+
+  // Logout (clearState), relogin with new session, refreshStart
+  setToken('');
+  hub.clearState();
+  assert.equal(checkBtn.disabled, false, 'clearState must re-enable Tjek nu button');
+
+  setToken('cookie-session:s2');
+  await hub.refreshStart();
+  assert.equal(checkBtn.disabled, false, 'New session Tjek nu button must remain enabled');
+
+  // Resolve stale GET from session 1 -> must not touch UI or disable button
+  resolveOldGet({ shadow: true, selection: { status: 'suggestion' }, items: [{ id: 'stale-1', title: 'Stale session item' }] });
+  await new Promise(r => setTimeout(r, 15));
+  assert.equal(checkBtn.disabled, false);
+  assert.equal(nodes.get('start-pulse-list').children.length, 0);
+});
+
+test('V11-CONTRACT-03 (2): delayed manual Tjek nu GET cannot resurrect a suggestion handled by POST Udført or superseded by refreshStart', async () => {
+  let resolveDelayedManualGet;
+  let manualGetTriggered = false;
+  const apiImpl = async (url, opts) => {
+    if (url === '/api/assistant/pulse-preview' && opts?.method === 'POST') {
+      return { shadow: true, selection: { status: 'handled' }, items: [] };
+    }
+    if (url === '/api/assistant/pulse-preview') {
+      if (manualGetTriggered) {
+        manualGetTriggered = false;
+        return new Promise(resolve => { resolveDelayedManualGet = resolve; });
+      }
+      return {
+        shadow: true,
+        selection: { status: 'suggestion' },
+        items: [{ id: 's1', title: 'Husk regntøj', urgency: 'high' }],
+      };
+    }
+    if (url === '/api/actions/history') return { total: 0, actions: [] };
+    if (url === '/api/agent-hub') return { ok: true, hub: { tasks: [] } };
+    if (url === '/api/assistant/watchlist') return { items: [] };
+    if (url === '/api/security/audit?limit=5') return { ok: true, events: [] };
+    if (url === '/api/topics') return { topics: [] };
+    throw new Error(`Unexpected URL: ${url}`);
+  };
+
+  const { hub, nodes } = mountV11Harness({ apiImpl });
+  await hub.refreshStart();
+  assert.equal(nodes.get('start-pulse-list').children.length, 1);
+
+  // Trigger manual Tjek nu with delayed GET returning old suggestion
+  manualGetTriggered = true;
+  nodes.get('start-pulse-check-btn').click();
+  assert.ok(typeof resolveDelayedManualGet === 'function');
+
+  // Click Udført -> POST resolves as handled with 0 items
+  const completeBtn = nodes.get('start-pulse-list').findAll(n => n.tagName === 'BUTTON' && /Udført/.test(n.textContent))[0];
+  assert.ok(completeBtn);
+  completeBtn.click();
+  await new Promise(r => setTimeout(r, 15));
+  assert.equal(nodes.get('start-pulse-list').children.length, 0);
+  assert.equal(nodes.get('start-pulse-pill').textContent, 'Håndteret');
+
+  // Now resolve the older delayed manual GET -> MUST NOT resurrect the handled suggestion
+  resolveDelayedManualGet({
+    shadow: true,
+    selection: { status: 'suggestion' },
+    items: [{ id: 's1', title: 'Husk regntøj', urgency: 'high' }],
+  });
+  await new Promise(r => setTimeout(r, 15));
+  assert.equal(nodes.get('start-pulse-list').children.length, 0, 'Delayed manual GET must not resurrect handled item');
+  assert.equal(nodes.get('start-pulse-pill').textContent, 'Håndteret');
+  assert.equal(nodes.get('start-pulse-check-btn').disabled, false);
+});
+
 
