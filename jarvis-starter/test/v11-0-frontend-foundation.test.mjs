@@ -330,6 +330,7 @@ test('V11-CONTRACT-01 P0 security + P1 Agent Hub + Topics real backend contracts
   assert.match(nodes.get('start-pulse-note').textContent, /2 udskudt/);
   assert.match(nodes.get('start-pulse-list').textContent, /Hvorfor nu\? DMI melder regn/);
   assert.doesNotMatch(nodes.get('start-pulse-list').textContent, /champagne/);
+  hub.clearState();
 });
 
 test('V11-CONTRACT-01 partial-source failure distinguishes unavailable source from confirmed empty and preserves ESP32 boundary', async () => {
@@ -357,3 +358,64 @@ test('V11-CONTRACT-01 partial-source failure distinguishes unavailable source fr
   assert.match(html, /deaktiveret, indtil Codex/i);
   assert.match(persona, /ESP32 godkendelsesgrænse/);
 });
+
+test('V11-CONTRACT-02 (1): exact selection.status quiet_hours renders Stilletid and unknown enum fails closed', async () => {
+  let pulseResp = { selection: { status: 'quiet_hours' }, items: [{ id: 'q1', title: 'Should hide in quiet_hours' }] };
+  const apiImpl = async (url) => {
+    if (url === '/api/assistant/pulse-preview') return pulseResp;
+    if (url === '/api/actions/history') return { total: 0, actions: [] };
+    if (url === '/api/agent-hub') return { ok: true, hub: { tasks: [] } };
+    if (url === '/api/assistant/watchlist') return { items: [] };
+    if (url === '/api/security/audit?limit=5') return { ok: true, events: [] };
+    if (url === '/api/topics') return { topics: [] };
+    throw new Error(`Unexpected URL: ${url}`);
+  };
+  const { hub, nodes } = mountV11Harness({ apiImpl });
+  await hub.refreshStart();
+
+  assert.equal(nodes.get('start-pulse-pill').textContent, 'Stilletid');
+  assert.equal(nodes.get('start-pulse-list').children.length, 0, 'quiet_hours must hide items');
+
+  // Unknown backend selection.status must fail closed (Utilgængelig, zero items)
+  pulseResp = { selection: { status: 'future_unknown_mode' }, items: [{ id: 'u1', title: 'Must not show' }] };
+  await hub.refreshStart();
+  assert.equal(nodes.get('start-pulse-pill').textContent, 'Utilgængelig');
+  assert.match(nodes.get('start-pulse-pill').className, /pill-red/);
+  assert.equal(nodes.get('start-pulse-list').children.length, 0, 'Unknown selection.status must fail closed');
+});
+
+test('V11-CONTRACT-02 (2): Pulse suggestion with short expiresAt hides synchronously on timer without manual refresh and clears on logout', async () => {
+  const expiresAt = new Date(Date.now() + 60).toISOString();
+  const apiImpl = async (url) => {
+    if (url === '/api/assistant/pulse-preview') {
+      return {
+        shadow: true,
+        selection: { status: 'suggestion' },
+        items: [{ id: 'exp-1', title: 'Kortlivet nytårsforslag', urgency: 'medium', expiresAt }],
+      };
+    }
+    if (url === '/api/actions/history') return { total: 0, actions: [] };
+    if (url === '/api/agent-hub') return { ok: true, hub: { tasks: [] } };
+    if (url === '/api/assistant/watchlist') return { items: [] };
+    if (url === '/api/security/audit?limit=5') return { ok: true, events: [] };
+    if (url === '/api/topics') return { topics: [] };
+    throw new Error(`Unexpected URL: ${url}`);
+  };
+  const { hub, nodes, setToken } = mountV11Harness({ apiImpl });
+  await hub.refreshStart();
+
+  assert.equal(nodes.get('start-pulse-pill').textContent, '1 forslag');
+  assert.ok(nodes.get('start-pulse-list').findAll(n => n.tagName === 'BUTTON').length >= 3);
+
+  // Wait 150ms without manual refresh: timer must hide expired suggestion & buttons synchronously
+  await new Promise(r => setTimeout(r, 150));
+  assert.equal(nodes.get('start-pulse-list').children.length, 0, 'Expired Pulse item must disappear automatically');
+  assert.equal(nodes.get('start-pulse-list').findAll(n => n.tagName === 'BUTTON').length, 0, 'No expired decision buttons may remain');
+  assert.equal(nodes.get('start-pulse-pill').textContent, 'Ingen forslag');
+
+  // Cleanup on logout
+  setToken('');
+  hub.clearState();
+  assert.equal(nodes.get('start-pulse-pill').textContent, 'Henter …');
+});
+

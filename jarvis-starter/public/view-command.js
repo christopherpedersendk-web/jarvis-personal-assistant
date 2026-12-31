@@ -4392,9 +4392,65 @@
     let pulseActionBusy = false;
     let pulseUndoState = null;
     let latestPulsePayload = null;
+    let pulseExpiryTimer = null;
     let latestActivityState = { actionsData: null, hubData: null, actionsError: null, hubError: null };
     let activityFilter = 'all';
     let activityQuery = '';
+
+    const KNOWN_SELECTION_STATUSES = new Set([
+      '',
+      'suggestion',
+      'no_suggestion',
+      'none',
+      'handled',
+      'quiet_hours',
+      'quiet',
+      'paused',
+      'stopped',
+      'stale',
+      'unavailable',
+    ]);
+
+    function clearPulseExpiryTimer() {
+      if (pulseExpiryTimer) {
+        clearTimeout(pulseExpiryTimer);
+        pulseExpiryTimer = null;
+      }
+    }
+
+    function schedulePulseExpiryCheck(data) {
+      clearPulseExpiryTimer();
+      if (!data || !getToken()) return;
+      const rawItems = Array.isArray(data?.items) ? data.items
+        : (Array.isArray(data?.suggestions) ? data.suggestions : []);
+      const now = Date.now();
+      let earliestMs = Infinity;
+      for (const item of rawItems) {
+        if (!item?.expiresAt) continue;
+        const ts = Date.parse(item.expiresAt);
+        if (Number.isFinite(ts) && ts > now && ts < earliestMs) {
+          earliestMs = ts;
+        }
+      }
+      if (!Number.isFinite(earliestMs)) return;
+      const reqGen = generation;
+      const sessionToken = getToken();
+      const delay = Math.max(10, Math.min(earliestMs - now + 5, 2147483647));
+      pulseExpiryTimer = setTimeout(() => {
+        pulseExpiryTimer = null;
+        if (reqGen !== generation || sessionToken !== getToken() || !getToken()) return;
+        if (latestPulsePayload) {
+          if (pulseUndoState) {
+            const items = Array.isArray(latestPulsePayload?.items) ? latestPulsePayload.items
+              : (Array.isArray(latestPulsePayload?.suggestions) ? latestPulsePayload.suggestions : []);
+            const undoItem = items.find(i => String(i?.id || '') === String(pulseUndoState.id));
+            if (undoItem && isExpiredIso(undoItem.expiresAt)) pulseUndoState = null;
+          }
+          renderStartPulse(latestPulsePayload, null);
+        }
+      }, delay);
+      pulseExpiryTimer.unref?.();
+    }
 
     function renderPulseUndo() {
       const undoEl = byId('start-pulse-undo');
@@ -4422,8 +4478,11 @@
       const listEl = byId('start-pulse-list');
       if (!listEl) return;
 
+      clearPulseExpiryTimer();
+
       if (error || !data) {
         latestPulsePayload = null;
+        pulseUndoState = null;
         const code = Number(error?.status);
         setPill(pillEl, code === 404 ? 'neutral' : 'red', code === 404 ? 'Ikke aktiveret' : 'Utilgængelig');
         if (noteEl) {
@@ -4439,11 +4498,12 @@
       latestPulsePayload = data;
       const selStatus = String(data?.selection?.status || '').toLowerCase();
       const deferredCount = Number(data?.selection?.deferredCount || 0);
+      const unknownStatus = selStatus !== '' && !KNOWN_SELECTION_STATUSES.has(selStatus);
       const stopped = data?.stopped === true || selStatus === 'stopped';
       const paused = data?.enabled === false || data?.paused === true || selStatus === 'paused';
-      const quiet = data?.quietHours === true || selStatus === 'quiet';
+      const quiet = data?.quietHours === true || selStatus === 'quiet_hours' || selStatus === 'quiet';
       const stale = data?.stale === true || selStatus === 'stale';
-      const unavailable = data?.unavailable === true || selStatus === 'unavailable';
+      const unavailable = data?.unavailable === true || selStatus === 'unavailable' || unknownStatus;
       const handled = selStatus === 'handled';
 
       const timingBits = [];
@@ -4451,13 +4511,8 @@
       if (data?.nextCheckAt && formatTimeSafe(data.nextCheckAt)) timingBits.push(`Næste tjek ${formatTimeSafe(data.nextCheckAt)}`);
       const timingSuffix = timingBits.length ? ` · ${timingBits.join(' · ')}` : '';
 
-      const rawItems = Array.isArray(data?.items) ? data.items
-        : (Array.isArray(data?.suggestions) ? data.suggestions : []);
-      const visible = rawItems
-        .filter(item => item && item.title && !isExpiredIso(item.expiresAt))
-        .slice(0, 3);
-
       if (stopped) {
+        pulseUndoState = null;
         setPill(pillEl, 'red', 'Stoppet');
         if (noteEl) noteEl.textContent = `ASTINUS er sat på stop: proaktive forslag er sat på pause${timingSuffix}.`;
         listEl.replaceChildren();
@@ -4466,14 +4521,16 @@
       }
 
       if (unavailable) {
+        pulseUndoState = null;
         setPill(pillEl, 'red', 'Utilgængelig');
-        if (noteEl) noteEl.textContent = `Pulse-kilder er midlertidigt utilgængelige${timingSuffix}. Ingen kilder frikendes.`;
+        if (noteEl) noteEl.textContent = `Pulse-status er utilgængelig eller ukendt${timingSuffix}. Ingen kilder frikendes.`;
         listEl.replaceChildren();
         renderPulseUndo();
         return;
       }
 
       if (quiet) {
+        pulseUndoState = null;
         setPill(pillEl, 'neutral', 'Stilletid');
         if (noteEl) noteEl.textContent = `Stilletid aktiv: proaktive forslag holdes tilbage${timingSuffix}.`;
         listEl.replaceChildren();
@@ -4481,7 +4538,17 @@
         return;
       }
 
-      if (stale && visible.length === 0) {
+      if (paused) {
+        pulseUndoState = null;
+        setPill(pillEl, 'neutral', 'Pause');
+        if (noteEl) noteEl.textContent = `Pulse er på pause (privat forhåndsvisning)${timingSuffix}.`;
+        listEl.replaceChildren();
+        renderPulseUndo();
+        return;
+      }
+
+      if (stale) {
+        pulseUndoState = null;
         setPill(pillEl, 'yellow', 'Forældet');
         if (noteEl) noteEl.textContent = `Pulse-data er forældede${timingSuffix}. Opdater for at tjekke igen.`;
         listEl.replaceChildren();
@@ -4489,13 +4556,16 @@
         return;
       }
 
+      const rawItems = Array.isArray(data?.items) ? data.items
+        : (Array.isArray(data?.suggestions) ? data.suggestions : []);
+      const visible = rawItems
+        .filter(item => item && item.title && !isExpiredIso(item.expiresAt))
+        .slice(0, 3);
+
       if (visible.length === 0) {
         if (handled) {
           setPill(pillEl, 'green', 'Håndteret');
           if (noteEl) noteEl.textContent = `Aktuelle forslag er håndteret i denne forhåndsvisning${timingSuffix}.`;
-        } else if (paused) {
-          setPill(pillEl, 'neutral', 'Pause');
-          if (noteEl) noteEl.textContent = `Pulse er på pause (privat forhåndsvisning)${timingSuffix}.`;
         } else {
           setPill(pillEl, 'green', 'Ingen forslag');
           if (noteEl) noteEl.textContent = `Ingen aktive proaktive forslag lige nu${timingSuffix} — dette bekræfter ikke, at alle eksterne kilder er kontrolleret.`;
@@ -4506,7 +4576,7 @@
       }
 
       const deferredText = deferredCount > 0 ? ` · ${deferredCount} udskudt` : '';
-      setPill(pillEl, stale ? 'yellow' : 'yellow', `${visible.length} forslag`);
+      setPill(pillEl, 'yellow', `${visible.length} forslag`);
       if (noteEl) {
         noteEl.textContent = `Privat forhåndsvisning${deferredText}${timingSuffix} · beslutninger her gælder kun forhåndsvisningen og udfører aldrig eksterne handlinger.`;
       }
@@ -4533,19 +4603,19 @@
             type: 'button',
             class: 'secondary compact-btn',
             disabled: pulseActionBusy ? 'disabled' : null,
-            onClick: () => submitPulseFeedback(itemId, 'complete', String(item.title)),
+            onClick: () => submitPulseFeedback(itemId, 'complete', String(item.title), item.expiresAt),
           }, 'Udført'),
           el('button', {
             type: 'button',
             class: 'secondary compact-btn',
             disabled: pulseActionBusy ? 'disabled' : null,
-            onClick: () => submitPulseFeedback(itemId, 'snooze', String(item.title)),
+            onClick: () => submitPulseFeedback(itemId, 'snooze', String(item.title), item.expiresAt),
           }, 'Udsæt 2t'),
           el('button', {
             type: 'button',
             class: 'ghost compact-btn',
             disabled: pulseActionBusy ? 'disabled' : null,
-            onClick: () => submitPulseFeedback(itemId, 'dismiss', String(item.title)),
+            onClick: () => submitPulseFeedback(itemId, 'dismiss', String(item.title), item.expiresAt),
           }, 'Afvis'),
         ) : null;
 
@@ -4560,11 +4630,16 @@
         );
       }));
       renderPulseUndo();
+      schedulePulseExpiryCheck(data);
     }
 
-    async function submitPulseFeedback(id, actionName, title) {
+    async function submitPulseFeedback(id, actionName, title, expiresAt = null) {
       const sessionToken = getToken();
       if (!sessionToken || !id || pulseActionBusy) return;
+      if (actionName !== 'undo' && isExpiredIso(expiresAt)) {
+        if (latestPulsePayload) renderStartPulse(latestPulsePayload, null);
+        return;
+      }
       const reqSeq = ++pulseActionSeq;
       const reqGen = generation;
       pulseActionBusy = true;
@@ -4902,6 +4977,7 @@
       pulseActionBusy = false;
       pulseUndoState = null;
       latestPulsePayload = null;
+      clearPulseExpiryTimer();
       latestActivityState = { actionsData: null, hubData: null, actionsError: null, hubError: null };
       activityFilter = 'all';
       activityQuery = '';
@@ -4956,6 +5032,13 @@
     document.addEventListener('jarvis:pulse-preview-updated', event => {
       if (event?.detail?.source === 'start' || !getToken()) return;
       if (event?.detail?.payload) renderStartPulse(event.detail.payload, null);
+    });
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState !== 'visible' || !getToken() || !isStartActive?.()) return;
+      if (latestPulsePayload) {
+        renderStartPulse(latestPulsePayload, null);
+      }
     });
 
     return Object.freeze({
