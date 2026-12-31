@@ -149,6 +149,7 @@
                   <span id="start-pulse-eval-pill" class="pill pill-neutral">Henter …</span>
                 </div>
                 <div id="start-pulse-eval-bar" class="muted small-text" role="status" aria-live="polite"></div>
+                <div id="start-pulse-eval-review" class="v11-activity-meta muted small-text" aria-live="polite"></div>
                 <div id="start-pulse-eval-topics" class="row-actions" role="group" aria-label="Vælg emner til evaluering"></div>
                 <div id="start-pulse-eval-actions" class="row-actions"></div>
               </div>
@@ -181,9 +182,9 @@
                 <article id="start-intel-nordic" class="v11-intel-tile stack-xs">
                   <div class="card-head">
                     <strong>Nordisk revision</strong>
-                    <span id="start-intel-nordic-pill" class="pill pill-neutral">Privat briefing</span>
+                    <span id="start-intel-nordic-pill" class="pill pill-neutral">Henter …</span>
                   </div>
-                  <div id="start-intel-nordic-body" class="muted small-text">DK, SE, NO, FI &amp; IS · åbn faglig morgenbriefing for verificerede kilder og høringsfrister.</div>
+                  <div id="start-intel-nordic-body" class="muted small-text"></div>
                   <a href="?view=agents&amp;tab=settings" data-view="agents" data-tab="settings" class="ghost compact-btn start-link-btn">Åbn faglig briefing</a>
                 </article>
                 <article id="start-intel-news" class="v11-intel-tile stack-xs">
@@ -1684,6 +1685,14 @@
                   <span id="kiosk-esp32-approval-pill" class="pill pill-neutral">Kun visning · afventer backend</span>
                 </div>
                 <div class="muted small-text"><strong>Låst delt skærm:</strong> <code>approvals_badge</code> viser kun antal afventende beslutninger (skrivebeskyttet). Interaktiv godkendelse/afvisning og lokal PIN er bevidst deaktiveret, indtil Codex leverer revideret kortlivet enheds- og forslags-challenge.</div>
+                <div id="kiosk-esp32-approval-states" class="v11-activity-meta" aria-label="Forberedte ESP32 godkendelsestilstande (skrivebeskyttet forhåndsvisning)">
+                  <span class="pill pill-neutral">Låst</span>
+                  <span class="pill pill-yellow">Afventer ejerbekræftelse</span>
+                  <span class="pill pill-green">Godkendt</span>
+                  <span class="pill pill-neutral">Afvist</span>
+                  <span class="pill pill-neutral">Udløbet</span>
+                  <span class="pill pill-red">Ukendt resultat</span>
+                </div>
                 <div class="muted small-text"><strong>Påmindelser (Husk):</strong> Kvittering af husstandspåmindelse på kiosk er adskilt fra opgaveafslutning og godkendelse. Sonos-svar og Hue-tilstand skelnes fra fysisk aflæsning.</div>
                 <div class="row-actions">
                   <a href="?view=home&amp;attention=1" data-view="home" data-attention="1" class="secondary compact-btn start-link-btn">Fortsæt på telefonen (Web UI)</a>

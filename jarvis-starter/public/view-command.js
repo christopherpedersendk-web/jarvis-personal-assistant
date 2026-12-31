@@ -4497,6 +4497,7 @@
     function renderPulseEvaluation(data, error) {
       const pillEl = byId('start-pulse-eval-pill');
       const barEl = byId('start-pulse-eval-bar');
+      const reviewEl = byId('start-pulse-eval-review');
       const topicsEl = byId('start-pulse-eval-topics');
       const actionsEl = byId('start-pulse-eval-actions');
       if (!barEl) return;
@@ -4510,6 +4511,7 @@
           : code === 404
             ? '7-dages evalueringsrute (/api/assistant/pulse-evaluation) er ikke aktiveret på backend endnu (0 udgående beskeder).'
             : 'Kunne ikke hente 7-dages evalueringsstatus lige nu. Ingen data indsamles under stop eller offline.';
+        reviewEl?.replaceChildren();
         topicsEl?.replaceChildren();
         actionsEl?.replaceChildren();
         return;
@@ -4521,6 +4523,7 @@
         latestEvalPayload = null;
         setPill(pillEl, 'red', 'Ukendt status');
         barEl.textContent = 'Ukendt evalueringsstatus fra backend — fejler lukket uden skrivning.';
+        reviewEl?.replaceChildren();
         topicsEl?.replaceChildren();
         actionsEl?.replaceChildren();
         return;
@@ -4550,6 +4553,28 @@
         bits.push('Ingen data under stop/offline; tom måling bekræfter ikke alle kilder.');
       }
       barEl.textContent = bits.join(' · ');
+
+      if (reviewEl) {
+        if (status === 'off') {
+          reviewEl.replaceChildren();
+        } else {
+          const outsideCount = samples.filter(s => String(s?.status || '') === 'outside_selected_topics').length;
+          const noSugCount = samples.filter(s => String(s?.status || '') === 'no_suggestion').length;
+          const matchedCount = Math.max(0, samples.length - outsideCount - noSugCount);
+          const latestSampleAt = samples.length ? formatTimeSafe(samples[samples.length - 1]?.checkedAt) : '';
+          const byAction = { complete: 0, snooze: 0, dismiss: 0, undo: 0 };
+          for (const f of feedback) {
+            const k = String(f?.action || '').toLowerCase();
+            if (Object.hasOwn(byAction, k)) byAction[k] += Number(f?.count || 0);
+          }
+          const reviewChips = [
+            el('span', {}, `Målinger: ${matchedCount} forslag · ${noSugCount} uden forslag · ${outsideCount} uden for valgte emner`),
+            el('span', {}, `Beslutninger: ${byAction.complete} udført · ${byAction.snooze} udsat · ${byAction.dismiss} afvist · ${byAction.undo} fortrudt`),
+          ];
+          if (latestSampleAt) reviewChips.push(el('span', {}, `Seneste måling: ${latestSampleAt}`));
+          reviewEl.replaceChildren(...reviewChips);
+        }
+      }
 
       if (topicsEl) {
         if (status === 'off') {
@@ -5026,7 +5051,7 @@
       }
     }
 
-    function renderMonitoring({ watchlist, security, topics }) {
+    function renderMonitoring({ watchlist, security, briefing, topics }) {
       const intelPill = byId('start-intel-pill');
       let readyPillars = 0;
 
@@ -5078,7 +5103,46 @@
         if (secBody) secBody.textContent = 'Sikkerhedsloggen kunne ikke hentes lige nu. Ingen sikkerhedsstatus kan bekræftes.';
       }
 
-      // 3. Personlige nyheder & emner (real /api/topics items use topic field)
+      // 3. Nordisk revision & assurance (real /api/assistant/professional-briefing; never claim country coverage without backend evidence)
+      const nordicPill = byId('start-intel-nordic-pill');
+      const nordicBody = byId('start-intel-nordic-body');
+      if (briefing && !briefing._error && briefing.nordic && typeof briefing.nordic === 'object') {
+        const cov = briefing.nordic.coverage || {};
+        const nItems = Array.isArray(briefing.nordic.items) ? briefing.nordic.items : [];
+        const checkedSources = Number(cov.checkedSources ?? cov.checked ?? 0);
+        const totalSources = Number(cov.totalSources ?? cov.total ?? 0);
+        const lastCheck = formatTimeSafe(cov.lastCheckedAt || cov.checkedAt || briefing.generatedAt);
+        const covStatus = String(cov.status || '').toLowerCase();
+        const partial = cov.canAllClear === false || covStatus === 'partial' || covStatus === 'stale' || (totalSources > 0 && checkedSources < totalSources);
+        const countries = [...new Set(nItems.map(i => String(i?.jurisdictionLabel || i?.jurisdiction || '').trim()).filter(Boolean))];
+        readyPillars += 1;
+        if (nItems.length > 0) {
+          setPill(nordicPill, partial ? 'yellow' : 'green', `${nItems.length} opdateringer`);
+          const covNote = totalSources > 0 ? `Dækning: ${checkedSources}/${totalSources} kilder` : 'Delvis dækning';
+          const countryNote = countries.length ? ` · Lande: ${countries.join(', ')}` : '';
+          const timeNote = lastCheck ? ` · Kontrolleret ${lastCheck}` : '';
+          if (nordicBody) nordicBody.textContent = `${covNote}${countryNote}${timeNote}.`;
+        } else {
+          setPill(nordicPill, partial ? 'yellow' : 'neutral', partial ? 'Delvis dækning' : 'Ingen nye');
+          const covNote = totalSources > 0 ? `${checkedSources}/${totalSources} kilder kontrolleret` : 'Ingen bekræftede nordiske kilder';
+          const timeNote = lastCheck ? ` (${lastCheck})` : '';
+          if (nordicBody) {
+            nordicBody.textContent = partial
+              ? `${covNote}${timeNote} — ufuldstændig dækning, ingen frikendelse.`
+              : `Ingen nye verificerede opdateringer (${covNote}${timeNote}).`;
+          }
+        }
+      } else {
+        const bCode = Number(briefing?._status);
+        setPill(nordicPill, 'neutral', bCode === 404 ? 'Ikke aktiveret' : 'Utilgængelig');
+        if (nordicBody) {
+          nordicBody.textContent = bCode === 404
+            ? 'Faglig morgenbriefing (/api/assistant/professional-briefing) er ikke aktiveret på backend endnu (404). Ingen dækning kan bekræftes.'
+            : 'Kunne ikke hente nordisk revisionsbriefing lige nu. Ingen kilder frikendes.';
+        }
+      }
+
+      // 4. Personlige nyheder & emner (real /api/topics items use topic field)
       const newsPill = byId('start-intel-news-pill');
       const newsBody = byId('start-intel-news-body');
       if (topics && !topics._error && (Array.isArray(topics.topics) || Array.isArray(topics.items))) {
@@ -5104,7 +5168,7 @@
         if (newsBody) newsBody.textContent = 'Emnebriefings kunne ikke hentes lige nu.';
       }
 
-      setPill(intelPill, readyPillars > 0 ? 'green' : 'neutral', `${readyPillars}/3 aktive`);
+      setPill(intelPill, readyPillars > 0 ? 'green' : 'neutral', `${readyPillars}/4 aktive`);
     }
 
     async function refreshStart() {
@@ -5117,13 +5181,14 @@
       pulseCheckOwner = 0;
       const checkBtn = byId('start-pulse-check-btn');
       if (checkBtn) checkBtn.disabled = false;
-      const [pulseRes, evalRes, actionsRes, hubRes, watchlistRes, securityRes, topicsRes] = await Promise.allSettled([
+      const [pulseRes, evalRes, actionsRes, hubRes, watchlistRes, securityRes, briefingRes, topicsRes] = await Promise.allSettled([
         api('/api/assistant/pulse-preview'),
         api('/api/assistant/pulse-evaluation'),
         api('/api/actions/history'),
         api('/api/agent-hub'),
         api('/api/assistant/watchlist'),
         api('/api/security/audit?limit=5'),
+        api('/api/assistant/professional-briefing'),
         api('/api/topics'),
       ]);
       if (epoch !== sessionEpoch || reqRead !== readGen || sessionToken !== getToken() || !getToken()) return;
@@ -5148,6 +5213,7 @@
       renderMonitoring({
         watchlist: watchlistRes.status === 'fulfilled' ? watchlistRes.value : { _error: true },
         security: securityRes.status === 'fulfilled' ? securityRes.value : { _error: true },
+        briefing: briefingRes.status === 'fulfilled' ? briefingRes.value : { _error: true, _status: briefingRes.reason?.status },
         topics: topicsRes.status === 'fulfilled' ? topicsRes.value : { _error: true },
       });
     }
@@ -5195,6 +5261,7 @@
       if (pNote) pNote.textContent = '';
       const pEval = byId('start-pulse-eval-bar');
       if (pEval) pEval.textContent = '';
+      byId('start-pulse-eval-review')?.replaceChildren();
       setPill(byId('start-pulse-eval-pill'), 'neutral', 'Henter …');
       byId('start-pulse-eval-topics')?.replaceChildren();
       byId('start-pulse-eval-actions')?.replaceChildren();
@@ -5210,11 +5277,11 @@
       if (searchEl) searchEl.value = '';
       setPill(byId('agents-activity-pill'), 'neutral', 'Henter …');
 
-      for (const id of ['start-intel-company-body', 'start-intel-security-body', 'start-intel-news-body']) {
+      for (const id of ['start-intel-company-body', 'start-intel-security-body', 'start-intel-nordic-body', 'start-intel-news-body']) {
         const node = byId(id);
         if (node) node.textContent = '';
       }
-      for (const id of ['start-intel-company-pill', 'start-intel-security-pill', 'start-intel-news-pill']) {
+      for (const id of ['start-intel-company-pill', 'start-intel-security-pill', 'start-intel-nordic-pill', 'start-intel-news-pill']) {
         setPill(byId(id), 'neutral', 'Henter …');
       }
       setPill(byId('start-intel-pill'), 'neutral', 'v11.0');

@@ -78,11 +78,12 @@ function makeNode(tag = 'div', id = '') {
 
 function mountV11Harness({ apiImpl, token = 'cookie-session:v11', startActive = true, agentsActive = false } = {}) {
   const ids = [
-    'start-pulse-pill', 'start-pulse-note', 'start-pulse-eval-pill', 'start-pulse-eval-bar', 'start-pulse-eval-topics', 'start-pulse-eval-actions', 'start-pulse-check-btn', 'start-pulse-undo', 'start-pulse-list',
+    'start-pulse-pill', 'start-pulse-note', 'start-pulse-eval-pill', 'start-pulse-eval-bar', 'start-pulse-eval-review', 'start-pulse-eval-topics', 'start-pulse-eval-actions', 'start-pulse-check-btn', 'start-pulse-undo', 'start-pulse-list',
     'start-activity-pill', 'start-activity-list',
     'start-intel-pill',
     'start-intel-company-pill', 'start-intel-company-body',
     'start-intel-security-pill', 'start-intel-security-body',
+    'start-intel-nordic-pill', 'start-intel-nordic-body',
     'start-intel-news-pill', 'start-intel-news-body',
     'agents-activity-pill', 'agents-activity-summary', 'agents-activity-list',
     'agents-activity-refresh', 'agents-activity-search', 'agents-activity-filters',
@@ -721,6 +722,79 @@ test('V11-CONTRACT-04 (b): same-session refreshStart while Pulse Udført POST is
     assert.equal(btn.disabled, false, `Expected ${btn.textContent} to be enabled after POST settled`);
   }
 });
+
+test('V11-MILESTONES-04: Nordic professional-briefing real coverage vs 404, Pulse eval review breakdown, and ESP32 6-state preview', async () => {
+  let briefingResp = {
+    generatedAt: '2026-12-31T07:00:00.000Z',
+    nordic: {
+      coverage: { status: 'partial', checkedSources: 3, totalSources: 4, canAllClear: false, lastCheckedAt: '2026-12-31T06:55:00.000Z' },
+      items: [{ jurisdiction: 'SE', jurisdictionLabel: 'Sverige', title: 'Høring om serviceleverandører' }],
+    },
+  };
+  const apiImpl = async (url) => {
+    if (url === '/api/assistant/professional-briefing') {
+      if (briefingResp instanceof Error) throw briefingResp;
+      return briefingResp;
+    }
+    if (url === '/api/assistant/pulse-evaluation') {
+      return {
+        shadow: true,
+        outboundEnabled: false,
+        availableTopics: ['rain', 'laundry'],
+        status: 'collecting',
+        topics: ['rain'],
+        startedAt: '2026-12-31T08:00:00.000Z',
+        samples: [
+          { checkedAt: '2026-12-31T08:00:00.000Z', status: 'no_suggestion' },
+          { checkedAt: '2026-12-31T08:30:00.000Z', status: 'outside_selected_topics' },
+          { checkedAt: '2026-12-31T09:00:00.000Z', status: 'suggestion', topic: 'rain' },
+        ],
+        feedback: [
+          { day: '2026-12-31', topic: 'rain', action: 'complete', count: 1 },
+          { day: '2026-12-31', topic: 'rain', action: 'snooze', count: 2 },
+        ],
+      };
+    }
+    if (url === '/api/assistant/pulse-preview') return { shadow: true, selection: { status: 'no_suggestion' }, items: [] };
+    if (url === '/api/actions/history') return { total: 0, actions: [] };
+    if (url === '/api/agent-hub') return { ok: true, hub: { tasks: [] } };
+    if (url === '/api/assistant/watchlist') return { items: [] };
+    if (url === '/api/security/audit?limit=5') return { ok: true, events: [] };
+    if (url === '/api/topics') return { topics: [] };
+    throw new Error(`Unexpected URL: ${url}`);
+  };
+
+  const { hub, nodes } = mountV11Harness({ apiImpl });
+  await hub.refreshStart();
+
+  // 1. Nordic briefing shows actual coverage, checked time, and ONLY countries present in items (Sverige, not unverified DK/NO/FI/IS)
+  assert.equal(nodes.get('start-intel-nordic-pill').textContent, '1 opdateringer');
+  assert.match(nodes.get('start-intel-nordic-pill').className, /pill-yellow/);
+  assert.match(nodes.get('start-intel-nordic-body').textContent, /3\/4 kilder/);
+  assert.match(nodes.get('start-intel-nordic-body').textContent, /Sverige/);
+  assert.doesNotMatch(nodes.get('start-intel-nordic-body').textContent, /Finland|Island/);
+
+  // 2. Pulse eval review breakdown shows samples & feedback aggregates
+  const reviewText = nodes.get('start-pulse-eval-review').textContent;
+  assert.match(reviewText, /1 forslag · 1 uden forslag · 1 uden for valgte emner/);
+  assert.match(reviewText, /1 udført · 2 udsat · 0 afvist · 0 fortrudt/);
+
+  // 3. 404 on professional-briefing fails closed without claiming Nordic coverage
+  const err404 = new Error('Not found');
+  err404.status = 404;
+  briefingResp = err404;
+  await hub.refreshStart();
+  assert.equal(nodes.get('start-intel-nordic-pill').textContent, 'Ikke aktiveret');
+  assert.match(nodes.get('start-intel-nordic-body').textContent, /Ingen dækning kan bekræftes/);
+
+  // 4. ESP32 6-state preview matrix present in index.html
+  const html = fs.readFileSync(path.join(root, 'public', 'index.html'), 'utf8');
+  assert.match(html, /id="kiosk-esp32-approval-states"/);
+  for (const label of ['Låst', 'Afventer ejerbekræftelse', 'Godkendt', 'Afvist', 'Udløbet', 'Ukendt resultat']) {
+    assert.ok(html.includes(label), `Expected ESP32 state label: ${label}`);
+  }
+});
+
 
 
 
