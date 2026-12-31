@@ -141,6 +141,7 @@ import {createPortfolioStorage} from './portfolio-storage.mjs';
 import {professionalBriefing} from './professional-briefing.mjs';
 import {professionalReplay} from './professional-replay.mjs';
 import { preferences as ownerPreferences, previewPulse, decidePreview } from './private-pulse.mjs';
+import { evaluationView, changeEvaluation, sampleDue, recordSample, recordFeedback, expiredEvaluation } from './pulse-evaluation.mjs';
 import { PersonalClaims, ownerChoice } from './personal-claims.mjs';
 import { FollowUpCases } from './follow-up-cases.mjs';
 import { PersonalTasks } from './personal-tasks.mjs';
@@ -351,6 +352,7 @@ const stateStore = new DurableState({ initial: state,
     snapshot.history = snapshot.history.slice(-200);
     snapshot.actionJournal = retainActionJournal(snapshot.actionJournal);
     snapshot.schemaVersion = STATE_SCHEMA_VERSION;
+    if (expiredEvaluation(snapshot.pulseEvaluation)) delete snapshot.pulseEvaluation;
   },
 });
 state = stateStore.state;
@@ -3813,6 +3815,28 @@ async function route(req, res) {
         return json(res,503,{error:'Faglig briefing er midlertidigt utilgængelig.'});
       }
     }
+    if (path === '/api/assistant/pulse-evaluation') {
+      res.setHeader('Cache-Control','private, no-store');
+      if (req.url.includes('?')) return json(res,400,{error:'Ingen søgeparametre.'});
+      if (req.method === 'GET') return json(res,200,evaluationView(state.pulseEvaluation));
+      if (req.method !== 'POST') return json(res,405,{error:'Ugyldig metode.'});
+      let input;
+      try { input=await bodyJson(req,2048); } catch { return json(res,400,{error:'Ugyldig anmodning.'}); }
+      try {
+        const view=await mutateV5(['pulseEvaluation'],async()=>{
+          const now=Date.now();
+          const next=changeEvaluation(state.pulseEvaluation,input,now,providerControl.isStopped());
+          if (next===null) delete state.pulseEvaluation;
+          else state.pulseEvaluation=next;
+          await save();
+          return evaluationView(state.pulseEvaluation,now);
+        });
+        return json(res,200,view);
+      } catch (error) {
+        const status=[400,409].includes(error.status)?error.status:503;
+        return json(res,status,{error:'Kunne ikke ændre privat Pulse-evaluering.'});
+      }
+    }
     if (['/api/assistant/preferences','/api/assistant/watchlist','/api/assistant/pulse-preview'].includes(path)) {
       res.setHeader('Cache-Control','private, no-store');
       const watch = path.endsWith('/watchlist'), prefs = path.endsWith('/preferences');
@@ -3824,7 +3848,14 @@ async function route(req, res) {
         if (watch && input?.confirm !== true) return json(res,200,privatePortfolio.change(state,input));
         const result = await mutateV5([watch ? 'ownerWatchlist' : 'previewDecisions'],async()=>{
           if (watch) privatePortfolio.change(state,input);
-          else state.previewDecisions = decidePreview(state,shadowCheck(),input);
+          else {
+            const view=shadowCheck();
+            state.previewDecisions = decidePreview(state,view,input);
+            const item=(input.action==='undo'?view.hidden:view.items).find(r=>r.id===input.id);
+            const current=state.pulseEvaluation;
+            const updated=recordFeedback(current,item,input.action,Date.parse(view.checkedAt));
+            if (updated!==current) state.pulseEvaluation=updated;
+          }
           await save();
           return watch ? privatePortfolio.read(state) : shadowCheck();
         });
@@ -4235,7 +4266,22 @@ const passwordSentinelTimer = setInterval(() => {
 }, 15 * 60_000);
 passwordSentinelTimer.unref?.();
 
+async function recordPrivatePulseEvaluation() {
+  const now=Date.now();
+  if (!expiredEvaluation(state.pulseEvaluation,now) && (providerControl.isStopped() || !sampleDue(state.pulseEvaluation,now))) return;
+  await mutateV5(['pulseEvaluation'],async()=>{
+    const now=Date.now(),record=state.pulseEvaluation;
+    if (expiredEvaluation(record,now)) { delete state.pulseEvaluation; await save(); return; }
+    if (providerControl.isStopped() || !sampleDue(record,now)) return;
+    let view;
+    try { view=shadowCheck(); } catch { view=null; }
+    state.pulseEvaluation=recordSample(record,view,now);
+    await save();
+  });
+}
+
 async function runPulseCheckIn() {
+  try { await recordPrivatePulseEvaluation(); } catch (error) { logError('Privat Pulse-evaluering:',error); }
   if (!providerControl.isStopped() && (!lastShadowCheck?.nextCheckAt ||
       Date.now() >= Date.parse(lastShadowCheck.nextCheckAt) || Date.now() < Date.parse(lastShadowCheck.checkedAt))) {
     try { shadowCheck(); } catch { lastShadowCheck = null; }

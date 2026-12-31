@@ -522,6 +522,7 @@ export function createAssistantRoutes({
         codeProposals,
         browserWorkspace: privateWebState,
         discordChannelActions: privateChannelActions,
+        pulseEvaluation: privatePulseEvaluation,
         ...safeState
       } = state;
       json(res, 200, {

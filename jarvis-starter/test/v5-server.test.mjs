@@ -2585,3 +2585,29 @@ test('V10.6 start HTTP repeated navigation is local, ephemeral and respects stop
   });
   assert.equal(events.trim(), '');
 });
+
+test('v11 private Pulse evaluation is opt-in, owner-only, persisted and deletable with no general state projection', {timeout:30000}, async t=>{
+  const f=await fixture(t,{withoutCloudKey:true});
+  const path='/api/assistant/pulse-evaluation';
+  await f.api('GET',path,undefined,401,false);
+  await f.api('POST',path,{action:'start',confirm:true,topics:['rain']},401,false);
+  const off=(await f.api('GET',path)).data;
+  assert.equal(off.status,'off');
+  assert.equal(off.outboundEnabled,false);
+  await f.api('POST',path,{action:'start',topics:['rain']},400);
+  const on=(await f.api('POST',path,{action:'start',confirm:true,topics:['rain']})).data;
+  assert.equal(on.status,'collecting');
+  assert.deepEqual(on.topics,['rain']);
+  assert.deepEqual(on.samples,[]);
+  for (const p of ['/api/state','/api/state?scope=bootstrap','/api/assistant/pulse-preview','/api/settings']) {
+    assert.doesNotMatch((await f.api('GET',p)).raw,/"pulseEvaluation"/);
+  }
+  await f.stop();await f.start();
+  assert.deepEqual((await f.api('GET',path)).data,on);
+  const paused=(await f.api('POST',path,{action:'pause',confirm:true})).data;
+  assert.equal(paused.status,'paused');
+  await f.api('POST',path,{action:'start',confirm:true,topics:['rain']},409);
+  assert.equal((await f.api('POST',path,{action:'delete',confirm:true})).data.status,'off');
+  await f.stop();await f.start();
+  assert.equal((await f.api('GET',path)).data.status,'off');
+});
