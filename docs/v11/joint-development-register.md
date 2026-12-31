@@ -6,7 +6,7 @@ no v11.0.0 tag found. Keep package version 10.6.3, schema 1/readable from 0.
 Do not merge the stacked component PRs separately.
 
 Inputs: #207 6bce45a877d22295c4dedb8b158986d2b92aaf81 foundation;
-#211 ded59bc30dae9efb77088b044f68bf1c2f67324d frontend;
+#211 c6f4d769ad8763734e35c9fd266cb1b040b056c6 frontend (increment on ded59bc);
 #209 c18524a54dee43a05ab6b880b1c020705b651b10 private Pulse;
 #210 35da48a9cd20cf3b0361d91409db6f0b8c55330b routing;
 #212 f31da00ee3e13596f9301c4c3230b79d50e132b0 public sources.
@@ -23,16 +23,23 @@ No main change or new scopes.
 - Syntax lint: 546 JS/MJS files.
 - Actual one-shot source probe: Cloudflare 50, Denmark 2, Norway 11,
   Iceland 0 relevant; see professional-live-contract.md.
-- Exact-commit CI still required; none of these are host or device evidence.
+- Previous integration head 66e80ca: all 6/6 exact-commit GitHub workflows passed.
+- New frontend patch: 20/20 targeted tests including three new real-contract
+  regressions (actual API projection, Start leave, phone consent/HTTPS).
+  Two additional diagnostic checks failed; see open gate below.
+- Exact CI on the updated head still required; no host or device evidence.
 
 ## Open release gates
-- Antigravity: detailed Agents sanitizer must preserve explicit backend
-  canAllClear:false (reproduced on current frontend with actual backend
-  fresh, empty incidents: false -> true); Start summary must clear/abort
-  on leaving Start, not only logout. Existing CONTRACT-05/06 addressed in
-  part; static regression is green but not complete dynamic proof.
-- Antigravity: phone/kiosk UI for C32-K pilot, see kiosk-owner-review-contract.md.
-  Physical device HTTPS path, exact owner opt-in and final approval receipt.
+- CONTRACT-05/06 prior all-clear and Start leave defects corrected on c6f4d76;
+  actual backend -> DOM regressions now pass. New diagnostic: Start actual
+  Nordic observation time and phone grant expiry display [object Object]
+  because formatCopenhagenInstant returns {ms,text}; phone grant incorrectly
+  references approved_not_executed before decision. Antigravity handoff
+  #211 comment 8255030489. Both diagnostics fail on this head.
+- C32-K: phone form and consent/HTTPS gating pass fixture tests; device-side
+  start/read/decision/cancel screens and authenticated device HTTPS path are
+  not implemented. Pilot remains off. Physical device and owner opt-in,
+  exact receipt and cancellation still required. Phone-only fallback.
 - Codex/owner: live installed Pulse seven-day evaluation, owner review
   of false positives, no automated delivery; broader cross-domain blinded
   agent benchmark; Finland and remaining source coverage, actual provider

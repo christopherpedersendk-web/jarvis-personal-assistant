@@ -1852,8 +1852,10 @@
     const status = (total === 0 || (fresh === 0 && delayed === 0 && unavailable === 0 && unconfigured > 0))
       ? 'unconfigured'
       : (gaps === 0 && fresh > 0 ? 'fresh' : (fresh > 0 ? 'partial' : 'unavailable'));
+    const explicitCanAllClear = typeof raw.canAllClear === 'boolean' ? raw.canAllClear : null;
+    const canAllClear = explicitCanAllClear === false ? false : status === 'fresh';
     const statusMeta = status === 'fresh'
-      ? { label: 'Kilder opdateret', level: 'green' }
+      ? { label: canAllClear ? 'Kilder opdateret' : 'Delvis dækning', level: canAllClear ? 'green' : 'yellow' }
       : status === 'partial'
         ? { label: 'Delvis dækning', level: 'yellow' }
         : status === 'unconfigured'
@@ -1866,10 +1868,14 @@
       unconfigured,
       total,
       gaps,
-      canAllClear: status === 'fresh',
+      canAllClear,
       status,
       statusLabel: statusMeta.label,
       statusLevel: statusMeta.level,
+      checkedSources: isNonNegativeInt(raw.checkedSources) ? raw.checkedSources : fresh,
+      totalSources: isNonNegativeInt(raw.totalSources) ? raw.totalSources : total,
+      lastCheckedAt: typeof raw.lastCheckedAt === 'string' ? raw.lastCheckedAt : null,
+      lastAttemptAt: typeof raw.lastAttemptAt === 'string' ? raw.lastAttemptAt : null,
       issues: Object.freeze(cleanIssues),
     });
   }
@@ -4688,6 +4694,7 @@
       resetWatchlist();
       resetProfessionalBriefing({ clearRevision: true });
       clearStartBriefingSummary();
+      clearKioskOwnerReview?.();
       clearKioskState?.();
       latestUpdates = null;
       const depPanel = byId('update-deployment-panel');
@@ -7790,6 +7797,81 @@
       }
     });
 
+    let kioskReviewEpoch = 0;
+    function clearKioskOwnerReview() {
+      kioskReviewEpoch += 1;
+      for (const id of ['kiosk-review-device-id', 'kiosk-review-proposal-id', 'kiosk-review-code']) {
+        const inp = byId(id);
+        if (inp) inp.value = '';
+      }
+      const consent = byId('kiosk-review-consent');
+      if (consent) consent.checked = false;
+      const st = byId('kiosk-review-status');
+      if (st) st.textContent = '';
+      const btn = byId('kiosk-review-authorize-btn');
+      if (btn) btn.disabled = false;
+    }
+
+    byId('kiosk-review-clear-btn')?.addEventListener('click', () => {
+      clearKioskOwnerReview();
+      const st = byId('kiosk-review-status');
+      if (st) st.textContent = 'Annulleret — lokal indtastning er ryddet.';
+    });
+
+    byId('kiosk-owner-review-form')?.addEventListener('submit', async event => {
+      event.preventDefault();
+      const owner = getToken();
+      const statusEl = byId('kiosk-review-status');
+      const btn = byId('kiosk-review-authorize-btn');
+      if (!owner) {
+        if (statusEl) statusEl.textContent = 'Log ind som ejer for at godkende en skærmkode.';
+        return;
+      }
+      if (typeof window !== 'undefined' && window.location?.protocol !== 'https:') {
+        if (statusEl) statusEl.textContent = 'Kun telefonvisning tilgængelig: C32-K kræver autentificeret HTTPS (ikke rå LAN HTTP). Brug "Fortsæt på telefonen (Web UI)".';
+        return;
+      }
+      const deviceId = String(byId('kiosk-review-device-id')?.value || '').trim();
+      const proposalId = String(byId('kiosk-review-proposal-id')?.value || '').trim();
+      const code = String(byId('kiosk-review-code')?.value || '').trim();
+      const consented = Boolean(byId('kiosk-review-consent')?.checked);
+      if (!deviceId || !proposalId || !code) {
+        if (statusEl) statusEl.textContent = 'Udfyld skærm-ID, måltidsforslag-ID og engangskode fra skærmen.';
+        return;
+      }
+      if (!consented) {
+        if (statusEl) statusEl.textContent = 'Bekræft samtykkefeltet før godkendelse sendes.';
+        return;
+      }
+      const reqEpoch = ++kioskReviewEpoch;
+      if (btn) btn.disabled = true;
+      if (statusEl) statusEl.textContent = 'Sender telefonbekræftelse …';
+      try {
+        const res = await api('/api/owner/kiosk-review/authorize', {
+          method: 'POST',
+          body: JSON.stringify({ code, deviceId, proposalId }),
+        });
+        if (reqEpoch !== kioskReviewEpoch || owner !== getToken() || !getToken()) return;
+        const codeInput = byId('kiosk-review-code');
+        if (codeInput) codeInput.value = '';
+        const exp = res?.expiresAt ? formatCopenhagenInstant(res.expiresAt) : '';
+        if (statusEl) {
+          statusEl.textContent = `Godkendt visning på ${deviceId}${exp ? ` (udløber ${exp})` : ''}. Kun approved_not_executed — tjek kvittering i Web UI ved afbrudt svar.`;
+        }
+        toast('Skærmvisning godkendt (kortlivet C32-K kode).');
+      } catch (error) {
+        if (reqEpoch !== kioskReviewEpoch || owner !== getToken() || !getToken()) return;
+        const c = Number(error?.status);
+        if (statusEl) {
+          statusEl.textContent = c === 404
+            ? 'C32-K pilot er ikke aktiveret på backend (404). Brug "Fortsæt på telefonen (Web UI)".'
+            : (error?.message || 'Kunne ikke godkende engangskode (ingen automatisk gentagelse).');
+        }
+      } finally {
+        if (btn && reqEpoch === kioskReviewEpoch) btn.disabled = false;
+      }
+    });
+
     byId('agents-refresh')?.addEventListener('click', () => {
       refresh().then(() => toast('Agentstatus opdateret.')).catch(error => toast(error.message));
     });
@@ -7805,6 +7887,8 @@
       refreshProfessionalBriefing,
       resetProfessionalBriefing,
       refreshStartBriefingSummary,
+      clearStartBriefingSummary,
+      clearKioskOwnerReview,
       clearPrivateState,
     });
   }

@@ -771,10 +771,15 @@ test('V11-MILESTONES-04: Pulse eval review breakdown, ESP32 6-state preview, and
   // 3. CONTRACT-06: view-command.js never references professional-briefing; view-agents.js owns refreshStartBriefingSummary with PR #212 dataMode/lastAttemptAt
   const cmdSrc = fs.readFileSync(path.join(root, 'public', 'view-command.js'), 'utf8');
   const agentsSrc = fs.readFileSync(path.join(root, 'public', 'view-agents.js'), 'utf8');
+  const appSrc = fs.readFileSync(path.join(root, 'public', 'app.js'), 'utf8');
   assert.doesNotMatch(cmdSrc, /professional-briefing/);
   assert.match(agentsSrc, /async function refreshStartBriefingSummary\(\)/);
   assert.match(agentsSrc, /dataMode/);
   assert.match(agentsSrc, /lastAttemptAt/);
+  assert.match(agentsSrc, /explicitCanAllClear === false \? false/);
+  assert.match(appSrc, /agentsView\.clearStartBriefingSummary\?\.\(\)/);
+  assert.match(html, /id="kiosk-owner-review-form"/);
+  assert.match(agentsSrc, /\/api\/owner\/kiosk-review\/authorize/);
 });
 
 

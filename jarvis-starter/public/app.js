@@ -405,6 +405,7 @@
     const mainEl = byId('main-content');
     if (previousView === 'start' && route.view !== 'start') {
       startView.leave?.();
+      agentsView.clearStartBriefingSummary?.();
     }
     if (changedView) {
       const currentScroll = Math.max(
