@@ -621,5 +621,107 @@ test('C30-BACKEND-01: GET/POST /api/assistant/pulse-evaluation explicit opt-in s
   assert.equal(toasts.length, 0, 'Delayed evaluation POST after logout must not fire toast');
 });
 
+test('V11-CONTRACT-04 (a): same-session refreshStart while evaluation start POST is pending never strands evalBusy or disables Pause/Delete', async () => {
+  let resolveStartPost;
+  let evalState = {
+    shadow: true,
+    outboundEnabled: false,
+    availableTopics: ['rain', 'snow', 'laundry', 'game', 'newYear', 'price'],
+    status: 'off',
+    topics: [],
+    samples: [],
+    feedback: [],
+  };
+  const apiImpl = async (url, opts) => {
+    if (url === '/api/assistant/pulse-evaluation' && opts?.method === 'POST') {
+      return new Promise(resolve => { resolveStartPost = resolve; });
+    }
+    if (url === '/api/assistant/pulse-evaluation') return evalState;
+    if (url === '/api/assistant/pulse-preview') return { shadow: true, selection: { status: 'no_suggestion' }, items: [] };
+    if (url === '/api/actions/history') return { total: 0, actions: [] };
+    if (url === '/api/agent-hub') return { ok: true, hub: { tasks: [] } };
+    if (url === '/api/assistant/watchlist') return { items: [] };
+    if (url === '/api/security/audit?limit=5') return { ok: true, events: [] };
+    if (url === '/api/topics') return { topics: [] };
+    throw new Error(`Unexpected URL: ${url}`);
+  };
+
+  const { hub, nodes } = mountV11Harness({ apiImpl });
+  await hub.refreshStart();
+
+  // Select rain & submit start POST (delayed)
+  nodes.get('start-pulse-eval-topics').findAll(n => n.getAttribute('data-eval-topic') === 'rain')[0].click();
+  nodes.get('start-pulse-eval-actions').findAll(n => n.tagName === 'BUTTON')[0].click();
+  assert.ok(typeof resolveStartPost === 'function');
+
+  // Same-session refreshStart while GET still returns off
+  await hub.refreshStart();
+
+  // Resolve POST as collecting
+  evalState = { ...evalState, status: 'collecting', topics: ['rain'], startedAt: '2026-12-31T12:00:00.000Z' };
+  resolveStartPost(evalState);
+  await new Promise(r => setTimeout(r, 15));
+
+  // Refresh again and verify Pause & Delete are enabled (not stranded disabled)
+  await hub.refreshStart();
+  assert.equal(nodes.get('start-pulse-eval-pill').textContent, 'Indsamler (7 dage)');
+  const actionBtns = nodes.get('start-pulse-eval-actions').findAll(n => n.tagName === 'BUTTON');
+  assert.equal(actionBtns.length, 2);
+  for (const btn of actionBtns) {
+    assert.equal(btn.disabled, false, `Expected ${btn.textContent} to be enabled after POST settled`);
+  }
+});
+
+test('V11-CONTRACT-04 (b): same-session refreshStart while Pulse Udført POST is pending never strands pulseActionBusy or disables future decision buttons', async () => {
+  let resolveFeedbackPost;
+  let pulseState = {
+    shadow: true,
+    selection: { status: 'suggestion' },
+    items: [{ id: 's1', title: 'Første forslag', urgency: 'high' }],
+  };
+  const apiImpl = async (url, opts) => {
+    if (url === '/api/assistant/pulse-preview' && opts?.method === 'POST') {
+      return new Promise(resolve => { resolveFeedbackPost = resolve; });
+    }
+    if (url === '/api/assistant/pulse-preview') return pulseState;
+    if (url === '/api/assistant/pulse-evaluation') return { shadow: true, outboundEnabled: false, availableTopics: ['rain'], status: 'off', topics: [], samples: [], feedback: [] };
+    if (url === '/api/actions/history') return { total: 0, actions: [] };
+    if (url === '/api/agent-hub') return { ok: true, hub: { tasks: [] } };
+    if (url === '/api/assistant/watchlist') return { items: [] };
+    if (url === '/api/security/audit?limit=5') return { ok: true, events: [] };
+    if (url === '/api/topics') return { topics: [] };
+    throw new Error(`Unexpected URL: ${url}`);
+  };
+
+  const { hub, nodes } = mountV11Harness({ apiImpl });
+  await hub.refreshStart();
+
+  // Submit Udført (delayed POST)
+  const completeBtn = nodes.get('start-pulse-list').findAll(n => n.tagName === 'BUTTON' && /Udført/.test(n.textContent))[0];
+  completeBtn.click();
+  assert.ok(typeof resolveFeedbackPost === 'function');
+
+  // Same-session refreshStart while old suggestion is still returned by GET
+  await hub.refreshStart();
+
+  // Resolve POST as handled
+  resolveFeedbackPost({ shadow: true, selection: { status: 'handled' }, items: [] });
+  await new Promise(r => setTimeout(r, 15));
+
+  // Refresh showing a different suggestion -> all decision buttons must be enabled!
+  pulseState = {
+    shadow: true,
+    selection: { status: 'suggestion' },
+    items: [{ id: 's2', title: 'Nyt forslag', urgency: 'medium' }],
+  };
+  await hub.refreshStart();
+  const decisionBtns = nodes.get('start-pulse-list').findAll(n => n.tagName === 'BUTTON');
+  assert.ok(decisionBtns.length >= 3);
+  for (const btn of decisionBtns) {
+    assert.equal(btn.disabled, false, `Expected ${btn.textContent} to be enabled after POST settled`);
+  }
+});
+
+
 
 

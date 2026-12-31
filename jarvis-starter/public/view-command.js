@@ -4387,15 +4387,16 @@
   }
 
   function mount({ isStartActive, isAgentsActive } = {}) {
-    let generation = 0;
+    let sessionEpoch = 0;
+    let readGen = 0;
     let pulseReqSeq = 0;
     let pulseCheckOwner = 0;
-    let pulseActionBusy = false;
+    let pulseWriteOwner = 0;
     let pulseUndoState = null;
     let latestPulsePayload = null;
     let pulseExpiryTimer = null;
     let evalReqSeq = 0;
-    let evalBusy = false;
+    let evalWriteOwner = 0;
     let latestEvalPayload = null;
     const selectedEvalTopics = new Set();
     let latestActivityState = { actionsData: null, hubData: null, actionsError: null, hubError: null };
@@ -4438,12 +4439,12 @@
         }
       }
       if (!Number.isFinite(earliestMs)) return;
-      const reqGen = generation;
+      const epoch = sessionEpoch;
       const sessionToken = getToken();
       const delay = Math.max(10, Math.min(earliestMs - now + 5, 2147483647));
       pulseExpiryTimer = setTimeout(() => {
         pulseExpiryTimer = null;
-        if (reqGen !== generation || sessionToken !== getToken() || !getToken()) return;
+        if (epoch !== sessionEpoch || sessionToken !== getToken() || !getToken()) return;
         if (latestPulsePayload) {
           if (pulseUndoState) {
             const items = Array.isArray(latestPulsePayload?.items) ? latestPulsePayload.items
@@ -4471,7 +4472,7 @@
         el('button', {
           type: 'button',
           class: 'ghost compact-btn',
-          disabled: pulseActionBusy ? 'disabled' : null,
+          disabled: pulseWriteOwner !== 0 ? 'disabled' : null,
           onClick: () => submitPulseFeedback(pulseUndoState.id, 'undo', pulseUndoState.title),
         }, 'Fortryd'),
       );
@@ -4559,9 +4560,9 @@
               class: `secondary compact-btn${selected ? ' active' : ''}`,
               'data-eval-topic': topic,
               'aria-pressed': selected ? 'true' : 'false',
-              disabled: evalBusy ? 'disabled' : null,
+              disabled: evalWriteOwner !== 0 ? 'disabled' : null,
               onClick: () => {
-                if (evalBusy) return;
+                if (evalWriteOwner !== 0) return;
                 if (selectedEvalTopics.has(topic)) selectedEvalTopics.delete(topic);
                 else selectedEvalTopics.add(topic);
                 renderPulseEvaluation(latestEvalPayload, null);
@@ -4575,7 +4576,7 @@
 
       if (actionsEl) {
         if (status === 'off') {
-          const canStart = selectedEvalTopics.size > 0 && !evalBusy;
+          const canStart = selectedEvalTopics.size > 0 && evalWriteOwner === 0;
           actionsEl.replaceChildren(
             el('button', {
               type: 'button',
@@ -4591,14 +4592,14 @@
               type: 'button',
               id: 'start-pulse-eval-pause-btn',
               class: 'secondary compact-btn',
-              disabled: evalBusy ? 'disabled' : null,
+              disabled: evalWriteOwner !== 0 ? 'disabled' : null,
               onClick: () => submitPulseEvaluation('pause'),
             }, 'Afslut tidligt (pause)'),
             el('button', {
               type: 'button',
               id: 'start-pulse-eval-delete-btn',
               class: 'ghost compact-btn',
-              disabled: evalBusy ? 'disabled' : null,
+              disabled: evalWriteOwner !== 0 ? 'disabled' : null,
               onClick: () => submitPulseEvaluation('delete'),
             }, 'Slet historik'),
           );
@@ -4608,7 +4609,7 @@
               type: 'button',
               id: 'start-pulse-eval-delete-btn',
               class: 'secondary compact-btn',
-              disabled: evalBusy ? 'disabled' : null,
+              disabled: evalWriteOwner !== 0 ? 'disabled' : null,
               onClick: () => submitPulseEvaluation('delete'),
             }, 'Slet historik'),
           );
@@ -4618,10 +4619,10 @@
 
     async function submitPulseEvaluation(action, topics = null) {
       const sessionToken = getToken();
-      if (!sessionToken || evalBusy) return;
-      const reqSeq = ++evalReqSeq;
-      const reqGen = generation;
-      evalBusy = true;
+      if (!sessionToken || evalWriteOwner !== 0) return;
+      const writeId = ++evalReqSeq;
+      const epoch = sessionEpoch;
+      evalWriteOwner = writeId;
       if (latestEvalPayload) renderPulseEvaluation(latestEvalPayload, null);
       try {
         const body = { action, confirm: true };
@@ -4630,8 +4631,8 @@
           method: 'POST',
           body: JSON.stringify(body),
         });
-        if (reqSeq !== evalReqSeq || reqGen !== generation || sessionToken !== getToken() || !getToken()) return;
-        evalBusy = false;
+        if (epoch !== sessionEpoch || sessionToken !== getToken() || !getToken()) return;
+        if (evalWriteOwner === writeId) evalWriteOwner = 0;
         if (action === 'delete') selectedEvalTopics.clear();
         const msg = action === 'start'
           ? '7-dages privat Pulse-evaluering startet (0 udgående beskeder).'
@@ -4641,8 +4642,8 @@
         toast(msg);
         renderPulseEvaluation(res, null);
       } catch (err) {
-        if (reqSeq !== evalReqSeq || reqGen !== generation || sessionToken !== getToken() || !getToken()) return;
-        evalBusy = false;
+        if (epoch !== sessionEpoch || sessionToken !== getToken() || !getToken()) return;
+        if (evalWriteOwner === writeId) evalWriteOwner = 0;
         if (Number(err?.status) === 401 || Number(err?.status) === 403) {
           renderPulseEvaluation(null, err);
           return;
@@ -4782,19 +4783,19 @@
           el('button', {
             type: 'button',
             class: 'secondary compact-btn',
-            disabled: pulseActionBusy ? 'disabled' : null,
+            disabled: pulseWriteOwner !== 0 ? 'disabled' : null,
             onClick: () => submitPulseFeedback(itemId, 'complete', String(item.title), item.expiresAt),
           }, 'Udført'),
           el('button', {
             type: 'button',
             class: 'secondary compact-btn',
-            disabled: pulseActionBusy ? 'disabled' : null,
+            disabled: pulseWriteOwner !== 0 ? 'disabled' : null,
             onClick: () => submitPulseFeedback(itemId, 'snooze', String(item.title), item.expiresAt),
           }, 'Udsæt 2t'),
           el('button', {
             type: 'button',
             class: 'ghost compact-btn',
-            disabled: pulseActionBusy ? 'disabled' : null,
+            disabled: pulseWriteOwner !== 0 ? 'disabled' : null,
             onClick: () => submitPulseFeedback(itemId, 'dismiss', String(item.title), item.expiresAt),
           }, 'Afvis'),
         ) : null;
@@ -4815,25 +4816,25 @@
 
     async function submitPulseFeedback(id, actionName, title, expiresAt = null) {
       const sessionToken = getToken();
-      if (!sessionToken || !id || pulseActionBusy) return;
+      if (!sessionToken || !id || pulseWriteOwner !== 0) return;
       if (actionName !== 'undo' && isExpiredIso(expiresAt)) {
         if (latestPulsePayload) renderStartPulse(latestPulsePayload, null);
         return;
       }
-      const reqSeq = ++pulseReqSeq;
-      const reqGen = generation;
+      const writeId = ++pulseReqSeq;
+      const epoch = sessionEpoch;
       pulseCheckOwner = 0;
       const checkBtn = byId('start-pulse-check-btn');
       if (checkBtn) checkBtn.disabled = false;
-      pulseActionBusy = true;
+      pulseWriteOwner = writeId;
       if (latestPulsePayload) renderStartPulse(latestPulsePayload, null);
       try {
         const res = await api('/api/assistant/pulse-preview', {
           method: 'POST',
           body: JSON.stringify({ id, action: actionName }),
         });
-        if (reqSeq !== pulseReqSeq || reqGen !== generation || sessionToken !== getToken() || !getToken()) return;
-        pulseActionBusy = false;
+        if (epoch !== sessionEpoch || sessionToken !== getToken() || !getToken()) return;
+        if (pulseWriteOwner === writeId) pulseWriteOwner = 0;
         if (actionName === 'undo') {
           pulseUndoState = null;
           toast('Pulse-beslutning fortrudt.');
@@ -4849,8 +4850,8 @@
         renderStartPulse(res, null);
         document.dispatchEvent(new CustomEvent('jarvis:pulse-preview-updated', { detail: { payload: res, source: 'start' } }));
       } catch (err) {
-        if (reqSeq !== pulseReqSeq || reqGen !== generation || sessionToken !== getToken() || !getToken()) return;
-        pulseActionBusy = false;
+        if (epoch !== sessionEpoch || sessionToken !== getToken() || !getToken()) return;
+        if (pulseWriteOwner === writeId) pulseWriteOwner = 0;
         if (Number(err?.status) === 401 || Number(err?.status) === 403) {
           renderStartPulse(null, err);
           return;
@@ -5109,9 +5110,10 @@
     async function refreshStart() {
       const sessionToken = getToken();
       if (!sessionToken) return;
-      const reqGen = ++generation;
-      const pulseSeq = ++pulseReqSeq;
-      const evalSeq = ++evalReqSeq;
+      const epoch = sessionEpoch;
+      const reqRead = ++readGen;
+      const pulseSeq = pulseWriteOwner === 0 ? ++pulseReqSeq : 0;
+      const evalSeq = evalWriteOwner === 0 ? ++evalReqSeq : 0;
       pulseCheckOwner = 0;
       const checkBtn = byId('start-pulse-check-btn');
       if (checkBtn) checkBtn.disabled = false;
@@ -5124,14 +5126,14 @@
         api('/api/security/audit?limit=5'),
         api('/api/topics'),
       ]);
-      if (reqGen !== generation || sessionToken !== getToken() || !getToken()) return;
+      if (epoch !== sessionEpoch || reqRead !== readGen || sessionToken !== getToken() || !getToken()) return;
 
-      if (pulseSeq === pulseReqSeq) {
+      if (pulseWriteOwner === 0 && pulseSeq !== 0 && pulseSeq === pulseReqSeq) {
         if (pulseRes.status === 'fulfilled') renderStartPulse(pulseRes.value, null);
         else renderStartPulse(null, pulseRes.reason || new Error('Pulse utilgængelig'));
       }
 
-      if (evalSeq === evalReqSeq) {
+      if (evalWriteOwner === 0 && evalSeq !== 0 && evalSeq === evalReqSeq) {
         if (evalRes.status === 'fulfilled') renderPulseEvaluation(evalRes.value, null);
         else renderPulseEvaluation(null, evalRes.reason || new Error('Evaluering utilgængelig'));
       }
@@ -5153,12 +5155,13 @@
     async function refreshAgentsActivity() {
       const sessionToken = getToken();
       if (!sessionToken) return;
-      const reqGen = ++generation;
+      const epoch = sessionEpoch;
+      const reqRead = ++readGen;
       const [actionsRes, hubRes] = await Promise.allSettled([
         api('/api/actions/history'),
         api('/api/agent-hub'),
       ]);
-      if (reqGen !== generation || sessionToken !== getToken() || !getToken()) return;
+      if (epoch !== sessionEpoch || reqRead !== readGen || sessionToken !== getToken() || !getToken()) return;
       renderActivityTargets({
         actionsData: actionsRes.status === 'fulfilled' ? actionsRes.value : null,
         hubData: hubRes.status === 'fulfilled' ? hubRes.value : null,
@@ -5168,12 +5171,13 @@
     }
 
     function clearState() {
-      generation += 1;
+      sessionEpoch += 1;
+      readGen += 1;
       pulseReqSeq += 1;
       evalReqSeq += 1;
       pulseCheckOwner = 0;
-      pulseActionBusy = false;
-      evalBusy = false;
+      pulseWriteOwner = 0;
+      evalWriteOwner = 0;
       pulseUndoState = null;
       latestPulsePayload = null;
       latestEvalPayload = null;
@@ -5221,18 +5225,18 @@
     });
     byId('start-pulse-check-btn')?.addEventListener('click', async () => {
       const sessionToken = getToken();
-      if (!sessionToken || !isStartActive?.() || pulseCheckOwner !== 0 || pulseActionBusy) return;
-      const reqGen = generation;
+      if (!sessionToken || !isStartActive?.() || pulseCheckOwner !== 0 || pulseWriteOwner !== 0) return;
+      const epoch = sessionEpoch;
       const reqSeq = ++pulseReqSeq;
       pulseCheckOwner = reqSeq;
       const btn = byId('start-pulse-check-btn');
       if (btn) btn.disabled = true;
       try {
         const res = await api('/api/assistant/pulse-preview');
-        if (reqSeq !== pulseReqSeq || reqGen !== generation || sessionToken !== getToken() || !getToken()) return;
+        if (pulseWriteOwner !== 0 || reqSeq !== pulseReqSeq || epoch !== sessionEpoch || sessionToken !== getToken() || !getToken()) return;
         renderStartPulse(res, null);
       } catch (err) {
-        if (reqSeq !== pulseReqSeq || reqGen !== generation || sessionToken !== getToken() || !getToken()) return;
+        if (pulseWriteOwner !== 0 || reqSeq !== pulseReqSeq || epoch !== sessionEpoch || sessionToken !== getToken() || !getToken()) return;
         renderStartPulse(null, err);
       } finally {
         if (pulseCheckOwner === reqSeq) {
