@@ -9,7 +9,7 @@ function title(value) {
   if(typeof value!=='string'||!value.trim()||value.length>500||/[<>\p{Cf}]/u.test(value)) invalid();
   return value.trim().replace(/\s+/gu,' ').slice(0,240);
 }
-function github(raw) {
+function statuspage(raw,{id,name,origin}) {
   const {incidents}=JSON.parse(raw);
   if(!Array.isArray(incidents)||incidents.length>50) invalid();
   return incidents.map(event=>{
@@ -21,10 +21,10 @@ function github(raw) {
     // Statuspage severity alone does not establish a breach or a total outage.
     const components=(event.components??[]).map(c=>title(c.name));
     if(components.length>80) invalid();
-    return {id:'github-'+event.id,updatedAt,occurredAt:publishedAt,title:title(event.name),state,
+    return {id:id+'-'+event.id,updatedAt,occurredAt:publishedAt,title:title(event.name),state,
       type:event.components?.some(c=>c.status==='major_outage')?'outage':'degradation',
-      subjects:['GitHub',...components.map(name=>/^github\b/i.test(name)?name:'GitHub '+name)],
-      sources:[{label:'GitHub Status',url:'https://www.githubstatus.com/incidents/'+event.id,publishedAt}]};
+      subjects:[name,...components.map(component=>component.toLowerCase().startsWith(name.toLowerCase()+' ')?component:name+' '+component)],
+      sources:[{label:name+' Status',url:origin+'/incidents/'+event.id,publishedAt}]};
   });
 }
 
@@ -54,9 +54,64 @@ function swedish(raw) {
   });
 }
 export const publicSources=[
-  {id:'github',section:'incidents',name:'GitHub Status',url:'https://www.githubstatus.com/api/v2/incidents.json',parse:github},
-  {id:'se-fi',section:'nordic',name:'Finansinspektionen · Sverige',url:'https://www.fi.se/sv/publicerat/allt-publicerat/rss',parse:swedish},
+  {id:'github',section:'incidents',name:'GitHub Status',url:'https://www.githubstatus.com/api/v2/incidents.json',subjects:['github'],linkAllowed:u=>u.origin==='https://www.githubstatus.com' && /^\/incidents\/[a-z0-9]+$/i.test(u.pathname),parse:raw=>statuspage(raw,{id:'github',name:'GitHub',origin:'https://www.githubstatus.com'})},
+  {id:'se-fi',section:'nordic',jurisdiction:'SE',name:'Finansinspektionen · Sverige',url:'https://www.fi.se/sv/publicerat/allt-publicerat/rss',linkAllowed:u=>['www.fi.se','fi.se'].includes(u.host) && u.pathname.startsWith('/sv/'),parse:swedish},
 ];
+
+// Fixed publisher-specific URL boundaries, restricted Atom/RSS subsets.
+// Never consume summary HTML, embedded resources or external entities.
+const nordicRelevant=/audit|assurance|accounting|financial report|sustainability report|regulat|supervis|cyber|operational resilience|outsourcing|revision|revisor|regnskab|bæredygtighed|it[- ]risik|databeskyttelse|tilsyn|taksonomi|\b(?:DORA|NIS2|GDPR|ISAE|SOC|AI)\b/iu;
+const nordicRow=(source,heading,link,updatedAt,publishedAt,stage)=>({
+  id:source.id+'-'+createHash('sha256').update(link.href).digest('hex').slice(0,24),updatedAt,
+  jurisdiction:source.jurisdiction,stage,title:heading,deadline:null,effectiveDate:null,
+  relevance:stage==='consultation'?'Gennemgå høringen og kontrollér den aktuelle frist hos kilden.':'Vurder relevansen for revision, assurance og kontrolmiljø.',
+  sources:[{label:source.name,url:link.href,publishedAt}]
+});
+function checkedLink(raw,source) {
+  const link=new URL(raw);
+  if(link.protocol!=='https:'||link.username||link.password||link.search||link.hash||link.href.length>500||!source.linkAllowed(link)) invalid();
+  return link;
+}
+function atom(raw,source) {
+  if(/<!DOCTYPE|<!ENTITY/i.test(raw)||!/<feed\b[^>]*xmlns="http:\/\/www.w3.org\/2005\/Atom"/i.test(raw)||!/<\/feed>\s*$/i.test(raw)) invalid();
+  const entries=[...raw.matchAll(/<entry>([\s\S]*?)<\/entry>/gi)];
+  if(!entries.length||entries.length>250||entries.length!==(raw.match(/<entry\b/gi)||[]).length) invalid();
+  return entries.flatMap(([,entry])=>{
+    const headings=[...entry.matchAll(/<title type="text">([\s\S]*?)<\/title>/gi)];
+    if(headings.length!==1) invalid();
+    const heading=title(headings[0][1].replaceAll('&amp;','&'));
+    const link=checkedLink(field(entry,'id'),source);
+    const alternate=[...entry.matchAll(/<link rel="alternate" href="([^"]+)"\s*\/>/gi)];
+    if(alternate.length!==1||checkedLink(alternate[0][1],source).href!==link.href) invalid();
+    const updatedAt=instant(field(entry,'updated'));
+    const publishedAt=source.jurisdiction==='DK'?updatedAt:instant(field(entry,'published'));
+    if(updatedAt<publishedAt) invalid();
+    if(source.jurisdiction==='DK'&& !/<author><name>Finanstilsynet<\/name>/i.test(entry)) invalid();
+    if(!nordicRelevant.test(heading)) return [];
+    return [nordicRow(source,heading,link,updatedAt,publishedAt,source.jurisdiction==='DK'||/consultation/i.test(heading)?'consultation':'news')];
+  });
+}
+function iceland(raw,source) {
+  if(/<!DOCTYPE|<!ENTITY/i.test(raw)||!/<rss\b/i.test(raw)||!/<channel>/i.test(raw)||!/<\/channel>\s*<\/rss>\s*$/i.test(raw)) invalid();
+  const entries=[...raw.matchAll(/<item>([\s\S]*?)<\/item>/gi)];
+  if(!entries.length||entries.length>250||entries.length!==(raw.match(/<item\b/gi)||[]).length) invalid();
+  return entries.flatMap(([,entry])=>{
+    const heading=title(field(entry,'title')),link=checkedLink(field(entry,'link'),source),at=instant(field(entry,'pubDate'));
+    return nordicRelevant.test(heading)?[nordicRow(source,heading,link,at,at,'news')]:[];
+  });
+}
+const extra=[
+  {id:'cloudflare',section:'incidents',name:'Cloudflare Status',subjects:['cloudflare'],url:'https://www.cloudflarestatus.com/api/v2/incidents.json',
+    linkAllowed:u=>u.origin==='https://www.cloudflarestatus.com'&&/^\/incidents\/[a-z0-9]+$/i.test(u.pathname),
+    parse:raw=>statuspage(raw,{id:'cloudflare',name:'Cloudflare',origin:'https://www.cloudflarestatus.com'})},
+  {id:'dk-ft',section:'nordic',jurisdiction:'DK',name:'Høringsportalen · Finanstilsynet',url:'https://hoeringsportalen.dk/Syndication/HearingsByAuthorityFeed?authorityId=653',
+    linkAllowed:u=>u.origin==='https://hoeringsportalen.dk'&&/^\/Hearing\/Details\/\d+$/.test(u.pathname),parse:atom},
+  {id:'no-ft',section:'nordic',jurisdiction:'NO',name:'Finanstilsynet · Norge',url:'https://www.finanstilsynet.no/en/rss/news-feed/',
+    linkAllowed:u=>u.origin==='https://www.finanstilsynet.no'&&u.pathname.startsWith('/en/news-archive/'),parse:atom},
+  {id:'is-cb',section:'nordic',jurisdiction:'IS',name:'Central Bank of Iceland',url:'https://cb.is/api/documents/views/articles/RSS-feed-english/rss',
+    linkAllowed:u=>['https://cb.is','https://www.cb.is'].includes(u.origin)&&u.pathname.startsWith('/news-and-publications/article/'),parse:iceland},
+];
+export const expandedPublicSources=[...publicSources,...extra.map(source=>({...source,parse:raw=>source.parse(raw,source)}))];
 
 const minute=60000;
 export function refreshEvidence(previous,source,body,observedAt,now) {

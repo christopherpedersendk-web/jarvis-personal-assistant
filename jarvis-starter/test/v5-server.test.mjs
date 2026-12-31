@@ -2494,6 +2494,18 @@ test('10.4 owner asks about actual tools and all-store offers without cloud infe
   assert.doesNotMatch(failed,/PRIVATE_MARKER|ingen match/);
 });
 
+test('C31 bilingual narrow grocery routing through real owner HTTP without cloud inference', {timeout:30000}, async t=>{
+  const f=await fixture(t,{strictMail:true,toolAccess:true,withoutCloudKey:true});
+  const ask=async message=>(await f.api('POST','/api/message',{message})).data.answer;
+  assert.match(await ask('Hvilke tilbud har Nemlig?'),/Nemlig.*Tilbud[\s\S]*Testpærer/);
+  assert.match(await ask('What offers does BilkaToGo have?'),/BilkaToGo.*Tilbud[\s\S]*Testpærer/);
+  assert.match(await ask('When can they deliver?'),/BilkaToGo.*Levering[\s\S]*39 kr/);
+  assert.match(await ask('When can I pick up at REMA 1000?'),/REMA 1000.*Afhentning[\s\S]*39 kr/);
+  assert.match(await ask('When can they deliver tomorrow?'),/Hvilken butik/);
+  const stores=(await f.api('GET','/api/assistant/capabilities')).data.groceryOffers;
+  assert.deepEqual(stores.map(s=>s.state),['connected','connected','not_verified']);
+});
+
 test('10.4 owner delivery follow-up uses a fresh read without cloud and asks after two stores', {timeout:30000}, async t=>{
   const f=await fixture(t,{strictMail:true,toolAccess:true,withoutCloudKey:true});
   const ask=async message=>(await f.api('POST','/api/message',{message})).data.answer;
@@ -2584,4 +2596,30 @@ test('V10.6 start HTTP repeated navigation is local, ephemeral and respects stop
     return '';
   });
   assert.equal(events.trim(), '');
+});
+
+test('v11 private Pulse evaluation is opt-in, owner-only, persisted and deletable with no general state projection', {timeout:30000}, async t=>{
+  const f=await fixture(t,{withoutCloudKey:true});
+  const path='/api/assistant/pulse-evaluation';
+  await f.api('GET',path,undefined,401,false);
+  await f.api('POST',path,{action:'start',confirm:true,topics:['rain']},401,false);
+  const off=(await f.api('GET',path)).data;
+  assert.equal(off.status,'off');
+  assert.equal(off.outboundEnabled,false);
+  await f.api('POST',path,{action:'start',topics:['rain']},400);
+  const on=(await f.api('POST',path,{action:'start',confirm:true,topics:['rain']})).data;
+  assert.equal(on.status,'collecting');
+  assert.deepEqual(on.topics,['rain']);
+  assert.deepEqual(on.samples,[]);
+  for (const p of ['/api/state','/api/state?scope=bootstrap','/api/assistant/pulse-preview','/api/settings']) {
+    assert.doesNotMatch((await f.api('GET',p)).raw,/"pulseEvaluation"/);
+  }
+  await f.stop();await f.start();
+  assert.deepEqual((await f.api('GET',path)).data,on);
+  const paused=(await f.api('POST',path,{action:'pause',confirm:true})).data;
+  assert.equal(paused.status,'paused');
+  await f.api('POST',path,{action:'start',confirm:true,topics:['rain']},409);
+  assert.equal((await f.api('POST',path,{action:'delete',confirm:true})).data.status,'off');
+  await f.stop();await f.start();
+  assert.equal((await f.api('GET',path)).data.status,'off');
 });
