@@ -4631,8 +4631,8 @@
         const covStatus = String(cov.status || 'unconfigured').toLowerCase();
         const checkedSources = Number(cov.checkedSources ?? 0);
         const totalSources = Number(cov.totalSources ?? 0);
-        const lastChecked = cov.lastCheckedAt ? formatCopenhagenInstant(cov.lastCheckedAt) : '';
-        const lastAttempt = cov.lastAttemptAt ? formatCopenhagenInstant(cov.lastAttemptAt) : '';
+        const lastChecked = cov.lastCheckedAt ? (formatCopenhagenInstant(cov.lastCheckedAt)?.text || '') : '';
+        const lastAttempt = cov.lastAttemptAt ? (formatCopenhagenInstant(cov.lastAttemptAt)?.text || '') : '';
         const modeLabel = dataMode === 'live'
           ? 'Live'
           : dataMode === 'offline_replay'
@@ -7854,11 +7854,11 @@
         if (reqEpoch !== kioskReviewEpoch || owner !== getToken() || !getToken()) return;
         const codeInput = byId('kiosk-review-code');
         if (codeInput) codeInput.value = '';
-        const exp = res?.expiresAt ? formatCopenhagenInstant(res.expiresAt) : '';
+        const exp = res?.expiresAt ? (formatCopenhagenInstant(res.expiresAt)?.text || '') : '';
         if (statusEl) {
-          statusEl.textContent = `Godkendt visning på ${deviceId}${exp ? ` (udløber ${exp})` : ''}. Kun approved_not_executed — tjek kvittering i Web UI ved afbrudt svar.`;
+          statusEl.textContent = `Visning godkendt på ${deviceId}${exp ? ` (udløber ${exp})` : ''}. Giver kun adgang til gennemgang — endelig beslutning afventer stadig på skærmen eller i Web UI.`;
         }
-        toast('Skærmvisning godkendt (kortlivet C32-K kode).');
+        toast('Adgang til skærmgennemgang godkendt (afventer endelig beslutning).');
       } catch (error) {
         if (reqEpoch !== kioskReviewEpoch || owner !== getToken() || !getToken()) return;
         const c = Number(error?.status);
