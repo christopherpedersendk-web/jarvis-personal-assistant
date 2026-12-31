@@ -231,6 +231,7 @@ export class SelfDevelopment {
       }
 
       const pkg = JSON.parse(base.files.find(item => item.path === 'jarvis-starter/package.json').content);
+      if (!/^\d+\.\d+\.\d+$/.test(pkg.version)) throw new Error('Automatisk næste patch kræver en stabil grundversion.');
       const parts = pkg.version.split('.').map(Number);
       if (version !== `${parts[0]}.${parts[1]}.${parts[2] + 1}`) {
         throw new Error('Første automatiske kandidat skal være næste patchversion.');

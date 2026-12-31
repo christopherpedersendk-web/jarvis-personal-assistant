@@ -9,7 +9,8 @@ import { dockerProcessEnvironment, localDockerEndpoint } from './subprocess-safe
 import { checkedReleaseCheckout, prepareReleaseStaging, readReleasePackage } from './release-checkout.mjs';
 
 const exec = promisify(execFile);
-const VERSION = /^v(\d+)\.(\d+)\.(\d+)$/;
+const VERSION = /^v(\d+)\.(\d+)\.(\d+)(?:-rc\.([1-9]\d*))?$/;
+const STABLE_VERSION = /^v\d+\.\d+\.\d+$/;
 const REPO = /^git@github\.com:[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\.git$/;
 const SHA = /^[0-9a-f]{40}$/;
 const initialState = () => ({ updateStateSchemaVersion: 1, available: null, staged: null, approved: null,
@@ -23,7 +24,12 @@ export function compareVersions(a, b) {
     const difference = Number(x[i]) - Number(y[i]);
     if (difference) return Math.sign(difference);
   }
-  return 0;
+  // Test builds can report their installed version and compare it with a
+  // later stable version. Discovery remains strictly stable-only below.
+  if (!x[4] && !y[4]) return 0;
+  if (!x[4]) return 1;
+  if (!y[4]) return -1;
+  return Math.sign(Number(x[4]) - Number(y[4]));
 }
 
 export function validateReleasePackage(content, expectedVersion) {
@@ -109,7 +115,7 @@ export class UpdateManager {
   // evidence, not an instruction to install or retry an approved release.
   async deploymentStatus() {
     const approved = this.state.approved;
-    if (!approved || !VERSION.test(approved.version || '') || !SHA.test(approved.sha || ''))
+    if (!approved || !STABLE_VERSION.test(approved.version || '') || !SHA.test(approved.sha || ''))
       return { status: 'unapproved' };
     const basis = { version: approved.version, sha: approved.sha };
     const running = this.currentVersion === approved.version;
@@ -230,10 +236,10 @@ export class UpdateManager {
       if (!REPO.test(this.repository || '')) throw new Error('Privat GitHub-kilde er ikke konfigureret.');
       if (['running', 'unknown'].includes(state.stageOperation?.status))
         throw new Error('En tidligere staging er uafsluttet eller ukendt. Genstart og foretag eksplicit gennemgang før et nyt forsøg.');
-      if (!state.available || !VERSION.test(state.available.version) || !SHA.test(state.available.sha))
+      if (!state.available || !STABLE_VERSION.test(state.available.version) || !SHA.test(state.available.sha))
         throw new Error('Ingen verificeret opdatering tilgængelig.');
       if (expectedVersion !== undefined || expectedSha !== undefined) {
-        if (!VERSION.test(expectedVersion || '') || !SHA.test(expectedSha || '') ||
+        if (!STABLE_VERSION.test(expectedVersion || '') || !SHA.test(expectedSha || '') ||
             state.available.version !== expectedVersion || state.available.sha !== expectedSha)
           throw conflict('Det viste versions-/commitgrundlag er ændret. Gennemgå den præcise opdatering igen.');
       }
@@ -346,7 +352,7 @@ export class UpdateManager {
       if (expectedTestedAt !== undefined &&
           (typeof expectedTestedAt !== 'string' || !Number.isFinite(Date.parse(expectedTestedAt)) || state.staged?.testedAt !== expectedTestedAt))
         throw conflict('Den gennemgåede testrevision er ændret. Hent status og gennemgå den aktuelle målversion igen.');
-      if (!VERSION.test(version || '') || ['running', 'unknown'].includes(state.stageOperation?.status) ||
+      if (!STABLE_VERSION.test(version || '') || ['running', 'unknown'].includes(state.stageOperation?.status) ||
           !state.staged || state.staged.version !== version || !SHA.test(state.staged.sha || '') ||
           state.staged.packageVersion !== version.slice(1) ||
           !Number.isInteger(state.staged.schemaVersion) || state.staged.schemaVersion < 0 ||
