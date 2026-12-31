@@ -5103,46 +5103,7 @@
         if (secBody) secBody.textContent = 'Sikkerhedsloggen kunne ikke hentes lige nu. Ingen sikkerhedsstatus kan bekræftes.';
       }
 
-      // 3. Nordisk revision & assurance (real /api/assistant/professional-briefing; never claim country coverage without backend evidence)
-      const nordicPill = byId('start-intel-nordic-pill');
-      const nordicBody = byId('start-intel-nordic-body');
-      if (briefing && !briefing._error && briefing.nordic && typeof briefing.nordic === 'object') {
-        const cov = briefing.nordic.coverage || {};
-        const nItems = Array.isArray(briefing.nordic.items) ? briefing.nordic.items : [];
-        const checkedSources = Number(cov.checkedSources ?? cov.checked ?? 0);
-        const totalSources = Number(cov.totalSources ?? cov.total ?? 0);
-        const lastCheck = formatTimeSafe(cov.lastCheckedAt || cov.checkedAt || briefing.generatedAt);
-        const covStatus = String(cov.status || '').toLowerCase();
-        const partial = cov.canAllClear === false || covStatus === 'partial' || covStatus === 'stale' || (totalSources > 0 && checkedSources < totalSources);
-        const countries = [...new Set(nItems.map(i => String(i?.jurisdictionLabel || i?.jurisdiction || '').trim()).filter(Boolean))];
-        readyPillars += 1;
-        if (nItems.length > 0) {
-          setPill(nordicPill, partial ? 'yellow' : 'green', `${nItems.length} opdateringer`);
-          const covNote = totalSources > 0 ? `Dækning: ${checkedSources}/${totalSources} kilder` : 'Delvis dækning';
-          const countryNote = countries.length ? ` · Lande: ${countries.join(', ')}` : '';
-          const timeNote = lastCheck ? ` · Kontrolleret ${lastCheck}` : '';
-          if (nordicBody) nordicBody.textContent = `${covNote}${countryNote}${timeNote}.`;
-        } else {
-          setPill(nordicPill, partial ? 'yellow' : 'neutral', partial ? 'Delvis dækning' : 'Ingen nye');
-          const covNote = totalSources > 0 ? `${checkedSources}/${totalSources} kilder kontrolleret` : 'Ingen bekræftede nordiske kilder';
-          const timeNote = lastCheck ? ` (${lastCheck})` : '';
-          if (nordicBody) {
-            nordicBody.textContent = partial
-              ? `${covNote}${timeNote} — ufuldstændig dækning, ingen frikendelse.`
-              : `Ingen nye verificerede opdateringer (${covNote}${timeNote}).`;
-          }
-        }
-      } else {
-        const bCode = Number(briefing?._status);
-        setPill(nordicPill, 'neutral', bCode === 404 ? 'Ikke aktiveret' : 'Utilgængelig');
-        if (nordicBody) {
-          nordicBody.textContent = bCode === 404
-            ? 'Faglig morgenbriefing (/api/assistant/professional-briefing) er ikke aktiveret på backend endnu (404). Ingen dækning kan bekræftes.'
-            : 'Kunne ikke hente nordisk revisionsbriefing lige nu. Ingen kilder frikendes.';
-        }
-      }
-
-      // 4. Personlige nyheder & emner (real /api/topics items use topic field)
+      // 3. Personlige nyheder & emner (real /api/topics items use topic field)
       const newsPill = byId('start-intel-news-pill');
       const newsBody = byId('start-intel-news-body');
       if (topics && !topics._error && (Array.isArray(topics.topics) || Array.isArray(topics.items))) {
@@ -5168,7 +5129,7 @@
         if (newsBody) newsBody.textContent = 'Emnebriefings kunne ikke hentes lige nu.';
       }
 
-      setPill(intelPill, readyPillars > 0 ? 'green' : 'neutral', `${readyPillars}/4 aktive`);
+      setPill(intelPill, readyPillars > 0 ? 'green' : 'neutral', `${readyPillars}/3 aktive`);
     }
 
     async function refreshStart() {
@@ -5181,14 +5142,13 @@
       pulseCheckOwner = 0;
       const checkBtn = byId('start-pulse-check-btn');
       if (checkBtn) checkBtn.disabled = false;
-      const [pulseRes, evalRes, actionsRes, hubRes, watchlistRes, securityRes, briefingRes, topicsRes] = await Promise.allSettled([
+      const [pulseRes, evalRes, actionsRes, hubRes, watchlistRes, securityRes, topicsRes] = await Promise.allSettled([
         api('/api/assistant/pulse-preview'),
         api('/api/assistant/pulse-evaluation'),
         api('/api/actions/history'),
         api('/api/agent-hub'),
         api('/api/assistant/watchlist'),
         api('/api/security/audit?limit=5'),
-        api('/api/assistant/professional-briefing'),
         api('/api/topics'),
       ]);
       if (epoch !== sessionEpoch || reqRead !== readGen || sessionToken !== getToken() || !getToken()) return;
@@ -5213,7 +5173,6 @@
       renderMonitoring({
         watchlist: watchlistRes.status === 'fulfilled' ? watchlistRes.value : { _error: true },
         security: securityRes.status === 'fulfilled' ? securityRes.value : { _error: true },
-        briefing: briefingRes.status === 'fulfilled' ? briefingRes.value : { _error: true, _status: briefingRes.reason?.status },
         topics: topicsRes.status === 'fulfilled' ? topicsRes.value : { _error: true },
       });
     }

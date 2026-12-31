@@ -4582,12 +4582,112 @@
       }
     }
 
+    let startBriefingEpoch = 0;
+
+    function clearStartBriefingSummary() {
+      startBriefingEpoch += 1;
+      const p = byId('start-intel-nordic-pill');
+      if (p) {
+        p.className = 'pill pill-neutral';
+        p.textContent = 'Henter …';
+      }
+      const b = byId('start-intel-nordic-body');
+      if (b) b.textContent = '';
+    }
+
+    async function refreshStartBriefingSummary() {
+      const owner = getToken();
+      const pillEl = byId('start-intel-nordic-pill');
+      const bodyEl = byId('start-intel-nordic-body');
+      if (!owner || !bodyEl) return null;
+      const reqEpoch = ++startBriefingEpoch;
+
+      const setStartNordic = (level, label, text) => {
+        if (pillEl) {
+          pillEl.className = `pill pill-${level || 'neutral'}`;
+          pillEl.textContent = String(label || '');
+        }
+        bodyEl.textContent = String(text || '');
+      };
+
+      try {
+        const raw = await api('/api/assistant/professional-briefing');
+        if (reqEpoch !== startBriefingEpoch || owner !== getToken() || !getToken()) return null;
+
+        const dataMode = String(raw?.dataMode || 'unconfigured').toLowerCase();
+        const cov = raw?.nordic?.coverage && typeof raw.nordic.coverage === 'object' ? raw.nordic.coverage : null;
+        const nItems = Array.isArray(raw?.nordic?.items) ? raw.nordic.items : [];
+        if (!cov) {
+          setStartNordic('neutral', 'Utilgængelig', 'Kildedækning mangler. Ingen frikendelse kan gives.');
+          return null;
+        }
+
+        const covStatus = String(cov.status || 'unconfigured').toLowerCase();
+        const checkedSources = Number(cov.checkedSources ?? 0);
+        const totalSources = Number(cov.totalSources ?? 0);
+        const lastChecked = cov.lastCheckedAt ? formatCopenhagenInstant(cov.lastCheckedAt) : '';
+        const lastAttempt = cov.lastAttemptAt ? formatCopenhagenInstant(cov.lastAttemptAt) : '';
+        const modeLabel = dataMode === 'live'
+          ? 'Live'
+          : dataMode === 'offline_replay'
+            ? 'Offline replay'
+            : 'Ikke konfigureret';
+
+        const countries = [
+          ...new Set([
+            ...nItems.map(i => String(i?.jurisdictionLabel || i?.jurisdiction || '').trim()),
+            ...(Array.isArray(cov.sources) ? cov.sources.map(s => String(s?.jurisdiction || '').trim()) : []),
+          ].filter(Boolean)),
+        ];
+
+        const timeNote = lastChecked
+          ? `Seneste svar: ${lastChecked}`
+          : lastAttempt
+            ? `Aldrig kontrolleret (sidste forsøg: ${lastAttempt})`
+            : 'Aldrig kontrolleret';
+
+        if (dataMode === 'unconfigured' || covStatus === 'unconfigured') {
+          setStartNordic('neutral', 'Ikke konfigureret', `${modeLabel} · ${totalSources} registrerede kilder · ${timeNote}. Ingen frikendelse.`);
+          return raw;
+        }
+        if (covStatus === 'unavailable' || covStatus === 'stale') {
+          setStartNordic('yellow', covStatus === 'stale' ? 'Forældet' : 'Utilgængelig', `${modeLabel} · ${checkedSources}/${totalSources} kilder · ${timeNote}. Ingen frikendelse.`);
+          return raw;
+        }
+
+        const covText = `${modeLabel} · ${checkedSources}/${totalSources} kilder`;
+        const countryText = countries.length ? ` · ${countries.join(', ')}` : '';
+        if (nItems.length > 0) {
+          setStartNordic('yellow', `${nItems.length} opdateringer`, `${covText}${countryText} · ${timeNote} · delvis dækning (ingen frikendelse).`);
+        } else {
+          setStartNordic('neutral', covStatus === 'fresh' ? 'Ingen i kilder' : 'Delvis dækning', `${covText}${countryText} · ${timeNote} · ingen nye i kontrollerede kilder (ingen frikendelse).`);
+        }
+        return raw;
+      } catch (error) {
+        if (reqEpoch !== startBriefingEpoch || owner !== getToken() || !getToken()) return null;
+        const code = Number(error?.status);
+        if (code === 401 || code === 403) {
+          clearStartBriefingSummary();
+          return null;
+        }
+        setStartNordic(
+          'neutral',
+          code === 404 ? 'Ikke aktiveret' : 'Utilgængelig',
+          code === 404
+            ? 'Faglig morgenbriefing er ikke aktiveret på backend (404). Ingen dækning kan bekræftes.'
+            : 'Kunne ikke hente nordisk revisionsbriefing lige nu. Ingen kilder frikendes.',
+        );
+        return null;
+      }
+    }
+
     function clearPrivateState() {
       resetToolCapabilities();
       resetPersonalMemory();
       resetReviewedPreferences();
       resetWatchlist();
       resetProfessionalBriefing({ clearRevision: true });
+      clearStartBriefingSummary();
       clearKioskState?.();
       latestUpdates = null;
       const depPanel = byId('update-deployment-panel');
@@ -7704,6 +7804,7 @@
       refreshWatchlist,
       refreshProfessionalBriefing,
       resetProfessionalBriefing,
+      refreshStartBriefingSummary,
       clearPrivateState,
     });
   }

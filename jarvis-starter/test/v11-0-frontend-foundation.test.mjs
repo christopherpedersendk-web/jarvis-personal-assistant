@@ -723,19 +723,8 @@ test('V11-CONTRACT-04 (b): same-session refreshStart while Pulse Udført POST is
   }
 });
 
-test('V11-MILESTONES-04: Nordic professional-briefing real coverage vs 404, Pulse eval review breakdown, and ESP32 6-state preview', async () => {
-  let briefingResp = {
-    generatedAt: '2026-12-31T07:00:00.000Z',
-    nordic: {
-      coverage: { status: 'partial', checkedSources: 3, totalSources: 4, canAllClear: false, lastCheckedAt: '2026-12-31T06:55:00.000Z' },
-      items: [{ jurisdiction: 'SE', jurisdictionLabel: 'Sverige', title: 'Høring om serviceleverandører' }],
-    },
-  };
+test('V11-MILESTONES-04: Pulse eval review breakdown, ESP32 6-state preview, and A12-W isolation (view-command.js never calls professional-briefing)', async () => {
   const apiImpl = async (url) => {
-    if (url === '/api/assistant/professional-briefing') {
-      if (briefingResp instanceof Error) throw briefingResp;
-      return briefingResp;
-    }
     if (url === '/api/assistant/pulse-evaluation') {
       return {
         shadow: true,
@@ -767,32 +756,25 @@ test('V11-MILESTONES-04: Nordic professional-briefing real coverage vs 404, Puls
   const { hub, nodes } = mountV11Harness({ apiImpl });
   await hub.refreshStart();
 
-  // 1. Nordic briefing shows actual coverage, checked time, and ONLY countries present in items (Sverige, not unverified DK/NO/FI/IS)
-  assert.equal(nodes.get('start-intel-nordic-pill').textContent, '1 opdateringer');
-  assert.match(nodes.get('start-intel-nordic-pill').className, /pill-yellow/);
-  assert.match(nodes.get('start-intel-nordic-body').textContent, /3\/4 kilder/);
-  assert.match(nodes.get('start-intel-nordic-body').textContent, /Sverige/);
-  assert.doesNotMatch(nodes.get('start-intel-nordic-body').textContent, /Finland|Island/);
-
-  // 2. Pulse eval review breakdown shows samples & feedback aggregates
+  // 1. Pulse eval review breakdown shows samples & feedback aggregates
   const reviewText = nodes.get('start-pulse-eval-review').textContent;
   assert.match(reviewText, /1 forslag · 1 uden forslag · 1 uden for valgte emner/);
   assert.match(reviewText, /1 udført · 2 udsat · 0 afvist · 0 fortrudt/);
 
-  // 3. 404 on professional-briefing fails closed without claiming Nordic coverage
-  const err404 = new Error('Not found');
-  err404.status = 404;
-  briefingResp = err404;
-  await hub.refreshStart();
-  assert.equal(nodes.get('start-intel-nordic-pill').textContent, 'Ikke aktiveret');
-  assert.match(nodes.get('start-intel-nordic-body').textContent, /Ingen dækning kan bekræftes/);
-
-  // 4. ESP32 6-state preview matrix present in index.html
+  // 2. ESP32 6-state preview matrix present in index.html
   const html = fs.readFileSync(path.join(root, 'public', 'index.html'), 'utf8');
   assert.match(html, /id="kiosk-esp32-approval-states"/);
   for (const label of ['Låst', 'Afventer ejerbekræftelse', 'Godkendt', 'Afvist', 'Udløbet', 'Ukendt resultat']) {
     assert.ok(html.includes(label), `Expected ESP32 state label: ${label}`);
   }
+
+  // 3. CONTRACT-06: view-command.js never references professional-briefing; view-agents.js owns refreshStartBriefingSummary with PR #212 dataMode/lastAttemptAt
+  const cmdSrc = fs.readFileSync(path.join(root, 'public', 'view-command.js'), 'utf8');
+  const agentsSrc = fs.readFileSync(path.join(root, 'public', 'view-agents.js'), 'utf8');
+  assert.doesNotMatch(cmdSrc, /professional-briefing/);
+  assert.match(agentsSrc, /async function refreshStartBriefingSummary\(\)/);
+  assert.match(agentsSrc, /dataMode/);
+  assert.match(agentsSrc, /lastAttemptAt/);
 });
 
 

@@ -529,6 +529,7 @@
     if (currentRoute.view === 'start') {
       startView.refresh();
       v11Hub?.refreshStart();
+      agentsView.refreshStartBriefingSummary?.();
     } else if (currentRoute.view === 'home') {
       commandView.refreshApprovals();
       commandView.refreshPulse?.();
