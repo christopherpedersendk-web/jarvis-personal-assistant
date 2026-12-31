@@ -2494,6 +2494,18 @@ test('10.4 owner asks about actual tools and all-store offers without cloud infe
   assert.doesNotMatch(failed,/PRIVATE_MARKER|ingen match/);
 });
 
+test('C31 bilingual narrow grocery routing through real owner HTTP without cloud inference', {timeout:30000}, async t=>{
+  const f=await fixture(t,{strictMail:true,toolAccess:true,withoutCloudKey:true});
+  const ask=async message=>(await f.api('POST','/api/message',{message})).data.answer;
+  assert.match(await ask('Hvilke tilbud har Nemlig?'),/Nemlig.*Tilbud[\s\S]*Testpærer/);
+  assert.match(await ask('What offers does BilkaToGo have?'),/BilkaToGo.*Tilbud[\s\S]*Testpærer/);
+  assert.match(await ask('When can they deliver?'),/BilkaToGo.*Levering[\s\S]*39 kr/);
+  assert.match(await ask('When can I pick up at REMA 1000?'),/REMA 1000.*Afhentning[\s\S]*39 kr/);
+  assert.match(await ask('When can they deliver tomorrow?'),/Hvilken butik/);
+  const stores=(await f.api('GET','/api/assistant/capabilities')).data.groceryOffers;
+  assert.deepEqual(stores.map(s=>s.state),['connected','connected','not_verified']);
+});
+
 test('10.4 owner delivery follow-up uses a fresh read without cloud and asks after two stores', {timeout:30000}, async t=>{
   const f=await fixture(t,{strictMail:true,toolAccess:true,withoutCloudKey:true});
   const ask=async message=>(await f.api('POST','/api/message',{message})).data.answer;

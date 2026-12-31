@@ -204,19 +204,41 @@ export function offerLine(item) {
 const normalizeQuery = text=>text.toLowerCase().trim().replace(/\s+/gu,' ').replace(/[?.!]$/u,'');
 const storeKey = name=>name.replace('.com','').replace(' ','');
 const clarification='Hvilken butik mener du – Nemlig, BilkaToGo eller REMA 1000?';
-const deliveryFollow=/^(?:hvornår kan de levere|hvilke leveringstider har de|hvornår kan jeg hente)( i dag| i morgen)?$/u;
-
-const singleOfferQuery=/^(?:vis|find|hent|tjek) (?:dagens |ugens |aktuelle )?tilbud (?:fra|hos) (nemlig(?:\.com)?|bilkatogo|rema ?1000)$/u;
+const deliveryFollow=/^(?:hvornår kan de levere|hvilke leveringstider har de|hvornår kan jeg hente|when can they deliver|what delivery slots do they have|when can i pick up)( i dag| i morgen| today| tomorrow)?$/u;
+const relativeDay=value=>({today:'i dag',tomorrow:'i morgen'})[value.trim()] || value.trim();
+const storePattern='(nemlig(?:\\.com)?|bilkatogo|rema ?1000)';
+const singleOfferQueries=[
+  new RegExp('^(?:vis|find|hent|tjek) (?:dagens |ugens |aktuelle )?tilbud (?:fra|hos) '+storePattern+'$','u'),
+  new RegExp('^(?:hvilke (?:aktuelle )?tilbud har|hvad er der af tilbud hos|hvilke tilbud er der hos) '+storePattern+'$','u'),
+  new RegExp("^(?:show|find|get|check) (?:(?:today['’]s|weekly|current) )?(?:offers|deals) (?:at|from) "+storePattern+'$','u'),
+  new RegExp('^what (?:offers|deals) does '+storePattern+' have$','u'),
+  new RegExp('^what (?:offers|deals) are available at '+storePattern+'$','u'),
+];
+function singleOfferStore(text) {
+  for (const pattern of singleOfferQueries) {
+    const match=pattern.exec(text);
+    if (match) return storeKey(match[1]);
+  }
+  return null;
+}
+const deliveryQueries=[
+  new RegExp('^hvornår kan '+storePattern+' levere( i dag| i morgen)?$','u'),
+  new RegExp('^(?:(?:vis|find|hent|tjek) (?:leverings|afhentnings)tider|hvilke (?:leverings|afhentnings)tider er (?:der|tilgængelige)) (?:hos|fra) '+storePattern+'( i dag| i morgen)?$','u'),
+  new RegExp('^hvornår kan jeg hente hos '+storePattern+'( i dag| i morgen)?$','u'),
+  new RegExp('^when can '+storePattern+' deliver( today| tomorrow)?$','u'),
+  new RegExp('^(?:(?:show|find|get|check) (?:delivery|pickup) (?:slots|times)|what (?:delivery|pickup) slots are available) (?:at|from) '+storePattern+'( today| tomorrow)?$','u'),
+  new RegExp('^when can i pick up at '+storePattern+'( today| tomorrow)?$','u'),
+];
 export function groceryRequest(message,history=[],now=Date.now()) {
   const text=normalizeQuery(message);
-  const offers=singleOfferQuery.exec(text);
-  if (offers) return {kind:'offers',store:storeKey(offers[1])};
-  const delivery=/^(?:hvornår kan (nemlig(?:\.com)?|bilkatogo|rema ?1000) levere|(?:vis (?:leverings|afhentnings)tider|hvilke (?:leverings|afhentnings)tider er (?:der|tilgængelige)) (?:hos|fra) (nemlig(?:\.com)?|bilkatogo|rema ?1000))( i dag| i morgen)?$/u.exec(text);
+  const offers=singleOfferStore(text);
+  if (offers) return {kind:'offers',store:offers};
+  const delivery=deliveryQueries.map(pattern=>pattern.exec(text)).find(Boolean);
   const follow=deliveryFollow.exec(text);
   const choice=/^(nemlig(?:\.com)?|bilkatogo|rema ?1000)$/u.exec(text);
   if (!delivery && !follow && !choice) return null;
-  let store=delivery && storeKey(delivery[1]||delivery[2]);
-  let relative=(delivery?.[3] || follow?.[1] || '').trim();
+  let store=delivery && storeKey(delivery[1]);
+  let relative=relativeDay(delivery?.[2] || follow?.[1] || '');
   if (!store) {
     const [user,answer]=history.slice(-2);
     const age=now-Date.parse(answer?.at);
@@ -228,14 +250,13 @@ export function groceryRequest(message,history=[],now=Date.now()) {
       const previous=deliveryFollow.exec(normalizeQuery(user.text));
       if (!previous) return null;
       store=storeKey(choice[1]);
-      relative=(previous[1]||'').trim();
+      relative=relativeDay(previous[1]||'');
     } else {
       // Only the owner's exact prior request selects a provider. No product
       // descriptions, assistant prose, older turns or default store guesses.
       if (recent && answer.untrustedResearch===true) {
         const previous=normalizeQuery(user.text);
-        const named=singleOfferQuery.exec(previous);
-        store=named ? storeKey(named[1]) : pairedGroceryStore(previous);
+        store=singleOfferStore(previous) || pairedGroceryStore(previous);
       }
       if (!store) return {kind:'clarify',answer:clarification};
     }
