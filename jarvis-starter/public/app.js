@@ -67,6 +67,7 @@
   onUnauthorized(() => {
     setToken('');
     startView.clearState?.();
+    v11Hub?.clearState?.();
     commandView.clearState();
     homeView.clearState?.();
     agentsView.clearPrivateState?.();
@@ -238,6 +239,11 @@
       field.focus();
     },
     isActive: () => currentRoute.view === 'start',
+  });
+
+  const v11Hub = globalThis.JarvisV11Hub?.mount({
+    isStartActive: () => currentRoute.view === 'start',
+    isAgentsActive: () => currentRoute.view === 'agents',
   });
 
   const commandView = globalThis.JarvisCommandView.mount({
@@ -522,6 +528,7 @@
     if (!getToken() || !isWorkspaceVisible()) return;
     if (currentRoute.view === 'start') {
       startView.refresh();
+      v11Hub?.refreshStart();
     } else if (currentRoute.view === 'home') {
       commandView.refreshApprovals();
       commandView.refreshPulse?.();
@@ -532,6 +539,7 @@
       homeView.refresh();
     } else if (currentRoute.view === 'agents') {
       agentsView.refresh();
+      v11Hub?.refreshAgentsActivity();
     }
   }
 
@@ -680,6 +688,7 @@
     const buttons = [byId('logout-settings'), byId('logout-sidebar'), byId('mobile-more-logout')].filter(Boolean);
     for (const b of buttons) b.disabled = true;
     startView.clearState?.();
+    v11Hub?.clearState?.();
     commandView.clearState();
     homeView.clearState?.();
     agentsView.clearPrivateState?.();

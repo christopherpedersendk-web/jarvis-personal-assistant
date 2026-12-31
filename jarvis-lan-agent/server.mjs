@@ -196,6 +196,7 @@ function sendJson(res, status, payload) {
 }
 
 export function createLanAgentServer({
+  runtimeSha256 = null,
   readToken,
   writeToken = '',
   allowHomeWrites = false,
@@ -466,6 +467,7 @@ export function createLanAgentServer({
           ok: true,
           agent: 'jarvis-lan-agent',
           agentVersion: LAN_AGENT_VERSION,
+          runtimeSha256,
           homeControlRevision: HOME_CONTROL_REVISION,
           hostname: os.hostname(),
           uptimeSeconds: Math.floor(os.uptime()),
@@ -928,7 +930,14 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   if (configFile) {
     try { initialConfig = JSON.parse(await readFile(configFile, 'utf8')); } catch { /* optional */ }
   }
+  // Capture once at startup. A later Git checkout must not change this process's identity.
+  const runtime = createHash('sha256');
+  for (const name of ['server.mjs', 'security-monitor.mjs', 'package.json']) {
+    if (name !== 'server.mjs') runtime.update('\0');
+    runtime.update(await readFile(new URL(name, import.meta.url)));
+  }
   const server = createLanAgentServer({
+    runtimeSha256: runtime.digest('hex'),
     readToken: process.env.JARVIS_LAN_READ_TOKEN || '',
     writeToken: process.env.JARVIS_LAN_WRITE_TOKEN || '',
     allowHomeWrites: process.env.JARVIS_LAN_ALLOW_HOME_WRITES === 'yes',
