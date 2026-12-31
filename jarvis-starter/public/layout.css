@@ -639,8 +639,15 @@
 /* ASTINUS v11.0 Proactive Start, Agent Activity & Monitoring layout */
 .v11-intel-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--space-3);
+}
+
+.v11-eval-bar {
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  border: 1px dashed var(--border-control);
 }
 
 .v11-intel-tile,

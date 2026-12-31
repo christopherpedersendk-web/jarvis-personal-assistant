@@ -138,10 +138,12 @@
                 <h2 id="heading-start-pulse">Proaktivt fra Pulse</h2>
                 <div class="row-actions">
                   <span id="start-pulse-pill" class="pill pill-neutral">Henter …</span>
+                  <button id="start-pulse-check-btn" type="button" class="secondary compact-btn">Tjek nu</button>
                   <a href="?view=home" data-view="home" class="ghost compact-btn start-link-btn">Åbn Pulse</a>
                 </div>
               </div>
               <div id="start-pulse-note" class="muted small-text" role="status" aria-live="polite"></div>
+              <div id="start-pulse-eval-bar" class="v11-eval-bar muted small-text" role="status" aria-live="polite"></div>
               <div id="start-pulse-undo" class="row-actions hidden" role="status" aria-live="polite"></div>
               <div id="start-pulse-list" class="stack-sm" aria-live="polite"></div>
             </section>
@@ -167,6 +169,14 @@
                   </div>
                   <div id="start-intel-security-body" class="muted small-text"></div>
                   <a href="?view=agents&amp;tab=security" data-view="agents" data-tab="security" class="ghost compact-btn start-link-btn">Åbn sikkerhed</a>
+                </article>
+                <article id="start-intel-nordic" class="v11-intel-tile stack-xs">
+                  <div class="card-head">
+                    <strong>Nordisk revision</strong>
+                    <span id="start-intel-nordic-pill" class="pill pill-neutral">Privat briefing</span>
+                  </div>
+                  <div id="start-intel-nordic-body" class="muted small-text">DK, SE, NO, FI &amp; IS · åbn faglig morgenbriefing for verificerede kilder og høringsfrister.</div>
+                  <a href="?view=agents&amp;tab=settings" data-view="agents" data-tab="settings" class="ghost compact-btn start-link-btn">Åbn faglig briefing</a>
                 </article>
                 <article id="start-intel-news" class="v11-intel-tile stack-xs">
                   <div class="card-head">
@@ -1662,12 +1672,13 @@
 
               <section id="kiosk-esp32-approval-card" class="v11-esp32-boundary stack-xs" aria-labelledby="heading-kiosk-esp32-approval">
                 <div class="card-head">
-                  <h3 id="heading-kiosk-esp32-approval">ESP32 godkendelsesflow (v11.0 koordinering)</h3>
+                  <h3 id="heading-kiosk-esp32-approval">ESP32 godkendelsesflow &amp; påmindelser (v11.0)</h3>
                   <span id="kiosk-esp32-approval-pill" class="pill pill-neutral">Kun visning · afventer backend</span>
                 </div>
-                <div class="muted small-text">På delte 4&quot; ESP32-skærme viser <code>approvals_badge</code> kun antallet af afventende beslutninger (skrivebeskyttet). Direkte godkendelse eller afvisning fra skærmen er bevidst deaktiveret, indtil Codex leverer ejer-verificeret godkendelseskontrakt (fx engangskode eller Discord DM-bekræftelse).</div>
+                <div class="muted small-text"><strong>Låst delt skærm:</strong> <code>approvals_badge</code> viser kun antal afventende beslutninger (skrivebeskyttet). Interaktiv godkendelse/afvisning og lokal PIN er bevidst deaktiveret, indtil Codex leverer revideret kortlivet enheds- og forslags-challenge.</div>
+                <div class="muted small-text"><strong>Påmindelser (Husk):</strong> Kvittering af husstandspåmindelse på kiosk er adskilt fra opgaveafslutning og godkendelse. Sonos-svar og Hue-tilstand skelnes fra fysisk aflæsning.</div>
                 <div class="row-actions">
-                  <a href="?view=home&amp;attention=1" data-view="home" data-attention="1" class="secondary compact-btn start-link-btn">Gennemgå godkendelser i Web UI</a>
+                  <a href="?view=home&amp;attention=1" data-view="home" data-attention="1" class="secondary compact-btn start-link-btn">Fortsæt på telefonen (Web UI)</a>
                 </div>
               </section>
             </div>

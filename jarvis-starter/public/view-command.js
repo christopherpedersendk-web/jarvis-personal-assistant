@@ -4472,6 +4472,22 @@
       );
     }
 
+    function renderPulseEvalBar(data, error) {
+      const evalEl = byId('start-pulse-eval-bar');
+      if (!evalEl) return;
+      if (error || !data) {
+        evalEl.textContent = '7-dages evaluering: utilgængelig uden frisk Pulse-status (0 udgående beskeder).';
+        return;
+      }
+      const hiddenCount = Array.isArray(data?.hidden) ? data.hidden.length : 0;
+      const deferredCount = Number(data?.selection?.deferredCount || 0);
+      const evalBits = ['7-dages privat evaluering (shadow mode · 0 udgående beskeder)'];
+      if (hiddenCount > 0) evalBits.push(`${hiddenCount} håndteret/skjult`);
+      if (deferredCount > 0) evalBits.push(`${deferredCount} udskudt`);
+      evalBits.push('Persistens af 7-dages historik og emne-opt-in afventer backendkontrakt');
+      evalEl.textContent = evalBits.join(' · ');
+    }
+
     function renderStartPulse(data, error) {
       const pillEl = byId('start-pulse-pill');
       const noteEl = byId('start-pulse-note');
@@ -4479,6 +4495,7 @@
       if (!listEl) return;
 
       clearPulseExpiryTimer();
+      renderPulseEvalBar(data, error);
 
       if (error || !data) {
         latestPulsePayload = null;
@@ -4985,6 +5002,8 @@
       byId('start-pulse-list')?.replaceChildren();
       const pNote = byId('start-pulse-note');
       if (pNote) pNote.textContent = '';
+      const pEval = byId('start-pulse-eval-bar');
+      if (pEval) pEval.textContent = '';
       setPill(byId('start-pulse-pill'), 'neutral', 'Henter …');
       renderPulseUndo();
 
@@ -5009,6 +5028,23 @@
 
     byId('start-refresh-btn')?.addEventListener('click', () => {
       if (isStartActive?.()) refreshStart();
+    });
+    byId('start-pulse-check-btn')?.addEventListener('click', async () => {
+      const sessionToken = getToken();
+      if (!sessionToken || !isStartActive?.()) return;
+      const reqGen = generation;
+      const btn = byId('start-pulse-check-btn');
+      if (btn) btn.disabled = true;
+      try {
+        const res = await api('/api/assistant/pulse-preview');
+        if (reqGen !== generation || sessionToken !== getToken() || !getToken()) return;
+        renderStartPulse(res, null);
+      } catch (err) {
+        if (reqGen !== generation || sessionToken !== getToken() || !getToken()) return;
+        renderStartPulse(null, err);
+      } finally {
+        if (btn && reqGen === generation) btn.disabled = false;
+      }
     });
     byId('agents-activity-refresh')?.addEventListener('click', () => {
       if (isAgentsActive?.()) refreshAgentsActivity();
