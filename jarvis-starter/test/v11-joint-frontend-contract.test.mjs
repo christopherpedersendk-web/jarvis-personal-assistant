@@ -62,3 +62,33 @@ test('phone pilot requires consent and HTTPS; response and pending UI clear on e
   await http.node('kiosk-owner-review-form').emit('submit');assert.equal(calls.length,1);
   assert.match(http.node('kiosk-review-status').textContent,/HTTPS/);
 });
+
+test('actual Nordic fresh and failed source times use Copenhagen text, not object or projection time',async()=>{
+  const past=new Date(now-3600000).toISOString();
+  const cases=[
+    [professionalBriefing({portfolio,cache:{'se-fi':{attempt:at,success:at,rows:[]}},enabled:true,live:true,now}),/Seneste svar:.*13[.:]00/],
+    [professionalBriefing({portfolio,cache:{'se-fi':{attempt:past,failures:1,rows:[]}},enabled:true,live:true,now}),/sidste forsøg:.*12[.:]00/],
+  ];
+  for(const [raw,expected] of cases){
+    const h=mount(async()=>raw);await h.view.refreshStartBriefingSummary();
+    const message=h.node('start-intel-nordic-body').textContent;
+    assert.match(message,expected);assert.doesNotMatch(message,/\[object Object\]/);
+  }
+  const bad=structuredClone(cases[0][0]);bad.nordic.coverage.lastCheckedAt='invalid';bad.nordic.coverage.lastAttemptAt='invalid';
+  const h=mount(async()=>bad);await h.view.refreshStartBriefingSummary();
+  assert.match(h.node('start-intel-nordic-body').textContent,/Aldrig kontrolleret/);
+});
+
+test('phone authorization alone is not a meal approval or receipt; expiry is Copenhagen time',async()=>{
+  const h=mount(async()=>({status:'authorized',expiresAt:at}));
+  h.node('kiosk-review-device-id').value='hall';
+  h.node('kiosk-review-proposal-id').value='meal-id';
+  h.node('kiosk-review-code').value='abcdef012345';
+  h.node('kiosk-review-consent').checked=true;
+  await h.node('kiosk-owner-review-form').emit('submit');
+  const message=h.node('kiosk-review-status').textContent;
+  assert.match(message,/udløber.*13[.:]00/);
+  assert.match(message,/endelig beslutning afventer/i);
+  assert.doesNotMatch(message,/approved_not_executed|\[object Object\]/);
+  assert.equal(h.node('kiosk-review-code').value,'');
+});

@@ -780,6 +780,10 @@ test('V11-MILESTONES-04: Pulse eval review breakdown, ESP32 6-state preview, and
   assert.match(appSrc, /agentsView\.clearStartBriefingSummary\?\.\(\)/);
   assert.match(html, /id="kiosk-owner-review-form"/);
   assert.match(agentsSrc, /\/api\/owner\/kiosk-review\/authorize/);
+  assert.match(agentsSrc, /formatCopenhagenInstant\(cov\.lastCheckedAt\)\?\.text/);
+  assert.match(agentsSrc, /formatCopenhagenInstant\(cov\.lastAttemptAt\)\?\.text/);
+  assert.match(agentsSrc, /formatCopenhagenInstant\(res\.expiresAt\)\?\.text/);
+  assert.match(agentsSrc, /Giver kun adgang til gennemgang — endelig beslutning afventer stadig/);
 });
 
 
