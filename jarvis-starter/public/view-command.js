@@ -1970,6 +1970,7 @@
           setPulseUndo({ id, action: actionName, title, message: actionLabels[actionName] });
         }
         renderPulse(mergePreviewIntoPulse(latestPulseState, res));
+        document.dispatchEvent(new CustomEvent('jarvis:pulse-preview-updated', { detail: { payload: res, source: 'home' } }));
       } catch (error) {
         if (reqId !== pulsePreviewRequestId || epoch !== sessionEpoch || pEpoch !== privacyEpoch) return;
         if (Number(error?.status) === 401 || Number(error?.status) === 403) {
@@ -4313,11 +4314,12 @@
   globalThis.JarvisStartView = Object.freeze({ mount });
 })();
 
-// ASTINUS v11.0 Frontend Foundation: Proactive Pulse on Start, Agent Activity &
-// Tool Usage Visibility (reusing A10 C28 receipts), and Monitoring & Insights
-// (Company Watchlist, Security Events, Personal News Topics).
+// ASTINUS v11.0 Frontend Foundation: Proactive Pulse on Start (Step 2),
+// Agent Activity & Tool Usage Visibility (Step 5 + A10 C28 receipts), and
+// Monitoring & Insights (Company Watchlist, Security Events, Personal News).
 // Read-only on load, strictly safe DOM APIs, fail-closed on 401/403/404/offline,
-// zero local persistence, full clearState() wipe on logout.
+// exact session/generation guards on async mutations, zero local persistence,
+// and full clearState() wipe on logout.
 (() => {
   if (typeof document === 'undefined') return;
 
@@ -4345,9 +4347,25 @@
     }
     const s = String(stage || '').toLowerCase();
     if (s === 'executed') return { level: 'green', label: 'Udført', note: '' };
+    if (s === 'approved') return { level: 'neutral', label: 'Godkendt (kun beslutning)', note: '' };
     if (s === 'executing' || s === 'accepted' || s === 'pending') return { level: 'yellow', label: 'Aktiv', note: '' };
     if (s === 'failed' || s === 'stopped' || s === 'unknown' || s === 'partial') return { level: 'red', label: 'Kræver tjek', note: '' };
     return { level: 'neutral', label: 'Registreret', note: '' };
+  }
+
+  const HUB_STATUS_META = {
+    queued: { level: 'neutral', label: 'I kø', active: true },
+    claimed: { level: 'yellow', label: 'Tildelt', active: true },
+    running: { level: 'yellow', label: 'Kører', active: true },
+    waiting_approval: { level: 'red', label: 'Afventer godkendelse', active: true },
+    completed: { level: 'green', label: 'Færdig', active: false },
+    failed: { level: 'red', label: 'Fejlet', active: false },
+    cancelled: { level: 'neutral', label: 'Annulleret', active: false },
+  };
+
+  function hubStatusInfo(status) {
+    const key = String(status || '').toLowerCase();
+    return HUB_STATUS_META[key] || { level: 'neutral', label: 'Ukendt status', active: false };
   }
 
   function channelLabel(value) {
@@ -4362,8 +4380,41 @@
     return map[key] || 'Ikke registreret';
   }
 
+  function isExpiredIso(iso) {
+    if (!iso) return false;
+    const ts = Date.parse(iso);
+    return Number.isFinite(ts) && ts <= Date.now();
+  }
+
   function mount({ isStartActive, isAgentsActive } = {}) {
     let generation = 0;
+    let pulseActionSeq = 0;
+    let pulseActionBusy = false;
+    let pulseUndoState = null;
+    let latestPulsePayload = null;
+    let latestActivityState = { actionsData: null, hubData: null, actionsError: null, hubError: null };
+    let activityFilter = 'all';
+    let activityQuery = '';
+
+    function renderPulseUndo() {
+      const undoEl = byId('start-pulse-undo');
+      if (!undoEl) return;
+      if (!pulseUndoState || !getToken()) {
+        undoEl.classList.add('hidden');
+        undoEl.replaceChildren();
+        return;
+      }
+      undoEl.classList.remove('hidden');
+      undoEl.replaceChildren(
+        el('span', { class: 'muted small-text' }, pulseUndoState.message),
+        el('button', {
+          type: 'button',
+          class: 'ghost compact-btn',
+          disabled: pulseActionBusy ? 'disabled' : null,
+          onClick: () => submitPulseFeedback(pulseUndoState.id, 'undo', pulseUndoState.title),
+        }, 'Fortryd'),
+      );
+    }
 
     function renderStartPulse(data, error) {
       const pillEl = byId('start-pulse-pill');
@@ -4371,44 +4422,93 @@
       const listEl = byId('start-pulse-list');
       if (!listEl) return;
 
-      if (error) {
-        setPill(pillEl, Number(error?.status) === 404 ? 'neutral' : 'red', Number(error?.status) === 404 ? 'Ikke aktiveret' : 'Utilgængelig');
+      if (error || !data) {
+        latestPulsePayload = null;
+        const code = Number(error?.status);
+        setPill(pillEl, code === 404 ? 'neutral' : 'red', code === 404 ? 'Ikke aktiveret' : 'Utilgængelig');
         if (noteEl) {
-          noteEl.textContent = Number(error?.status) === 401 || Number(error?.status) === 403
+          noteEl.textContent = code === 401 || code === 403
             ? 'Log ind som ejer for at se privat Pulse-forhåndsvisning.'
             : 'Kunne ikke hente Pulse-forslag lige nu. Ingen kilder frikendes.';
         }
         listEl.replaceChildren();
+        renderPulseUndo();
         return;
       }
 
-      const stopped = data?.stopped === true;
-      const paused = data?.enabled === false || data?.paused === true;
-      const rawItems = Array.isArray(data?.suggestions) ? data.suggestions
-        : (Array.isArray(data?.items) ? data.items : []);
-      const visible = rawItems.filter(item => item && item.title).slice(0, 3);
+      latestPulsePayload = data;
+      const selStatus = String(data?.selection?.status || '').toLowerCase();
+      const deferredCount = Number(data?.selection?.deferredCount || 0);
+      const stopped = data?.stopped === true || selStatus === 'stopped';
+      const paused = data?.enabled === false || data?.paused === true || selStatus === 'paused';
+      const quiet = data?.quietHours === true || selStatus === 'quiet';
+      const stale = data?.stale === true || selStatus === 'stale';
+      const unavailable = data?.unavailable === true || selStatus === 'unavailable';
+      const handled = selStatus === 'handled';
+
+      const timingBits = [];
+      if (data?.checkedAt && formatTimeSafe(data.checkedAt)) timingBits.push(`Kontrolleret ${formatTimeSafe(data.checkedAt)}`);
+      if (data?.nextCheckAt && formatTimeSafe(data.nextCheckAt)) timingBits.push(`Næste tjek ${formatTimeSafe(data.nextCheckAt)}`);
+      const timingSuffix = timingBits.length ? ` · ${timingBits.join(' · ')}` : '';
+
+      const rawItems = Array.isArray(data?.items) ? data.items
+        : (Array.isArray(data?.suggestions) ? data.suggestions : []);
+      const visible = rawItems
+        .filter(item => item && item.title && !isExpiredIso(item.expiresAt))
+        .slice(0, 3);
 
       if (stopped) {
         setPill(pillEl, 'red', 'Stoppet');
-        if (noteEl) noteEl.textContent = 'ASTINUS er sat på stop: proaktive forslag er sat på pause.';
+        if (noteEl) noteEl.textContent = `ASTINUS er sat på stop: proaktive forslag er sat på pause${timingSuffix}.`;
         listEl.replaceChildren();
+        renderPulseUndo();
+        return;
+      }
+
+      if (unavailable) {
+        setPill(pillEl, 'red', 'Utilgængelig');
+        if (noteEl) noteEl.textContent = `Pulse-kilder er midlertidigt utilgængelige${timingSuffix}. Ingen kilder frikendes.`;
+        listEl.replaceChildren();
+        renderPulseUndo();
+        return;
+      }
+
+      if (quiet) {
+        setPill(pillEl, 'neutral', 'Stilletid');
+        if (noteEl) noteEl.textContent = `Stilletid aktiv: proaktive forslag holdes tilbage${timingSuffix}.`;
+        listEl.replaceChildren();
+        renderPulseUndo();
+        return;
+      }
+
+      if (stale && visible.length === 0) {
+        setPill(pillEl, 'yellow', 'Forældet');
+        if (noteEl) noteEl.textContent = `Pulse-data er forældede${timingSuffix}. Opdater for at tjekke igen.`;
+        listEl.replaceChildren();
+        renderPulseUndo();
         return;
       }
 
       if (visible.length === 0) {
-        setPill(pillEl, paused ? 'neutral' : 'green', paused ? 'Pause' : 'Roligt');
-        if (noteEl) {
-          noteEl.textContent = paused
-            ? 'Pulse er på pause (privat forhåndsvisning). Ingen forslag vises før du aktiverer eller tjekker.'
-            : 'Ingen aktive proaktive forslag lige nu — dette bekræfter ikke, at alle eksterne kilder er kontrolleret.';
+        if (handled) {
+          setPill(pillEl, 'green', 'Håndteret');
+          if (noteEl) noteEl.textContent = `Aktuelle forslag er håndteret i denne forhåndsvisning${timingSuffix}.`;
+        } else if (paused) {
+          setPill(pillEl, 'neutral', 'Pause');
+          if (noteEl) noteEl.textContent = `Pulse er på pause (privat forhåndsvisning)${timingSuffix}.`;
+        } else {
+          setPill(pillEl, 'green', 'Ingen forslag');
+          if (noteEl) noteEl.textContent = `Ingen aktive proaktive forslag lige nu${timingSuffix} — dette bekræfter ikke, at alle eksterne kilder er kontrolleret.`;
         }
         listEl.replaceChildren();
+        renderPulseUndo();
         return;
       }
 
-      setPill(pillEl, 'yellow', `${visible.length} forslag`);
+      const deferredText = deferredCount > 0 ? ` · ${deferredCount} udskudt` : '';
+      setPill(pillEl, stale ? 'yellow' : 'yellow', `${visible.length} forslag`);
       if (noteEl) {
-        noteEl.textContent = 'Privat forhåndsvisning · handlinger på forslag udfører aldrig betalinger eller eksterne ændringer automatisk.';
+        noteEl.textContent = `Privat forhåndsvisning${deferredText}${timingSuffix} · beslutninger her gælder kun forhåndsvisningen og udfører aldrig eksterne handlinger.`;
       }
 
       listEl.replaceChildren(...visible.map(item => {
@@ -4416,16 +4516,35 @@
         const badgeLevel = urgency === 'high' || urgency === 'important' ? 'red' : (urgency === 'medium' || urgency === 'relevant' ? 'yellow' : 'neutral');
         const badgeLabel = urgency === 'high' || urgency === 'important' ? 'Vigtigt' : (urgency === 'medium' || urgency === 'relevant' ? 'Relevant' : 'Forslag');
         const itemId = String(item.id || '');
+        const whyText = String(item.whyNow || item.reason || item.summary || '').trim();
+        const sourceText = Array.isArray(item.sources)
+          ? item.sources.filter(Boolean).join(', ')
+          : String(item.source || '').trim();
+        const timingText = String(item.timing || '').trim() || (item.relevantAt ? formatTimeSafe(item.relevantAt) : '');
+        const expiresText = item.expiresAt ? formatTimeSafe(item.expiresAt) : '';
+
+        const metaBits = [];
+        if (sourceText) metaBits.push(`Kilde: ${sourceText}`);
+        if (timingText) metaBits.push(`Tid: ${timingText}`);
+        if (expiresText) metaBits.push(`Udløber: ${expiresText}`);
 
         const actionsRow = itemId ? el('div', { class: 'row-actions' },
           el('button', {
             type: 'button',
             class: 'secondary compact-btn',
+            disabled: pulseActionBusy ? 'disabled' : null,
+            onClick: () => submitPulseFeedback(itemId, 'complete', String(item.title)),
+          }, 'Udført'),
+          el('button', {
+            type: 'button',
+            class: 'secondary compact-btn',
+            disabled: pulseActionBusy ? 'disabled' : null,
             onClick: () => submitPulseFeedback(itemId, 'snooze', String(item.title)),
           }, 'Udsæt 2t'),
           el('button', {
             type: 'button',
             class: 'ghost compact-btn',
+            disabled: pulseActionBusy ? 'disabled' : null,
             onClick: () => submitPulseFeedback(itemId, 'dismiss', String(item.title)),
           }, 'Afvis'),
         ) : null;
@@ -4435,75 +4554,154 @@
             el('strong', {}, String(item.title)),
             pill(badgeLevel, badgeLabel),
           ),
-          item.reason || item.summary
-            ? el('div', { class: 'muted small-text' }, String(item.reason || item.summary))
-            : null,
+          whyText ? el('div', { class: 'muted small-text' }, `Hvorfor nu? ${whyText}`) : null,
+          metaBits.length ? el('div', { class: 'v11-activity-meta muted small-text' }, ...metaBits.map(b => el('span', {}, b))) : null,
           actionsRow,
         );
       }));
+      renderPulseUndo();
     }
 
     async function submitPulseFeedback(id, actionName, title) {
-      if (!getToken() || !id) return;
+      const sessionToken = getToken();
+      if (!sessionToken || !id || pulseActionBusy) return;
+      const reqSeq = ++pulseActionSeq;
+      const reqGen = generation;
+      pulseActionBusy = true;
+      if (latestPulsePayload) renderStartPulse(latestPulsePayload, null);
       try {
         const res = await api('/api/assistant/pulse-preview', {
           method: 'POST',
           body: JSON.stringify({ id, action: actionName }),
         });
-        toast(actionName === 'snooze' ? `Udsat i op til 2 timer: ${title}` : `Afvist som ikke relevant: ${title}`);
+        if (reqSeq !== pulseActionSeq || reqGen !== generation || sessionToken !== getToken() || !getToken()) return;
+        pulseActionBusy = false;
+        if (actionName === 'undo') {
+          pulseUndoState = null;
+          toast('Pulse-beslutning fortrudt.');
+        } else {
+          const msg = actionName === 'complete'
+            ? `Markeret udført (kun forhåndsvisning): ${title}`
+            : actionName === 'snooze'
+              ? `Udsat i op til 2 timer: ${title}`
+              : `Afvist som ikke relevant: ${title}`;
+          pulseUndoState = { id, action: actionName, title, message: msg };
+          toast(msg);
+        }
         renderStartPulse(res, null);
+        document.dispatchEvent(new CustomEvent('jarvis:pulse-preview-updated', { detail: { payload: res, source: 'start' } }));
       } catch (err) {
+        if (reqSeq !== pulseActionSeq || reqGen !== generation || sessionToken !== getToken() || !getToken()) return;
+        pulseActionBusy = false;
+        if (Number(err?.status) === 401 || Number(err?.status) === 403) {
+          renderStartPulse(null, err);
+          return;
+        }
+        if (latestPulsePayload) renderStartPulse(latestPulsePayload, null);
         toast(err?.message || 'Kunne ikke gemme Pulse-feedback.');
       }
     }
 
-    function renderActivityTargets(actionsData, hubData, error) {
+    function extractHubTasks(hubData) {
+      if (!hubData || hubData._error || hubData.ok === false) return null;
+      if (Array.isArray(hubData?.hub?.tasks)) return hubData.hub.tasks;
+      if (Array.isArray(hubData?.tasks)) return hubData.tasks;
+      return null;
+    }
+
+    function extractActions(actionsData) {
+      if (!actionsData || actionsData._error) return null;
+      if (Array.isArray(actionsData?.actions)) return actionsData.actions;
+      return null;
+    }
+
+    function renderActivityTargets(state) {
+      latestActivityState = state;
+      const { actionsData, hubData, actionsError, hubError } = state;
       const startPill = byId('start-activity-pill');
       const startList = byId('start-activity-list');
       const agentsPill = byId('agents-activity-pill');
       const agentsSummary = byId('agents-activity-summary');
       const agentsList = byId('agents-activity-list');
 
-      if (error && !actionsData && !hubData) {
-        setPill(startPill, 'neutral', 'Utilgængelig');
-        setPill(agentsPill, 'neutral', 'Utilgængelig');
-        if (startList) startList.replaceChildren(el('div', { class: 'muted small-text' }, 'Kunne ikke hente agentaktivitet lige nu.'));
-        if (agentsSummary) agentsSummary.textContent = 'Kunne ikke hente aktive opgaver eller handlingskvitteringer.';
+      const hubTasks = extractHubTasks(hubData);
+      const actions = extractActions(actionsData);
+      const hubUnavailable = hubTasks === null || Boolean(hubError);
+      const actionsUnavailable = actions === null || Boolean(actionsError);
+
+      if (hubUnavailable && actionsUnavailable) {
+        setPill(startPill, 'red', 'Utilgængelig');
+        setPill(agentsPill, 'red', 'Utilgængelig');
+        if (startList) startList.replaceChildren(el('div', { class: 'muted small-text' }, 'Kunne ikke hente agentaktivitet eller handlingskvitteringer.'));
+        if (agentsSummary) agentsSummary.textContent = 'Både Agent Hub og C28-kvitteringslog er utilgængelige lige nu.';
         if (agentsList) agentsList.replaceChildren();
         return;
       }
 
-      const actions = Array.isArray(actionsData?.actions) ? actionsData.actions : [];
-      const hubTasks = Array.isArray(hubData?.tasks) ? hubData.tasks : [];
-      const activeHubTasks = hubTasks.filter(t => ['running', 'pending', 'queued', 'in_progress'].includes(String(t?.status || '').toLowerCase()));
-      const activeActions = actions.filter(a => ['executing', 'accepted', 'pending'].includes(String(a?.stage || '').toLowerCase()));
+      const safeHubTasks = hubTasks || [];
+      const safeActions = actions || [];
+
+      const dedupHub = [];
+      const seenHub = new Set();
+      for (const t of safeHubTasks) {
+        if (!t) continue;
+        const key = String(t.id || `${t.title || ''}:${t.createdAt || ''}`);
+        if (seenHub.has(key)) continue;
+        seenHub.add(key);
+        dedupHub.push(t);
+      }
+
+      const dedupActions = [];
+      const seenActions = new Set();
+      for (const a of safeActions) {
+        if (!a) continue;
+        const key = String(a.id || '');
+        if (key && seenActions.has(key)) continue;
+        if (key) seenActions.add(key);
+        dedupActions.push(a);
+      }
+
+      const activeHubTasks = dedupHub.filter(t => hubStatusInfo(t.status).active);
+      const waitingApprovalCount = dedupHub.filter(t => String(t.status || '').toLowerCase() === 'waiting_approval').length;
+      const activeActions = dedupActions.filter(a => ['executing', 'accepted', 'pending'].includes(String(a?.stage || '').toLowerCase()));
       const activeTotal = activeHubTasks.length + activeActions.length;
 
-      const pillLevel = activeTotal > 0 ? 'yellow' : (actions.length > 0 ? 'green' : 'neutral');
+      const partialWarn = hubUnavailable || actionsUnavailable;
+      const pillLevel = waitingApprovalCount > 0 ? 'red' : (activeTotal > 0 ? 'yellow' : (partialWarn ? 'yellow' : (dedupActions.length > 0 || dedupHub.length > 0 ? 'green' : 'neutral')));
       const pillText = activeTotal > 0
         ? `${activeTotal} aktive`
-        : `${actions.length} seneste`;
+        : (partialWarn ? 'Delvist tilgængelig' : `${dedupActions.length + dedupHub.length} seneste`);
       setPill(startPill, pillLevel, pillText);
       setPill(agentsPill, pillLevel, pillText);
 
       if (agentsSummary) {
-        agentsSummary.textContent = activeTotal > 0
-          ? `${activeHubTasks.length} aktive agent-opgaver og ${activeActions.length} igangværende eller afventende handlinger. Skrivebeskyttet oversigt — godkendelser sker i Web UI eller privat Discord DM.`
-          : `Ingen kørende baggrundsopgaver lige nu. Viser seneste registrerede værktøjsbrug og C28-kvitteringer (${actions.length} af ${Number(actionsData?.total || actions.length)}).`;
+        const parts = [];
+        if (hubUnavailable) parts.push('Agent Hub utilgængelig');
+        else parts.push(`${activeHubTasks.length} aktive agent-opgaver${waitingApprovalCount > 0 ? ` (${waitingApprovalCount} afventer godkendelse)` : ''}`);
+        if (actionsUnavailable) parts.push('C28-kvitteringslog utilgængelig');
+        else parts.push(`${dedupActions.length} af ${Number(actionsData?.total || dedupActions.length)} C28-kvitteringer`);
+        parts.push('Skrivebeskyttet oversigt — godkendelser sker i Web UI eller privat Discord DM.');
+        agentsSummary.textContent = parts.join(' · ');
       }
 
       const buildItem = (entry) => {
         if (entry.source === 'hub') {
-          const st = String(entry.status || 'queued').toLowerCase();
-          const lvl = st === 'running' || st === 'in_progress' ? 'yellow' : (st === 'completed' || st === 'done' ? 'green' : (st === 'failed' ? 'red' : 'neutral'));
+          const info = hubStatusInfo(entry.status);
+          const peerName = String(entry.assignedPeerName || entry.target || entry.peer || 'Ikke oplyst');
+          const timeStr = formatTimeSafe(entry.completedAt || entry.updatedAt || entry.createdAt);
+          const progressNote = entry.error
+            ? `Fejl: ${String(entry.error)}`
+            : (entry.progress ? String(entry.progress) : 'Fremdrift: ikke oplyst');
           return el('article', { class: 'v11-activity-item stack-xs' },
             el('div', { class: 'card-head' },
               el('strong', {}, String(entry.title || 'Agent-opgave')),
-              pill(lvl, st === 'running' || st === 'in_progress' ? 'Kører' : st === 'completed' || st === 'done' ? 'Færdig' : st === 'failed' ? 'Fejlet' : 'I kø'),
+              pill(info.level, info.label),
             ),
             el('div', { class: 'v11-activity-meta muted small-text' },
-              el('span', {}, `Agent: ${String(entry.target || 'hub')}`),
-              entry.updatedAt || entry.createdAt ? el('span', {}, formatTimeSafe(entry.updatedAt || entry.createdAt)) : null,
+              entry.id ? el('span', { class: 'mono-data' }, String(entry.id)) : null,
+              el('span', {}, `Agent: ${peerName}`),
+              el('span', {}, progressNote),
+              timeStr ? el('span', {}, timeStr) : null,
             ),
           );
         }
@@ -4523,24 +4721,48 @@
         );
       };
 
-      const combined = [
-        ...activeHubTasks.slice(0, 3).map(t => ({ ...t, source: 'hub' })),
-        ...actions.slice(0, 6).map(a => ({ ...a, source: 'action' })),
+      const allCombined = [
+        ...dedupHub.map(t => ({ ...t, source: 'hub', _active: hubStatusInfo(t.status).active })),
+        ...dedupActions.map(a => ({ ...a, source: 'action', _active: ['executing', 'accepted', 'pending'].includes(String(a?.stage || '').toLowerCase()) })),
       ];
 
       if (startList) {
-        if (combined.length === 0) {
-          startList.replaceChildren(el('div', { class: 'muted small-text' }, 'Ingen aktive opgaver eller seneste værktøjskald registreret endnu.'));
+        const startItems = [
+          ...allCombined.filter(e => e._active).slice(0, 3),
+          ...allCombined.filter(e => !e._active).slice(0, 3),
+        ].slice(0, 3);
+        if (startItems.length === 0) {
+          startList.replaceChildren(el('div', { class: 'muted small-text' },
+            partialWarn
+              ? 'Ingen tilgængelige opgaver fundet (én kilde er utilgængelig).'
+              : 'Ingen aktive opgaver eller seneste værktøjskald registreret endnu.',
+          ));
         } else {
-          startList.replaceChildren(...combined.slice(0, 3).map(buildItem));
+          startList.replaceChildren(...startItems.map(buildItem));
         }
       }
 
       if (agentsList) {
-        if (combined.length === 0) {
-          agentsList.replaceChildren(el('div', { class: 'muted small-text' }, 'Ingen aktive agent-opgaver eller registrerede værktøjskvitteringer endnu.'));
+        const q = activityQuery.trim().toLowerCase();
+        const filtered = allCombined.filter(item => {
+          if (activityFilter === 'active' && !item._active) return false;
+          if (activityFilter === 'hub' && item.source !== 'hub') return false;
+          if (activityFilter === 'receipts' && item.source !== 'action') return false;
+          if (!q) return true;
+          const hay = [
+            item.id, item.title, item.assignedPeerName, item.target, item.status,
+            item.result, item.kind, item.stage, item.origin, item.channel,
+          ].filter(Boolean).join(' ').toLowerCase();
+          return hay.includes(q);
+        });
+        if (filtered.length === 0) {
+          agentsList.replaceChildren(el('div', { class: 'muted small-text' },
+            q || activityFilter !== 'all'
+              ? 'Ingen opgaver eller kvitteringer matcher det valgte filter.'
+              : 'Ingen aktive agent-opgaver eller registrerede værktøjskvitteringer endnu.',
+          ));
         } else {
-          agentsList.replaceChildren(...combined.slice(0, 8).map(buildItem));
+          agentsList.replaceChildren(...filtered.slice(0, 12).map(buildItem));
         }
       }
     }
@@ -4552,9 +4774,8 @@
       // 1. Virksomhedsovervågning
       const compPill = byId('start-intel-company-pill');
       const compBody = byId('start-intel-company-body');
-      if (watchlist && !watchlist._error) {
-        const items = Array.isArray(watchlist.items) ? watchlist.items
-          : (Array.isArray(watchlist.entries) ? watchlist.entries : []);
+      if (watchlist && !watchlist._error && (Array.isArray(watchlist.items) || Array.isArray(watchlist.entries))) {
+        const items = Array.isArray(watchlist.items) ? watchlist.items : watchlist.entries;
         const activeCount = items.filter(i => i && i.enabled !== false).length;
         if (activeCount > 0) {
           readyPillars += 1;
@@ -4569,43 +4790,52 @@
         if (compBody) compBody.textContent = 'Overvågningslisten kunne ikke hentes lige nu.';
       }
 
-      // 2. Sikkerhedshændelser
+      // 2. Sikkerhedshændelser (real SecurityAuditLog uses severity: 'info'|'warn'|'high' and ts)
       const secPill = byId('start-intel-security-pill');
       const secBody = byId('start-intel-security-body');
-      if (security && !security._error) {
-        const events = Array.isArray(security.events) ? security.events
-          : (Array.isArray(security.entries) ? security.entries : []);
-        const warnings = events.filter(e => ['warn', 'warning', 'error', 'critical'].includes(String(e?.severity || '').toLowerCase()));
+      if (security && !security._error && security.ok !== false && Array.isArray(security.events)) {
+        const events = security.events;
+        const highOrWarn = events.filter(e => ['high', 'warn', 'warning', 'error', 'critical'].includes(String(e?.severity || '').toLowerCase()));
+        const summaryHigh24h = Number(security.summary?.highEvents24h || 0);
+        const alertCount = Math.max(highOrWarn.length, summaryHigh24h);
         readyPillars += 1;
-        if (warnings.length > 0) {
-          setPill(secPill, 'red', `${warnings.length} advarsler`);
-          const latest = warnings[0];
-          const when = formatTimeSafe(latest?.at || latest?.timestamp);
-          if (secBody) secBody.textContent = `Seneste advarsel: ${String(latest?.event || latest?.type || 'Sikkerhedshændelse')}${when ? ` (${when})` : ''}.`;
+        if (alertCount > 0) {
+          setPill(secPill, 'red', `${alertCount} advarsler`);
+          const latest = highOrWarn[0] || events[0];
+          const when = formatTimeSafe(latest?.ts || latest?.at || latest?.timestamp);
+          if (secBody) {
+            secBody.textContent = `Seneste advarsel: ${String(latest?.event || latest?.type || 'Sikkerhedshændelse')}${when ? ` (${when})` : ''}.`;
+          }
         } else {
-          setPill(secPill, 'green', events.length > 0 ? `${events.length} logget` : 'Ingen advarsler');
-          if (secBody) secBody.textContent = events.length > 0
-            ? `${events.length} seneste sikkerhedshændelser uden advarsler i lokal revisionslog.`
-            : 'Ingen advarsler registreret i lokal sikkerhedslog.';
+          setPill(secPill, 'neutral', events.length > 0 ? `${events.length} logget` : 'Ingen i log');
+          if (secBody) {
+            secBody.textContent = events.length > 0
+              ? `${events.length} seneste hændelser i lokal log uden advarsler (bekræfter ikke fravær af eksterne hændelser).`
+              : 'Ingen advarsler registreret i lokal sikkerhedslog (bekræfter ikke eksterne hændelser).';
+          }
         }
       } else {
         setPill(secPill, 'neutral', 'Utilgængelig');
-        if (secBody) secBody.textContent = 'Sikkerhedsloggen kunne ikke hentes lige nu.';
+        if (secBody) secBody.textContent = 'Sikkerhedsloggen kunne ikke hentes lige nu. Ingen sikkerhedsstatus kan bekræftes.';
       }
 
-      // 3. Personlige nyheder & emner
+      // 3. Personlige nyheder & emner (real /api/topics items use topic field)
       const newsPill = byId('start-intel-news-pill');
       const newsBody = byId('start-intel-news-body');
-      if (topics && !topics._error) {
-        const list = Array.isArray(topics.topics) ? topics.topics
-          : (Array.isArray(topics.items) ? topics.items : []);
+      if (topics && !topics._error && (Array.isArray(topics.topics) || Array.isArray(topics.items))) {
+        const list = Array.isArray(topics.topics) ? topics.topics : topics.items;
         if (list.length > 0) {
           readyPillars += 1;
           setPill(newsPill, 'green', `${list.length} emner`);
-          const names = list.slice(0, 2).map(t => String(t?.title || t?.name || t?.query || '').trim()).filter(Boolean).join(', ');
-          if (newsBody) newsBody.textContent = names
-            ? `Aktive emnebriefings: ${names}${list.length > 2 ? ` (+${list.length - 2})` : ''}.`
-            : `${list.length} personlige nyhedsemner er konfigureret.`;
+          const names = list.slice(0, 2)
+            .map(t => String(t?.topic || t?.title || t?.name || t?.query || '').trim())
+            .filter(Boolean)
+            .join(', ');
+          if (newsBody) {
+            newsBody.textContent = names
+              ? `Aktive emnebriefings: ${names}${list.length > 2 ? ` (+${list.length - 2})` : ''}.`
+              : `${list.length} personlige nyhedsemner er konfigureret.`;
+          }
         } else {
           setPill(newsPill, 'neutral', 'Ingen emner');
           if (newsBody) newsBody.textContent = 'Ingen personlige nyhedsemner oprettet endnu. Tilføj emner under Mail & Tjenester.';
@@ -4630,16 +4860,17 @@
         api('/api/security/audit?limit=5'),
         api('/api/topics'),
       ]);
-      if (reqGen !== generation || sessionToken !== getToken()) return;
+      if (reqGen !== generation || sessionToken !== getToken() || !getToken()) return;
 
       if (pulseRes.status === 'fulfilled') renderStartPulse(pulseRes.value, null);
       else renderStartPulse(null, pulseRes.reason || new Error('Pulse utilgængelig'));
 
-      renderActivityTargets(
-        actionsRes.status === 'fulfilled' ? actionsRes.value : null,
-        hubRes.status === 'fulfilled' ? hubRes.value : null,
-        actionsRes.status === 'rejected' && hubRes.status === 'rejected' ? actionsRes.reason : null,
-      );
+      renderActivityTargets({
+        actionsData: actionsRes.status === 'fulfilled' ? actionsRes.value : null,
+        hubData: hubRes.status === 'fulfilled' ? hubRes.value : null,
+        actionsError: actionsRes.status === 'rejected' ? actionsRes.reason : null,
+        hubError: hubRes.status === 'rejected' ? hubRes.reason : null,
+      });
 
       renderMonitoring({
         watchlist: watchlistRes.status === 'fulfilled' ? watchlistRes.value : { _error: true },
@@ -4656,29 +4887,46 @@
         api('/api/actions/history'),
         api('/api/agent-hub'),
       ]);
-      if (reqGen !== generation || sessionToken !== getToken()) return;
-      renderActivityTargets(
-        actionsRes.status === 'fulfilled' ? actionsRes.value : null,
-        hubRes.status === 'fulfilled' ? hubRes.value : null,
-        actionsRes.status === 'rejected' && hubRes.status === 'rejected' ? actionsRes.reason : null,
-      );
+      if (reqGen !== generation || sessionToken !== getToken() || !getToken()) return;
+      renderActivityTargets({
+        actionsData: actionsRes.status === 'fulfilled' ? actionsRes.value : null,
+        hubData: hubRes.status === 'fulfilled' ? hubRes.value : null,
+        actionsError: actionsRes.status === 'rejected' ? actionsRes.reason : null,
+        hubError: hubRes.status === 'rejected' ? hubRes.reason : null,
+      });
     }
 
     function clearState() {
       generation += 1;
+      pulseActionSeq += 1;
+      pulseActionBusy = false;
+      pulseUndoState = null;
+      latestPulsePayload = null;
+      latestActivityState = { actionsData: null, hubData: null, actionsError: null, hubError: null };
+      activityFilter = 'all';
+      activityQuery = '';
+
       byId('start-pulse-list')?.replaceChildren();
       const pNote = byId('start-pulse-note');
       if (pNote) pNote.textContent = '';
       setPill(byId('start-pulse-pill'), 'neutral', 'Henter …');
+      renderPulseUndo();
+
       byId('start-activity-list')?.replaceChildren();
       setPill(byId('start-activity-pill'), 'neutral', 'Henter …');
       byId('agents-activity-list')?.replaceChildren();
       const aSum = byId('agents-activity-summary');
       if (aSum) aSum.textContent = '';
+      const searchEl = byId('agents-activity-search');
+      if (searchEl) searchEl.value = '';
       setPill(byId('agents-activity-pill'), 'neutral', 'Henter …');
+
       for (const id of ['start-intel-company-body', 'start-intel-security-body', 'start-intel-news-body']) {
         const node = byId(id);
         if (node) node.textContent = '';
+      }
+      for (const id of ['start-intel-company-pill', 'start-intel-security-pill', 'start-intel-news-pill']) {
+        setPill(byId(id), 'neutral', 'Henter …');
       }
       setPill(byId('start-intel-pill'), 'neutral', 'v11.0');
     }
@@ -4688,6 +4936,26 @@
     });
     byId('agents-activity-refresh')?.addEventListener('click', () => {
       if (isAgentsActive?.()) refreshAgentsActivity();
+    });
+    byId('agents-activity-search')?.addEventListener('input', event => {
+      activityQuery = String(event?.target?.value || '');
+      renderActivityTargets(latestActivityState);
+    });
+    byId('agents-activity-filters')?.addEventListener('click', event => {
+      const btn = event?.target?.closest?.('button[data-activity-filter]');
+      if (!btn) return;
+      activityFilter = btn.getAttribute('data-activity-filter') || 'all';
+      for (const b of byId('agents-activity-filters').querySelectorAll('button[data-activity-filter]')) {
+        const active = b === btn;
+        b.classList.toggle('active', active);
+        b.setAttribute('aria-pressed', active ? 'true' : 'false');
+      }
+      renderActivityTargets(latestActivityState);
+    });
+
+    document.addEventListener('jarvis:pulse-preview-updated', event => {
+      if (event?.detail?.source === 'start' || !getToken()) return;
+      if (event?.detail?.payload) renderStartPulse(event.detail.payload, null);
     });
 
     return Object.freeze({

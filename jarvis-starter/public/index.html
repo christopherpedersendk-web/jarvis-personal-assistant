@@ -142,6 +142,7 @@
                 </div>
               </div>
               <div id="start-pulse-note" class="muted small-text" role="status" aria-live="polite"></div>
+              <div id="start-pulse-undo" class="row-actions hidden" role="status" aria-live="polite"></div>
               <div id="start-pulse-list" class="stack-sm" aria-live="polite"></div>
             </section>
 
@@ -924,6 +925,16 @@
               </div>
             </div>
             <div id="agents-activity-summary" class="muted small-text" role="status" aria-live="polite"></div>
+            <div class="row-actions">
+              <label class="sr-only" for="agents-activity-search">Søg i agentaktivitet eller kvitterings-ID</label>
+              <input id="agents-activity-search" type="search" maxlength="100" autocomplete="off" placeholder="Filtrér på opgave, agent eller ID (fx calendar:one) …">
+              <div id="agents-activity-filters" class="row-actions" role="group" aria-label="Filtrér agentaktivitet">
+                <button type="button" class="secondary compact-btn active" data-activity-filter="all" aria-pressed="true">Alle</button>
+                <button type="button" class="secondary compact-btn" data-activity-filter="active" aria-pressed="false">Aktive</button>
+                <button type="button" class="secondary compact-btn" data-activity-filter="hub" aria-pressed="false">Opgaver</button>
+                <button type="button" class="secondary compact-btn" data-activity-filter="receipts" aria-pressed="false">Kvitteringer</button>
+              </div>
+            </div>
             <div id="agents-activity-list" class="stack-sm" aria-live="polite"></div>
             <div class="row-actions">
               <a href="?view=home&amp;attention=1" data-view="home" data-attention="1" class="secondary compact-btn start-link-btn">Åbn beslutninger &amp; kvitteringer</a>

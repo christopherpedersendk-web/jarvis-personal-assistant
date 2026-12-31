@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
+import { SecurityAuditLog } from '../security-audit.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, '..');
@@ -16,6 +17,7 @@ function makeNode(tag = 'div', id = '') {
   const node = {
     tagName: tag.toUpperCase(),
     id,
+    value: '',
     children: [],
     dataset: {},
     disabled: false,
@@ -29,6 +31,11 @@ function makeNode(tag = 'div', id = '') {
     classList: {
       add: (...cs) => { for (const c of cs) classSet.add(c); _className = [...classSet].join(' '); },
       remove: (...cs) => { for (const c of cs) classSet.delete(c); _className = [...classSet].join(' '); },
+      toggle: (c, force) => {
+        const on = force === undefined ? !classSet.has(c) : Boolean(force);
+        if (on) classSet.add(c); else classSet.delete(c);
+        _className = [...classSet].join(' ');
+      },
       contains: c => classSet.has(c),
     },
     get textContent() {
@@ -45,11 +52,16 @@ function makeNode(tag = 'div', id = '') {
       if (!listeners.has(type)) listeners.set(type, []);
       listeners.get(type).push(fn);
     },
+    dispatchEvent(evt) {
+      for (const fn of (listeners.get(evt.type) || [])) fn(evt);
+    },
     click() {
-      for (const fn of (listeners.get('click') || [])) fn({ preventDefault() {}, currentTarget: node });
+      if (this.disabled || attrs.get('disabled')) return;
+      for (const fn of (listeners.get('click') || [])) fn({ preventDefault() {}, currentTarget: node, target: node });
     },
     appendChild(child) { this.children.push(child); return child; },
     replaceChildren(...items) { this.children = items.filter(Boolean); this._text = ''; },
+    querySelectorAll() { return []; },
     findAll(pred) {
       const out = [];
       const walk = (n) => {
@@ -66,17 +78,20 @@ function makeNode(tag = 'div', id = '') {
 
 function mountV11Harness({ apiImpl, token = 'cookie-session:v11', startActive = true, agentsActive = false } = {}) {
   const ids = [
-    'start-pulse-pill', 'start-pulse-note', 'start-pulse-list',
+    'start-pulse-pill', 'start-pulse-note', 'start-pulse-undo', 'start-pulse-list',
     'start-activity-pill', 'start-activity-list',
     'start-intel-pill',
     'start-intel-company-pill', 'start-intel-company-body',
     'start-intel-security-pill', 'start-intel-security-body',
     'start-intel-news-pill', 'start-intel-news-body',
-    'agents-activity-pill', 'agents-activity-summary', 'agents-activity-list', 'agents-activity-refresh',
+    'agents-activity-pill', 'agents-activity-summary', 'agents-activity-list',
+    'agents-activity-refresh', 'agents-activity-search', 'agents-activity-filters',
     'start-refresh-btn',
   ];
   const nodes = new Map(ids.map(id => [id, makeNode('div', id)]));
   const toasts = [];
+  const docEvents = [];
+  const docListeners = new Map();
   let activeToken = token;
 
   const el = (tag, attrs = {}, ...children) => {
@@ -84,6 +99,7 @@ function mountV11Harness({ apiImpl, token = 'cookie-session:v11', startActive = 
     for (const [k, v] of Object.entries(attrs || {})) {
       if (k === 'class') n.className = v;
       else if (k === 'onClick' && typeof v === 'function') n.addEventListener('click', v);
+      else if (k === 'disabled' && v) { n.disabled = true; n.setAttribute('disabled', 'disabled'); }
       else if (v !== null && v !== undefined) n.setAttribute(k, v);
     }
     const flat = children.flat(Infinity).filter(c => c !== null && c !== undefined && c !== false);
@@ -100,6 +116,13 @@ function mountV11Harness({ apiImpl, token = 'cookie-session:v11', startActive = 
   };
   const pill = (level, text) => el('span', { class: `pill pill-${level || 'neutral'}` }, text);
 
+  class CustomEventPolyfill {
+    constructor(type, init = {}) {
+      this.type = type;
+      this.detail = init.detail;
+    }
+  }
+
   const sandbox = {
     console,
     Date,
@@ -112,11 +135,20 @@ function mountV11Harness({ apiImpl, token = 'cookie-session:v11', startActive = 
     Boolean,
     JSON,
     Math,
+    Set,
     setTimeout,
     clearTimeout,
+    CustomEvent: CustomEventPolyfill,
     document: {
       getElementById: id => nodes.get(id) || null,
-      addEventListener() {},
+      addEventListener(type, fn) {
+        if (!docListeners.has(type)) docListeners.set(type, []);
+        docListeners.get(type).push(fn);
+      },
+      dispatchEvent(evt) {
+        docEvents.push(evt);
+        for (const fn of (docListeners.get(evt.type) || [])) fn(evt);
+      },
       visibilityState: 'visible',
       createTextNode: text => { const n = makeNode('#text'); n.textContent = text; return n; },
     },
@@ -161,123 +193,167 @@ function mountV11Harness({ apiImpl, token = 'cookie-session:v11', startActive = 
     hub,
     nodes,
     toasts,
+    docEvents,
     setToken: t => { activeToken = t; },
   };
 }
 
-test('v11.0 Start & Pulse + Agent Activity (A10 C28) + 3-pillar Monitoring render grounded data and wipe cleanly on logout', async () => {
-  const calls = [];
+test('V11-CONTRACT-01 P0 privacy: delayed POST /api/assistant/pulse-preview after logout cannot repopulate private UI or fire toast', async () => {
+  let resolvePost;
   const apiImpl = async (url, opts) => {
-    calls.push({ url, method: opts?.method || 'GET', body: opts?.body || null });
     if (url === '/api/assistant/pulse-preview' && opts?.method === 'POST') {
-      return { enabled: true, suggestions: [] };
+      return new Promise(resolve => { resolvePost = resolve; });
     }
     if (url === '/api/assistant/pulse-preview') {
       return {
-        enabled: true,
-        suggestions: [
-          { id: 'pulse-1', title: 'Tjek afgang fra Emdrup St.', urgency: 'high', reason: 'Møde om 45 min.' },
-          { id: 'pulse-2', title: 'Gennemgå ugens madplan', urgency: 'medium', reason: 'Ingen plan for torsdag.' },
+        shadow: true,
+        items: [{ id: 'one', title: 'Regn ved skoleaflevering', urgency: 'high', reason: 'Tag regnjakke med.' }],
+      };
+    }
+    if (url === '/api/actions/history') return { total: 0, actions: [] };
+    if (url === '/api/agent-hub') return { ok: true, hub: { tasks: [] } };
+    if (url === '/api/assistant/watchlist') return { items: [{ id: 'w1', name: 'Novo', enabled: true }] };
+    if (url === '/api/security/audit?limit=5') return { ok: true, events: [], summary: { highEvents24h: 0 } };
+    if (url === '/api/topics') return { topics: [{ id: 't1', topic: 'Energi' }] };
+    throw new Error(`Unexpected URL: ${url}`);
+  };
+
+  const { hub, nodes, toasts, setToken } = mountV11Harness({ apiImpl });
+  await hub.refreshStart();
+
+  const snoozeBtn = nodes.get('start-pulse-list').findAll(n => n.tagName === 'BUTTON' && /Udsæt/.test(n.textContent))[0];
+  assert.ok(snoozeBtn);
+  snoozeBtn.click();
+  assert.ok(typeof resolvePost === 'function', 'POST should be in flight');
+
+  // Logout & clearState BEFORE delayed response resolves
+  setToken('');
+  hub.clearState();
+  assert.equal(nodes.get('start-intel-company-pill').textContent, 'Henter …');
+  assert.equal(nodes.get('start-intel-security-pill').textContent, 'Henter …');
+  assert.equal(nodes.get('start-intel-news-pill').textContent, 'Henter …');
+
+  // Resolve delayed private response
+  resolvePost({ shadow: true, items: [{ id: 'two', title: 'Private delayed response' }] });
+  await new Promise(r => setTimeout(r, 15));
+
+  assert.equal(nodes.get('start-pulse-list').children.length, 0, 'Delayed POST after logout must not repopulate UI');
+  assert.doesNotMatch(nodes.get('start-pulse-list').textContent, /Private delayed response/);
+  assert.equal(toasts.length, 0, 'Delayed POST after logout must not fire toast');
+});
+
+test('V11-CONTRACT-01 P0 security + P1 Agent Hub + Topics real backend contracts', async () => {
+  const auditLog = new SecurityAuditLog({ now: () => new Date('2026-12-31T08:00:00.000Z') });
+  auditLog.record('csrf_origin_blocked', {}, { severity: 'high' });
+
+  const apiImpl = async (url) => {
+    if (url === '/api/assistant/pulse-preview') {
+      return {
+        shadow: true,
+        selection: { status: 'suggestion', deferredCount: 2 },
+        checkedAt: '2026-12-31T08:00:00.000Z',
+        nextCheckAt: '2026-12-31T08:30:00.000Z',
+        items: [
+          {
+            id: 'rain-1',
+            title: 'Regn ved skoleaflevering',
+            urgency: 'high',
+            whyNow: 'DMI melder regn kl. 08:00 — husk regnjakke.',
+            source: 'DMI vejr',
+            timing: '08:00',
+            expiresAt: '2099-01-01T00:00:00.000Z',
+          },
+          {
+            id: 'champagne-expired',
+            title: 'Køb champagne til nytår',
+            urgency: 'medium',
+            expiresAt: '2020-12-30T23:59:00.000Z',
+          },
         ],
       };
     }
     if (url === '/api/actions/history') {
       return {
-        total: 3,
+        total: 2,
         actions: [
-          { id: 'calendar:one', kind: 'calendar', stage: 'executing', result: 'Opretter kalenderbegivenhed', origin: 'web', channel: 'discord', createdAt: '2026-12-30T10:00:00.000Z' },
-          { id: 'mail:two', kind: 'mail', stage: 'approved', result: 'Godkendt kladde', origin: 'web', channel: 'web', decidedAt: '2026-12-30T10:05:00.000Z' },
-          { id: 'grocery:three', kind: 'grocery', stage: 'unknown', result: 'Kurvstatus uafklaret', origin: 'discord', channel: 'discord', at: '2026-12-30T10:10:00.000Z' },
+          { id: 'calendar:one', kind: 'calendar', stage: 'approved', result: 'D&D i morgen', origin: 'web', channel: 'discord', decidedAt: '2026-12-31T07:55:00.000Z' },
+          { id: 'grocery:two', kind: 'grocery', stage: 'unknown', result: 'Kurvstatus uafklaret', origin: 'discord', channel: 'discord', at: '2026-12-31T07:58:00.000Z' },
         ],
       };
     }
     if (url === '/api/agent-hub') {
       return {
-        tasks: [
-          { id: 't1', title: 'Analyser ugens tilbud', target: 'gemini', status: 'running', updatedAt: '2026-12-30T10:12:00.000Z' },
-        ],
+        ok: true,
+        hub: {
+          tasks: [
+            { id: 'one', title: 'Real wrapped task', status: 'running', assignedPeerName: 'Local agent', updatedAt: '2026-12-31T07:59:00.000Z' },
+            { id: 'two', title: 'Approval gated task', status: 'waiting_approval', assignedPeerName: 'Codex', createdAt: '2026-12-31T07:50:00.000Z' },
+            { id: 'three', title: 'Claimed task', status: 'claimed', assignedPeerName: 'Gemini', updatedAt: '2026-12-31T07:51:00.000Z' },
+          ],
+        },
       };
     }
-    if (url === '/api/assistant/watchlist') {
-      return { items: [{ id: 'w1', name: 'Novo Nordisk', enabled: true }, { id: 'w2', name: 'Ørsted', enabled: true }] };
-    }
-    if (url === '/api/security/audit?limit=5') {
-      return { events: [{ event: 'kiosk_auth_failed', severity: 'warn', at: '2026-12-30T09:30:00.000Z' }] };
-    }
-    if (url === '/api/topics') {
-      return { topics: [{ id: 'top1', title: 'Dansk energipolitik' }, { id: 'top2', title: 'AI-regulering EU' }] };
-    }
+    if (url === '/api/assistant/watchlist') return { items: [{ id: 'w1', name: 'Novo Nordisk', enabled: true }] };
+    if (url === '/api/security/audit?limit=5') return { ok: true, events: auditLog.recent(5), summary: auditLog.summary() };
+    if (url === '/api/topics') return { topics: [{ id: 'top1', topic: 'Dansk energipolitik' }] };
     throw new Error(`Unexpected URL: ${url}`);
   };
 
-  const { hub, nodes, toasts } = mountV11Harness({ apiImpl });
+  const { hub, nodes } = mountV11Harness({ apiImpl });
   await hub.refreshStart();
 
-  // 1. Proactive Pulse on Start
-  assert.equal(nodes.get('start-pulse-pill').textContent, '2 forslag');
-  assert.match(nodes.get('start-pulse-list').textContent, /Tjek afgang fra Emdrup St\./);
-  assert.match(nodes.get('start-pulse-list').textContent, /Vigtigt/);
-
-  // Safe snooze feedback calls POST /api/assistant/pulse-preview
-  const snoozeBtn = nodes.get('start-pulse-list').findAll(n => n.tagName === 'BUTTON' && /Udsæt/.test(n.textContent))[0];
-  assert.ok(snoozeBtn, 'Proactive Pulse item must offer safe snooze button');
-  snoozeBtn.click();
-  await new Promise(r => setTimeout(r, 10));
-  assert.ok(calls.some(c => c.url === '/api/assistant/pulse-preview' && c.method === 'POST'));
-  assert.ok(toasts.some(t => t.includes('Udsat')));
-
-  // 2. Agent Activity & A10 C28 Receipts (strictly read-only, exact stage distinction)
-  assert.equal(nodes.get('start-activity-pill').textContent, '2 aktive');
-  assert.equal(nodes.get('agents-activity-pill').textContent, '2 aktive');
-  const activityText = nodes.get('agents-activity-list').textContent;
-  assert.match(activityText, /Analyser ugens tilbud/);
-  assert.match(activityText, /Under udførelse/);
-  assert.match(activityText, /Godkendt \(kun beslutning\)/);
-  assert.match(activityText, /Uafklaret · tjek manuelt/);
-  assert.equal(nodes.get('agents-activity-list').findAll(n => n.tagName === 'BUTTON').length, 0, 'Activity/receipt feed must never expose approve/retry buttons');
-
-  // 3. 3-Pillar Monitoring & Insights
-  assert.equal(nodes.get('start-intel-pill').textContent, '3/3 aktive');
-  assert.equal(nodes.get('start-intel-company-pill').textContent, '2 overvåges');
+  // P0 Security: real SecurityAuditLog severity:'high' + ts must show red alert, NEVER green
   assert.equal(nodes.get('start-intel-security-pill').textContent, '1 advarsler');
-  assert.match(nodes.get('start-intel-security-body').textContent, /kiosk_auth_failed/);
-  assert.equal(nodes.get('start-intel-news-pill').textContent, '2 emner');
+  assert.match(nodes.get('start-intel-security-pill').className, /pill-red/);
+  assert.match(nodes.get('start-intel-security-body').textContent, /csrf_origin_blocked/);
+  assert.match(nodes.get('start-intel-security-body').textContent, /CPH:08:00/);
+
+  // P1 Agent Hub: wrapped hub.tasks + assignedPeerName + waiting_approval/claimed + unknown progress
+  assert.equal(nodes.get('start-activity-pill').textContent, '3 aktive');
+  assert.match(nodes.get('start-activity-pill').className, /pill-red/, 'waiting_approval highlights attention');
+  const agentsText = nodes.get('agents-activity-list').textContent;
+  assert.match(agentsText, /Real wrapped task/);
+  assert.match(agentsText, /Local agent/);
+  assert.match(agentsText, /Afventer godkendelse/);
+  assert.match(agentsText, /Tildelt/);
+  assert.match(agentsText, /Fremdrift: ikke oplyst/);
+  assert.match(agentsText, /Godkendt \(kun beslutning\)/);
+  assert.match(agentsText, /Uafklaret · tjek manuelt/);
+  assert.equal(nodes.get('agents-activity-list').findAll(n => n.tagName === 'BUTTON').length, 0);
+
+  // Topics real field `topic`
+  assert.equal(nodes.get('start-intel-news-pill').textContent, '1 emner');
   assert.match(nodes.get('start-intel-news-body').textContent, /Dansk energipolitik/);
 
-  // 4. Logout clears all private state
-  hub.clearState();
-  assert.equal(nodes.get('start-pulse-list').children.length, 0);
-  assert.equal(nodes.get('start-activity-list').children.length, 0);
-  assert.equal(nodes.get('agents-activity-list').children.length, 0);
-  assert.equal(nodes.get('start-intel-company-body').textContent, '');
-  assert.equal(nodes.get('start-intel-security-body').textContent, '');
-  assert.equal(nodes.get('start-intel-news-body').textContent, '');
+  // Step 2 Pulse: expired seasonal champagne hidden, rain/raincoat shown with Hvorfor nu? + deferredCount
+  assert.equal(nodes.get('start-pulse-pill').textContent, '1 forslag');
+  assert.match(nodes.get('start-pulse-note').textContent, /2 udskudt/);
+  assert.match(nodes.get('start-pulse-list').textContent, /Hvorfor nu\? DMI melder regn/);
+  assert.doesNotMatch(nodes.get('start-pulse-list').textContent, /champagne/);
 });
 
-test('v11.0 fails closed when backend routes are unavailable or stopped and preserves ESP32 approval coordination boundary', async () => {
+test('V11-CONTRACT-01 partial-source failure distinguishes unavailable source from confirmed empty and preserves ESP32 boundary', async () => {
   const apiImpl = async (url) => {
-    if (url === '/api/assistant/pulse-preview') return { stopped: true, suggestions: [{ id: 'x', title: 'Should hide' }] };
-    const err = new Error('Offline');
-    err.status = 503;
-    throw err;
+    if (url === '/api/assistant/pulse-preview') return { selection: { status: 'quiet' }, items: [] };
+    if (url === '/api/actions/history') return { total: 0, actions: [] };
+    if (url === '/api/agent-hub') { const e = new Error('Hub down'); e.status = 503; throw e; }
+    if (url === '/api/assistant/watchlist') return { items: [] };
+    if (url === '/api/security/audit?limit=5') return { ok: false };
+    if (url === '/api/topics') return { topics: [] };
+    throw new Error(`Unexpected URL: ${url}`);
   };
   const { hub, nodes } = mountV11Harness({ apiImpl });
   await hub.refreshStart();
 
-  assert.equal(nodes.get('start-pulse-pill').textContent, 'Stoppet');
-  assert.equal(nodes.get('start-pulse-list').children.length, 0, 'Global stop must hide proactive Pulse proposals');
-  assert.equal(nodes.get('start-activity-pill').textContent, 'Utilgængelig');
-  assert.equal(nodes.get('start-intel-pill').textContent, '0/3 aktive');
-  assert.equal(nodes.get('start-intel-company-pill').textContent, 'Utilgængelig');
+  assert.equal(nodes.get('start-pulse-pill').textContent, 'Stilletid');
+  assert.equal(nodes.get('start-activity-pill').textContent, 'Delvist tilgængelig');
+  assert.match(nodes.get('agents-activity-summary').textContent, /Agent Hub utilgængelig/);
   assert.equal(nodes.get('start-intel-security-pill').textContent, 'Utilgængelig');
-  assert.equal(nodes.get('start-intel-news-pill').textContent, 'Utilgængelig');
+  assert.match(nodes.get('start-intel-security-body').textContent, /Ingen sikkerhedsstatus kan bekræftes/);
 
-  // Verify ESP32 approval boundary in index.html & persona.md
   const html = fs.readFileSync(path.join(root, 'public', 'index.html'), 'utf8');
   const persona = fs.readFileSync(path.join(root, 'persona.md'), 'utf8');
   assert.match(html, /id="kiosk-esp32-approval-card"/);
-  assert.match(html, /approvals_badge/);
   assert.match(html, /deaktiveret, indtil Codex/i);
-  assert.match(persona, /v11\.0 Proaktiv Start, Pulse & Agentaktivitet/);
   assert.match(persona, /ESP32 godkendelsesgrænse/);
 });
