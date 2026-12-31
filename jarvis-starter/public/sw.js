@@ -1,6 +1,6 @@
-// ASTINUS Service Worker (v11.0.0-rc.1)
+// ASTINUS Service Worker (v11.0.0)
 // Caches ONLY static shell assets. Never caches /api/* responses or private user data.
-const CACHE_NAME = 'astinus-shell-v11-0-0-rc-1';
+const CACHE_NAME = 'astinus-shell-v11-0-0';
 const SHELL_ASSETS = [
   '/',
   '/styles.css',
