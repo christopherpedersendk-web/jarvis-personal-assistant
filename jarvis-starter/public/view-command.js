@@ -4394,6 +4394,10 @@
     let pulseUndoState = null;
     let latestPulsePayload = null;
     let pulseExpiryTimer = null;
+    let evalReqSeq = 0;
+    let evalBusy = false;
+    let latestEvalPayload = null;
+    const selectedEvalTopics = new Set();
     let latestActivityState = { actionsData: null, hubData: null, actionsError: null, hubError: null };
     let activityFilter = 'all';
     let activityQuery = '';
@@ -4473,20 +4477,179 @@
       );
     }
 
-    function renderPulseEvalBar(data, error) {
-      const evalEl = byId('start-pulse-eval-bar');
-      if (!evalEl) return;
+    const EVAL_TOPIC_LABELS = {
+      rain: 'Regn',
+      snow: 'Sne',
+      laundry: 'Vasketøj',
+      game: 'Spil / D&D',
+      newYear: 'Nytår',
+      price: 'Tilbud',
+    };
+
+    const EVAL_STATUS_META = {
+      off: { level: 'neutral', label: 'Ikke startet' },
+      collecting: { level: 'yellow', label: 'Indsamler (7 dage)' },
+      paused: { level: 'neutral', label: 'Sat på pause' },
+      complete: { level: 'green', label: 'Afsluttet · klar til gennemgang' },
+    };
+
+    function renderPulseEvaluation(data, error) {
+      const pillEl = byId('start-pulse-eval-pill');
+      const barEl = byId('start-pulse-eval-bar');
+      const topicsEl = byId('start-pulse-eval-topics');
+      const actionsEl = byId('start-pulse-eval-actions');
+      if (!barEl) return;
+
       if (error || !data) {
-        evalEl.textContent = '7-dages evaluering: utilgængelig uden frisk Pulse-status (0 udgående beskeder).';
+        latestEvalPayload = null;
+        const code = Number(error?.status);
+        setPill(pillEl, code === 404 ? 'neutral' : 'red', code === 404 ? 'Afventer backend' : 'Utilgængelig');
+        barEl.textContent = code === 401 || code === 403
+          ? 'Log ind som ejer for at administrere 7-dages privat Pulse-evaluering.'
+          : code === 404
+            ? '7-dages evalueringsrute (/api/assistant/pulse-evaluation) er ikke aktiveret på backend endnu (0 udgående beskeder).'
+            : 'Kunne ikke hente 7-dages evalueringsstatus lige nu. Ingen data indsamles under stop eller offline.';
+        topicsEl?.replaceChildren();
+        actionsEl?.replaceChildren();
         return;
       }
-      const hiddenCount = Array.isArray(data?.hidden) ? data.hidden.length : 0;
-      const deferredCount = Number(data?.selection?.deferredCount || 0);
-      const evalBits = ['7-dages privat evaluering (shadow mode · 0 udgående beskeder)'];
-      if (hiddenCount > 0) evalBits.push(`${hiddenCount} håndteret/skjult`);
-      if (deferredCount > 0) evalBits.push(`${deferredCount} udskudt`);
-      evalBits.push('Persistens af 7-dages historik og emne-opt-in afventer backendkontrakt');
-      evalEl.textContent = evalBits.join(' · ');
+
+      const status = String(data.status || '').toLowerCase();
+      const meta = EVAL_STATUS_META[status];
+      if (!meta) {
+        latestEvalPayload = null;
+        setPill(pillEl, 'red', 'Ukendt status');
+        barEl.textContent = 'Ukendt evalueringsstatus fra backend — fejler lukket uden skrivning.';
+        topicsEl?.replaceChildren();
+        actionsEl?.replaceChildren();
+        return;
+      }
+
+      latestEvalPayload = data;
+      setPill(pillEl, meta.level, meta.label);
+
+      const available = Array.isArray(data.availableTopics) ? data.availableTopics : ['rain', 'snow', 'laundry', 'game', 'newYear', 'price'];
+      const activeTopics = Array.isArray(data.topics) ? data.topics : [];
+      const samples = Array.isArray(data.samples) ? data.samples : [];
+      const feedback = Array.isArray(data.feedback) ? data.feedback : [];
+      const feedbackTotal = feedback.reduce((sum, f) => sum + Number(f?.count || 0), 0);
+
+      const bits = ['Shadow mode · 0 udgående beskeder (ingen notifikations-tilmelding)'];
+      if (status !== 'off') {
+        bits.push(`${samples.length} målinger · ${feedbackTotal} beslutninger`);
+        if (data.startedAt && formatTimeSafe(data.startedAt)) bits.push(`Startet ${formatTimeSafe(data.startedAt)}`);
+        if (data.endsAt && formatTimeSafe(data.endsAt)) bits.push(`Slutter ${formatTimeSafe(data.endsAt)}`);
+        if (data.eraseAt && formatTimeSafe(data.eraseAt)) bits.push(`Slettes ${formatTimeSafe(data.eraseAt)}`);
+      }
+      if (status === 'off') {
+        bits.push('Vælg emner nedenfor og bekræft start. Ingen data under stop/offline; tom måling bekræfter ikke alle kilder.');
+      } else if (status === 'paused' || status === 'complete') {
+        bits.push('Slet applikationshistorik før ny evaluering (sletter ikke historiske krypterede backups).');
+      } else {
+        bits.push('Ingen data under stop/offline; tom måling bekræfter ikke alle kilder.');
+      }
+      barEl.textContent = bits.join(' · ');
+
+      if (topicsEl) {
+        if (status === 'off') {
+          topicsEl.replaceChildren(...available.map(topic => {
+            const selected = selectedEvalTopics.has(topic);
+            return el('button', {
+              type: 'button',
+              class: `secondary compact-btn${selected ? ' active' : ''}`,
+              'data-eval-topic': topic,
+              'aria-pressed': selected ? 'true' : 'false',
+              disabled: evalBusy ? 'disabled' : null,
+              onClick: () => {
+                if (evalBusy) return;
+                if (selectedEvalTopics.has(topic)) selectedEvalTopics.delete(topic);
+                else selectedEvalTopics.add(topic);
+                renderPulseEvaluation(latestEvalPayload, null);
+              },
+            }, EVAL_TOPIC_LABELS[topic] || topic);
+          }));
+        } else {
+          topicsEl.replaceChildren(...activeTopics.map(t => pill('neutral', EVAL_TOPIC_LABELS[t] || t)));
+        }
+      }
+
+      if (actionsEl) {
+        if (status === 'off') {
+          const canStart = selectedEvalTopics.size > 0 && !evalBusy;
+          actionsEl.replaceChildren(
+            el('button', {
+              type: 'button',
+              id: 'start-pulse-eval-start-btn',
+              class: 'primary compact-btn',
+              disabled: canStart ? null : 'disabled',
+              onClick: () => submitPulseEvaluation('start', [...selectedEvalTopics]),
+            }, 'Start 7-dages evaluering'),
+          );
+        } else if (status === 'collecting') {
+          actionsEl.replaceChildren(
+            el('button', {
+              type: 'button',
+              id: 'start-pulse-eval-pause-btn',
+              class: 'secondary compact-btn',
+              disabled: evalBusy ? 'disabled' : null,
+              onClick: () => submitPulseEvaluation('pause'),
+            }, 'Afslut tidligt (pause)'),
+            el('button', {
+              type: 'button',
+              id: 'start-pulse-eval-delete-btn',
+              class: 'ghost compact-btn',
+              disabled: evalBusy ? 'disabled' : null,
+              onClick: () => submitPulseEvaluation('delete'),
+            }, 'Slet historik'),
+          );
+        } else {
+          actionsEl.replaceChildren(
+            el('button', {
+              type: 'button',
+              id: 'start-pulse-eval-delete-btn',
+              class: 'secondary compact-btn',
+              disabled: evalBusy ? 'disabled' : null,
+              onClick: () => submitPulseEvaluation('delete'),
+            }, 'Slet historik'),
+          );
+        }
+      }
+    }
+
+    async function submitPulseEvaluation(action, topics = null) {
+      const sessionToken = getToken();
+      if (!sessionToken || evalBusy) return;
+      const reqSeq = ++evalReqSeq;
+      const reqGen = generation;
+      evalBusy = true;
+      if (latestEvalPayload) renderPulseEvaluation(latestEvalPayload, null);
+      try {
+        const body = { action, confirm: true };
+        if (action === 'start') body.topics = Array.isArray(topics) ? topics : [];
+        const res = await api('/api/assistant/pulse-evaluation', {
+          method: 'POST',
+          body: JSON.stringify(body),
+        });
+        if (reqSeq !== evalReqSeq || reqGen !== generation || sessionToken !== getToken() || !getToken()) return;
+        evalBusy = false;
+        if (action === 'delete') selectedEvalTopics.clear();
+        const msg = action === 'start'
+          ? '7-dages privat Pulse-evaluering startet (0 udgående beskeder).'
+          : action === 'pause'
+            ? '7-dages Pulse-evaluering sat på pause (bevarer historik til gennemgang).'
+            : 'Applikationshistorik for Pulse-evaluering slettet (historiske krypterede backups påvirkes ikke).';
+        toast(msg);
+        renderPulseEvaluation(res, null);
+      } catch (err) {
+        if (reqSeq !== evalReqSeq || reqGen !== generation || sessionToken !== getToken() || !getToken()) return;
+        evalBusy = false;
+        if (Number(err?.status) === 401 || Number(err?.status) === 403) {
+          renderPulseEvaluation(null, err);
+          return;
+        }
+        if (latestEvalPayload) renderPulseEvaluation(latestEvalPayload, null);
+        toast(err?.message || 'Kunne ikke opdatere 7-dages Pulse-evaluering.');
+      }
     }
 
     function renderStartPulse(data, error) {
@@ -4496,7 +4659,6 @@
       if (!listEl) return;
 
       clearPulseExpiryTimer();
-      renderPulseEvalBar(data, error);
 
       if (error || !data) {
         latestPulsePayload = null;
@@ -4949,11 +5111,13 @@
       if (!sessionToken) return;
       const reqGen = ++generation;
       const pulseSeq = ++pulseReqSeq;
+      const evalSeq = ++evalReqSeq;
       pulseCheckOwner = 0;
       const checkBtn = byId('start-pulse-check-btn');
       if (checkBtn) checkBtn.disabled = false;
-      const [pulseRes, actionsRes, hubRes, watchlistRes, securityRes, topicsRes] = await Promise.allSettled([
+      const [pulseRes, evalRes, actionsRes, hubRes, watchlistRes, securityRes, topicsRes] = await Promise.allSettled([
         api('/api/assistant/pulse-preview'),
+        api('/api/assistant/pulse-evaluation'),
         api('/api/actions/history'),
         api('/api/agent-hub'),
         api('/api/assistant/watchlist'),
@@ -4965,6 +5129,11 @@
       if (pulseSeq === pulseReqSeq) {
         if (pulseRes.status === 'fulfilled') renderStartPulse(pulseRes.value, null);
         else renderStartPulse(null, pulseRes.reason || new Error('Pulse utilgængelig'));
+      }
+
+      if (evalSeq === evalReqSeq) {
+        if (evalRes.status === 'fulfilled') renderPulseEvaluation(evalRes.value, null);
+        else renderPulseEvaluation(null, evalRes.reason || new Error('Evaluering utilgængelig'));
       }
 
       renderActivityTargets({
@@ -5001,10 +5170,14 @@
     function clearState() {
       generation += 1;
       pulseReqSeq += 1;
+      evalReqSeq += 1;
       pulseCheckOwner = 0;
       pulseActionBusy = false;
+      evalBusy = false;
       pulseUndoState = null;
       latestPulsePayload = null;
+      latestEvalPayload = null;
+      selectedEvalTopics.clear();
       clearPulseExpiryTimer();
       latestActivityState = { actionsData: null, hubData: null, actionsError: null, hubError: null };
       activityFilter = 'all';
@@ -5018,6 +5191,9 @@
       if (pNote) pNote.textContent = '';
       const pEval = byId('start-pulse-eval-bar');
       if (pEval) pEval.textContent = '';
+      setPill(byId('start-pulse-eval-pill'), 'neutral', 'Henter …');
+      byId('start-pulse-eval-topics')?.replaceChildren();
+      byId('start-pulse-eval-actions')?.replaceChildren();
       setPill(byId('start-pulse-pill'), 'neutral', 'Henter …');
       renderPulseUndo();
 

@@ -78,7 +78,7 @@ function makeNode(tag = 'div', id = '') {
 
 function mountV11Harness({ apiImpl, token = 'cookie-session:v11', startActive = true, agentsActive = false } = {}) {
   const ids = [
-    'start-pulse-pill', 'start-pulse-note', 'start-pulse-eval-bar', 'start-pulse-check-btn', 'start-pulse-undo', 'start-pulse-list',
+    'start-pulse-pill', 'start-pulse-note', 'start-pulse-eval-pill', 'start-pulse-eval-bar', 'start-pulse-eval-topics', 'start-pulse-eval-actions', 'start-pulse-check-btn', 'start-pulse-undo', 'start-pulse-list',
     'start-activity-pill', 'start-activity-list',
     'start-intel-pill',
     'start-intel-company-pill', 'start-intel-company-body',
@@ -515,5 +515,111 @@ test('V11-CONTRACT-03 (2): delayed manual Tjek nu GET cannot resurrect a suggest
   assert.equal(nodes.get('start-pulse-pill').textContent, 'Håndteret');
   assert.equal(nodes.get('start-pulse-check-btn').disabled, false);
 });
+
+test('C30-BACKEND-01: GET/POST /api/assistant/pulse-evaluation explicit opt-in start -> pause -> delete, fail-closed & logout race', async () => {
+  const posts = [];
+  let evalState = {
+    shadow: true,
+    outboundEnabled: false,
+    availableTopics: ['rain', 'snow', 'laundry', 'game', 'newYear', 'price'],
+    status: 'off',
+    startedAt: null,
+    endsAt: null,
+    eraseAt: null,
+    topics: [],
+    samples: [],
+    feedback: [],
+  };
+  let delayNextPost = false;
+  let resolveDelayedPost;
+
+  const apiImpl = async (url, opts) => {
+    if (url === '/api/assistant/pulse-evaluation' && opts?.method === 'POST') {
+      const body = JSON.parse(opts.body);
+      posts.push(body);
+      if (delayNextPost) {
+        delayNextPost = false;
+        return new Promise(resolve => { resolveDelayedPost = resolve; });
+      }
+      if (body.action === 'start') {
+        evalState = {
+          ...evalState,
+          status: 'collecting',
+          topics: body.topics,
+          startedAt: '2026-12-31T10:00:00.000Z',
+          endsAt: '2027-01-07T10:00:00.000Z',
+          eraseAt: '2027-01-14T10:00:00.000Z',
+          samples: [{ checkedAt: '2026-12-31T10:00:00.000Z', status: 'no_suggestion', hidden: 0 }],
+          feedback: [{ day: '2026-12-31', topic: 'rain', action: 'complete', count: 2 }],
+        };
+      } else if (body.action === 'pause') {
+        evalState = { ...evalState, status: 'paused' };
+      } else if (body.action === 'delete') {
+        evalState = { ...evalState, status: 'off', topics: [], samples: [], feedback: [], startedAt: null, endsAt: null, eraseAt: null };
+      }
+      return evalState;
+    }
+    if (url === '/api/assistant/pulse-evaluation') return evalState;
+    if (url === '/api/assistant/pulse-preview') return { shadow: true, selection: { status: 'no_suggestion' }, items: [] };
+    if (url === '/api/actions/history') return { total: 0, actions: [] };
+    if (url === '/api/agent-hub') return { ok: true, hub: { tasks: [] } };
+    if (url === '/api/assistant/watchlist') return { items: [] };
+    if (url === '/api/security/audit?limit=5') return { ok: true, events: [] };
+    if (url === '/api/topics') return { topics: [] };
+    throw new Error(`Unexpected URL: ${url}`);
+  };
+
+  const { hub, nodes, toasts, setToken } = mountV11Harness({ apiImpl });
+  await hub.refreshStart();
+
+  // 1. Initial off state: zero automatic writes, start button disabled until topics chosen
+  assert.equal(posts.length, 0);
+  assert.equal(nodes.get('start-pulse-eval-pill').textContent, 'Ikke startet');
+  const startBtn0 = nodes.get('start-pulse-eval-actions').findAll(n => n.tagName === 'BUTTON')[0];
+  assert.equal(startBtn0.disabled, true, 'Start button must be disabled until topics are explicitly selected');
+
+  // 2. Select rain & laundry explicitly -> click Start -> sends confirm:true
+  const rainBtn = nodes.get('start-pulse-eval-topics').findAll(n => n.getAttribute('data-eval-topic') === 'rain')[0];
+  const laundryBtn = nodes.get('start-pulse-eval-topics').findAll(n => n.getAttribute('data-eval-topic') === 'laundry')[0];
+  rainBtn.click();
+  laundryBtn.click();
+  const startBtn1 = nodes.get('start-pulse-eval-actions').findAll(n => n.tagName === 'BUTTON')[0];
+  assert.equal(startBtn1.disabled, false);
+  startBtn1.click();
+  await new Promise(r => setTimeout(r, 15));
+
+  assert.deepEqual(posts[0], { action: 'start', confirm: true, topics: ['rain', 'laundry'] });
+  assert.equal(nodes.get('start-pulse-eval-pill').textContent, 'Indsamler (7 dage)');
+  assert.match(nodes.get('start-pulse-eval-bar').textContent, /1 målinger · 2 beslutninger/);
+
+  // 3. Pause -> confirm:true, retains review, only Delete available
+  const pauseBtn = nodes.get('start-pulse-eval-actions').findAll(n => n.tagName === 'BUTTON' && /pause/i.test(n.textContent))[0];
+  pauseBtn.click();
+  await new Promise(r => setTimeout(r, 15));
+  assert.deepEqual(posts[1], { action: 'pause', confirm: true });
+  assert.equal(nodes.get('start-pulse-eval-pill').textContent, 'Sat på pause');
+  assert.match(nodes.get('start-pulse-eval-bar').textContent, /ikke historiske krypterede backups/i);
+
+  // 4. Delete -> confirm:true, returns to off
+  const delBtn = nodes.get('start-pulse-eval-actions').findAll(n => n.tagName === 'BUTTON' && /Slet historik/i.test(n.textContent))[0];
+  delBtn.click();
+  await new Promise(r => setTimeout(r, 15));
+  assert.deepEqual(posts[2], { action: 'delete', confirm: true });
+  assert.equal(nodes.get('start-pulse-eval-pill').textContent, 'Ikke startet');
+
+  // 5. Logout race on delayed POST must not repopulate or fire toast
+  toasts.length = 0;
+  nodes.get('start-pulse-eval-topics').findAll(n => n.getAttribute('data-eval-topic') === 'rain')[0].click();
+  delayNextPost = true;
+  nodes.get('start-pulse-eval-actions').findAll(n => n.tagName === 'BUTTON')[0].click();
+  assert.ok(typeof resolveDelayedPost === 'function');
+  setToken('');
+  hub.clearState();
+  resolveDelayedPost({ ...evalState, status: 'collecting', topics: ['rain'] });
+  await new Promise(r => setTimeout(r, 15));
+  assert.equal(nodes.get('start-pulse-eval-pill').textContent, 'Henter …');
+  assert.equal(toasts.length, 0, 'Delayed evaluation POST after logout must not fire toast');
+});
+
 
 
