@@ -1595,15 +1595,15 @@
                       <span>Sidenavn</span>
                       <input id="kiosk-page-title-input" type="text" maxlength="20" placeholder="Fx Overblik">
                     </label>
-                    <label class="field">
+                    <div class="field">
                       <span>Feltstørrelser (LVGL 2)</span>
-                      <select id="kiosk-page-arrangement">
-                        <option value="auto">Automatisk</option>
-                        <option value="equal">Ens felter</option>
-                        <option value="focus">Første felt i fuld bredde</option>
-                      </select>
+                      <div id="kiosk-page-arrangement" class="row-actions" role="group" aria-label="Feltstørrelser">
+                        <button type="button" class="primary compact-btn" data-kiosk-arrangement="auto" aria-pressed="true">Automatisk</button>
+                        <button type="button" class="secondary compact-btn" data-kiosk-arrangement="equal" aria-pressed="false">Ens felter</button>
+                        <button type="button" class="secondary compact-btn" data-kiosk-arrangement="focus" aria-pressed="false">Første felt bredt</button>
+                      </div>
                       <small>Kræver LVGL 2-firmware; ældre skærme beholder deres layout.</small>
-                    </label>
+                    </div>
                   </div>
 
                   <div id="kiosk-tile-inspector" class="kiosk-editor-card stack-sm" aria-live="polite"></div>

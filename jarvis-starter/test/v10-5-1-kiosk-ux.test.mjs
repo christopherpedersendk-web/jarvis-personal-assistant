@@ -855,6 +855,16 @@ test('v10.5.1 KUX-01–06: Sonos/HA dropdowns, stale ID preservation, draft-only
   register('kiosk-layout-cancel-btn', 'button');
   register('kiosk-sonos-refresh-btn', 'button');
   register('kiosk-page-title-input', 'input');
+  const arrangementGroup = register('kiosk-page-arrangement', 'div');
+  const arrangementButtons = ['auto', 'equal', 'focus'].map(value => {
+    const button = document.createElement('button');
+    button.dataset.kioskArrangement = value;
+    button.closest = selector => selector === '[data-kiosk-arrangement]' ? button : null;
+    return button;
+  });
+  arrangementGroup.append(...arrangementButtons);
+  arrangementGroup.querySelectorAll = () => arrangementButtons;
+
   register('kiosk-media-focus', 'input');
 
   const confirmCalls = [];
@@ -959,6 +969,17 @@ test('v10.5.1 KUX-01–06: Sonos/HA dropdowns, stale ID preservation, draft-only
   assert.equal(compat5.mode, 'legacy-2x2');
   assert.equal(compat5.hasOverflowTiles, true);
   assert.match(compat5.message, /Felt 5–6/);
+  const desiredLayout = { columns: 3, pages: [{ arrangement: 'focus', widgets: [] }] };
+  const report = { state: 'reported', observedAt: new Date().toISOString(), generation: 'dynamic', version: '10.5.1-dynamic', dynamicLayout: true, adaptiveLayout: false };
+  const reported = fw => ({ device: { firmwareCapabilities: fw } });
+  assert.equal(compat5.badge, 'Firmware ikke identificeret');
+  assert.equal(kp.assessFirmwareCompatibility(desiredLayout, reported(report)).needsUpgrade, true);
+  const adaptive = { ...report, generation: 'lvgl2', version: '2.0-layout-dev', profile: '480x320', adaptiveLayout: true };
+  assert.equal(kp.assessFirmwareCompatibility(desiredLayout, reported(adaptive)).needsUpgrade, false);
+  const stale = kp.assessFirmwareCompatibility(desiredLayout, reported({ ...adaptive, observedAt: '2020-01-01T00:00:00Z' }));
+  assert.equal(stale.mode, 'legacy-2x2');
+  assert.equal(stale.badge, 'Firmwaremelding forældet');
+
 
   // Mounted Designer DOM: draft-only starter template, cancel, design click = 0 physical writes, out-of-order device switch, owner dimming action
   const apiCalls = [];
@@ -1054,6 +1075,16 @@ test('v10.5.1 KUX-01–06: Sonos/HA dropdowns, stale ID preservation, draft-only
   previewTile.dispatchEvent(new sandbox.Event('click'));
   await flush();
   assert.equal(apiCalls.filter(c => c.url === '/api/kiosk/action').length, 0, 'clicking preview tile in Designer must never execute physical action');
+
+  // LVGL arrangement changes are draft-only and the selected control follows Cancel.
+  arrangementGroup.dispatchEvent({ type: 'click', target: arrangementButtons[2] });
+  assert.equal(arrangementButtons[2].getAttribute('aria-pressed'), 'true');
+  assert.equal(apiCalls.filter(c => c.method === 'POST').length, 0);
+  assert.match(document.getElementById('kiosk-draft-status').textContent, /Ikke-gemte ændringer/);
+  document.getElementById('kiosk-layout-cancel-btn').dispatchEvent(new sandbox.Event('click'));
+  await flush();
+  assert.equal(arrangementButtons[0].getAttribute('aria-pressed'), 'true');
+  assert.equal(arrangementButtons[2].getAttribute('aria-pressed'), 'false');
 
   // Starter template opens as draft ONLY (zero POST) and Cancel restores prior layout (KUX-03)
   const tplBtn = document.getElementById('kiosk-presets-row').findAll(n => n.dataset.starterTemplate === 'minimal')[0];

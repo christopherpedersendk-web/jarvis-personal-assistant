@@ -49,3 +49,30 @@ evidence. This is administrative cleanup, not live acceptance.
 
 No new backend providers, firmware installation, GPIO changes or production
 config changes are part of increment 1. Browser preview is not a hardware test.
+
+## Increment 2 — observed firmware identity (2027-01-01)
+- Known exact User-Agent strings are mapped to legacy, dynamic or LVGL 2,
+  version and (new profiles only) resolution. The value is an unverified claim,
+  not proof of installed binary, device identity or permission. No raw headers
+  are stored or echoed, and unknown/spoofed suffixes do not match.
+- Only a snapshot request with an authenticated kiosk token records the claim.
+  Owner previews, actions and invalid tokens cannot establish or refresh it.
+  Memory-only, bounded to configured devices, expires after ten minutes,
+  invalidated by token rotation/deletion/restart. Never changes snapshot/action
+  scopes or adds a new permission. No additional persistence or schema change.
+- Owner settings and selected-device preview expose typed, aged evidence.
+  Unknown or stale is not called installed legacy; preview falls back
+  conservatively, and LVGL 2 layouts get a compatibility warning on older
+  or unreported firmware. Existing device snapshot wire format stays compact.
+- Replaced the first increment's native arrangement select with accessible
+  segmented buttons; this preserves the existing whole-app no-select gate.
+  Draft changes are not persisted until Save. No CSP relaxation.
+- First head ec89adb: exact OpenClaw external research failed SEARCH_FAILED
+  (no OpenClaw files changed); GUI/unit no-select regression found and fixed
+  in this increment, WebKit CSP errors require fresh exact-commit CI. Exact first-head ESPHome compile passed for both board profiles (run
+  53160589168); new head needs its own compile. No live hardware acceptance.
+- Local increment 2: 30/30 firmware/API/UI unit tests and 2/2 disposable
+  HTTP kiosk routes passed; Chromium could not launch in local runtime.
+  Exact browser and OpenClaw re-verification remains on GitHub.
+- Next: update the ESPHome exporter to offer a coherent complete LVGL 2 bundle
+  explicitly, without silently replacing legacy downloads or embedding credentials.

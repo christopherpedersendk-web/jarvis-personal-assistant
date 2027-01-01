@@ -1366,10 +1366,21 @@ test('v8.0.0 Dedicated LAN-Only Kiosk listener exposes ONLY /api/kiosk/* + /heal
 
   // Kitchen screen gets its per-device light layout via the LAN Kiosk port
   const kitchenSnap = await (await fetch(`${lanBase}/api/kiosk/snapshot`, {
-    headers: { Authorization: `Bearer ${kitchen.token}` },
+    headers: { Authorization: `Bearer ${kitchen.token}`, 'User-Agent': 'ASTINUS-ESP32-Kiosk/2.0-layout-dev (480x320)' },
   })).json();
   assert.equal(kitchenSnap.layout.theme, 'light');
   assert.equal(kitchenSnap.layout.pages[0].title, 'Køkken');
+  assert.equal(kitchenSnap.device.firmwareCapabilities, undefined, 'device response stays compact');
+  const ownerFirmware = (await f.api('GET', '/api/config/center/kiosk?deviceId=' + kitchen.device.id)).data;
+  assert.equal(ownerFirmware.preview.device.firmwareCapabilities.profile, '480x320');
+  assert.equal(ownerFirmware.kiosk.devices.find(d => d.id === kitchen.device.id).firmwareCapabilities.adaptiveLayout, true);
+  assert.equal(ownerFirmware.kiosk.devices.find(d => d.id === hallway.device.id).firmwareCapabilities.state, 'not_reported');
+  const ownerLookie = await fetch(f.base + '/api/kiosk/snapshot?deviceId=' + kitchen.device.id, {
+    headers: { Authorization: 'Bearer ' + token, 'User-Agent': 'ASTINUS-ESP32-Kiosk/7.8' },
+  });
+  assert.equal(ownerLookie.status, 200);
+  assert.equal((await ownerLookie.json()).device.firmwareCapabilities.profile, '480x320', 'owner preview must not override device report');
+
 
   // Hallway screen still gets the global default dark layout
   const hallwaySnap = await (await fetch(`${lanBase}/api/kiosk/snapshot`, {

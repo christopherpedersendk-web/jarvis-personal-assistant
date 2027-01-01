@@ -6,6 +6,41 @@ import { randomUUID } from 'node:crypto';
 
 export const KIOSK_THEMES = Object.freeze(['dark', 'light', 'midnight']);
 
+// Strict allowlist of known informational firmware identifiers. This is a
+// device-reported claim, not attestation and NEVER an authorization input.
+export const KIOSK_FIRMWARE_OBSERVATION_TTL_MS = 10 * 60 * 1000;
+const KIOSK_FIRMWARE_IDENTIFIERS = Object.freeze({
+  'ASTINUS-ESP32-Kiosk/7.8': { version: '7.8', generation: 'legacy' },
+  'ASTINUS-ESP32-Kiosk/8.18': { version: '8.18', generation: 'legacy' },
+  'ASTINUS-ESP32-Kiosk/10.5.1-dynamic': { version: '10.5.1-dynamic', generation: 'dynamic' },
+  'ASTINUS-ESP32-Kiosk/2.0-layout-dev': { version: '2.0-layout-dev', generation: 'lvgl2' },
+  'ASTINUS-ESP32-Kiosk/2.0-layout-dev (480x320)': { version: '2.0-layout-dev', generation: 'lvgl2', profile: '480x320' },
+  'ASTINUS-ESP32-Kiosk/2.0-layout-dev (480x480)': { version: '2.0-layout-dev', generation: 'lvgl2', profile: '480x480' },
+});
+
+export function classifyKioskFirmware(userAgent) {
+  const match = typeof userAgent === 'string' && userAgent.length <= 96
+    && Object.hasOwn(KIOSK_FIRMWARE_IDENTIFIERS, userAgent) ? KIOSK_FIRMWARE_IDENTIFIERS[userAgent] : null;
+  // Never preserve arbitrary request header content.
+  return match ? { ...match, profile: match.profile ?? null } : null;
+}
+
+export function projectKioskFirmware(observation, nowMs = Date.now()) {
+  const age = observation ? nowMs - observation.observedMs : null;
+  const fresh = age !== null && Number.isFinite(age) && age >= 0 && age < KIOSK_FIRMWARE_OBSERVATION_TTL_MS;
+  const claim = observation?.claim ?? null;
+  return {
+    state: !observation ? 'not_reported' : !fresh ? 'stale' : claim ? 'reported' : 'unrecognized',
+    observedAt: observation ? new Date(observation.observedMs).toISOString() : null,
+    version: claim?.version ?? null,
+    profile: claim?.profile ?? null,
+    generation: claim?.generation ?? null,
+    dynamicLayout: Boolean(fresh && ['dynamic', 'lvgl2'].includes(claim?.generation)),
+    adaptiveLayout: Boolean(fresh && claim?.generation === 'lvgl2'),
+  };
+}
+
+
 export const KIOSK_SCOPES = Object.freeze([
   { id: 'read:snapshot', label: 'Læs visning', description: 'Hent kompakt status og layout til skærmen', required: true },
   { id: 'read:media', label: 'Vis musik på denne skærm', description: 'Vis sangtitel og kunstner på valgte Sonos-felter. Synligt for alle ved skærmen.', required: false },
@@ -1129,7 +1164,8 @@ export async function buildKioskSnapshot({
     v: 1,
     ts: now.toISOString(),
     device: device
-      ? { id: device.id, name: device.name, scopes }
+      ? { id: device.id, name: device.name, scopes,
+          ...(includeMedia && device.firmwareCapabilities ? { firmwareCapabilities: device.firmwareCapabilities } : {}) }
       : { id: 'preview', name: 'Forhåndsvisning', scopes },
     status: {
       stopped: Boolean(stopped),

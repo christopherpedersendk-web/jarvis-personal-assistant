@@ -52,7 +52,7 @@ wifi:
       - script.execute: poll_astinus_snapshot
 
 http_request:
-  useragent: "ASTINUS-ESP32-Kiosk/2.0-layout-dev"
+  useragent: "ASTINUS-ESP32-Kiosk/2.0-layout-dev (480x320)"
   timeout: 5s
   follow_redirects: false
   verify_ssl: true

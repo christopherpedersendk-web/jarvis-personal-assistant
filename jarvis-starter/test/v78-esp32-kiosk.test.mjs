@@ -284,3 +284,48 @@ test('kiosk uses Copenhagen civil time independently of host TZ, including CET/C
     assert.equal(snapshot.status.brightness, night ? 15 : 100, iso);
   }
 });
+
+test('LVGL 2 firmware observation is bounded, non-persistent, scoped to current token and expires', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'astinus-kiosk-fw-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  let clock = Date.parse('2027-01-01T10:00:00Z');
+  const opts = { filePath: join(dir, 'config.json'), primaryKey: 'synthetic-only-kiosk-key', now: () => new Date(clock) };
+  const vault = new EncryptedConfigVault(opts);
+  await vault.load();
+  const a = await vault.createKioskDevice({ name: 'Test A', scopes: ['read:snapshot'] });
+  const b = await vault.createKioskDevice({ name: 'Test B', scopes: ['read:snapshot'] });
+  const fw = id => vault.listKioskDevices().find(d => d.id === id).firmwareCapabilities;
+  const ua = 'ASTINUS-ESP32-Kiosk/2.0-layout-dev (480x320)';
+  assert.equal(fw(a.device.id).state, 'not_reported');
+  assert.equal(vault.authenticateKioskToken('astk_invalid_token_1234567890', { firmwareUserAgent: ua }), null);
+  assert.equal(fw(a.device.id).state, 'not_reported');
+  vault.authenticateKioskToken(a.token, { firmwareUserAgent: ua });
+  assert.equal(fw(a.device.id).state, 'reported');
+  assert.equal(fw(a.device.id).adaptiveLayout, true);
+  assert.equal(fw(a.device.id).profile, '480x320');
+  assert.equal(fw(b.device.id).state, 'not_reported');
+  assert.equal(vault.getKioskDeviceInternal(a.device.id).firmwareCapabilities.version, '2.0-layout-dev');
+  assert.deepEqual(vault.authenticateKioskToken(a.token).scopes, ['read:snapshot']);
+  clock += 600_000;
+  vault.authenticateKioskToken(a.token); // actions must not refresh firmware evidence
+  assert.equal(fw(a.device.id).state, 'stale');
+  assert.equal(fw(a.device.id).adaptiveLayout, false);
+  vault.authenticateKioskToken(a.token, { firmwareUserAgent: ua + ' private-canary' });
+  assert.equal(fw(a.device.id).state, 'unrecognized');
+  assert.doesNotMatch(JSON.stringify(vault.listKioskDevices()), /private-canary/);
+  vault.authenticateKioskToken(a.token, { firmwareUserAgent: 'ASTINUS-ESP32-Kiosk/10.5.1-dynamic' });
+  assert.equal(fw(a.device.id).dynamicLayout, true);
+  assert.equal(fw(a.device.id).adaptiveLayout, false);
+  await vault.setKioskLayout({ preset: 'family' }); // no evidence persisted even on unrelated save
+  const restarted = new EncryptedConfigVault(opts);
+  await restarted.load();
+  assert.equal(restarted.listKioskDevices().find(d => d.id === a.device.id).firmwareCapabilities.state, 'not_reported');
+  const rotated = await vault.rotateKioskDeviceToken(a.device.id);
+  assert.equal(rotated.device.firmwareCapabilities.state, 'not_reported');
+  assert.equal(fw(a.device.id).state, 'not_reported');
+  assert.equal(vault.authenticateKioskToken(a.token, { firmwareUserAgent: ua }), null);
+  vault.authenticateKioskToken(rotated.token, { firmwareUserAgent: ua });
+  await vault.deleteKioskDevice(a.device.id);
+  assert.equal(vault.authenticateKioskToken(rotated.token, { firmwareUserAgent: ua }), null);
+  assert.equal(vault.listKioskDevices().length, 1);
+});

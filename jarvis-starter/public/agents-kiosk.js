@@ -563,38 +563,53 @@
     };
   }
 
+  function firmwareLabel(fw) {
+    if (fw?.state === 'stale') return 'Firmwaremelding forældet';
+    if (fw?.state !== 'reported') return 'Firmware ikke identificeret';
+    const name = fw.adaptiveLayout ? 'LVGL 2' : fw.dynamicLayout ? 'Dynamisk firmware' : 'Legacy-firmware';
+    return name + (fw.profile ? ' · ' + fw.profile : '') + (fw.version ? ' · ' + fw.version : '');
+  }
+
   function assessFirmwareCompatibility(layout, preview) {
     const pages = Array.isArray(layout?.pages) ? layout.pages : [];
     const maxTiles = pages.reduce((m, p) => Math.max(m, Array.isArray(p?.widgets) ? p.widgets.length : 0), 0);
-    const dynamicInstalled = preview?.device?.firmwareCapabilities?.dynamicLayout === true;
-    const needsDynamicFeatures = [];
-    if (maxTiles > LEGACY_MAX_TILES) needsDynamicFeatures.push(`op til ${maxTiles} felter pr. side`);
-    if (layout?.mediaFocus === true) needsDynamicFeatures.push('automatisk musikfokus');
-    const hasMediaTile = pages.some(p => (p.widgets || []).some(w => w.type === 'sonos_zone'));
-    const hasLightTile = pages.some(p => (p.widgets || []).some(w => w.type === 'ha_action' && (w.config?.domain || 'light') === 'light'));
-    if (hasMediaTile) needsDynamicFeatures.push('Sonos lydstyrke/nummerskift på skærmen');
-    if (hasLightTile) needsDynamicFeatures.push('lysstyrkeknapper på skærmen');
+    const reported = preview?.device?.firmwareCapabilities;
+    // Expire old claims locally too, in case the editor stays open offline.
+    const age = Date.now() - Date.parse(reported?.observedAt || '');
+    const fresh = reported?.state === 'reported' && Number.isFinite(age) && age >= 0 && age < 600_000;
+    const firmware = fresh ? reported : reported?.state === 'reported' ? { ...reported, state: 'stale' } : reported;
+    const dynamicInstalled = fresh && reported.dynamicLayout === true;
+    const adaptiveInstalled = fresh && reported.adaptiveLayout === true;
+    const needsAdaptive = layout?.columns === 3 || pages.some(p => ['equal','focus'].includes(p.arrangement));
+    const needsDynamic = maxTiles > LEGACY_MAX_TILES || layout?.mediaFocus === true ||
+      pages.some(p => (p.widgets || []).some(w => w.type === 'sonos_zone' ||
+        (w.type === 'ha_action' && (w.config?.domain || 'light') === 'light')));
 
     if (dynamicInstalled) {
       return {
         mode: 'dynamic',
         maxLegacyTiles: LEGACY_MAX_TILES,
         hasOverflowTiles: false,
-        needsUpgrade: false,
-        badge: 'Dynamisk firmware aktiv',
-        message: 'Skærmen rapporterer dynamisk firmware med understøttelse for musikfokus og udvidede kontroller.',
+        needsUpgrade: needsAdaptive && !adaptiveInstalled,
+        badge: firmwareLabel(firmware),
+        message: needsAdaptive && !adaptiveInstalled
+          ? 'Valgt feltstørrelse eller tre kolonner kræver LVGL 2. Den rapporterede firmware kan fortsat vise sit faste layout.'
+          : 'Skærmen har rapporteret denne firmware. Det er ikke en fysisk accepttest eller en tilladelse til handlinger.',
       };
     }
     const hasOverflowTiles = maxTiles > LEGACY_MAX_TILES;
+    const knownLegacy = fresh && reported.generation === 'legacy';
     return {
+      // Keep the conservative preview overflow behavior even for unknown firmware.
       mode: 'legacy-2x2',
       maxLegacyTiles: LEGACY_MAX_TILES,
       hasOverflowTiles,
-      needsUpgrade: needsDynamicFeatures.length > 0,
-      badge: 'Legacy 2×2-firmware (maks 4 felter)',
-      message: hasOverflowTiles
-        ? `Eksisterende ESP32 discovery-firmware viser kun 2×2 (de første 4 felter pr. side). Felt 5–6 samt ${needsDynamicFeatures.filter(x => !x.includes('felter')).join(', ') || 'dynamisk visning'} kræver ny firmware før det er live på hardwaren.`
-        : 'Eksisterende ESP32 discovery-firmware bruger fast 2×2-visning (4 felter). Dynamisk musikfokus, lydstyrke- og lysstyrkeknapper på selve skærmen kræver ny firmware.',
+      needsUpgrade: needsDynamic || needsAdaptive,
+      badge: firmwareLabel(firmware),
+      message: (knownLegacy ? 'Ældre firmware er rapporteret.' : 'Installeret firmware er ikke aktuelt identificeret.') +
+        ' Forhåndsvisningen antager højst fire felter. ' +
+        (hasOverflowTiles ? 'Felt 5–6 og udvidede kontroller kræver verificeret, kompatibel firmware.' :
+          'Udvidede kontroller og fleksible feltstørrelser kræver verificeret, kompatibel firmware.'),
     };
   }
 
@@ -2891,8 +2906,7 @@
         pageTitleInput.value = activePage.title || '';
       }
 
-      const arrangementInput = byId('kiosk-page-arrangement');
-      if (arrangementInput && activePage) arrangementInput.value = activePage.arrangement || 'auto';
+      renderArrangementButtons(activePage);
 
       renderTileInspector();
       renderCompactTilesList();
@@ -2930,7 +2944,9 @@
         const seenText = dev.lastSeenAt ? ` · Sidst set ${new Date(dev.lastSeenAt).toLocaleTimeString('da-DK', { hour: '2-digit', minute: '2-digit' })}` : '';
         const isEditing = kioskState.editingDeviceScopesId === dev.id;
         const layoutBadgeText = dev.hasLayoutOverride ? 'Individuelt layout' : 'Arver standardlayout';
-        const fwText = dev.firmwareCapabilities?.dynamicLayout === true ? 'Dynamisk firmware' : 'Legacy 2×2-firmware';
+        const fw = dev.firmwareCapabilities;
+        const fwAge = Date.now() - Date.parse(fw?.observedAt || '');
+        const fwText = firmwareLabel(fw?.state === 'reported' && !(fwAge >= 0 && fwAge < 600_000) ? { ...fw, state: 'stale' } : fw);
 
         const rowChildren = [
           el('div', { className: 'list-row' },
@@ -3141,12 +3157,24 @@
     byId('kiosk-open-components-btn')?.addEventListener('click', () => setSection('components'));
     byId('kiosk-components-back-btn')?.addEventListener('click', () => setSection('design'));
 
-    byId('kiosk-page-arrangement')?.addEventListener('change', event => {
+    function renderArrangementButtons(page) {
+      const group = byId('kiosk-page-arrangement');
+      if (!group || !page) return;
+      for (const btn of group.querySelectorAll('[data-kiosk-arrangement]')) {
+        const selected = btn.dataset.kioskArrangement === (page.arrangement || 'auto');
+        btn.className = selected ? 'primary compact-btn' : 'secondary compact-btn';
+        btn.setAttribute('aria-pressed', String(selected));
+      }
+    }
+
+    byId('kiosk-page-arrangement')?.addEventListener('click', event => {
       const page = kioskState.layout?.pages?.[kioskState.activePageIdx];
-      if (!page || !['auto', 'equal', 'focus'].includes(event.target.value)) return;
-      if (event.target.value === 'auto') delete page.arrangement;
-      else page.arrangement = event.target.value;
+      const value = event.target?.closest?.('[data-kiosk-arrangement]')?.dataset.kioskArrangement;
+      if (!page || !['auto', 'equal', 'focus'].includes(value)) return;
+      if (value === 'auto') delete page.arrangement;
+      else page.arrangement = value;
       markDirty();
+      renderArrangementButtons(page);
       renderKioskPreview();
     });
 
