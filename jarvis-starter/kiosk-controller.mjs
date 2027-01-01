@@ -330,7 +330,12 @@ export function normalizeKioskLayout(raw, { strict = false } = {}) {
       });
     }
     if (!widgets.length) continue;
+    if (strict && p.arrangement !== undefined && !['auto', 'equal', 'focus'].includes(p.arrangement)) {
+      throw new Error('Ukendt layoutvisning.');
+    }
+    const arrangement = ['equal', 'focus'].includes(p.arrangement) ? p.arrangement : 'auto';
     pages.push({
+      ...(arrangement !== 'auto' ? { arrangement } : {}),
       id: cleanStr(p.id, 32) || `page-${pIdx + 1}`,
       title: cleanStr(p.title, 20) || `Side ${pIdx + 1}`,
       widgets,
@@ -1161,6 +1166,7 @@ export async function buildKioskSnapshot({
       pages: effectiveLayout.pages.map(page => ({
         id: page.id,
         title: page.title,
+        ...(page.arrangement ? { arrangement: page.arrangement } : {}),
         tiles: page.widgets.map(w => resolveTile(w, ctx, scopes)),
       })),
     },

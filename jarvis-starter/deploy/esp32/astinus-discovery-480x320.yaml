@@ -52,7 +52,7 @@ wifi:
       - script.execute: poll_astinus_snapshot
 
 http_request:
-  useragent: "ASTINUS-ESP32-Kiosk/10.5.1-dynamic"
+  useragent: "ASTINUS-ESP32-Kiosk/2.0-layout-dev"
   timeout: 5s
   follow_redirects: false
   verify_ssl: true
@@ -181,116 +181,123 @@ lvgl:
             height: 208
             bg_opa: TRANSP
             border_width: 0
-            pad_all: 4
-            layout:
-              type: GRID
-              grid_columns: [FR(1), FR(1)]
-              grid_rows: [FR(1), FR(1), FR(1)]
-              pad_column: 6
-              pad_row: 6
+            pad_all: 0
+            scrollable: false
             widgets:
               - button:
                   id: tile_0
-                  grid_cell_column_pos: 0
-                  grid_cell_row_pos: 0
-                  grid_cell_x_align: STRETCH
-                  grid_cell_y_align: STRETCH
+                  x: 4
+                  y: 4
+                  width: 233
+                  height: 62
                   bg_color: 0x161E2E
                   border_width: 1
                   border_color: 0x2A364B
                   radius: 12
-                  pad_all: 4
+                  pad_all: 3
                   widgets:
                     - label: { id: tile_0_title, text: "--", align: TOP_LEFT, width: 210, long_mode: DOT, text_font: kiosk_font_sm, text_color: 0x94A3B8 }
                     - label: { id: tile_0_val, text: "--", align: CENTER, width: 210, long_mode: DOT, text_align: CENTER, text_color: 0xD4AF37 }
                     - label: { id: tile_0_sub, text: "", align: BOTTOM_LEFT, width: 210, long_mode: DOT, text_font: kiosk_font_sm, text_color: 0xCBD5E1 }
+                  on_press:
+                    - lambda: 'astinus_kiosk::global_state().arm_tile(0);'
                   on_click:
                     - script.execute: { id: trigger_tile_action, tile_index: 0 }
               - button:
                   id: tile_1
-                  grid_cell_column_pos: 1
-                  grid_cell_row_pos: 0
-                  grid_cell_x_align: STRETCH
-                  grid_cell_y_align: STRETCH
+                  x: 243
+                  y: 4
+                  width: 233
+                  height: 62
                   bg_color: 0x161E2E
                   border_width: 1
                   border_color: 0x2A364B
                   radius: 12
-                  pad_all: 4
+                  pad_all: 3
                   widgets:
                     - label: { id: tile_1_title, text: "--", align: TOP_LEFT, width: 210, long_mode: DOT, text_font: kiosk_font_sm, text_color: 0x94A3B8 }
                     - label: { id: tile_1_val, text: "--", align: CENTER, width: 210, long_mode: DOT, text_align: CENTER, text_color: 0xD4AF37 }
                     - label: { id: tile_1_sub, text: "", align: BOTTOM_LEFT, width: 210, long_mode: DOT, text_font: kiosk_font_sm, text_color: 0xCBD5E1 }
+                  on_press:
+                    - lambda: 'astinus_kiosk::global_state().arm_tile(1);'
                   on_click:
                     - script.execute: { id: trigger_tile_action, tile_index: 1 }
               - button:
                   id: tile_2
-                  grid_cell_column_pos: 0
-                  grid_cell_row_pos: 1
-                  grid_cell_x_align: STRETCH
-                  grid_cell_y_align: STRETCH
+                  x: 4
+                  y: 72
+                  width: 233
+                  height: 62
                   bg_color: 0x161E2E
                   border_width: 1
                   border_color: 0x2A364B
                   radius: 12
-                  pad_all: 4
+                  pad_all: 3
                   widgets:
                     - label: { id: tile_2_title, text: "--", align: TOP_LEFT, width: 210, long_mode: DOT, text_font: kiosk_font_sm, text_color: 0x94A3B8 }
                     - label: { id: tile_2_val, text: "--", align: CENTER, width: 210, long_mode: DOT, text_align: CENTER, text_color: 0xD4AF37 }
                     - label: { id: tile_2_sub, text: "", align: BOTTOM_LEFT, width: 210, long_mode: DOT, text_font: kiosk_font_sm, text_color: 0xCBD5E1 }
+                  on_press:
+                    - lambda: 'astinus_kiosk::global_state().arm_tile(2);'
                   on_click:
                     - script.execute: { id: trigger_tile_action, tile_index: 2 }
               - button:
                   id: tile_3
-                  grid_cell_column_pos: 1
-                  grid_cell_row_pos: 1
-                  grid_cell_x_align: STRETCH
-                  grid_cell_y_align: STRETCH
+                  x: 243
+                  y: 72
+                  width: 233
+                  height: 62
                   bg_color: 0x161E2E
                   border_width: 1
                   border_color: 0x2A364B
                   radius: 12
-                  pad_all: 4
+                  pad_all: 3
                   widgets:
                     - label: { id: tile_3_title, text: "--", align: TOP_LEFT, width: 210, long_mode: DOT, text_font: kiosk_font_sm, text_color: 0x94A3B8 }
                     - label: { id: tile_3_val, text: "--", align: CENTER, width: 210, long_mode: DOT, text_align: CENTER, text_color: 0xD4AF37 }
                     - label: { id: tile_3_sub, text: "", align: BOTTOM_LEFT, width: 210, long_mode: DOT, text_font: kiosk_font_sm, text_color: 0xCBD5E1 }
+                  on_press:
+                    - lambda: 'astinus_kiosk::global_state().arm_tile(3);'
                   on_click:
                     - script.execute: { id: trigger_tile_action, tile_index: 3 }
               - button:
                   id: tile_4
-                  grid_cell_column_pos: 0
-                  grid_cell_row_pos: 2
-                  grid_cell_x_align: STRETCH
-                  grid_cell_y_align: STRETCH
+                  x: 4
+                  y: 140
+                  width: 233
+                  height: 62
                   bg_color: 0x161E2E
                   border_width: 1
                   border_color: 0x2A364B
                   radius: 12
-                  pad_all: 4
+                  pad_all: 3
                   hidden: true
                   widgets:
                     - label: { id: tile_4_title, text: "", align: TOP_LEFT, width: 210, long_mode: DOT, text_font: kiosk_font_sm, text_color: 0x94A3B8 }
                     - label: { id: tile_4_val, text: "", align: CENTER, width: 210, long_mode: DOT, text_align: CENTER, text_color: 0xD4AF37 }
                     - label: { id: tile_4_sub, text: "", align: BOTTOM_LEFT, width: 210, long_mode: DOT, text_font: kiosk_font_sm, text_color: 0xCBD5E1 }
+                  on_press:
+                    - lambda: 'astinus_kiosk::global_state().arm_tile(4);'
                   on_click:
                     - script.execute: { id: trigger_tile_action, tile_index: 4 }
               - button:
                   id: tile_5
-                  grid_cell_column_pos: 1
-                  grid_cell_row_pos: 2
-                  grid_cell_x_align: STRETCH
-                  grid_cell_y_align: STRETCH
+                  x: 243
+                  y: 140
+                  width: 233
+                  height: 62
                   bg_color: 0x161E2E
                   border_width: 1
                   border_color: 0x2A364B
                   radius: 12
-                  pad_all: 4
+                  pad_all: 3
                   hidden: true
                   widgets:
                     - label: { id: tile_5_title, text: "", align: TOP_LEFT, width: 210, long_mode: DOT, text_font: kiosk_font_sm, text_color: 0x94A3B8 }
                     - label: { id: tile_5_val, text: "", align: CENTER, width: 210, long_mode: DOT, text_align: CENTER, text_color: 0xD4AF37 }
                     - label: { id: tile_5_sub, text: "", align: BOTTOM_LEFT, width: 210, long_mode: DOT, text_font: kiosk_font_sm, text_color: 0xCBD5E1 }
+                  on_press:
+                    - lambda: 'astinus_kiosk::global_state().arm_tile(5);'
                   on_click:
                     - script.execute: { id: trigger_tile_action, tile_index: 5 }
         - label:
@@ -967,6 +974,15 @@ script:
           for (int i = 0; i < 6; i++) {
             const auto& tv = st.tiles[i];
             if (tv.visible) {
+              const auto rect = astinus_kiosk::overview_rect(i, st.overview_count, st.overview_columns,
+                  st.overview_arrangement, 480, 208, 4, 6);
+              lv_obj_set_pos(boxes[i], rect.x, rect.y);
+              lv_obj_set_size(boxes[i], rect.w, rect.h);
+              const int text_width = rect.w - 10;
+              lv_obj_set_width(titles[i], text_width);
+              lv_obj_set_width(vals[i], text_width);
+              lv_obj_set_width(subs[i], text_width);
+              lv_obj_set_hidden(subs[i], rect.h < 72);
               lv_obj_set_hidden(boxes[i], false);
               lv_label_set_text(titles[i], tv.title.c_str());
               lv_label_set_text(vals[i], tv.value.c_str());
@@ -1097,6 +1113,7 @@ script:
           condition:
             lambda: |-
               return tile_index >= 0 && tile_index < astinus_kiosk::MAX_OVERVIEW_TILES
+                  && astinus_kiosk::global_state().consume_tile_press(tile_index)
                   && !astinus_kiosk::global_state().tiles[tile_index].action_json.empty();
           then:
             - script.execute:

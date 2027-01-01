@@ -10,6 +10,32 @@ static constexpr uint32_t STALE_TIMEOUT_MS = 45000U;
 static constexpr int MAX_OVERVIEW_TILES = 6;
 static constexpr int MAX_HOME_ROWS = 4;
 
+// A bounded, allocation-free layout. Coordinates are relative to the content
+// region (header/status/navigation never move). Last row fills available width.
+struct TileRect { int x = 0, y = 0, w = 0, h = 0; };
+inline TileRect overview_rect(int index, int count, int columns, const std::string& arrangement,
+                             int width, int height, int margin, int gap) {
+  count = std::max(0, std::min(MAX_OVERVIEW_TILES, count));
+  columns = columns == 3 ? 3 : 2;
+  if (index < 0 || index >= count) return {};
+  const bool wants_focus = arrangement == "focus" ||
+      (arrangement != "equal" && count == 3 && columns == 2);
+  // Never produce four cramped rows on the landscape panel.
+  const bool focus = wants_focus && count > 1 && count <= 1 + 2 * columns;
+  const int rest = count - (focus ? 1 : 0);
+  const int rows = (focus ? 1 : 0) + (rest + columns - 1) / columns;
+  const int row = focus && index == 0 ? 0 : (index - (focus ? 1 : 0)) / columns + (focus ? 1 : 0);
+  const int col = focus && index == 0 ? 0 : (index - (focus ? 1 : 0)) % columns;
+  const int row_count = focus && row == 0 ? 1 :
+      std::min(columns, rest - (row - (focus ? 1 : 0)) * columns);
+  const int usable_w = width - 2 * margin - (row_count - 1) * gap;
+  const int usable_h = height - 2 * margin - (rows - 1) * gap;
+  if (usable_w <= 0 || usable_h <= 0) return {};
+  const int x0 = col * usable_w / row_count, x1 = (col + 1) * usable_w / row_count;
+  const int y0 = row * usable_h / rows, y1 = (row + 1) * usable_h / rows;
+  return {margin + x0 + col * gap, margin + y0 + row * gap, x1 - x0, y1 - y0};
+}
+
 struct TileView {
   bool visible = false;
   std::string type;
@@ -50,6 +76,19 @@ struct KioskState {
   uint32_t last_ok_ms = 0;
   int active_page = 0;
   int total_pages = 1;
+  int overview_columns = 2;
+  int overview_count = 0;
+  std::string overview_arrangement = "auto";
+  int pressed_tile = -1;
+  void arm_tile(int index) {
+    pressed_tile = (fresh && !action_busy && index >= 0 && index < overview_count &&
+                    !tiles[index].action_json.empty()) ? index : -1;
+  }
+  bool consume_tile_press(int index) {
+    const bool match = index >= 0 && pressed_tile == index;
+    pressed_tile = -1;
+    return match;
+  }
   // 0 = overview, 1 = music, 2 = home
   int active_mode = 0;
   bool manual_mode_override = false;
@@ -123,6 +162,7 @@ struct KioskState {
 
   void on_auth_revoked() {
     fresh = false;
+    pressed_tile = -1;
     action_busy = false;
     clear_all_actions();
     clear_sensitive_media(true);
@@ -130,30 +170,35 @@ struct KioskState {
 
   void on_stale_or_disconnect() {
     fresh = false;
+    pressed_tile = -1;
     action_busy = false;
     clear_all_actions();
     clear_sensitive_media(true);
   }
 
   void open_overview_manual() {
+    pressed_tile = -1;
     manual_mode_override = false;
     auto_music_active = false;
     active_mode = 0;
   }
 
   void open_music_manual() {
+    pressed_tile = -1;
     manual_mode_override = true;
     auto_music_active = false;
     active_mode = 1;
   }
 
   void open_home_manual() {
+    pressed_tile = -1;
     manual_mode_override = true;
     auto_music_active = false;
     active_mode = 2;
   }
 
   void dismiss_music_focus() {
+    pressed_tile = -1;
     if (!current_focus_key.empty()) {
       dismissed_focus_key = current_focus_key;
     }
@@ -168,6 +213,7 @@ struct KioskState {
     if (!actions_allowed(now_ms, wifi_connected) || payload.empty()) {
       return false;
     }
+    pressed_tile = -1;
     action_busy = true;
     fresh = false;
     return true;
@@ -182,6 +228,7 @@ struct KioskState {
 
   template <typename JsonObj, typename SerializeFn>
   bool apply_snapshot(JsonObj root, uint32_t now_ms, SerializeFn serialize_fn) {
+    pressed_tile = -1; // a touch started on the previous projection cannot actuate this one
     auto pages = root["layout"]["pages"];
     if (!pages.isArray() || pages.size() == 0) return false;
     if (!pages[0]["tiles"].isArray()) return false;
@@ -218,6 +265,9 @@ struct KioskState {
     // 1) Overview tiles (adaptive 1-6 slots; hides unused tiles for <=4 legacy 2x2 fallback)
     auto page_tiles = page["tiles"];
     const int visible_count = std::min(MAX_OVERVIEW_TILES, static_cast<int>(page_tiles.size()));
+    overview_count = visible_count;
+    overview_columns = root["layout"]["columns"].asInt(2) == 3 ? 3 : 2;
+    overview_arrangement = page["arrangement"].asString("auto");
     for (int i = 0; i < MAX_OVERVIEW_TILES; i++) {
       if (i < visible_count) {
         auto t = page_tiles[i];

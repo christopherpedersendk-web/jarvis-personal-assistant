@@ -5,7 +5,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { resolve, join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildKioskSnapshot } from '../kiosk-controller.mjs';
+import { buildKioskSnapshot, normalizeKioskLayout } from '../kiosk-controller.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const esp32Dir = resolve(__dirname, '../deploy/esp32');
@@ -259,6 +259,19 @@ int main() {
       bool ok = apply_str(st, cmd.obj["json"].str, now_ms);
       if (!ok) st.on_stale_or_disconnect();
       print_state(st, now_ms, wifi_ok);
+    } else if (op == "arm_tile") {
+      st.arm_tile(static_cast<int>(cmd.obj["index"].num));
+      std::cout << "{\"armed\":" << (st.pressed_tile >= 0 ? "true" : "false") << "}\n";
+    } else if (op == "consume_tile") {
+      bool match = st.consume_tile_press(static_cast<int>(cmd.obj["index"].num));
+      std::cout << "{\"match\":" << (match ? "true" : "false") << "}\n";
+    } else if (op == "geometry") {
+      const int height = static_cast<int>(cmd.obj["height"].num);
+      const bool square = height == 356;
+      auto r = astinus_kiosk::overview_rect(static_cast<int>(cmd.obj["index"].num),
+         st.overview_count, st.overview_columns, st.overview_arrangement,
+         480, height, square ? 8 : 4, square ? 8 : 6);
+      std::cout << "{\"x\":" << r.x << ",\"y\":" << r.y << ",\"w\":" << r.w << ",\"h\":" << r.h << "}\n";
     } else if (op == "dismiss_music") {
       st.dismiss_music_focus();
       print_state(st, now_ms, wifi_ok);
@@ -638,7 +651,7 @@ for (const profile of PROFILES) {
     assert.match(yaml, /follow_redirects:\s*false/);
     assert.match(yaml, /ca_certificate_path:\s*ubuntu-ca\.pem/);
     assert.match(yaml, /astinus\.local/);
-    assert.match(yaml, /ASTINUS-ESP32-Kiosk\/10\.5\.1-dynamic/);
+    assert.match(yaml, /ASTINUS-ESP32-Kiosk\/2\.0-layout-dev/);
     assert.match(yaml, /astinus_kiosk_logic\.h/);
 
     // Valid ESPHome 2026.12.3 LVGL schema (no invalid pad_hor/pad_ver, long_mode truncation enabled)
@@ -719,4 +732,55 @@ test('v10.5.1 ESP32 480x320 keeps all three bottom navigation rows inside the vi
   }
   const homeRows = [0, 1, 2, 3].reduce((sum, i) => sum + n('home_row_' + i, 'height'), 0);
   assert.ok(homeRows + 3 * Number(prop('home_list', 'pad_row', 2)) + 2 * n('home_list', 'pad_all') <= n('home_list', 'height'));
+});
+
+test('LVGL 2 layout choices roundtrip through real scoped snapshot, invalid layouts rejected', async () => {
+  const page = { id: 'one', title: 'One', arrangement: 'focus',
+    widgets: [{ id: 'w1', type: 'clock_weather' }] };
+  const layout = normalizeKioskLayout({ columns: 3, pages: [page] }, { strict: true });
+  assert.equal(layout.pages[0].arrangement, 'focus');
+  const snapshot = await buildKioskSnapshot({ layout, device: { scopes: ['read:snapshot'] } });
+  assert.equal(snapshot.layout.columns, 3);
+  assert.equal(snapshot.layout.pages[0].arrangement, 'focus');
+  assert.equal(snapshot.layout.pages[0].tiles[0].action ?? null, null);
+  assert.throws(() => normalizeKioskLayout({ pages: [{ ...page, arrangement: 'evil' }] }, { strict: true }), /Ukendt layoutvisning/);
+  assert.equal(normalizeKioskLayout({ pages: [{ ...page, arrangement: 'evil' }] }).pages[0].arrangement, undefined);
+});
+
+test('LVGL 2 geometry: all counts, both column counts, both panels, and each arrangement remain in bounds', { skip: CPP_SKIP }, async t => {
+  const run = buildCompiledHarness(t);
+  for (const height of [208, 356]) for (const columns of [2, 3]) for (const arrangement of ['auto','equal','focus']) for (let count = 1; count <= 6; count++) {
+    const widgets = Array.from({ length: count }, (_, n) => ({ id: 'w' + n, type: 'clock_weather', title: 'Test ' + n }));
+    const layout = { columns, pages: [{ id:'page', title:'Grid', arrangement, widgets }] };
+    const snap = await buildKioskSnapshot({ layout, device: { scopes: ['read:snapshot'] } });
+    const output = run([{ op: 'snapshot', json: JSON.stringify(snap) }, ...widgets.map((_, index) => ({ op: 'geometry', index, height }))]);
+    const rects = output.slice(1);
+    const margin = height === 356 ? 8 : 4;
+    for (const r of rects) {
+      assert.ok(r.x >= margin && r.y >= margin && r.x + r.w <= 480-margin && r.y + r.h <= height - margin);
+      assert.ok(r.w >= 140 && r.h >= 60, JSON.stringify({ height, columns, arrangement, count, r }));
+    }
+    for (let i=0; i<count; i++) for (let j=i+1; j<count; j++) {
+      const a=rects[i], b=rects[j];
+      assert.ok(a.x+a.w<=b.x || b.x+b.w<=a.x || a.y+a.h<=b.y || b.y+b.h<=a.y, 'no overlap');
+    }
+    if (count === 1 || (arrangement === 'focus' && count <= 1+2*columns)
+        || (arrangement === 'auto' && columns===2 && count===3)) assert.equal(rects[0].w, 480-2*margin);
+  }
+});
+
+test('LVGL 2 overview touch is consumed exactly once and discarded on a replacement snapshot or disconnect', { skip: CPP_SKIP }, t => {
+  const run = buildCompiledHarness(t);
+  const old = { layout:{ pages:[{ tiles:[{ type:'quick_capture_btn', action:{ type:'quick_capture', text:'one' } }] }] } };
+  const replacement = structuredClone(old);
+  replacement.layout.pages[0].tiles[0].action.text = 'two';
+  const snap = json => ({ op:'snapshot',json:JSON.stringify(json), nowMs:100 });
+  const result = run([snap(old),{op:'arm_tile',index:0},snap(replacement),{op:'consume_tile',index:0},
+    {op:'arm_tile',index:0},{op:'consume_tile',index:0},{op:'consume_tile',index:0},
+    {op:'arm_tile',index:0},{op:'stale_disconnect'},{op:'consume_tile',index:0}]);
+  assert.equal(result[1].armed,true);
+  assert.equal(result[3].match,false);
+  assert.equal(result[5].match,true);
+  assert.equal(result[6].match,false);
+  assert.equal(result[9].match,false);
 });

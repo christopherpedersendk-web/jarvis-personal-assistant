@@ -1521,7 +1521,10 @@
         bodyNode = homeBody;
       } else {
         const cols = layout.columns === 3 ? 3 : 2;
-        const grid = el('div', { className: `kiosk-preview-grid kiosk-cols-${cols}` });
+        const grid = el('div', { className: `kiosk-preview-grid kiosk-cols-${cols} kiosk-adaptive-grid` });
+        const arrangement = activePage.arrangement || 'auto';
+        const focus = (arrangement === 'focus' || (arrangement === 'auto' && cols === 2 && tiles.length === 3))
+          && tiles.length > 1 && tiles.length <= 1 + 2 * cols;
         tiles.forEach((tile, idx) => {
           const level = ['green', 'amber', 'yellow', 'red', 'neutral'].includes(tile.level) ? tile.level : 'neutral';
           const dimText = Number.isInteger(tile.light?.brightnessPct) ? `${tile.light.brightnessPct}%` : '';
@@ -1536,7 +1539,11 @@
           const isBusy = isLiveMediaAction && kioskState.pendingMediaIds.has(tile.action.entityId);
           const valText = isBusy ? 'Sender…' : tile.value;
           const isLegacyOverflow = compat.mode === 'legacy-2x2' && idx >= LEGACY_MAX_TILES;
-          const isPriorityWide = cols === 2 && tiles.length === 3 && idx === 0;
+          const isPriorityWide = focus && idx === 0;
+          const restCount = tiles.length - (focus ? 1 : 0);
+          const restIndex = idx - (focus ? 1 : 0);
+          const rowCount = isPriorityWide ? 1 : Math.min(cols, restCount - Math.floor(restIndex / cols) * cols);
+          const spanClass = ' kiosk-span-' + (6 / rowCount);
           const isSelected = designerMode && !tile.simulated && kioskState.selectedWidgetId === tile.id;
           const a11yText = buildTileAccessibleText({
             title: tile.title,
@@ -1550,7 +1557,7 @@
           if (isLiveMediaAction) {
             grid.append(el('button', {
               type: 'button',
-              className: `kiosk-preview-tile kiosk-preview-tile-btn kiosk-tile-${level}`,
+              className: `kiosk-preview-tile kiosk-preview-tile-btn kiosk-tile-${level}${spanClass}`,
               'aria-label': a11yText,
               disabled: isBusy,
               dataset: {
@@ -1571,7 +1578,7 @@
           } else if (designerMode && !tile.simulated) {
             const tileBtn = el('button', {
               type: 'button',
-              className: `kiosk-preview-tile kiosk-preview-tile-btn kiosk-tile-${level}${isSelected ? ' is-selected' : ''}${isLegacyOverflow ? ' is-legacy-overflow' : ''}${isPriorityWide ? ' is-priority-wide' : ''}`,
+              className: `kiosk-preview-tile kiosk-preview-tile-btn kiosk-tile-${level}${isSelected ? ' is-selected' : ''}${isLegacyOverflow ? ' is-legacy-overflow' : ''}${isPriorityWide ? ' is-priority-wide' : ''}${spanClass}`,
               'aria-label': `${a11yText} — tryk for at redigere felt`,
               'aria-pressed': String(isSelected),
               draggable: 'true',
@@ -1613,7 +1620,7 @@
             grid.append(tileBtn);
           } else {
             grid.append(el('div', {
-              className: `kiosk-preview-tile kiosk-tile-${level}${isPriorityWide ? ' is-priority-wide' : ''}`,
+              className: `kiosk-preview-tile kiosk-tile-${level}${isPriorityWide ? ' is-priority-wide' : ''}${spanClass}`,
               role: 'group',
               'aria-label': a11yText,
               dataset: { tileType: tile.type, tileLevel: level, tileSimulated: String(tile.simulated) },
@@ -2884,6 +2891,9 @@
         pageTitleInput.value = activePage.title || '';
       }
 
+      const arrangementInput = byId('kiosk-page-arrangement');
+      if (arrangementInput && activePage) arrangementInput.value = activePage.arrangement || 'auto';
+
       renderTileInspector();
       renderCompactTilesList();
       renderComponentLibrary();
@@ -3130,6 +3140,15 @@
     });
     byId('kiosk-open-components-btn')?.addEventListener('click', () => setSection('components'));
     byId('kiosk-components-back-btn')?.addEventListener('click', () => setSection('design'));
+
+    byId('kiosk-page-arrangement')?.addEventListener('change', event => {
+      const page = kioskState.layout?.pages?.[kioskState.activePageIdx];
+      if (!page || !['auto', 'equal', 'focus'].includes(event.target.value)) return;
+      if (event.target.value === 'auto') delete page.arrangement;
+      else page.arrangement = event.target.value;
+      markDirty();
+      renderKioskPreview();
+    });
 
     byId('kiosk-page-title-input')?.addEventListener('input', event => {
       const page = kioskState.layout?.pages?.[kioskState.activePageIdx];
