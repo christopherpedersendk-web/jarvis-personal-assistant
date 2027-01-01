@@ -1218,3 +1218,14 @@ test('LVGL 2 source download uses real API blob mode, explicit profile, and disc
   assert.equal(btn480.disabled, false);
   assert.deepEqual(toasts, []);
 });
+
+test('LVGL detail preview follows roomy card geometry and falls back on legacy, simulated or invalid rows', () => {
+  const kp = loadPureScript(kioskJs).JarvisKioskPreview;
+  const tile = {type:'transit_next',detail:{kind:'list',rows:['5C 12:00','S 12:04','1A 12:05','extra']}};
+  const geometry = {count:1,cols:2,focus:false,index:0,landscape:true,supported:true};
+  assert.deepEqual(Array.from(kp.overviewDetailRows(tile,geometry)),tile.detail.rows.slice(0,3));
+  assert.equal(kp.overviewDetailRows(tile,{...geometry,count:4}).length,0);
+  assert.equal(kp.overviewDetailRows(tile,{...geometry,supported:false}).length,0);
+  assert.equal(kp.overviewDetailRows({...tile,simulated:true},geometry).length,0);
+  assert.equal(kp.overviewDetailRows({...tile,detail:{kind:'list',rows:['bad\nline','single']}},geometry).length,0);
+});

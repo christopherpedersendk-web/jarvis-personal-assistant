@@ -230,6 +230,7 @@ static void print_state(const astinus_kiosk::KioskState& st, uint32_t now_ms, bo
       << ",\"title\":" << j_escape(st.tiles[i].title)
       << ",\"value\":" << j_escape(st.tiles[i].value)
       << ",\"sub\":" << j_escape(st.tiles[i].sub)
+      << ",\"detail\":" << j_escape(st.tiles[i].detail_lines)
       << ",\"action\":" << j_escape(st.tiles[i].action_json)
       << "}";
   }
@@ -818,8 +819,8 @@ test('LVGL 2 source package ships exact allowlisted hardware sources, font, lice
     const files = readSourceZip(bundle.bytes);
     const yamlName = 'astinus-discovery-' + profile + '.yaml';
     assert.deepEqual([...files.keys()], [yamlName, 'astinus_kiosk_logic.h', 'fonts/AtkinsonHyperlegible-Regular.ttf',
-      'fonts/OFL.txt', 'secrets.yaml.example', 'BUILD-README.txt', 'manifest.json']);
-    for (const name of [yamlName, 'astinus_kiosk_logic.h', 'fonts/AtkinsonHyperlegible-Regular.ttf', 'fonts/OFL.txt', 'secrets.yaml.example']) {
+      'fonts/OFL.txt', 'secrets.yaml.example', 'ota-local.yaml.example', 'BUILD-README.txt', 'manifest.json']);
+    for (const name of [yamlName, 'astinus_kiosk_logic.h', 'fonts/AtkinsonHyperlegible-Regular.ttf', 'fonts/OFL.txt', 'secrets.yaml.example', 'ota-local.yaml.example']) {
       assert.deepEqual(files.get(name), readFileSync(resolve(esp32Dir, name)), name + ' is exact checked-in source');
     }
     const manifest = JSON.parse(files.get('manifest.json'));
@@ -832,6 +833,8 @@ test('LVGL 2 source package ships exact allowlisted hardware sources, font, lice
     }
     assert.equal(manifest.files.length, files.size - 1);
     assert.match(files.get(yamlName).toString(), /verify_ssl: true/);
+    assert.doesNotMatch(files.get(yamlName).toString(), /^ota:/m);
+    assert.match(files.get('ota-local.yaml.example').toString(), /password: !secret astinus_ota_password/);
     assert.match(files.get(yamlName).toString(), /Authorization: !secret astinus_kiosk_bearer/);
   }
   await assert.rejects(() => buildLvgl2FirmwareBundle({ profile: '../../secrets.yaml' }), /hardwareprofil/);
@@ -851,4 +854,36 @@ test('LVGL 2 export uses only validated configured HTTPS origin and safely quote
   assert.equal(yaml.split('\n').filter(l => !/^  (primary_host|endpoint_port|device_name|friendly_name):/.test(l)).join('\n'),
     localSource.split('\n').filter(l => !/^  (primary_host|endpoint_port|device_name|friendly_name):/.test(l)).join('\n'),
     'only four validated substitutions change');
+});
+
+test('LVGL 2 detail lists use actual bounded public records and retain stopped/legacy summary', { skip: CPP_SKIP }, async t => {
+  const run = buildCompiledHarness(t);
+  const now = new Date('2027-01-01T10:00:00Z');
+  const layout = { pages:[{ id:'p', widgets:[{id:'transit',type:'transit_next'},{id:'energy',type:'dk2_energy'}] }] };
+  const transit = {mode:'movia', feed:'stale', next:{line:'5C',effectiveTime:'11:05'},
+    departures:[{line:'5C',effectiveTime:'11:05',direction:'Husum'},
+      {line:'S',scheduledTime:'11:07',cancelled:true}, {line:'1A',effectiveTime:'11:09'},
+      {line:'extra',effectiveTime:'11:12'}]};
+  const hours = [9,10,11,12,13].map(h => ({hourUTC:`2027-01-01T${String(h).padStart(2,'0')}:00:00Z`,
+    hourDK:`2027-01-01T${String(h+1).padStart(2,'0')}:00:00`,priceDkkPerKwh:h-10}));
+  const args = {layout, now, device:{scopes:['read:snapshot']}, getTransit:async()=>transit,
+    getEnergyWeather:async()=>({spotPrices:{available:true,current:hours[1],hours}})};
+  const snap = await buildKioskSnapshot(args);
+  const [a,b] = snap.layout.pages[0].tiles;
+  assert.deepEqual(a.detail.rows, ['5C 11:05 Planlagt/ældre','S 11:07 Aflyst','1A 11:09 Planlagt/ældre']);
+  assert.deepEqual(b.detail.rows, ['11:00 · 0,00 kr/kWh','12:00 · 1,00 kr/kWh','13:00 · 2,00 kr/kWh']);
+  assert.equal(a.action,null); assert.equal(b.action,null);
+  const stopped = await buildKioskSnapshot({...args,stopped:true});
+  assert.equal(stopped.layout.pages[0].tiles.some(tile=>tile.detail),false);
+  const unavailable = await buildKioskSnapshot({...args,getEnergyWeather:async()=>null});
+  assert.equal(unavailable.layout.pages[0].tiles[1].value,'Utilgængelig');
+  const malformed = structuredClone(snap);
+  malformed.layout.pages[0].tiles[0].detail.rows=['bad\nline','x'.repeat(97),'single'];
+  const command = json=>({op:'snapshot',json:JSON.stringify(json),nowMs:1000});
+  const result = run([command(snap),{op:'stale_disconnect'},command(malformed),command(stopped)]);
+  assert.equal(result[0].tiles[0].detail,a.detail.rows.join('\n'));
+  assert.equal(result[0].tiles[1].detail,b.detail.rows.join('\n'));
+  assert.equal(result[1].tiles[0].detail,'');
+  assert.equal(result[2].tiles[0].detail,'');
+  assert.equal(result[3].tiles[1].detail,'');
 });

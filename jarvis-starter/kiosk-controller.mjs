@@ -16,6 +16,8 @@ const KIOSK_FIRMWARE_IDENTIFIERS = Object.freeze({
   'ASTINUS-ESP32-Kiosk/2.0-layout-dev': { version: '2.0-layout-dev', generation: 'lvgl2' },
   'ASTINUS-ESP32-Kiosk/2.0-layout-dev (480x320)': { version: '2.0-layout-dev', generation: 'lvgl2', profile: '480x320' },
   'ASTINUS-ESP32-Kiosk/2.0-layout-dev (480x480)': { version: '2.0-layout-dev', generation: 'lvgl2', profile: '480x480' },
+  'ASTINUS-ESP32-Kiosk/2.0-layout-dev.1 (480x320)': { version: '2.0-layout-dev.1', generation: 'lvgl2', profile: '480x320', detailLists: true },
+  'ASTINUS-ESP32-Kiosk/2.0-layout-dev.1 (480x480)': { version: '2.0-layout-dev.1', generation: 'lvgl2', profile: '480x480', detailLists: true },
 });
 
 export function classifyKioskFirmware(userAgent) {
@@ -37,6 +39,7 @@ export function projectKioskFirmware(observation, nowMs = Date.now()) {
     generation: claim?.generation ?? null,
     dynamicLayout: Boolean(fresh && ['dynamic', 'lvgl2'].includes(claim?.generation)),
     adaptiveLayout: Boolean(fresh && claim?.generation === 'lvgl2'),
+    ...(fresh && claim?.detailLists ? { detailLists: true } : {}),
   };
 }
 
@@ -673,6 +676,34 @@ export function kioskLayoutAllowsHomeAction(layout, action, media = null, home =
   }));
 }
 
+// Only fixed public transport/spot-price rows; no new private task or approval
+// projection. Existing v1 clients ignore the optional detail object.
+function listDetail(rows) {
+  const clean = rows.map(row => cleanStr(row, 32)).filter(Boolean).slice(0, 3);
+  return clean.length >= 2 ? { detail: { kind: 'list', rows: clean } } : {};
+}
+
+function departureDetail(transit) {
+  if (!Array.isArray(transit?.departures)) return {};
+  return listDetail(transit.departures.slice(0, 8).map(dep => {
+    if (!dep || typeof dep !== 'object') return '';
+    const line = cleanStr(dep.line || dep.name, 9);
+    const time = cleanStr(dep.cancelled ? dep.scheduledTime : (dep.effectiveTime || dep.time), 5);
+    if (!line || !/^\d{2}:\d{2}$/.test(time)) return '';
+    const status = dep.cancelled ? 'Aflyst' : dep.stale || ['offline','stale'].includes(transit.feed) ? 'Planlagt/ældre' : '';
+    return [line, time, status || cleanStr(dep.direction || dep.stop, 16)].filter(Boolean).join(' ');
+  }));
+}
+
+function energyDetail(sp, now) {
+  if (!sp?.available || !Array.isArray(sp.hours)) return {};
+  const time = now.getTime();
+  return listDetail(sp.hours.slice(0,24).filter(h => h && typeof h.priceDkkPerKwh === 'number'
+    && Number.isFinite(h.priceDkkPerKwh) && Number.isFinite(Date.parse(h.hourUTC))
+    && Date.parse(h.hourUTC) + 3600000 > time && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(h.hourDK))
+    .map(h => `${h.hourDK.slice(11,16)} · ${formatDkkPrice(h.priceDkkPerKwh)}/kWh`));
+}
+
 function resolveTile(widget, ctx, scopes) {
   const hasScope = s => scopes.includes(s);
   const { now, energyWeather, calendarEvents, dinner, openTasks, shoppingItems, pendingApprovals, transit } = ctx;
@@ -699,14 +730,16 @@ function resolveTile(widget, ctx, scopes) {
       const cheapText = cheapest
         ? `Billigst ${cleanStr(cheapest.label || cheapest.hour || '', 12)}: ${formatDkkPrice(cheapest.priceDkkPerKwh ?? cheapest.avgDkkPerKwh)}`
         : 'DK2 spotpris';
-      const level = !Number.isFinite(Number(cur))
+      const valid = cur != null && Number.isFinite(Number(cur));
+      const level = !valid
         ? 'neutral'
         : Number(cur) <= 1.2 ? 'green' : Number(cur) >= 2.8 ? 'red' : 'yellow';
       return {
         id: widget.id,
         type: widget.type,
         title: widget.title,
-        value: Number.isFinite(Number(cur)) ? `${formatDkkPrice(cur)}/kWh` : 'Utilgængelig',
+        value: valid ? `${formatDkkPrice(cur)}/kWh` : 'Utilgængelig',
+        ...(!ctx.stopped && valid ? energyDetail(sp, now) : {}),
         sub: cheapText.slice(0, 44),
         level,
         action: null,
@@ -795,6 +828,7 @@ function resolveTile(widget, ctx, scopes) {
         const warning = feed === 'offline' ? 'Live afbrudt' : 'Live forældet';
         return {
           id: widget.id, type: widget.type, action: null,
+          ...(!ctx.stopped ? departureDetail(transit) : {}),
           title: cancelled ? cleanStr('Aflyst ' + cancelled.line + ' ' + cancelled.scheduledTime, 32) : widget.title,
           value: cleanStr([busText, trainText].filter(Boolean).join(' · ') || 'Ingen afgange', 32),
           sub: cleanStr([next?.label || 'Ingen bus', stale && warning].filter(Boolean).join(' · '), 44),
@@ -806,6 +840,7 @@ function resolveTile(widget, ctx, scopes) {
         id: widget.id,
         type: widget.type,
         title: widget.title,
+        ...(!ctx.stopped ? departureDetail(transit) : {}),
         value: dep ? cleanStr(`${dep.line || dep.name || ''} ${dep.effectiveTime || dep.time || ''}`.trim(), 28) : 'Ingen data',
         sub: dep ? cleanStr(dep.direction || dep.stop || '', 44) : 'Rejseplanen ikke aktiv',
         level: 'neutral',
@@ -1061,7 +1096,7 @@ function resolveHeaderItem(kind, ctx) {
     }
     case 'dk2_price': {
       const cur = energyWeather?.spotPrices?.available ? energyWeather.spotPrices.current?.priceDkkPerKwh : null;
-      return { type: 'dk2_price', text: Number.isFinite(Number(cur)) ? formatDkkPrice(cur) : '—' };
+      return { type: 'dk2_price', text: cur != null && Number.isFinite(Number(cur)) ? formatDkkPrice(cur) : '—' };
     }
     case 'alerts':
       return { type: 'alerts', text: `${pendingApprovals} godk.` };

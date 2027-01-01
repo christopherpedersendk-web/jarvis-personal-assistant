@@ -102,3 +102,78 @@ config changes are part of increment 1. Browser preview is not a hardware test.
   source, origin validation, manifest hash, UI download/logout guards, owner
   HTTP/isolated LAN restrictions. Independent Python zipfile CRC and SHA-256
   verified for both packages. Next: typed list/graph/control widgets.
+
+## Increment 4 — bounded typed lists and optional OTA source
+- Previous exact head d30316415b9390177b31c6702957c554d3ae73d8
+  passed all six CI workflows (ESP32 source ZIP compile 53162635935,
+  GUI 53162635863, regression 53162635855, main/style/LAN 53162635835,
+  OpenClaw 53162635867, Commerce 53162635862).
+- Optional v1 tile `detail: {kind:"list", rows:[...]}` is emitted only for
+  actual public departures and actual upcoming DK2 price records, at most
+  three rows, bounded text; explicit cancelled/stale transport status.
+  Missing price is unavailable, not zero. No scope or private data changes.
+- Both profiles display the list in roomy cards (at least 300×136 px) and
+  preserve compact summary otherwise. Old clients ignore the additive field.
+  Stopped snapshots, revocation and stale state clear the detailed list;
+  no new action or gesture. Owner browser preview uses the same geometry,
+  only with a fresh report of the new capability. Firmware claim
+  2.0-layout-dev.1 is still informational, not attestation.
+- Explicit optional `ota-local.yaml.example` in the source ZIP; normal firmware
+  remains OTA-free. CI validates/compiles optional local source for both
+  profiles with synthetic credentials only, after copying normal artifacts.
+  Do not upload the OTA-enabled CI binaries. No server update route, network
+  changes, new scope, OTA activation or flash. ESPHome safe mode aids boot
+  recovery but is NOT a rollback to the previous firmware.
+- Graphs, sliders using authoritative readback, household-approved Pulse
+  reminders and the phone-verified owner-review firmware screen are future
+  software increments; they are not physical-test-completed. The phone pilot
+  stays disabled by default; no private data can be added to public snapshots.
+  The dedicated kiosk LAN listener is not the authenticated main HTTPS path
+  needed by the owner-review pilot. No workaround or permission expansion.
+
+## Physical handoff — exact candidate acceptance
+Record Git commit, board revision, flash/PSRAM size, local ESPHome version,
+SHA-256 of local factory/application binaries (never record secrets), date
+and pass/fail for each item. Test only the installed board profile; keep
+the other profile labeled compile-only until matching hardware exists.
+
+### Before flash (local machine; separate authorization)
+- [ ] Verify exact PR head and all workflows green; keep main/v11.0.0 untouched.
+- [ ] Identify actual board, serial port, flash size, display and touch controller.
+- [ ] Back up full existing flash and separately preserve working source,
+  calibration and local config. Hash backup and confirm a local USB recovery
+  path exists; never upload the backup, secrets or production binary to GitHub.
+- [ ] Extract the source ZIP; verify its manifest against the reviewed commit.
+  Build with ESPHome 2026.12.3, local scoped token, Wi-Fi secrets and trusted
+  public CA; verify hardware pinout and origin. Save local binary hashes.
+- [ ] Obtain explicit permission for firmware flashing and use only the correct
+  actual board. Never use synthetic CI artifacts.
+
+### Physical acceptance (not covered by browser / host fixtures)
+- [ ] Boot, stable Wi-Fi / HTTPS / valid CA, reject bad CA and wrong hostname;
+  reconnect after outage and reboot. Test negative authentication.
+- [ ] Danish local clock/date and updated timestamp agree after reboot;
+  check DST separately with fixture and physical observation when possible.
+- [ ] Screen edges, bottom status/nav, touch corners/targets, back/next page,
+  all 1–6 tiles, 2/3 columns, auto/equal/focus, long Danish text, details on
+  wide cards and compact fallback; verify font/contrast on installed board.
+- [ ] Sonos actual title/artist, zone, play/pause, prev/next, volume and
+  return to overview. Verify stale metadata and revoked permission clear.
+- [ ] Hue/Home Assistant only after configured: allowed entity, actual
+  toggle/dim + observed readback, disabled unapproved targets, no repeat.
+  Mark unavailable if Hue is not connected; do not mark as passed.
+- [ ] Verify last-known status after disconnect, touch lock during requests,
+  post-action fresh snapshot, power-cycle recovery and token revocation.
+- [ ] Owner decides whether to approve release and deployment after evidence.
+
+### Optional OTA later (separate decision, not a gate for USB firmware)
+- [ ] Agree isolated trusted maintenance network; no WAN/port forwarding.
+  Unique strong per-device secret, never reuse kiosk bearer or Wi-Fi password.
+- [ ] Confirm backup and USB recovery first. Build the separately reviewed
+  local variant; don't activate server-controlled updates. Authorize first
+  USB installation of OTA-enabled variant separately.
+- [ ] Test rejected password and successful manual update on a spare device
+  or during an approved window. Verify reboot and same scoped TLS operation.
+  Rehearse interrupted upload/boot failure and USB restore from known-good
+  backup. Safe mode alone does not count as rollback evidence.
+- [ ] Do not claim wireless updates ready until actual recovery evidence exists.

@@ -98,3 +98,15 @@ er astinus.local:8767. Ingen CA-privatnøgle, firmwarebinær, automatisk OTA
 eller flashing følger med. Kontrollér board og fysisk touchkalibrering, og
 tag backup før en særskilt godkendt installation. CI kompilerer den samme
 eksport med syntetiske credentials — ikke en fysisk accepttest.
+
+### Valgfri OTA-forberedelse (ikke aktiveret)
+Kildepakken indeholder nu `ota-local.yaml.example`. De normale YAML-filer
+har ingen OTA-listener. CI kompilerer den valgfri variant med syntetisk kode
+til kontrol af konfigurationen; kun normale syntetiske artefakter publiceres.
+Ved senere særskilt godkendelse kan eksemplet føjes til en lokal kopi af den
+reviderede board-YAML sammen med en unik stærk `astinus_ota_password` i lokal
+`secrets.yaml`. Ingen hemmeligheder i GitHub, ingen WAN-portforwarding og ingen
+automatisk opdatering. Safe mode er ikke rollback. USB-backup og en testet
+recovery-procedure er forudsætninger før OTA-aktivering.
+
+Se den samlede [fysiske acceptliste](../../../docs/v11.1/esp32-lvgl-2.md#physical-handoff--exact-candidate-acceptance).

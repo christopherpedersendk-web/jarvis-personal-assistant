@@ -9,7 +9,7 @@ const profiles = Object.freeze({
   '480x320': { hardware: 'ESP32-S3 N16R8 + ST7796 SPI + XPT2046', template: 'astinus-discovery-480x320.yaml' },
   '480x480': { hardware: 'Guition ESP32-S3-4848S040 RGB + GT911', template: 'astinus-discovery-480x480.yaml' },
 });
-const commonFiles = Object.freeze(['astinus_kiosk_logic.h', 'fonts/AtkinsonHyperlegible-Regular.ttf', 'fonts/OFL.txt', 'secrets.yaml.example']);
+const commonFiles = Object.freeze(['astinus_kiosk_logic.h', 'fonts/AtkinsonHyperlegible-Regular.ttf', 'fonts/OFL.txt', 'secrets.yaml.example', 'ota-local.yaml.example']);
 const hash = data => createHash('sha256').update(data).digest('hex');
 
 // Deterministic stored ZIP with only fixed ASCII relative paths, bounded bytes
@@ -100,12 +100,13 @@ export async function buildLvgl2FirmwareBundle({
     '4. Brug ESPHome 2026.12.3: esphome config ' + board.template,
     '5. Byg: esphome compile ' + board.template,
     '6. Før installation: tag fuld flash-backup, kontrollér kalibrering og få ejerens særskilte godkendelse.',
-    'Ingen secrets.yaml, CA-nøgle, certificeret binær, automatisk OTA eller flash er inkluderet.',
+    'Ingen secrets.yaml, CA-nøgle, certificeret binær, aktiv OTA eller flash er inkluderet.',
+    'Valgfri ota-local.yaml.example er kun en lokal kladde; må ikke aktiveres uden særskilt godkendelse og verificeret USB-recovery.',
     'manifest.json indeholder SHA-256 af hver kildefil i denne pakke (ikke en signatur).',
     '',
   ].join('\n'), 'utf8'));
   const manifest = {
-    format: 'astinus-lvgl2-source-1', firmwareVersion: '2.0-layout-dev',
+    format: 'astinus-lvgl2-source-1', firmwareVersion: '2.0-layout-dev.1',
     profile, hardware: board.hardware, origin, esphomeVersion: '2026.12.3',
     files: [...files].map(([path, bytes]) => ({ path, bytes: bytes.length, sha256: hash(bytes) })),
     requiresLocal: ['secrets.yaml', 'ubuntu-ca.pem'],

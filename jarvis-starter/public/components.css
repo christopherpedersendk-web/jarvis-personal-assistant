@@ -2306,3 +2306,6 @@ textarea::placeholder {
 .kiosk-adaptive-grid .kiosk-span-6 { grid-column: span 6; }
 .kiosk-adaptive-grid .kiosk-span-3 { grid-column: span 3; }
 .kiosk-adaptive-grid .kiosk-span-2 { grid-column: span 2; }
+
+/* Bounded LVGL list preview on roomy cards; compact cards retain summary. */
+.kiosk-preview-tile-list { white-space: pre-line; font-size: 0.72rem; line-height: 1.2; }

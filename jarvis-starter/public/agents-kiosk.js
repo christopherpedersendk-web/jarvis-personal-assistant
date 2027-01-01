@@ -627,6 +627,22 @@
     return `${prefix}${title}: ${value}${sub ? ` — ${sub}` : ''} (Status: ${status})`;
   }
 
+  // Mirrors the firmware's fixed detail geometry and bounded list contract.
+  function overviewDetailRows(tile, { count, cols, focus, index, landscape, supported }) {
+    if (!supported || tile.simulated || !['transit_next','dk2_energy'].includes(tile.type)
+        || tile.detail?.kind !== 'list' || !Array.isArray(tile.detail.rows)) return [];
+    const rows = (focus ? 1 : 0) + Math.ceil((count - (focus ? 1 : 0)) / cols);
+    const rest = index - (focus ? 1 : 0);
+    const rowCount = focus && index === 0 ? 1 : Math.min(cols, count - (focus ? 1 : 0) - Math.floor(rest / cols) * cols);
+    const margin = landscape ? 4 : 8, gap = landscape ? 6 : 8;
+    const h = Math.floor(((landscape ? 208 : 356) - 2*margin - (rows-1)*gap) / rows);
+    const w = Math.floor((480 - 2*margin - (rowCount-1)*gap) / rowCount);
+    if (w < 300 || h < 136) return [];
+    const result = tile.detail.rows.slice(0,3).filter(row => typeof row === 'string'
+      && row.length > 0 && row.length <= 32 && !/[\x00-\x1f\x7f]/.test(row));
+    return result.length >= 2 ? result : [];
+  }
+
   function resolvePreviewTiles(pageWidgets, liveTiles, scenarioId = 'live', widgetMetaFn = () => ({ defaultTitle: '', label: '', interactive: false })) {
     const scenario = getScenario(scenarioId);
     const widgets = Array.isArray(pageWidgets) ? pageWidgets : [];
@@ -666,6 +682,7 @@
         sub,
         level,
         simulated: false,
+        detail: scenario.simulated ? null : (liveTile?.detail || null),
         action: scenario.simulated ? null : (liveTile?.action || null),
         media: scenario.simulated ? null : (liveTile?.media || null),
         light: scenario.simulated ? null : (liveTile?.light || null),
@@ -934,6 +951,7 @@
     buildHomeTargetDropdown,
     assessFirmwareCompatibility,
     resolvePreviewTiles,
+    overviewDetailRows,
     resolveDynamicPreview,
     normalizeSonosMedia,
   });
@@ -1552,7 +1570,13 @@
             && (tile.action?.service === 'media_play' || tile.action?.service === 'media_pause')
             && typeof tile.action?.entityId === 'string';
           const isBusy = isLiveMediaAction && kioskState.pendingMediaIds.has(tile.action.entityId);
-          const valText = isBusy ? 'Sender…' : tile.value;
+          const reported = preview?.device?.firmwareCapabilities;
+          const reportAge = Date.now() - Date.parse(reported?.observedAt || '');
+          const detailRows = overviewDetailRows(tile, { count:tiles.length, cols, focus, index:idx,
+            landscape:is480x320, supported: compat.mode === 'dynamic' && reported?.detailLists === true
+              && reportAge >= 0 && reportAge < 600_000 });
+          const valText = isBusy ? 'Sender…' : detailRows.length ? detailRows.join('\n') : tile.value;
+          const valClass = 'kiosk-preview-tile-val' + (detailRows.length ? ' kiosk-preview-tile-list' : '');
           const isLegacyOverflow = compat.mode === 'legacy-2x2' && idx >= LEGACY_MAX_TILES;
           const isPriorityWide = focus && idx === 0;
           const restCount = tiles.length - (focus ? 1 : 0);
@@ -1587,7 +1611,7 @@
               },
             },
               el('span', { className: 'kiosk-preview-tile-title', text: tile.title, title: tile.title }),
-              el('span', { className: 'kiosk-preview-tile-val', text: valText, title: valText }),
+              el('span', { className: valClass, text: valText, title: valText }),
               el('span', { className: 'kiosk-preview-tile-sub', text: fullSub, title: fullSub }),
             ));
           } else if (designerMode && !tile.simulated) {
@@ -1611,7 +1635,7 @@
               },
             },
               el('span', { className: 'kiosk-preview-tile-title', text: isLegacyOverflow ? `${tile.title} (ny FW)` : tile.title, title: tile.title }),
-              el('span', { className: 'kiosk-preview-tile-val', text: valText, title: valText }),
+              el('span', { className: valClass, text: valText, title: valText }),
               el('span', { className: 'kiosk-preview-tile-sub', text: fullSub, title: fullSub }),
             );
             tileBtn.addEventListener('dragstart', ev => {
@@ -1641,7 +1665,7 @@
               dataset: { tileType: tile.type, tileLevel: level, tileSimulated: String(tile.simulated) },
             },
               el('span', { className: 'kiosk-preview-tile-title', text: tile.title, title: tile.title }),
-              el('span', { className: 'kiosk-preview-tile-val', text: valText, title: valText }),
+              el('span', { className: valClass, text: valText, title: valText }),
               el('span', { className: 'kiosk-preview-tile-sub', text: fullSub, title: fullSub }),
             ));
           }

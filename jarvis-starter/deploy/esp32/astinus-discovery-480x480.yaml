@@ -58,7 +58,7 @@ wifi:
       - script.execute: poll_astinus_snapshot
 
 http_request:
-  useragent: "ASTINUS-ESP32-Kiosk/2.0-layout-dev (480x480)"
+  useragent: "ASTINUS-ESP32-Kiosk/2.0-layout-dev.1 (480x480)"
   timeout: 5s
   follow_redirects: false
   verify_ssl: true
@@ -968,7 +968,9 @@ script:
               lv_obj_set_hidden(subs[i], rect.h < 72);
               lv_obj_set_hidden(boxes[i], false);
               lv_label_set_text(titles[i], tv.title.c_str());
-              lv_label_set_text(vals[i], tv.value.c_str());
+              const bool show_detail = tv.show_detail(rect, st.fresh);
+              lv_obj_set_height(vals[i], show_detail ? 76 : LV_SIZE_CONTENT);
+              lv_label_set_text(vals[i], show_detail ? tv.detail_lines.c_str() : tv.value.c_str());
               lv_label_set_text(subs[i], tv.sub.c_str());
             } else {
               lv_obj_set_hidden(boxes[i], true);

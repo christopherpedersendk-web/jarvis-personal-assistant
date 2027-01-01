@@ -110,6 +110,18 @@ jobs:
           ls -lh "$OUT/480x320/" "$OUT/480x480/"
           cat "$OUT/SHA256SUMS.txt"
 
+          # Validate optional local OTA source; do not publish its binary or
+          # activate anything. Default exported YAML remains OTA-free.
+          printf '\nastinus_ota_password: "synthetic-ci-only-not-for-installation"\n' >> "$SCRATCH/secrets.yaml"
+          for profile in astinus-discovery-480x320.yaml astinus-discovery-480x480.yaml; do
+            printf '\n' >> "$SCRATCH/$profile"
+            cat "$SCRATCH/ota-local.yaml.example" >> "$SCRATCH/$profile"
+            echo "::group::Optional OTA config and compile $profile"
+            "$ESPHOME" config "$SCRATCH/$profile"
+            "$ESPHOME" compile "$SCRATCH/$profile"
+            echo "::endgroup::"
+          done
+
       - name: Upload synthetic firmware build artifacts
         uses: actions/upload-artifact@v4
         with:

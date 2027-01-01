@@ -44,7 +44,22 @@ struct TileView {
   std::string sub;
   std::string level;
   std::string action_json;
+  std::string detail_lines;
+
+  // Small cards keep the legacy summary. On a sufficiently large, wide card
+  // a fixed three-row label replaces only the main value, not status/subtitle.
+  bool show_detail(const TileRect& rect, bool fresh) const {
+    return fresh && rect.w >= 300 && rect.h >= 136 && !detail_lines.empty();
+  }
 };
+
+inline std::string bounded_detail_row(std::string row) {
+  // Server limits to 32 characters. Defend against unexpected payloads; do
+  // not cut a UTF-8 sequence or allow embedded newlines/control characters.
+  if (row.size() > 96) return {};
+  for (unsigned char c : row) if (c < 32 || c == 127) return {};
+  return row;
+}
 
 struct HomeRowView {
   bool visible = false;
@@ -113,7 +128,7 @@ struct KioskState {
   }
 
   void clear_all_actions() {
-    for (int i = 0; i < MAX_OVERVIEW_TILES; i++) tiles[i].action_json.clear();
+    for (int i = 0; i < MAX_OVERVIEW_TILES; i++) { tiles[i].action_json.clear(); tiles[i].detail_lines.clear(); }
     for (int i = 0; i < MAX_HOME_ROWS; i++) {
       home_rows[i].main_action_json.clear();
       home_rows[i].dim_down_json.clear();
@@ -277,6 +292,19 @@ struct KioskState {
         tiles[i].value = t["value"].asString("—");
         tiles[i].sub = t["sub"].asString("");
         tiles[i].level = t["level"].asString("neutral");
+        tiles[i].detail_lines.clear();
+        if (!stopped && (tiles[i].type == "transit_next" || tiles[i].type == "dk2_energy")
+            && t["detail"]["kind"].asString("") == "list" && t["detail"]["rows"].isArray()) {
+          auto rows = t["detail"]["rows"];
+          int valid = 0;
+          for (int j = 0; j < std::min(3, static_cast<int>(rows.size())); ++j) {
+            const auto row = bounded_detail_row(rows[j].asString(""));
+            if (row.empty()) continue;
+            if (valid++) tiles[i].detail_lines += "\n";
+            tiles[i].detail_lines += row;
+          }
+          if (valid < 2) tiles[i].detail_lines.clear();
+        }
         tiles[i].action_json = (!stopped && !t["action"].isNull()) ? serialize_fn(t["action"]) : std::string();
       } else {
         tiles[i] = TileView{};
