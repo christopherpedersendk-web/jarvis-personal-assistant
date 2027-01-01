@@ -109,8 +109,8 @@ touchscreen:
     interrupt_pin: GPIO8
     transform:
       swap_xy: true
-      mirror_x: true
-      mirror_y: true
+      mirror_x: false
+      mirror_y: false
     # Derived from the saved LovyanGFX corner measurements for this panel.
     calibration:
       x_min: 364

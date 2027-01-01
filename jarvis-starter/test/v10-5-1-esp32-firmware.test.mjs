@@ -677,6 +677,11 @@ test('v10.5.1 ESP32 480x320 profile preserves verified hardware pinout and touch
   for (const pin of ['GPIO12', 'GPIO11', 'GPIO18', 'GPIO16', 'GPIO15', 'GPIO10', 'GPIO9', 'GPIO4', 'GPIO17', 'GPIO8']) {
     assert.match(yaml, new RegExp(pin), `preserves verified ${pin}`);
   }
+  const display = yaml.split('\ndisplay:\n')[1].split('\ntouchscreen:\n')[0];
+  const touch = yaml.split('\ntouchscreen:\n')[1].split('\n    calibration:')[0];
+  assert.match(display, /transform:\s+swap_xy: true\s+mirror_x: true\s+mirror_y: true/);
+  assert.match(touch, /platform: xpt2046/);
+  assert.match(touch, /transform:\s+swap_xy: true\s+mirror_x: false\s+mirror_y: false/);
   assert.match(yaml, /x_min:\s*364/);
   assert.match(yaml, /x_max:\s*3734/);
   assert.match(yaml, /y_min:\s*477/);
