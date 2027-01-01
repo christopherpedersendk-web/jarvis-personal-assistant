@@ -1160,3 +1160,61 @@ test('KUX-04: projection is matched by page, field and type; missing scope fails
   assert.equal(mismatch.tiles[0].value, '—');
   assert.equal(mismatch.tiles[0].action, null);
 });
+
+test('LVGL 2 source download uses real API blob mode, explicit profile, and discards late response after logout', async () => {
+  const { document, register } = createMiniDom();
+  const btn320 = register('kiosk-lvgl2-320-btn', 'button');
+  const btn480 = register('kiosk-lvgl2-480-btn', 'button');
+  document.body = document.createElement('body');
+  const requests = [], downloads = [], revocations = [], timers = [], toasts = [];
+  let delayed;
+  class FixtureURL extends URL {
+    static createObjectURL(blob) { assert.equal(blob.type, 'application/zip'); return 'blob:fixture'; }
+    static revokeObjectURL(url) { revocations.push(url); }
+  }
+  const sandbox = { document, URL: FixtureURL, URLSearchParams, Intl, Date, Math, Number, String, Array, Object, Map, Set, Boolean, JSON,
+    structuredClone, setTimeout: fn => timers.push(fn),
+    fetch: async (url, opts) => {
+      requests.push({ url, opts });
+      if (url.includes('480x480')) return new Promise(resolve => { delayed = resolve; });
+      return new Response('PKfixture', { headers: { 'Content-Type': 'application/zip' } });
+    },
+  };
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(apiJs, sandbox);
+  vm.runInNewContext(kioskJs, sandbox);
+  sandbox.JarvisApi.setToken('fixture-owner-token');
+  const controller = sandbox.JarvisAgentsKiosk.create({
+    getToken: sandbox.JarvisApi.getToken, api: sandbox.JarvisApi.api, toast: text => toasts.push(text),
+    el: (tag, props) => {
+      const node = sandbox.JarvisApi.el(tag, props);
+      if (tag === 'a') {
+        node.click = () => downloads.push({ href: props.href, filename: props.download });
+        node.remove = () => {};
+      }
+      return node;
+    },
+    pill: sandbox.JarvisApi.pill, byId: id => document.getElementById(id),
+  });
+  const flush = () => new Promise(resolve => setTimeout(resolve, 20));
+  btn320.dispatchEvent({ type:'click' });
+  await flush();
+  assert.equal(requests.length, 1);
+  assert.match(requests[0].url, /format=lvgl2&profile=480x320/);
+  assert.equal(requests[0].opts.headers.Authorization, 'Bearer fixture-owner-token');
+  assert.equal(requests[0].opts.credentials, 'same-origin');
+  assert.equal(requests[0].opts.responseType, undefined, 'blob flag handled internally, not passed to fetch');
+  assert.deepEqual(downloads, [{ href:'blob:fixture', filename:'astinus-lvgl2-480x320.zip' }]);
+  assert.equal(btn320.disabled, false);
+  timers.forEach(fn => fn());
+  assert.deepEqual(revocations, ['blob:fixture']);
+  btn480.dispatchEvent({ type:'click' });
+  assert.equal(btn480.disabled, true);
+  sandbox.JarvisApi.setToken('');
+  controller.clearKioskState();
+  delayed(new Response('PKlate', { headers:{'Content-Type':'application/zip'} }));
+  await flush();
+  assert.equal(downloads.length, 1, 'late response after logout must not download');
+  assert.equal(btn480.disabled, false);
+  assert.deepEqual(toasts, []);
+});

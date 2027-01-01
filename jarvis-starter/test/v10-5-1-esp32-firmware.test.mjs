@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
+import { createHash } from 'node:crypto';
+import { buildLvgl2FirmwareBundle } from '../kiosk-firmware-export.mjs';
 import { resolve, join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildKioskSnapshot, normalizeKioskLayout } from '../kiosk-controller.mjs';
@@ -783,4 +785,70 @@ test('LVGL 2 overview touch is consumed exactly once and discarded on a replacem
   assert.equal(result[5].match,true);
   assert.equal(result[6].match,false);
   assert.equal(result[9].match,false);
+});
+
+// ZIP local entries are stored uncompressed by the deliberately bounded
+// exporter. CI independently extracts with Python zipfile including CRC checks.
+function readSourceZip(bytes) {
+  const files = new Map();
+  let pos = 0;
+  while (bytes.readUInt32LE(pos) === 0x04034b50) {
+    assert.equal(bytes.readUInt16LE(pos + 8), 0);
+    const length = bytes.readUInt32LE(pos + 18);
+    const nameLen = bytes.readUInt16LE(pos + 26);
+    const extraLen = bytes.readUInt16LE(pos + 28);
+    const name = bytes.toString('ascii', pos + 30, pos + 30 + nameLen);
+    const start = pos + 30 + nameLen + extraLen;
+    assert.ok(!files.has(name), 'unique entry');
+    files.set(name, bytes.subarray(start, start + length));
+    pos = start + length;
+  }
+  assert.equal(bytes.readUInt32LE(pos), 0x02014b50, 'central directory');
+  assert.equal(bytes.readUInt32LE(bytes.length - 22), 0x06054b50, 'end of archive');
+  assert.equal(bytes.readUInt16LE(bytes.length - 12), files.size);
+  return files;
+}
+
+test('LVGL 2 source package ships exact allowlisted hardware sources, font, licence and manifest; no credentials/binary', async () => {
+  for (const profile of ['480x320', '480x480']) {
+    const bundle = await buildLvgl2FirmwareBundle({ profile });
+    assert.equal(bundle.filename, 'astinus-lvgl2-' + profile + '.zip');
+    assert.ok(bundle.bytes.length < 512 * 1024);
+    assert.deepEqual(bundle.bytes, (await buildLvgl2FirmwareBundle({ profile })).bytes, 'deterministic package');
+    const files = readSourceZip(bundle.bytes);
+    const yamlName = 'astinus-discovery-' + profile + '.yaml';
+    assert.deepEqual([...files.keys()], [yamlName, 'astinus_kiosk_logic.h', 'fonts/AtkinsonHyperlegible-Regular.ttf',
+      'fonts/OFL.txt', 'secrets.yaml.example', 'BUILD-README.txt', 'manifest.json']);
+    for (const name of [yamlName, 'astinus_kiosk_logic.h', 'fonts/AtkinsonHyperlegible-Regular.ttf', 'fonts/OFL.txt', 'secrets.yaml.example']) {
+      assert.deepEqual(files.get(name), readFileSync(resolve(esp32Dir, name)), name + ' is exact checked-in source');
+    }
+    const manifest = JSON.parse(files.get('manifest.json'));
+    assert.equal(manifest.profile, profile);
+    assert.equal(manifest.installationAuthorized, false);
+    assert.deepEqual(manifest.requiresLocal, ['secrets.yaml', 'ubuntu-ca.pem']);
+    for (const { path, sha256, bytes } of manifest.files) {
+      assert.equal(files.get(path).length, bytes);
+      assert.equal(createHash('sha256').update(files.get(path)).digest('hex'), sha256);
+    }
+    assert.equal(manifest.files.length, files.size - 1);
+    assert.match(files.get(yamlName).toString(), /verify_ssl: true/);
+    assert.match(files.get(yamlName).toString(), /Authorization: !secret astinus_kiosk_bearer/);
+  }
+  await assert.rejects(() => buildLvgl2FirmwareBundle({ profile: '../../secrets.yaml' }), /hardwareprofil/);
+  await assert.rejects(() => buildLvgl2FirmwareBundle({ profile: '480x320', serverUrl: 'http://example.test' }), /HTTPS/);
+  await assert.rejects(() => buildLvgl2FirmwareBundle({ profile: '480x320', serverUrl: 'https://example.test/private' }), /HTTPS/);
+});
+
+test('LVGL 2 export uses only validated configured HTTPS origin and safely quoted device substitutions', async () => {
+  const { bytes } = await buildLvgl2FirmwareBundle({ profile:'480x320', serverUrl:'https://kiosk.example.test:8443',
+    deviceName:'Astinus-Test 01', friendlyName:'Entré "1" ${secret}\nnext' });
+  const yaml = readSourceZip(bytes).get('astinus-discovery-480x320.yaml').toString();
+  assert.match(yaml, /primary_host: "kiosk\.example\.test"/);
+  assert.match(yaml, /endpoint_port: "8443"/);
+  assert.match(yaml, /device_name: "astinus-test-01"/);
+  assert.doesNotMatch(yaml, /\$\{secret\}/);
+  const localSource = readFileSync(resolve(esp32Dir, 'astinus-discovery-480x320.yaml'), 'utf8');
+  assert.equal(yaml.split('\n').filter(l => !/^  (primary_host|endpoint_port|device_name|friendly_name):/.test(l)).join('\n'),
+    localSource.split('\n').filter(l => !/^  (primary_host|endpoint_port|device_name|friendly_name):/.test(l)).join('\n'),
+    'only four validated substitutions change');
 });

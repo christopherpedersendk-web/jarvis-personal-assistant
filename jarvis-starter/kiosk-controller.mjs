@@ -1632,7 +1632,7 @@ display:
   }
 }
 
-function verifiedKioskOrigin(value) {
+export function verifiedKioskOrigin(value) {
   const invalid = () => new Error('Angiv en HTTPS-adresse med værtsnavn og eventuel port i ASTINUS_KIOSK_HTTPS_ORIGIN.');
   if (typeof value !== 'string' || !/^https:\/\/[a-z0-9.-]+(?::[0-9]{1,5})?\/?$/i.test(value)) throw invalid();
   let url;

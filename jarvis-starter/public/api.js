@@ -42,7 +42,7 @@
   }
 
   async function api(path, options = {}) {
-    const { responseMeta, ...requestOptions } = options;
+    const { responseMeta, responseType, ...requestOptions } = options;
     const requestToken = token;
     const authHeaders = requestToken && !isCookieSession(requestToken) ? { Authorization: `Bearer ${requestToken}` } : {};
     const headers = { ...authHeaders, ...(requestOptions.headers || {}) };
@@ -73,6 +73,7 @@
       }
       throw error;
     }
+    if (responseType === 'blob') return response.blob();
     if (response.headers.get('Content-Type')?.includes('application/json')) return response.json();
     if (path === '/api/realtime' && responseMeta) {
       responseMeta.leaseId = response.headers.get('X-Jarvis-Voice-Lease');

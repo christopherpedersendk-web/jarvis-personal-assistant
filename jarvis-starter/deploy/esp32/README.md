@@ -85,3 +85,16 @@ esphome upload astinus-discovery-480x320.yaml --device "$PORT"
 - [ ] Tilbagekaldelse af token (`401`/`403`), Wi-Fi-afbrydelse og >45 s forældelse rydder følsomme musikdata fra skærmen, forlader `Musik` og låser alle handlinger.
 - [ ] Handlinger forbliver låst efter ethvert svar/fejl indtil et friskt snapshot er indlæst; ingen dubletter eller automatiske gentagelser.
 - [ ] 480×480: Verificér GT911 touch-koordinater og `GPIO38` PWM-baggrundslysdæmpning i nattilstand.
+
+## LVGL 2 source package (v11.1 development)
+I Astinus' Kiosk > Avanceret kan ejeren hente en eksplicit kilde-ZIP til
+ST7796/XPT2046 480×320 eller Guition 4848S040 480×480. Den gamle YAML-eksport
+er stadig separat. ZIP indeholder den valgte YAML, C++-header, lokale fonte
+og licens, secrets-skabelon, build-instruktioner og manifest med SHA-256.
+Brug aldrig de medfølgende placeholders som produktionscredentials.
+Tilføj lokalt `secrets.yaml` og dit betroede offentlige `ubuntu-ca.pem`.
+Værtsnavn/port kommer fra serverens `ASTINUS_KIOSK_HTTPS_ORIGIN`; standard
+er astinus.local:8767. Ingen CA-privatnøgle, firmwarebinær, automatisk OTA
+eller flashing følger med. Kontrollér board og fysisk touchkalibrering, og
+tag backup før en særskilt godkendt installation. CI kompilerer den samme
+eksport med syntetiske credentials — ikke en fysisk accepttest.

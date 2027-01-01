@@ -1381,6 +1381,27 @@ test('v8.0.0 Dedicated LAN-Only Kiosk listener exposes ONLY /api/kiosk/* + /heal
   assert.equal(ownerLookie.status, 200);
   assert.equal((await ownerLookie.json()).device.firmwareCapabilities.profile, '480x320', 'owner preview must not override device report');
 
+  // Source ZIP: authenticated owner export only; no secrets or untrusted origin.
+  const sourcePath = '/api/config/center/kiosk/esphome?format=lvgl2&profile=480x320&deviceId=' + kitchen.device.id;
+  const source = await fetch(f.base + sourcePath, { headers: { Authorization: 'Bearer ' + token } });
+  assert.equal(source.status, 200);
+  assert.match(source.headers.get('content-type'), /application\/zip/);
+  assert.match(source.headers.get('content-disposition'), /astinus-lvgl2-480x320\.zip/);
+  assert.equal(source.headers.get('cache-control'), 'no-store');
+  const bytes = Buffer.from(await source.arrayBuffer());
+  assert.equal(bytes.readUInt32LE(0), 0x04034b50);
+  assert.ok(!bytes.includes(Buffer.from(kitchen.token)), 'no actual token in archive');
+  assert.ok(!bytes.includes(Buffer.from(token)), 'no owner token in archive');
+  for (const bad of [sourcePath.replace('480x320', '480x480'), sourcePath + '&serverUrl=https://evil.example', sourcePath + '&profile=480x480', sourcePath.replace('480x320', 'unknown')]) {
+    const response = await fetch(f.base + bad, { headers: { Authorization: 'Bearer ' + token } });
+    assert.equal(response.status, 400);
+  }
+  const forbidden = await fetch(f.base + sourcePath, { headers: { Authorization: 'Bearer ' + kitchen.token } });
+  assert.equal(forbidden.status, 401);
+  const noLan = await fetch(lanBase + sourcePath, { headers: { Authorization: 'Bearer ' + kitchen.token } });
+  assert.equal(noLan.status, 404);
+
+
 
   // Hallway screen still gets the global default dark layout
   const hallwaySnap = await (await fetch(`${lanBase}/api/kiosk/snapshot`, {

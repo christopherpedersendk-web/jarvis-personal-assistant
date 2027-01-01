@@ -13,6 +13,8 @@
 substitutions:
   device_name: "astinus-kiosk-480x480"
   friendly_name: "ASTINUS 4-inch 480x480 Dynamic Display"
+  primary_host: "astinus.local"
+  endpoint_port: "8767"
   fallback_host: ""  # Optional additional hostname covered by the trusted CA
   poll_interval: "30s"
   display_width: "480"
@@ -1024,7 +1026,7 @@ script:
             - script.stop: poll_astinus_snapshot
       - lambda: |-
           if (!astinus_kiosk::global_state().fresh) {
-            id(status_text) = id(route) == 0 ? "Finder astinus.local..." : "Forbinder til Astinus...";
+            id(status_text) = id(route) == 0 ? "Finder ${primary_host}..." : "Forbinder til Astinus...";
             lv_label_set_text(id(ov_status_line), id(status_text).c_str());
             lv_label_set_text(id(mu_status_line), id(status_text).c_str());
             lv_label_set_text(id(hm_status_line), id(status_text).c_str());
@@ -1037,8 +1039,8 @@ script:
             - lvgl.label.update: { id: ov_status_line, text: "Synkroniserer tid..." }
             - script.stop: poll_astinus_snapshot
       - lambda: |-
-          const char *host = id(route) == 0 ? "astinus.local" : "${fallback_host}";
-          id(endpoint) = std::string("https://") + host + ":8767";
+          const char *host = id(route) == 0 ? "${primary_host}" : "${fallback_host}";
+          id(endpoint) = std::string("https://") + host + ":${endpoint_port}";
           ESP_LOGI("kiosk", "Discovery route %d", id(route));
       - http_request.get:
           url: !lambda 'return id(endpoint) + "/api/kiosk/snapshot";'

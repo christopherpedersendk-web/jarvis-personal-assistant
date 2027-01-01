@@ -3104,6 +3104,34 @@
       ));
     }
 
+    async function downloadLvgl2Bundle(profile, btn) {
+      const sessionToken = getToken();
+      const deviceId = kioskState.selectedDeviceId;
+      const loadId = kioskState.deviceLoadId;
+      if (!sessionToken || !['480x320', '480x480'].includes(profile)) return;
+      if (btn) btn.disabled = true;
+      try {
+        const params = new URLSearchParams({ format: 'lvgl2', profile });
+        if (deviceId) params.set('deviceId', deviceId);
+        const blob = await api('/api/config/center/kiosk/esphome?' + params.toString(), { responseType: 'blob' });
+        if (sessionToken !== getToken() || deviceId !== kioskState.selectedDeviceId || loadId !== kioskState.deviceLoadId) return;
+        if (blob?.type !== 'application/zip' || !blob.size || blob.size > 600 * 1024) throw new Error('Ugyldig firmwarekildepakke.');
+        const url = URL.createObjectURL(blob);
+        try {
+          const anchor = el('a', { href: url, download: 'astinus-lvgl2-' + profile + '.zip' });
+          document.body.append(anchor);
+          anchor.click();
+          anchor.remove();
+        } finally {
+          setTimeout(() => URL.revokeObjectURL(url), 5000);
+        }
+      } catch (error) {
+        if (sessionToken === getToken() && deviceId === kioskState.selectedDeviceId && loadId === kioskState.deviceLoadId) toast(error.message);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
     async function showKioskEspHomeYaml(deviceId = '') {
       const box = byId('kiosk-esphome-box');
       const pre = byId('kiosk-esphome-pre');
@@ -3248,6 +3276,9 @@
     });
 
     byId('kiosk-esphome-btn')?.addEventListener('click', () => showKioskEspHomeYaml());
+    for (const [id, profile] of [['kiosk-lvgl2-320-btn', '480x320'], ['kiosk-lvgl2-480-btn', '480x480']]) {
+      byId(id)?.addEventListener('click', () => void downloadLvgl2Bundle(profile, byId(id)));
+    }
     byId('kiosk-esphome-close-btn')?.addEventListener('click', () => {
       const box = byId('kiosk-esphome-box');
       if (box) box.hidden = true;

@@ -1,4 +1,5 @@
 import { previewLocalMail } from '../local-mail-preview.mjs';
+import { buildLvgl2FirmwareBundle } from '../kiosk-firmware-export.mjs';
 import { randomUUID } from 'node:crypto';
 import { dirname } from 'node:path';
 
@@ -1186,6 +1187,33 @@ export function createSettingsAndIntegrationsRoutes({
         // Device credentials must only go to the server's configured TLS endpoint.
         if (params.has('serverUrl')) throw new Error('Kioskadressen styres af ASTINUS_KIOSK_HTTPS_ORIGIN på serveren.');
         const serverUrl = process.env.ASTINUS_KIOSK_HTTPS_ORIGIN;
+        const format = params.get('format') || 'legacy';
+        if (format === 'lvgl2') {
+          if (deviceId && !device) {
+            json(res, 404, { error: 'Kiosk-enhed blev ikke fundet.' });
+            return true;
+          }
+          if (params.has('board') || params.getAll('profile').length !== 1) throw new Error('Vælg præcis én LVGL 2-hardwareprofil.');
+          const profile = params.get('profile');
+          const fw = device?.firmwareCapabilities;
+          if (fw?.state === 'reported' && fw.profile && fw.profile !== profile) {
+            throw new Error('Valgt hardwareprofil matcher ikke skærmens rapporterede profil. Kontrollér boardet eller vælg en ny enhed.');
+          }
+          const deviceName = device ? 'astinus-' + device.id.slice(0, 8) : undefined;
+          const bundle = await buildLvgl2FirmwareBundle({ profile, serverUrl,
+            deviceName, friendlyName: device?.name });
+          res.writeHead(200, {
+            'Content-Type': 'application/zip',
+            'Content-Disposition': 'attachment; filename="' + bundle.filename + '"',
+            'Content-Length': String(bundle.bytes.length),
+            'Cache-Control': 'no-store',
+            'X-Content-Type-Options': 'nosniff',
+            'Cross-Origin-Resource-Policy': 'same-origin',
+          });
+          res.end(bundle.bytes);
+          return true;
+        }
+        if (format !== 'legacy' || params.has('profile')) throw new Error('Ukendt firmwareeksport.');
         const friendlyName = device?.name || 'ASTINUS 4" Display';
         const slug = `astinus-${friendlyName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'kiosk'}`.slice(0, 32);
         const yaml = renderEspHomeYaml({

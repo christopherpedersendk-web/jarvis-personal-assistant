@@ -1765,9 +1765,11 @@
 
               <div class="kiosk-editor-card stack-sm">
                 <h3>ESPHome YAML &amp; teknisk eksport</h3>
-                <span class="muted small-text">Kræver aktiv genflashing af ESP32-hardware for at tage ny firmware i brug.</span>
+                <span class="muted small-text">Vælg den præcise hardwareprofil. ZIP er kildekode, ikke en binær firmware. Tilføj lokalt secrets.yaml og offentligt CA-certifikat før kompilering; installation kræver særskilt godkendelse.</span>
                 <div class="row-actions">
-                  <button id="kiosk-esphome-btn" type="button" class="secondary compact-btn">Vis ESPHome YAML</button>
+                  <button id="kiosk-esphome-btn" type="button" class="secondary compact-btn">Vis ældre ESPHome YAML</button>
+                  <button id="kiosk-lvgl2-320-btn" type="button" class="secondary compact-btn">LVGL 2 · ST7796 480×320 (ZIP)</button>
+                  <button id="kiosk-lvgl2-480-btn" type="button" class="secondary compact-btn">LVGL 2 · Guition 480×480 (ZIP)</button>
                 </div>
                 <div id="kiosk-esphome-box" class="stack-sm" hidden>
                   <div class="row-actions">
