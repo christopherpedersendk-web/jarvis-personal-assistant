@@ -35,12 +35,12 @@ export function createKioskAndSiriHandler({
   logError,
   packageVersion,
 }) {
-  function authenticateKioskRequest(req, { allowOwnerAuth = true } = {}) {
+  function authenticateKioskRequest(req, { allowOwnerAuth = true, observeFirmware = false } = {}) {
     const authHeader = String(req.headers.authorization || '');
     const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
     const presented = bearer || String(req.headers['x-astinus-kiosk-token'] || '').trim();
     if (presented) {
-      const device = configVault.authenticateKioskToken(presented);
+      const device = configVault.authenticateKioskToken(presented, observeFirmware ? { firmwareUserAgent: req.headers['user-agent'] ?? '' } : {});
       if (device) return { ok: true, mode: 'device', device };
     }
     if (allowOwnerAuth && authenticated(req)) {
@@ -68,7 +68,7 @@ export function createKioskAndSiriHandler({
       return true;
     }
     kioskReadLimit.record();
-    const auth = authenticateKioskRequest(req, { allowOwnerAuth });
+    const auth = authenticateKioskRequest(req, { allowOwnerAuth, observeFirmware: true });
     if (!auth.ok) {
       securityAudit?.record?.('kiosk_auth_failed', { path: '/api/kiosk/snapshot' }, { severity: 'warn', ip: clientIpKey(req) });
       json(res, 401, { error: 'Uautoriseret kiosk-anmodning.' });

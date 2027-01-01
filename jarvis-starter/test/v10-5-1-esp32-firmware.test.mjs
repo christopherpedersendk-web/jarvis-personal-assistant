@@ -3,9 +3,11 @@ import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
+import { createHash } from 'node:crypto';
+import { buildLvgl2FirmwareBundle } from '../kiosk-firmware-export.mjs';
 import { resolve, join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildKioskSnapshot } from '../kiosk-controller.mjs';
+import { buildKioskSnapshot, normalizeKioskLayout } from '../kiosk-controller.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const esp32Dir = resolve(__dirname, '../deploy/esp32');
@@ -228,6 +230,7 @@ static void print_state(const astinus_kiosk::KioskState& st, uint32_t now_ms, bo
       << ",\"title\":" << j_escape(st.tiles[i].title)
       << ",\"value\":" << j_escape(st.tiles[i].value)
       << ",\"sub\":" << j_escape(st.tiles[i].sub)
+      << ",\"detail\":" << j_escape(st.tiles[i].detail_lines)
       << ",\"action\":" << j_escape(st.tiles[i].action_json)
       << "}";
   }
@@ -259,6 +262,19 @@ int main() {
       bool ok = apply_str(st, cmd.obj["json"].str, now_ms);
       if (!ok) st.on_stale_or_disconnect();
       print_state(st, now_ms, wifi_ok);
+    } else if (op == "arm_tile") {
+      st.arm_tile(static_cast<int>(cmd.obj["index"].num));
+      std::cout << "{\"armed\":" << (st.pressed_tile >= 0 ? "true" : "false") << "}\n";
+    } else if (op == "consume_tile") {
+      bool match = st.consume_tile_press(static_cast<int>(cmd.obj["index"].num));
+      std::cout << "{\"match\":" << (match ? "true" : "false") << "}\n";
+    } else if (op == "geometry") {
+      const int height = static_cast<int>(cmd.obj["height"].num);
+      const bool square = height == 356;
+      auto r = astinus_kiosk::overview_rect(static_cast<int>(cmd.obj["index"].num),
+         st.overview_count, st.overview_columns, st.overview_arrangement,
+         480, height, square ? 8 : 4, square ? 8 : 6);
+      std::cout << "{\"x\":" << r.x << ",\"y\":" << r.y << ",\"w\":" << r.w << ",\"h\":" << r.h << "}\n";
     } else if (op == "dismiss_music") {
       st.dismiss_music_focus();
       print_state(st, now_ms, wifi_ok);
@@ -638,7 +654,7 @@ for (const profile of PROFILES) {
     assert.match(yaml, /follow_redirects:\s*false/);
     assert.match(yaml, /ca_certificate_path:\s*ubuntu-ca\.pem/);
     assert.match(yaml, /astinus\.local/);
-    assert.match(yaml, /ASTINUS-ESP32-Kiosk\/10\.5\.1-dynamic/);
+    assert.match(yaml, /ASTINUS-ESP32-Kiosk\/2\.0-layout-dev/);
     assert.match(yaml, /astinus_kiosk_logic\.h/);
 
     // Valid ESPHome 2026.12.3 LVGL schema (no invalid pad_hor/pad_ver, long_mode truncation enabled)
@@ -661,6 +677,11 @@ test('v10.5.1 ESP32 480x320 profile preserves verified hardware pinout and touch
   for (const pin of ['GPIO12', 'GPIO11', 'GPIO18', 'GPIO16', 'GPIO15', 'GPIO10', 'GPIO9', 'GPIO4', 'GPIO17', 'GPIO8']) {
     assert.match(yaml, new RegExp(pin), `preserves verified ${pin}`);
   }
+  const display = yaml.split('\ndisplay:\n')[1].split('\ntouchscreen:\n')[0];
+  const touch = yaml.split('\ntouchscreen:\n')[1].split('\n    calibration:')[0];
+  assert.match(display, /transform:\s+swap_xy: true\s+mirror_x: true\s+mirror_y: true/);
+  assert.match(touch, /platform: xpt2046/);
+  assert.match(touch, /transform:\s+swap_xy: true\s+mirror_x: false\s+mirror_y: false/);
   assert.match(yaml, /x_min:\s*364/);
   assert.match(yaml, /x_max:\s*3734/);
   assert.match(yaml, /y_min:\s*477/);
@@ -719,4 +740,155 @@ test('v10.5.1 ESP32 480x320 keeps all three bottom navigation rows inside the vi
   }
   const homeRows = [0, 1, 2, 3].reduce((sum, i) => sum + n('home_row_' + i, 'height'), 0);
   assert.ok(homeRows + 3 * Number(prop('home_list', 'pad_row', 2)) + 2 * n('home_list', 'pad_all') <= n('home_list', 'height'));
+});
+
+test('LVGL 2 layout choices roundtrip through real scoped snapshot, invalid layouts rejected', async () => {
+  const page = { id: 'one', title: 'One', arrangement: 'focus',
+    widgets: [{ id: 'w1', type: 'clock_weather' }] };
+  const layout = normalizeKioskLayout({ columns: 3, pages: [page] }, { strict: true });
+  assert.equal(layout.pages[0].arrangement, 'focus');
+  const snapshot = await buildKioskSnapshot({ layout, device: { scopes: ['read:snapshot'] } });
+  assert.equal(snapshot.layout.columns, 3);
+  assert.equal(snapshot.layout.pages[0].arrangement, 'focus');
+  assert.equal(snapshot.layout.pages[0].tiles[0].action ?? null, null);
+  assert.throws(() => normalizeKioskLayout({ pages: [{ ...page, arrangement: 'evil' }] }, { strict: true }), /Ukendt layoutvisning/);
+  assert.equal(normalizeKioskLayout({ pages: [{ ...page, arrangement: 'evil' }] }).pages[0].arrangement, undefined);
+});
+
+test('LVGL 2 geometry: all counts, both column counts, both panels, and each arrangement remain in bounds', { skip: CPP_SKIP }, async t => {
+  const run = buildCompiledHarness(t);
+  for (const height of [208, 356]) for (const columns of [2, 3]) for (const arrangement of ['auto','equal','focus']) for (let count = 1; count <= 6; count++) {
+    const widgets = Array.from({ length: count }, (_, n) => ({ id: 'w' + n, type: 'clock_weather', title: 'Test ' + n }));
+    const layout = { columns, pages: [{ id:'page', title:'Grid', arrangement, widgets }] };
+    const snap = await buildKioskSnapshot({ layout, device: { scopes: ['read:snapshot'] } });
+    const output = run([{ op: 'snapshot', json: JSON.stringify(snap) }, ...widgets.map((_, index) => ({ op: 'geometry', index, height }))]);
+    const rects = output.slice(1);
+    const margin = height === 356 ? 8 : 4;
+    for (const r of rects) {
+      assert.ok(r.x >= margin && r.y >= margin && r.x + r.w <= 480-margin && r.y + r.h <= height - margin);
+      assert.ok(r.w >= 140 && r.h >= 60, JSON.stringify({ height, columns, arrangement, count, r }));
+    }
+    for (let i=0; i<count; i++) for (let j=i+1; j<count; j++) {
+      const a=rects[i], b=rects[j];
+      assert.ok(a.x+a.w<=b.x || b.x+b.w<=a.x || a.y+a.h<=b.y || b.y+b.h<=a.y, 'no overlap');
+    }
+    if (count === 1 || (arrangement === 'focus' && count <= 1+2*columns)
+        || (arrangement === 'auto' && columns===2 && count===3)) assert.equal(rects[0].w, 480-2*margin);
+  }
+});
+
+test('LVGL 2 overview touch is consumed exactly once and discarded on a replacement snapshot or disconnect', { skip: CPP_SKIP }, t => {
+  const run = buildCompiledHarness(t);
+  const old = { layout:{ pages:[{ tiles:[{ type:'quick_capture_btn', action:{ type:'quick_capture', text:'one' } }] }] } };
+  const replacement = structuredClone(old);
+  replacement.layout.pages[0].tiles[0].action.text = 'two';
+  const snap = json => ({ op:'snapshot',json:JSON.stringify(json), nowMs:100 });
+  const result = run([snap(old),{op:'arm_tile',index:0},snap(replacement),{op:'consume_tile',index:0},
+    {op:'arm_tile',index:0},{op:'consume_tile',index:0},{op:'consume_tile',index:0},
+    {op:'arm_tile',index:0},{op:'stale_disconnect'},{op:'consume_tile',index:0}]);
+  assert.equal(result[1].armed,true);
+  assert.equal(result[3].match,false);
+  assert.equal(result[5].match,true);
+  assert.equal(result[6].match,false);
+  assert.equal(result[9].match,false);
+});
+
+// ZIP local entries are stored uncompressed by the deliberately bounded
+// exporter. CI independently extracts with Python zipfile including CRC checks.
+function readSourceZip(bytes) {
+  const files = new Map();
+  let pos = 0;
+  while (bytes.readUInt32LE(pos) === 0x04034b50) {
+    assert.equal(bytes.readUInt16LE(pos + 8), 0);
+    const length = bytes.readUInt32LE(pos + 18);
+    const nameLen = bytes.readUInt16LE(pos + 26);
+    const extraLen = bytes.readUInt16LE(pos + 28);
+    const name = bytes.toString('ascii', pos + 30, pos + 30 + nameLen);
+    const start = pos + 30 + nameLen + extraLen;
+    assert.ok(!files.has(name), 'unique entry');
+    files.set(name, bytes.subarray(start, start + length));
+    pos = start + length;
+  }
+  assert.equal(bytes.readUInt32LE(pos), 0x02014b50, 'central directory');
+  assert.equal(bytes.readUInt32LE(bytes.length - 22), 0x06054b50, 'end of archive');
+  assert.equal(bytes.readUInt16LE(bytes.length - 12), files.size);
+  return files;
+}
+
+test('LVGL 2 source package ships exact allowlisted hardware sources, font, licence and manifest; no credentials/binary', async () => {
+  for (const profile of ['480x320', '480x480']) {
+    const bundle = await buildLvgl2FirmwareBundle({ profile });
+    assert.equal(bundle.filename, 'astinus-lvgl2-' + profile + '.zip');
+    assert.ok(bundle.bytes.length < 512 * 1024);
+    assert.deepEqual(bundle.bytes, (await buildLvgl2FirmwareBundle({ profile })).bytes, 'deterministic package');
+    const files = readSourceZip(bundle.bytes);
+    const yamlName = 'astinus-discovery-' + profile + '.yaml';
+    assert.deepEqual([...files.keys()], [yamlName, 'astinus_kiosk_logic.h', 'fonts/AtkinsonHyperlegible-Regular.ttf',
+      'fonts/OFL.txt', 'secrets.yaml.example', 'ota-local.yaml.example', 'BUILD-README.txt', 'manifest.json']);
+    for (const name of [yamlName, 'astinus_kiosk_logic.h', 'fonts/AtkinsonHyperlegible-Regular.ttf', 'fonts/OFL.txt', 'secrets.yaml.example', 'ota-local.yaml.example']) {
+      assert.deepEqual(files.get(name), readFileSync(resolve(esp32Dir, name)), name + ' is exact checked-in source');
+    }
+    const manifest = JSON.parse(files.get('manifest.json'));
+    assert.equal(manifest.profile, profile);
+    assert.equal(manifest.installationAuthorized, false);
+    assert.deepEqual(manifest.requiresLocal, ['secrets.yaml', 'ubuntu-ca.pem']);
+    for (const { path, sha256, bytes } of manifest.files) {
+      assert.equal(files.get(path).length, bytes);
+      assert.equal(createHash('sha256').update(files.get(path)).digest('hex'), sha256);
+    }
+    assert.equal(manifest.files.length, files.size - 1);
+    assert.match(files.get(yamlName).toString(), /verify_ssl: true/);
+    assert.doesNotMatch(files.get(yamlName).toString(), /^ota:/m);
+    assert.match(files.get('ota-local.yaml.example').toString(), /password: !secret astinus_ota_password/);
+    assert.match(files.get(yamlName).toString(), /Authorization: !secret astinus_kiosk_bearer/);
+  }
+  await assert.rejects(() => buildLvgl2FirmwareBundle({ profile: '../../secrets.yaml' }), /hardwareprofil/);
+  await assert.rejects(() => buildLvgl2FirmwareBundle({ profile: '480x320', serverUrl: 'http://example.test' }), /HTTPS/);
+  await assert.rejects(() => buildLvgl2FirmwareBundle({ profile: '480x320', serverUrl: 'https://example.test/private' }), /HTTPS/);
+});
+
+test('LVGL 2 export uses only validated configured HTTPS origin and safely quoted device substitutions', async () => {
+  const { bytes } = await buildLvgl2FirmwareBundle({ profile:'480x320', serverUrl:'https://kiosk.example.test:8443',
+    deviceName:'Astinus-Test 01', friendlyName:'Entré "1" ${secret}\nnext' });
+  const yaml = readSourceZip(bytes).get('astinus-discovery-480x320.yaml').toString();
+  assert.match(yaml, /primary_host: "kiosk\.example\.test"/);
+  assert.match(yaml, /endpoint_port: "8443"/);
+  assert.match(yaml, /device_name: "astinus-test-01"/);
+  assert.doesNotMatch(yaml, /\$\{secret\}/);
+  const localSource = readFileSync(resolve(esp32Dir, 'astinus-discovery-480x320.yaml'), 'utf8');
+  assert.equal(yaml.split('\n').filter(l => !/^  (primary_host|endpoint_port|device_name|friendly_name):/.test(l)).join('\n'),
+    localSource.split('\n').filter(l => !/^  (primary_host|endpoint_port|device_name|friendly_name):/.test(l)).join('\n'),
+    'only four validated substitutions change');
+});
+
+test('LVGL 2 detail lists use actual bounded public records and retain stopped/legacy summary', { skip: CPP_SKIP }, async t => {
+  const run = buildCompiledHarness(t);
+  const now = new Date('2027-01-01T10:00:00Z');
+  const layout = { pages:[{ id:'p', widgets:[{id:'transit',type:'transit_next'},{id:'energy',type:'dk2_energy'}] }] };
+  const transit = {mode:'movia', feed:'stale', next:{line:'5C',effectiveTime:'11:05'},
+    departures:[{line:'5C',effectiveTime:'11:05',direction:'Husum'},
+      {line:'S',scheduledTime:'11:07',cancelled:true}, {line:'1A',effectiveTime:'11:09'},
+      {line:'extra',effectiveTime:'11:12'}]};
+  const hours = [9,10,11,12,13].map(h => ({hourUTC:`2027-01-01T${String(h).padStart(2,'0')}:00:00Z`,
+    hourDK:`2027-01-01T${String(h+1).padStart(2,'0')}:00:00`,priceDkkPerKwh:h-10}));
+  const args = {layout, now, device:{scopes:['read:snapshot']}, getTransit:async()=>transit,
+    getEnergyWeather:async()=>({spotPrices:{available:true,current:hours[1],hours}})};
+  const snap = await buildKioskSnapshot(args);
+  const [a,b] = snap.layout.pages[0].tiles;
+  assert.deepEqual(a.detail.rows, ['5C 11:05 Planlagt/ældre','S 11:07 Aflyst','1A 11:09 Planlagt/ældre']);
+  assert.deepEqual(b.detail.rows, ['11:00 · 0,00 kr/kWh','12:00 · 1,00 kr/kWh','13:00 · 2,00 kr/kWh']);
+  assert.equal(a.action,null); assert.equal(b.action,null);
+  const stopped = await buildKioskSnapshot({...args,stopped:true});
+  assert.equal(stopped.layout.pages[0].tiles.some(tile=>tile.detail),false);
+  const unavailable = await buildKioskSnapshot({...args,getEnergyWeather:async()=>null});
+  assert.equal(unavailable.layout.pages[0].tiles[1].value,'Utilgængelig');
+  const malformed = structuredClone(snap);
+  malformed.layout.pages[0].tiles[0].detail.rows=['bad\nline','x'.repeat(97),'single'];
+  const command = json=>({op:'snapshot',json:JSON.stringify(json),nowMs:1000});
+  const result = run([command(snap),{op:'stale_disconnect'},command(malformed),command(stopped)]);
+  assert.equal(result[0].tiles[0].detail,a.detail.rows.join('\n'));
+  assert.equal(result[0].tiles[1].detail,b.detail.rows.join('\n'));
+  assert.equal(result[1].tiles[0].detail,'');
+  assert.equal(result[2].tiles[0].detail,'');
+  assert.equal(result[3].tiles[1].detail,'');
 });

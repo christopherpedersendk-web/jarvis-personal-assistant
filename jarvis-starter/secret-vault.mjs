@@ -15,6 +15,8 @@ import {
   defaultKioskLayout,
   normalizeKioskLayout,
   normalizeKioskScopes,
+  classifyKioskFirmware,
+  projectKioskFirmware,
 } from './kiosk-controller.mjs';
 import { normalizeOffsiteBackupConfig } from './offsite-backup.mjs';
 import {
@@ -462,6 +464,7 @@ function normalizeVaultConfig(raw) {
 
 export class EncryptedConfigVault {
   #writeQueue = Promise.resolve();
+  #kioskFirmwareObservations = new Map();
 
   constructor({
     filePath,
@@ -480,6 +483,7 @@ export class EncryptedConfigVault {
   }
 
   async load() {
+    this.#kioskFirmwareObservations.clear();
     let raw;
     try {
       raw = await readFile(this.filePath, 'utf8');
@@ -701,6 +705,14 @@ export class EncryptedConfigVault {
     return structuredClone(this.config.kiosk?.layout || defaultKioskLayout('balanced'));
   }
 
+  #firmwareFor(d) {
+    const observation = this.#kioskFirmwareObservations.get(d.id);
+    // Bound the runtime observation to the *current* token, including rotation
+    // racing an authenticated request. Never expose the internal fingerprint.
+    const expected = createHash('sha256').update(d.token).digest('hex');
+    return projectKioskFirmware(observation?.fingerprint === expected ? observation : null, this.now().getTime());
+  }
+
   #publicKioskDevice(d) {
     return {
       id: d.id,
@@ -713,6 +725,7 @@ export class EncryptedConfigVault {
       createdAt: d.createdAt,
       rotatedAt: d.rotatedAt,
       lastSeenAt: d.lastSeenAt,
+      firmwareCapabilities: this.#firmwareFor(d),
     };
   }
 
@@ -722,7 +735,7 @@ export class EncryptedConfigVault {
 
   getKioskDeviceInternal(deviceId) {
     const found = (this.config.kiosk?.devices || []).find(d => d.id === deviceId);
-    return found ? structuredClone(found) : null;
+    return found ? { ...structuredClone(found), firmwareCapabilities: this.#firmwareFor(found) } : null;
   }
 
   async setKioskLayout(layoutInput, { deviceId = '' } = {}) {
@@ -816,7 +829,7 @@ export class EncryptedConfigVault {
     });
   }
 
-  authenticateKioskToken(presentedToken) {
+  authenticateKioskToken(presentedToken, { firmwareUserAgent } = {}) {
     const candidate = cleanSecret(presentedToken, 128);
     if (candidate.length < 20) return null;
     const candidateDigest = createHash('sha256').update(candidate).digest();
@@ -826,6 +839,19 @@ export class EncryptedConfigVault {
       const expectedDigest = createHash('sha256').update(device.token).digest();
       if (timingSafeEqual(candidateDigest, expectedDigest)) {
         device.lastSeenAt = this.now().toISOString();
+        // Only snapshot requests opt into observation; action headers, failed
+        // authentication and owner previews never establish a firmware claim.
+        if (firmwareUserAgent !== undefined) {
+          const ids = new Set(devices.map(d => d.id));
+          for (const id of this.#kioskFirmwareObservations.keys()) {
+            if (!ids.has(id)) this.#kioskFirmwareObservations.delete(id);
+          }
+          this.#kioskFirmwareObservations.set(device.id, {
+            claim: classifyKioskFirmware(firmwareUserAgent),
+            observedMs: this.now().getTime(),
+            fingerprint: expectedDigest.toString('hex'),
+          });
+        }
         return {
           id: device.id,
           name: device.name,

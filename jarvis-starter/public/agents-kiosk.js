@@ -563,38 +563,53 @@
     };
   }
 
+  function firmwareLabel(fw) {
+    if (fw?.state === 'stale') return 'Firmwaremelding forældet';
+    if (fw?.state !== 'reported') return 'Firmware ikke identificeret';
+    const name = fw.adaptiveLayout ? 'LVGL 2' : fw.dynamicLayout ? 'Dynamisk firmware' : 'Legacy-firmware';
+    return name + (fw.profile ? ' · ' + fw.profile : '') + (fw.version ? ' · ' + fw.version : '');
+  }
+
   function assessFirmwareCompatibility(layout, preview) {
     const pages = Array.isArray(layout?.pages) ? layout.pages : [];
     const maxTiles = pages.reduce((m, p) => Math.max(m, Array.isArray(p?.widgets) ? p.widgets.length : 0), 0);
-    const dynamicInstalled = preview?.device?.firmwareCapabilities?.dynamicLayout === true;
-    const needsDynamicFeatures = [];
-    if (maxTiles > LEGACY_MAX_TILES) needsDynamicFeatures.push(`op til ${maxTiles} felter pr. side`);
-    if (layout?.mediaFocus === true) needsDynamicFeatures.push('automatisk musikfokus');
-    const hasMediaTile = pages.some(p => (p.widgets || []).some(w => w.type === 'sonos_zone'));
-    const hasLightTile = pages.some(p => (p.widgets || []).some(w => w.type === 'ha_action' && (w.config?.domain || 'light') === 'light'));
-    if (hasMediaTile) needsDynamicFeatures.push('Sonos lydstyrke/nummerskift på skærmen');
-    if (hasLightTile) needsDynamicFeatures.push('lysstyrkeknapper på skærmen');
+    const reported = preview?.device?.firmwareCapabilities;
+    // Expire old claims locally too, in case the editor stays open offline.
+    const age = Date.now() - Date.parse(reported?.observedAt || '');
+    const fresh = reported?.state === 'reported' && Number.isFinite(age) && age >= 0 && age < 600_000;
+    const firmware = fresh ? reported : reported?.state === 'reported' ? { ...reported, state: 'stale' } : reported;
+    const dynamicInstalled = fresh && reported.dynamicLayout === true;
+    const adaptiveInstalled = fresh && reported.adaptiveLayout === true;
+    const needsAdaptive = layout?.columns === 3 || pages.some(p => ['equal','focus'].includes(p.arrangement));
+    const needsDynamic = maxTiles > LEGACY_MAX_TILES || layout?.mediaFocus === true ||
+      pages.some(p => (p.widgets || []).some(w => w.type === 'sonos_zone' ||
+        (w.type === 'ha_action' && (w.config?.domain || 'light') === 'light')));
 
     if (dynamicInstalled) {
       return {
         mode: 'dynamic',
         maxLegacyTiles: LEGACY_MAX_TILES,
         hasOverflowTiles: false,
-        needsUpgrade: false,
-        badge: 'Dynamisk firmware aktiv',
-        message: 'Skærmen rapporterer dynamisk firmware med understøttelse for musikfokus og udvidede kontroller.',
+        needsUpgrade: needsAdaptive && !adaptiveInstalled,
+        badge: firmwareLabel(firmware),
+        message: needsAdaptive && !adaptiveInstalled
+          ? 'Valgt feltstørrelse eller tre kolonner kræver LVGL 2. Den rapporterede firmware kan fortsat vise sit faste layout.'
+          : 'Skærmen har rapporteret denne firmware. Det er ikke en fysisk accepttest eller en tilladelse til handlinger.',
       };
     }
     const hasOverflowTiles = maxTiles > LEGACY_MAX_TILES;
+    const knownLegacy = fresh && reported.generation === 'legacy';
     return {
+      // Keep the conservative preview overflow behavior even for unknown firmware.
       mode: 'legacy-2x2',
       maxLegacyTiles: LEGACY_MAX_TILES,
       hasOverflowTiles,
-      needsUpgrade: needsDynamicFeatures.length > 0,
-      badge: 'Legacy 2×2-firmware (maks 4 felter)',
-      message: hasOverflowTiles
-        ? `Eksisterende ESP32 discovery-firmware viser kun 2×2 (de første 4 felter pr. side). Felt 5–6 samt ${needsDynamicFeatures.filter(x => !x.includes('felter')).join(', ') || 'dynamisk visning'} kræver ny firmware før det er live på hardwaren.`
-        : 'Eksisterende ESP32 discovery-firmware bruger fast 2×2-visning (4 felter). Dynamisk musikfokus, lydstyrke- og lysstyrkeknapper på selve skærmen kræver ny firmware.',
+      needsUpgrade: needsDynamic || needsAdaptive,
+      badge: firmwareLabel(firmware),
+      message: (knownLegacy ? 'Ældre firmware er rapporteret.' : 'Installeret firmware er ikke aktuelt identificeret.') +
+        ' Forhåndsvisningen antager højst fire felter. ' +
+        (hasOverflowTiles ? 'Felt 5–6 og udvidede kontroller kræver verificeret, kompatibel firmware.' :
+          'Udvidede kontroller og fleksible feltstørrelser kræver verificeret, kompatibel firmware.'),
     };
   }
 
@@ -610,6 +625,22 @@
     const prefix = simulated ? '[SIMULERET] ' : '';
     const status = levelLabel(level);
     return `${prefix}${title}: ${value}${sub ? ` — ${sub}` : ''} (Status: ${status})`;
+  }
+
+  // Mirrors the firmware's fixed detail geometry and bounded list contract.
+  function overviewDetailRows(tile, { count, cols, focus, index, landscape, supported }) {
+    if (!supported || tile.simulated || !['transit_next','dk2_energy'].includes(tile.type)
+        || tile.detail?.kind !== 'list' || !Array.isArray(tile.detail.rows)) return [];
+    const rows = (focus ? 1 : 0) + Math.ceil((count - (focus ? 1 : 0)) / cols);
+    const rest = index - (focus ? 1 : 0);
+    const rowCount = focus && index === 0 ? 1 : Math.min(cols, count - (focus ? 1 : 0) - Math.floor(rest / cols) * cols);
+    const margin = landscape ? 4 : 8, gap = landscape ? 6 : 8;
+    const h = Math.floor(((landscape ? 208 : 356) - 2*margin - (rows-1)*gap) / rows);
+    const w = Math.floor((480 - 2*margin - (rowCount-1)*gap) / rowCount);
+    if (w < 300 || h < 136) return [];
+    const result = tile.detail.rows.slice(0,3).filter(row => typeof row === 'string'
+      && row.length > 0 && row.length <= 32 && !/[\x00-\x1f\x7f]/.test(row));
+    return result.length >= 2 ? result : [];
   }
 
   function resolvePreviewTiles(pageWidgets, liveTiles, scenarioId = 'live', widgetMetaFn = () => ({ defaultTitle: '', label: '', interactive: false })) {
@@ -651,6 +682,7 @@
         sub,
         level,
         simulated: false,
+        detail: scenario.simulated ? null : (liveTile?.detail || null),
         action: scenario.simulated ? null : (liveTile?.action || null),
         media: scenario.simulated ? null : (liveTile?.media || null),
         light: scenario.simulated ? null : (liveTile?.light || null),
@@ -919,6 +951,7 @@
     buildHomeTargetDropdown,
     assessFirmwareCompatibility,
     resolvePreviewTiles,
+    overviewDetailRows,
     resolveDynamicPreview,
     normalizeSonosMedia,
   });
@@ -1521,7 +1554,10 @@
         bodyNode = homeBody;
       } else {
         const cols = layout.columns === 3 ? 3 : 2;
-        const grid = el('div', { className: `kiosk-preview-grid kiosk-cols-${cols}` });
+        const grid = el('div', { className: `kiosk-preview-grid kiosk-cols-${cols} kiosk-adaptive-grid` });
+        const arrangement = activePage.arrangement || 'auto';
+        const focus = (arrangement === 'focus' || (arrangement === 'auto' && cols === 2 && tiles.length === 3))
+          && tiles.length > 1 && tiles.length <= 1 + 2 * cols;
         tiles.forEach((tile, idx) => {
           const level = ['green', 'amber', 'yellow', 'red', 'neutral'].includes(tile.level) ? tile.level : 'neutral';
           const dimText = Number.isInteger(tile.light?.brightnessPct) ? `${tile.light.brightnessPct}%` : '';
@@ -1534,9 +1570,19 @@
             && (tile.action?.service === 'media_play' || tile.action?.service === 'media_pause')
             && typeof tile.action?.entityId === 'string';
           const isBusy = isLiveMediaAction && kioskState.pendingMediaIds.has(tile.action.entityId);
-          const valText = isBusy ? 'Sender…' : tile.value;
+          const reported = preview?.device?.firmwareCapabilities;
+          const reportAge = Date.now() - Date.parse(reported?.observedAt || '');
+          const detailRows = overviewDetailRows(tile, { count:tiles.length, cols, focus, index:idx,
+            landscape:is480x320, supported: compat.mode === 'dynamic' && reported?.detailLists === true
+              && reportAge >= 0 && reportAge < 600_000 });
+          const valText = isBusy ? 'Sender…' : detailRows.length ? detailRows.join('\n') : tile.value;
+          const valClass = 'kiosk-preview-tile-val' + (detailRows.length ? ' kiosk-preview-tile-list' : '');
           const isLegacyOverflow = compat.mode === 'legacy-2x2' && idx >= LEGACY_MAX_TILES;
-          const isPriorityWide = cols === 2 && tiles.length === 3 && idx === 0;
+          const isPriorityWide = focus && idx === 0;
+          const restCount = tiles.length - (focus ? 1 : 0);
+          const restIndex = idx - (focus ? 1 : 0);
+          const rowCount = isPriorityWide ? 1 : Math.min(cols, restCount - Math.floor(restIndex / cols) * cols);
+          const spanClass = ' kiosk-span-' + (6 / rowCount);
           const isSelected = designerMode && !tile.simulated && kioskState.selectedWidgetId === tile.id;
           const a11yText = buildTileAccessibleText({
             title: tile.title,
@@ -1550,7 +1596,7 @@
           if (isLiveMediaAction) {
             grid.append(el('button', {
               type: 'button',
-              className: `kiosk-preview-tile kiosk-preview-tile-btn kiosk-tile-${level}`,
+              className: `kiosk-preview-tile kiosk-preview-tile-btn kiosk-tile-${level}${spanClass}`,
               'aria-label': a11yText,
               disabled: isBusy,
               dataset: {
@@ -1565,13 +1611,13 @@
               },
             },
               el('span', { className: 'kiosk-preview-tile-title', text: tile.title, title: tile.title }),
-              el('span', { className: 'kiosk-preview-tile-val', text: valText, title: valText }),
+              el('span', { className: valClass, text: valText, title: valText }),
               el('span', { className: 'kiosk-preview-tile-sub', text: fullSub, title: fullSub }),
             ));
           } else if (designerMode && !tile.simulated) {
             const tileBtn = el('button', {
               type: 'button',
-              className: `kiosk-preview-tile kiosk-preview-tile-btn kiosk-tile-${level}${isSelected ? ' is-selected' : ''}${isLegacyOverflow ? ' is-legacy-overflow' : ''}${isPriorityWide ? ' is-priority-wide' : ''}`,
+              className: `kiosk-preview-tile kiosk-preview-tile-btn kiosk-tile-${level}${isSelected ? ' is-selected' : ''}${isLegacyOverflow ? ' is-legacy-overflow' : ''}${isPriorityWide ? ' is-priority-wide' : ''}${spanClass}`,
               'aria-label': `${a11yText} — tryk for at redigere felt`,
               'aria-pressed': String(isSelected),
               draggable: 'true',
@@ -1589,7 +1635,7 @@
               },
             },
               el('span', { className: 'kiosk-preview-tile-title', text: isLegacyOverflow ? `${tile.title} (ny FW)` : tile.title, title: tile.title }),
-              el('span', { className: 'kiosk-preview-tile-val', text: valText, title: valText }),
+              el('span', { className: valClass, text: valText, title: valText }),
               el('span', { className: 'kiosk-preview-tile-sub', text: fullSub, title: fullSub }),
             );
             tileBtn.addEventListener('dragstart', ev => {
@@ -1613,13 +1659,13 @@
             grid.append(tileBtn);
           } else {
             grid.append(el('div', {
-              className: `kiosk-preview-tile kiosk-tile-${level}${isPriorityWide ? ' is-priority-wide' : ''}`,
+              className: `kiosk-preview-tile kiosk-tile-${level}${isPriorityWide ? ' is-priority-wide' : ''}${spanClass}`,
               role: 'group',
               'aria-label': a11yText,
               dataset: { tileType: tile.type, tileLevel: level, tileSimulated: String(tile.simulated) },
             },
               el('span', { className: 'kiosk-preview-tile-title', text: tile.title, title: tile.title }),
-              el('span', { className: 'kiosk-preview-tile-val', text: valText, title: valText }),
+              el('span', { className: valClass, text: valText, title: valText }),
               el('span', { className: 'kiosk-preview-tile-sub', text: fullSub, title: fullSub }),
             ));
           }
@@ -2884,6 +2930,8 @@
         pageTitleInput.value = activePage.title || '';
       }
 
+      renderArrangementButtons(activePage);
+
       renderTileInspector();
       renderCompactTilesList();
       renderComponentLibrary();
@@ -2920,7 +2968,9 @@
         const seenText = dev.lastSeenAt ? ` · Sidst set ${new Date(dev.lastSeenAt).toLocaleTimeString('da-DK', { hour: '2-digit', minute: '2-digit' })}` : '';
         const isEditing = kioskState.editingDeviceScopesId === dev.id;
         const layoutBadgeText = dev.hasLayoutOverride ? 'Individuelt layout' : 'Arver standardlayout';
-        const fwText = dev.firmwareCapabilities?.dynamicLayout === true ? 'Dynamisk firmware' : 'Legacy 2×2-firmware';
+        const fw = dev.firmwareCapabilities;
+        const fwAge = Date.now() - Date.parse(fw?.observedAt || '');
+        const fwText = firmwareLabel(fw?.state === 'reported' && !(fwAge >= 0 && fwAge < 600_000) ? { ...fw, state: 'stale' } : fw);
 
         const rowChildren = [
           el('div', { className: 'list-row' },
@@ -3078,6 +3128,34 @@
       ));
     }
 
+    async function downloadLvgl2Bundle(profile, btn) {
+      const sessionToken = getToken();
+      const deviceId = kioskState.selectedDeviceId;
+      const loadId = kioskState.deviceLoadId;
+      if (!sessionToken || !['480x320', '480x480'].includes(profile)) return;
+      if (btn) btn.disabled = true;
+      try {
+        const params = new URLSearchParams({ format: 'lvgl2', profile });
+        if (deviceId) params.set('deviceId', deviceId);
+        const blob = await api('/api/config/center/kiosk/esphome?' + params.toString(), { responseType: 'blob' });
+        if (sessionToken !== getToken() || deviceId !== kioskState.selectedDeviceId || loadId !== kioskState.deviceLoadId) return;
+        if (blob?.type !== 'application/zip' || !blob.size || blob.size > 600 * 1024) throw new Error('Ugyldig firmwarekildepakke.');
+        const url = URL.createObjectURL(blob);
+        try {
+          const anchor = el('a', { href: url, download: 'astinus-lvgl2-' + profile + '.zip' });
+          document.body.append(anchor);
+          anchor.click();
+          anchor.remove();
+        } finally {
+          setTimeout(() => URL.revokeObjectURL(url), 5000);
+        }
+      } catch (error) {
+        if (sessionToken === getToken() && deviceId === kioskState.selectedDeviceId && loadId === kioskState.deviceLoadId) toast(error.message);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
     async function showKioskEspHomeYaml(deviceId = '') {
       const box = byId('kiosk-esphome-box');
       const pre = byId('kiosk-esphome-pre');
@@ -3130,6 +3208,27 @@
     });
     byId('kiosk-open-components-btn')?.addEventListener('click', () => setSection('components'));
     byId('kiosk-components-back-btn')?.addEventListener('click', () => setSection('design'));
+
+    function renderArrangementButtons(page) {
+      const group = byId('kiosk-page-arrangement');
+      if (!group || !page) return;
+      for (const btn of group.querySelectorAll('[data-kiosk-arrangement]')) {
+        const selected = btn.dataset.kioskArrangement === (page.arrangement || 'auto');
+        btn.className = selected ? 'primary compact-btn' : 'secondary compact-btn';
+        btn.setAttribute('aria-pressed', String(selected));
+      }
+    }
+
+    byId('kiosk-page-arrangement')?.addEventListener('click', event => {
+      const page = kioskState.layout?.pages?.[kioskState.activePageIdx];
+      const value = event.target?.closest?.('[data-kiosk-arrangement]')?.dataset.kioskArrangement;
+      if (!page || !['auto', 'equal', 'focus'].includes(value)) return;
+      if (value === 'auto') delete page.arrangement;
+      else page.arrangement = value;
+      markDirty();
+      renderArrangementButtons(page);
+      renderKioskPreview();
+    });
 
     byId('kiosk-page-title-input')?.addEventListener('input', event => {
       const page = kioskState.layout?.pages?.[kioskState.activePageIdx];
@@ -3201,6 +3300,9 @@
     });
 
     byId('kiosk-esphome-btn')?.addEventListener('click', () => showKioskEspHomeYaml());
+    for (const [id, profile] of [['kiosk-lvgl2-320-btn', '480x320'], ['kiosk-lvgl2-480-btn', '480x480']]) {
+      byId(id)?.addEventListener('click', () => void downloadLvgl2Bundle(profile, byId(id)));
+    }
     byId('kiosk-esphome-close-btn')?.addEventListener('click', () => {
       const box = byId('kiosk-esphome-box');
       if (box) box.hidden = true;

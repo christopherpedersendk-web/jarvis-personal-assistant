@@ -855,6 +855,16 @@ test('v10.5.1 KUX-01–06: Sonos/HA dropdowns, stale ID preservation, draft-only
   register('kiosk-layout-cancel-btn', 'button');
   register('kiosk-sonos-refresh-btn', 'button');
   register('kiosk-page-title-input', 'input');
+  const arrangementGroup = register('kiosk-page-arrangement', 'div');
+  const arrangementButtons = ['auto', 'equal', 'focus'].map(value => {
+    const button = document.createElement('button');
+    button.dataset.kioskArrangement = value;
+    button.closest = selector => selector === '[data-kiosk-arrangement]' ? button : null;
+    return button;
+  });
+  arrangementGroup.append(...arrangementButtons);
+  arrangementGroup.querySelectorAll = () => arrangementButtons;
+
   register('kiosk-media-focus', 'input');
 
   const confirmCalls = [];
@@ -959,6 +969,17 @@ test('v10.5.1 KUX-01–06: Sonos/HA dropdowns, stale ID preservation, draft-only
   assert.equal(compat5.mode, 'legacy-2x2');
   assert.equal(compat5.hasOverflowTiles, true);
   assert.match(compat5.message, /Felt 5–6/);
+  const desiredLayout = { columns: 3, pages: [{ arrangement: 'focus', widgets: [] }] };
+  const report = { state: 'reported', observedAt: new Date().toISOString(), generation: 'dynamic', version: '10.5.1-dynamic', dynamicLayout: true, adaptiveLayout: false };
+  const reported = fw => ({ device: { firmwareCapabilities: fw } });
+  assert.equal(compat5.badge, 'Firmware ikke identificeret');
+  assert.equal(kp.assessFirmwareCompatibility(desiredLayout, reported(report)).needsUpgrade, true);
+  const adaptive = { ...report, generation: 'lvgl2', version: '2.0-layout-dev', profile: '480x320', adaptiveLayout: true };
+  assert.equal(kp.assessFirmwareCompatibility(desiredLayout, reported(adaptive)).needsUpgrade, false);
+  const stale = kp.assessFirmwareCompatibility(desiredLayout, reported({ ...adaptive, observedAt: '2020-01-01T00:00:00Z' }));
+  assert.equal(stale.mode, 'legacy-2x2');
+  assert.equal(stale.badge, 'Firmwaremelding forældet');
+
 
   // Mounted Designer DOM: draft-only starter template, cancel, design click = 0 physical writes, out-of-order device switch, owner dimming action
   const apiCalls = [];
@@ -1055,6 +1076,16 @@ test('v10.5.1 KUX-01–06: Sonos/HA dropdowns, stale ID preservation, draft-only
   await flush();
   assert.equal(apiCalls.filter(c => c.url === '/api/kiosk/action').length, 0, 'clicking preview tile in Designer must never execute physical action');
 
+  // LVGL arrangement changes are draft-only and the selected control follows Cancel.
+  arrangementGroup.dispatchEvent({ type: 'click', target: arrangementButtons[2] });
+  assert.equal(arrangementButtons[2].getAttribute('aria-pressed'), 'true');
+  assert.equal(apiCalls.filter(c => c.method === 'POST').length, 0);
+  assert.match(document.getElementById('kiosk-draft-status').textContent, /Ikke-gemte ændringer/);
+  document.getElementById('kiosk-layout-cancel-btn').dispatchEvent(new sandbox.Event('click'));
+  await flush();
+  assert.equal(arrangementButtons[0].getAttribute('aria-pressed'), 'true');
+  assert.equal(arrangementButtons[2].getAttribute('aria-pressed'), 'false');
+
   // Starter template opens as draft ONLY (zero POST) and Cancel restores prior layout (KUX-03)
   const tplBtn = document.getElementById('kiosk-presets-row').findAll(n => n.dataset.starterTemplate === 'minimal')[0];
   tplBtn.dispatchEvent(new sandbox.Event('click'));
@@ -1128,4 +1159,73 @@ test('KUX-04: projection is matched by page, field and type; missing scope fails
     [{ id: 'same', type: 'ha_action', value: 'Wrong type', action: {} }]);
   assert.equal(mismatch.tiles[0].value, '—');
   assert.equal(mismatch.tiles[0].action, null);
+});
+
+test('LVGL 2 source download uses real API blob mode, explicit profile, and discards late response after logout', async () => {
+  const { document, register } = createMiniDom();
+  const btn320 = register('kiosk-lvgl2-320-btn', 'button');
+  const btn480 = register('kiosk-lvgl2-480-btn', 'button');
+  document.body = document.createElement('body');
+  const requests = [], downloads = [], revocations = [], timers = [], toasts = [];
+  let delayed;
+  class FixtureURL extends URL {
+    static createObjectURL(blob) { assert.equal(blob.type, 'application/zip'); return 'blob:fixture'; }
+    static revokeObjectURL(url) { revocations.push(url); }
+  }
+  const sandbox = { document, URL: FixtureURL, URLSearchParams, Intl, Date, Math, Number, String, Array, Object, Map, Set, Boolean, JSON,
+    structuredClone, setTimeout: fn => timers.push(fn),
+    fetch: async (url, opts) => {
+      requests.push({ url, opts });
+      if (url.includes('480x480')) return new Promise(resolve => { delayed = resolve; });
+      return new Response('PKfixture', { headers: { 'Content-Type': 'application/zip' } });
+    },
+  };
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(apiJs, sandbox);
+  vm.runInNewContext(kioskJs, sandbox);
+  sandbox.JarvisApi.setToken('fixture-owner-token');
+  const controller = sandbox.JarvisAgentsKiosk.create({
+    getToken: sandbox.JarvisApi.getToken, api: sandbox.JarvisApi.api, toast: text => toasts.push(text),
+    el: (tag, props) => {
+      const node = sandbox.JarvisApi.el(tag, props);
+      if (tag === 'a') {
+        node.click = () => downloads.push({ href: props.href, filename: props.download });
+        node.remove = () => {};
+      }
+      return node;
+    },
+    pill: sandbox.JarvisApi.pill, byId: id => document.getElementById(id),
+  });
+  const flush = () => new Promise(resolve => setTimeout(resolve, 20));
+  btn320.dispatchEvent({ type:'click' });
+  await flush();
+  assert.equal(requests.length, 1);
+  assert.match(requests[0].url, /format=lvgl2&profile=480x320/);
+  assert.equal(requests[0].opts.headers.Authorization, 'Bearer fixture-owner-token');
+  assert.equal(requests[0].opts.credentials, 'same-origin');
+  assert.equal(requests[0].opts.responseType, undefined, 'blob flag handled internally, not passed to fetch');
+  assert.deepEqual(downloads, [{ href:'blob:fixture', filename:'astinus-lvgl2-480x320.zip' }]);
+  assert.equal(btn320.disabled, false);
+  timers.forEach(fn => fn());
+  assert.deepEqual(revocations, ['blob:fixture']);
+  btn480.dispatchEvent({ type:'click' });
+  assert.equal(btn480.disabled, true);
+  sandbox.JarvisApi.setToken('');
+  controller.clearKioskState();
+  delayed(new Response('PKlate', { headers:{'Content-Type':'application/zip'} }));
+  await flush();
+  assert.equal(downloads.length, 1, 'late response after logout must not download');
+  assert.equal(btn480.disabled, false);
+  assert.deepEqual(toasts, []);
+});
+
+test('LVGL detail preview follows roomy card geometry and falls back on legacy, simulated or invalid rows', () => {
+  const kp = loadPureScript(kioskJs).JarvisKioskPreview;
+  const tile = {type:'transit_next',detail:{kind:'list',rows:['5C 12:00','S 12:04','1A 12:05','extra']}};
+  const geometry = {count:1,cols:2,focus:false,index:0,landscape:true,supported:true};
+  assert.deepEqual(Array.from(kp.overviewDetailRows(tile,geometry)),tile.detail.rows.slice(0,3));
+  assert.equal(kp.overviewDetailRows(tile,{...geometry,count:4}).length,0);
+  assert.equal(kp.overviewDetailRows(tile,{...geometry,supported:false}).length,0);
+  assert.equal(kp.overviewDetailRows({...tile,simulated:true},geometry).length,0);
+  assert.equal(kp.overviewDetailRows({...tile,detail:{kind:'list',rows:['bad\nline','single']}},geometry).length,0);
 });

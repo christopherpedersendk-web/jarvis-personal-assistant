@@ -1,0 +1,12 @@
+# OPTIONAL LOCAL OTA PROFILE — NOT INCLUDED BY DEFAULT IN BOARD YAML.
+# This file is a snippet, not a standalone ESPHome configuration.
+# Only append it to a local copy of the exact board YAML after separate
+# owner approval and verified USB recovery. Never expose the OTA port to WAN.
+# Set a unique high-entropy per-device secret locally; no default password.
+ota:
+  - platform: esphome
+    password: !secret astinus_ota_password
+
+# ESPHome safe mode aids recovery from boot loops; it is NOT automatic
+# restoration of a previous validated firmware version.
+safe_mode:

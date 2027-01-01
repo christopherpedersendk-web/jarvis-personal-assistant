@@ -6,6 +6,44 @@ import { randomUUID } from 'node:crypto';
 
 export const KIOSK_THEMES = Object.freeze(['dark', 'light', 'midnight']);
 
+// Strict allowlist of known informational firmware identifiers. This is a
+// device-reported claim, not attestation and NEVER an authorization input.
+export const KIOSK_FIRMWARE_OBSERVATION_TTL_MS = 10 * 60 * 1000;
+const KIOSK_FIRMWARE_IDENTIFIERS = Object.freeze({
+  'ASTINUS-ESP32-Kiosk/7.8': { version: '7.8', generation: 'legacy' },
+  'ASTINUS-ESP32-Kiosk/8.18': { version: '8.18', generation: 'legacy' },
+  'ASTINUS-ESP32-Kiosk/10.5.1-dynamic': { version: '10.5.1-dynamic', generation: 'dynamic' },
+  'ASTINUS-ESP32-Kiosk/2.0-layout-dev': { version: '2.0-layout-dev', generation: 'lvgl2' },
+  'ASTINUS-ESP32-Kiosk/2.0-layout-dev (480x320)': { version: '2.0-layout-dev', generation: 'lvgl2', profile: '480x320' },
+  'ASTINUS-ESP32-Kiosk/2.0-layout-dev (480x480)': { version: '2.0-layout-dev', generation: 'lvgl2', profile: '480x480' },
+  'ASTINUS-ESP32-Kiosk/2.0-layout-dev.1 (480x320)': { version: '2.0-layout-dev.1', generation: 'lvgl2', profile: '480x320', detailLists: true },
+  'ASTINUS-ESP32-Kiosk/2.0-layout-dev.1 (480x480)': { version: '2.0-layout-dev.1', generation: 'lvgl2', profile: '480x480', detailLists: true },
+});
+
+export function classifyKioskFirmware(userAgent) {
+  const match = typeof userAgent === 'string' && userAgent.length <= 96
+    && Object.hasOwn(KIOSK_FIRMWARE_IDENTIFIERS, userAgent) ? KIOSK_FIRMWARE_IDENTIFIERS[userAgent] : null;
+  // Never preserve arbitrary request header content.
+  return match ? { ...match, profile: match.profile ?? null } : null;
+}
+
+export function projectKioskFirmware(observation, nowMs = Date.now()) {
+  const age = observation ? nowMs - observation.observedMs : null;
+  const fresh = age !== null && Number.isFinite(age) && age >= 0 && age < KIOSK_FIRMWARE_OBSERVATION_TTL_MS;
+  const claim = observation?.claim ?? null;
+  return {
+    state: !observation ? 'not_reported' : !fresh ? 'stale' : claim ? 'reported' : 'unrecognized',
+    observedAt: observation ? new Date(observation.observedMs).toISOString() : null,
+    version: claim?.version ?? null,
+    profile: claim?.profile ?? null,
+    generation: claim?.generation ?? null,
+    dynamicLayout: Boolean(fresh && ['dynamic', 'lvgl2'].includes(claim?.generation)),
+    adaptiveLayout: Boolean(fresh && claim?.generation === 'lvgl2'),
+    ...(fresh && claim?.detailLists ? { detailLists: true } : {}),
+  };
+}
+
+
 export const KIOSK_SCOPES = Object.freeze([
   { id: 'read:snapshot', label: 'Læs visning', description: 'Hent kompakt status og layout til skærmen', required: true },
   { id: 'read:media', label: 'Vis musik på denne skærm', description: 'Vis sangtitel og kunstner på valgte Sonos-felter. Synligt for alle ved skærmen.', required: false },
@@ -330,7 +368,12 @@ export function normalizeKioskLayout(raw, { strict = false } = {}) {
       });
     }
     if (!widgets.length) continue;
+    if (strict && p.arrangement !== undefined && !['auto', 'equal', 'focus'].includes(p.arrangement)) {
+      throw new Error('Ukendt layoutvisning.');
+    }
+    const arrangement = ['equal', 'focus'].includes(p.arrangement) ? p.arrangement : 'auto';
     pages.push({
+      ...(arrangement !== 'auto' ? { arrangement } : {}),
       id: cleanStr(p.id, 32) || `page-${pIdx + 1}`,
       title: cleanStr(p.title, 20) || `Side ${pIdx + 1}`,
       widgets,
@@ -633,6 +676,34 @@ export function kioskLayoutAllowsHomeAction(layout, action, media = null, home =
   }));
 }
 
+// Only fixed public transport/spot-price rows; no new private task or approval
+// projection. Existing v1 clients ignore the optional detail object.
+function listDetail(rows) {
+  const clean = rows.map(row => cleanStr(row, 32)).filter(Boolean).slice(0, 3);
+  return clean.length >= 2 ? { detail: { kind: 'list', rows: clean } } : {};
+}
+
+function departureDetail(transit) {
+  if (!Array.isArray(transit?.departures)) return {};
+  return listDetail(transit.departures.slice(0, 8).map(dep => {
+    if (!dep || typeof dep !== 'object') return '';
+    const line = cleanStr(dep.line || dep.name, 9);
+    const time = cleanStr(dep.cancelled ? dep.scheduledTime : (dep.effectiveTime || dep.time), 5);
+    if (!line || !/^\d{2}:\d{2}$/.test(time)) return '';
+    const status = dep.cancelled ? 'Aflyst' : dep.stale || ['offline','stale'].includes(transit.feed) ? 'Planlagt/ældre' : '';
+    return [line, time, status || cleanStr(dep.direction || dep.stop, 16)].filter(Boolean).join(' ');
+  }));
+}
+
+function energyDetail(sp, now) {
+  if (!sp?.available || !Array.isArray(sp.hours)) return {};
+  const time = now.getTime();
+  return listDetail(sp.hours.slice(0,24).filter(h => h && typeof h.priceDkkPerKwh === 'number'
+    && Number.isFinite(h.priceDkkPerKwh) && Number.isFinite(Date.parse(h.hourUTC))
+    && Date.parse(h.hourUTC) + 3600000 > time && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(h.hourDK))
+    .map(h => `${h.hourDK.slice(11,16)} · ${formatDkkPrice(h.priceDkkPerKwh)}/kWh`));
+}
+
 function resolveTile(widget, ctx, scopes) {
   const hasScope = s => scopes.includes(s);
   const { now, energyWeather, calendarEvents, dinner, openTasks, shoppingItems, pendingApprovals, transit } = ctx;
@@ -659,14 +730,16 @@ function resolveTile(widget, ctx, scopes) {
       const cheapText = cheapest
         ? `Billigst ${cleanStr(cheapest.label || cheapest.hour || '', 12)}: ${formatDkkPrice(cheapest.priceDkkPerKwh ?? cheapest.avgDkkPerKwh)}`
         : 'DK2 spotpris';
-      const level = !Number.isFinite(Number(cur))
+      const valid = cur != null && Number.isFinite(Number(cur));
+      const level = !valid
         ? 'neutral'
         : Number(cur) <= 1.2 ? 'green' : Number(cur) >= 2.8 ? 'red' : 'yellow';
       return {
         id: widget.id,
         type: widget.type,
         title: widget.title,
-        value: Number.isFinite(Number(cur)) ? `${formatDkkPrice(cur)}/kWh` : 'Utilgængelig',
+        value: valid ? `${formatDkkPrice(cur)}/kWh` : 'Utilgængelig',
+        ...(!ctx.stopped && valid ? energyDetail(sp, now) : {}),
         sub: cheapText.slice(0, 44),
         level,
         action: null,
@@ -755,6 +828,7 @@ function resolveTile(widget, ctx, scopes) {
         const warning = feed === 'offline' ? 'Live afbrudt' : 'Live forældet';
         return {
           id: widget.id, type: widget.type, action: null,
+          ...(!ctx.stopped ? departureDetail(transit) : {}),
           title: cancelled ? cleanStr('Aflyst ' + cancelled.line + ' ' + cancelled.scheduledTime, 32) : widget.title,
           value: cleanStr([busText, trainText].filter(Boolean).join(' · ') || 'Ingen afgange', 32),
           sub: cleanStr([next?.label || 'Ingen bus', stale && warning].filter(Boolean).join(' · '), 44),
@@ -766,6 +840,7 @@ function resolveTile(widget, ctx, scopes) {
         id: widget.id,
         type: widget.type,
         title: widget.title,
+        ...(!ctx.stopped ? departureDetail(transit) : {}),
         value: dep ? cleanStr(`${dep.line || dep.name || ''} ${dep.effectiveTime || dep.time || ''}`.trim(), 28) : 'Ingen data',
         sub: dep ? cleanStr(dep.direction || dep.stop || '', 44) : 'Rejseplanen ikke aktiv',
         level: 'neutral',
@@ -1021,7 +1096,7 @@ function resolveHeaderItem(kind, ctx) {
     }
     case 'dk2_price': {
       const cur = energyWeather?.spotPrices?.available ? energyWeather.spotPrices.current?.priceDkkPerKwh : null;
-      return { type: 'dk2_price', text: Number.isFinite(Number(cur)) ? formatDkkPrice(cur) : '—' };
+      return { type: 'dk2_price', text: cur != null && Number.isFinite(Number(cur)) ? formatDkkPrice(cur) : '—' };
     }
     case 'alerts':
       return { type: 'alerts', text: `${pendingApprovals} godk.` };
@@ -1124,7 +1199,8 @@ export async function buildKioskSnapshot({
     v: 1,
     ts: now.toISOString(),
     device: device
-      ? { id: device.id, name: device.name, scopes }
+      ? { id: device.id, name: device.name, scopes,
+          ...(includeMedia && device.firmwareCapabilities ? { firmwareCapabilities: device.firmwareCapabilities } : {}) }
       : { id: 'preview', name: 'Forhåndsvisning', scopes },
     status: {
       stopped: Boolean(stopped),
@@ -1161,6 +1237,7 @@ export async function buildKioskSnapshot({
       pages: effectiveLayout.pages.map(page => ({
         id: page.id,
         title: page.title,
+        ...(page.arrangement ? { arrangement: page.arrangement } : {}),
         tiles: page.widgets.map(w => resolveTile(w, ctx, scopes)),
       })),
     },
@@ -1590,7 +1667,7 @@ display:
   }
 }
 
-function verifiedKioskOrigin(value) {
+export function verifiedKioskOrigin(value) {
   const invalid = () => new Error('Angiv en HTTPS-adresse med værtsnavn og eventuel port i ASTINUS_KIOSK_HTTPS_ORIGIN.');
   if (typeof value !== 'string' || !/^https:\/\/[a-z0-9.-]+(?::[0-9]{1,5})?\/?$/i.test(value)) throw invalid();
   let url;

@@ -5,12 +5,16 @@ on:
     paths:
       - 'jarvis-starter/deploy/esp32/**'
       - 'jarvis-starter/test/v10-5-1-esp32-firmware.test.mjs'
+      - 'jarvis-starter/kiosk-firmware-export.mjs'
+      - 'jarvis-starter/kiosk-controller.mjs'
       - '.github/workflows/esp32-firmware.yml'
   push:
     branches: [main]
     paths:
       - 'jarvis-starter/deploy/esp32/**'
       - 'jarvis-starter/test/v10-5-1-esp32-firmware.test.mjs'
+      - 'jarvis-starter/kiosk-firmware-export.mjs'
+      - 'jarvis-starter/kiosk-controller.mjs'
       - '.github/workflows/esp32-firmware.yml'
   workflow_dispatch:
 
@@ -51,7 +55,25 @@ jobs:
           SCRATCH="$RUNNER_TEMP/esp32-build"
           OUT="$RUNNER_TEMP/esp32-artifacts"
           mkdir -p "$SCRATCH" "$OUT"
-          cp -r jarvis-starter/deploy/esp32/* "$SCRATCH/"
+          node --input-type=module - "$SCRATCH" <<'NODE'
+          import { writeFile } from 'node:fs/promises';
+          import { join } from 'node:path';
+          import { buildLvgl2FirmwareBundle } from './jarvis-starter/kiosk-firmware-export.mjs';
+          for (const profile of ['480x320', '480x480']) {
+            const bundle = await buildLvgl2FirmwareBundle({ profile });
+            await writeFile(join(process.argv[2], bundle.filename), bundle.bytes);
+          }
+          NODE
+          python3 - "$SCRATCH" <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile
+          import sys
+          root = Path(sys.argv[1])
+          for source in sorted(root.glob('astinus-lvgl2-*.zip')):
+              with ZipFile(source) as bundle:
+                  assert bundle.testzip() is None
+                  bundle.extractall(root)
+          PY
 
           # Synthetic placeholders only — never embed real credentials or private keys.
           cat > "$SCRATCH/secrets.yaml" <<'EOF'
@@ -87,6 +109,18 @@ jobs:
           EOF
           ls -lh "$OUT/480x320/" "$OUT/480x480/"
           cat "$OUT/SHA256SUMS.txt"
+
+          # Validate optional local OTA source; do not publish its binary or
+          # activate anything. Default exported YAML remains OTA-free.
+          printf '\nastinus_ota_password: "synthetic-ci-only-not-for-installation"\n' >> "$SCRATCH/secrets.yaml"
+          for profile in astinus-discovery-480x320.yaml astinus-discovery-480x480.yaml; do
+            printf '\n' >> "$SCRATCH/$profile"
+            cat "$SCRATCH/ota-local.yaml.example" >> "$SCRATCH/$profile"
+            echo "::group::Optional OTA config and compile $profile"
+            "$ESPHOME" config "$SCRATCH/$profile"
+            "$ESPHOME" compile "$SCRATCH/$profile"
+            echo "::endgroup::"
+          done
 
       - name: Upload synthetic firmware build artifacts
         uses: actions/upload-artifact@v4

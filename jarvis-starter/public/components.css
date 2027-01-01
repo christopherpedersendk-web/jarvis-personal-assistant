@@ -2297,3 +2297,15 @@ textarea::placeholder {
   }
 }
 
+
+/* Same whole-row sizing contract as the bounded LVGL overview renderer. */
+.kiosk-preview-grid.kiosk-adaptive-grid {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-auto-rows: minmax(0, 1fr);
+}
+.kiosk-adaptive-grid .kiosk-span-6 { grid-column: span 6; }
+.kiosk-adaptive-grid .kiosk-span-3 { grid-column: span 3; }
+.kiosk-adaptive-grid .kiosk-span-2 { grid-column: span 2; }
+
+/* Bounded LVGL list preview on roomy cards; compact cards retain summary. */
+.kiosk-preview-tile-list { white-space: pre-line; font-size: 0.72rem; line-height: 1.2; }
